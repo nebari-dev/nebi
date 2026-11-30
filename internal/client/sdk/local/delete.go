@@ -52,8 +52,11 @@ func (pendingRemoval) TableName() string { return "client_pending_removals" }
 //     directory on its path cannot be read), it also refuses, with an
 //     error that names that project and matches no sentinel: the path is not known to be taken, but removing
 //     the files might remove that project's too. Deleting the project that
-//     cannot be checked, without its files, clears it. Apart from that
-//     move back, nothing is changed in these cases.
+//     cannot be checked, without its files, clears it. DeleteFiles also
+//     refuses, with an error that matches no sentinel, when the home
+//     directory is unknown and Options.ProjectsDir is unset, because the
+//     projects directory is then unknown and cannot be checked. Apart from
+//     that move back, nothing is changed in these cases.
 //  2. In one transaction it deletes the project's versions and tags, the
 //     rows of the DeleteHooks, and the project row.
 //  3. With DeleteFiles it first renames Path to a hidden sibling, so the

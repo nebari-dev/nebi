@@ -65,10 +65,7 @@ func (s *Service) checkOwnable(dir string) error {
 		guarded = append(guarded, [2]string{"the home directory", home})
 	}
 	for _, g := range guarded {
-		hit, err := sameDir(dir, g[1])
-		if err == nil && !hit {
-			hit, err = inside(dir, g[1])
-		}
+		hit, err := isOrParentOf(dir, g[1])
 		if err != nil {
 			return fmt.Errorf("checking %s against %s: %w", dir, g[0], err)
 		}
@@ -77,6 +74,36 @@ func (s *Service) checkOwnable(dir string) error {
 		}
 	}
 	return nil
+}
+
+// isOrParentOf reports whether dir is g or a parent of g: by path, or
+// because g or one of its parents is the same file on disk as dir. It does
+// sameDir and inside in one upward walk and does not resolve symlinks in
+// g, so g must already be normalized. Like inside, a path that cannot be
+// checked does not end the walk; the first error is returned only when
+// nothing matched. Both must be clean absolute paths.
+func isOrParentOf(dir, g string) (bool, error) {
+	if dir == g || isWithin(dir, g) {
+		return true, nil
+	}
+	di, err := statDir(dir)
+	if di == nil || err != nil {
+		return false, err
+	}
+	var firstErr error
+	for cur := g; ; cur = filepath.Dir(cur) {
+		ci, err := statDir(cur)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+		} else if ci != nil && os.SameFile(di, ci) {
+			return true, nil
+		}
+		if filepath.Dir(cur) == cur {
+			return false, firstErr
+		}
+	}
 }
 
 // normalizePath expands a leading ~, makes p absolute and resolves symlinks

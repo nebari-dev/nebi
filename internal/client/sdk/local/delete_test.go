@@ -243,6 +243,59 @@ func TestDeleteFilesRefusesHomeAndProjectsDir(t *testing.T) {
 	}
 }
 
+// TestDeleteFilesWithoutHomeDirectory covers checkOwnable when the home
+// directory is unknown: the default projects directory is then unknown
+// too, so only a configured Options.ProjectsDir lets DeleteFiles run.
+func TestDeleteFilesWithoutHomeDirectory(t *testing.T) {
+	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
+	newProject := func(t *testing.T, h *harness) *Project {
+		dir := filepath.Join(t.TempDir(), "thesis")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "keep.txt"), []byte("keep"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		p := &Project{Name: "thesis", Path: h.resolved(dir)}
+		h.insertRow(p)
+		return p
+	}
+
+	t.Run("projects directory unset refuses", func(t *testing.T) {
+		h := newHarness(t, func(o *Options) { o.ProjectsDir = "" })
+		p := newProject(t, h)
+		_, err := h.svc.DeleteProject(context.Background(), p.ID, DeleteProjectOptions{DeleteFiles: true})
+		if err == nil || !strings.Contains(err.Error(), "home directory") {
+			t.Fatalf("want an error about the home directory, got %v", err)
+		}
+		if readFile(t, filepath.Join(p.Path, "keep.txt")) != "keep" || h.pendingCount() != 0 {
+			t.Fatal("a refused delete must leave the directory in place")
+		}
+		if _, err := h.svc.DeleteProject(context.Background(), p.ID, DeleteProjectOptions{}); err != nil {
+			t.Fatalf("delete without files must not need the home directory: %v", err)
+		}
+		if readFile(t, filepath.Join(p.Path, "keep.txt")) != "keep" {
+			t.Fatal("delete without files must keep the directory")
+		}
+	})
+
+	t.Run("projects directory set deletes", func(t *testing.T) {
+		h := newHarness(t)
+		p := newProject(t, h)
+		job, err := h.svc.DeleteProject(context.Background(), p.ID, DeleteProjectOptions{DeleteFiles: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if done := h.wait(job); done.Status != jobs.StatusCompleted {
+			t.Fatalf("file removal job: %+v", done)
+		}
+		if exists(p.Path) {
+			t.Fatal("the directory must be removed")
+		}
+	})
+}
+
 func TestDeleteFilesOfExistingDirectory(t *testing.T) {
 	h := newHarness(t)
 	dir := filepath.Join(t.TempDir(), "thesis")

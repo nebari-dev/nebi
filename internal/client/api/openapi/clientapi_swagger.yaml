@@ -9,6 +9,47 @@ definitions:
         example: true
         type: boolean
     type: object
+  api.CreateProjectRequest:
+    properties:
+      description:
+        example: Analysis notebooks
+        type: string
+      install:
+        description: Install also installs the environment once version 1 is recorded.
+        type: boolean
+      manifest:
+        description: Manifest is a raw pixi.toml.
+        type: string
+      name:
+        example: data-science
+        type: string
+      path:
+        description: |-
+          Path is the project directory. Empty means the default path, which
+          GET /projects/default-path returns.
+        example: /home/me/nebi-projects/data-science
+        type: string
+      spec:
+        $ref: '#/definitions/api.ProjectSpec'
+      tags:
+        description: Tags are applied to version 1 when the create job records it.
+        example:
+        - first
+        items:
+          type: string
+        type: array
+    type: object
+  api.CreatedProject:
+    properties:
+      job:
+        allOf:
+        - $ref: '#/definitions/api.Job'
+        description: |-
+          Job is the create job, which solves the lock file and records
+          version 1. Follow it through the job routes.
+      project:
+        $ref: '#/definitions/api.Project'
+    type: object
   api.ErrorBody:
     properties:
       code:
@@ -100,11 +141,257 @@ definitions:
           $ref: '#/definitions/api.Job'
         type: array
     type: object
+  api.JobResponse:
+    properties:
+      job:
+        $ref: '#/definitions/api.Job'
+    type: object
+  api.PackageSpec:
+    properties:
+      constraint:
+        example: "1.26"
+        type: string
+      name:
+        example: numpy
+        type: string
+      operator:
+        description: |-
+          Operator and Constraint form the version spec: ">=" and "1.26" give
+          ">=1.26". An empty operator uses the constraint as written, such as
+          "1.2.*"; both empty mean any version.
+        example: '>='
+        type: string
+    type: object
   api.PickFolderResponse:
     properties:
       path:
         description: Path is the absolute path of the chosen folder.
         example: /home/me/nebi-projects/data-science
+        type: string
+    type: object
+  api.Project:
+    properties:
+      created_at:
+        example: "2026-11-30T10:00:00Z"
+        type: string
+      id:
+        example: 1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50
+        format: uuid
+        type: string
+      installed_version_id:
+        description: |-
+          InstalledVersionID is the version installed in the directory.
+          Null when nothing is installed.
+        format: uuid
+        type: string
+      last_installed_version_id:
+        description: |-
+          LastInstalledVersionID is the version most recently installed with
+          success. An uninstall keeps it. Null when none was.
+        format: uuid
+        type: string
+      managed_dir:
+        description: |-
+          ManagedDir is true when nebi created the directory; only then can a
+          delete remove it.
+        type: boolean
+      name:
+        example: data-science
+        type: string
+      path:
+        description: Path is the absolute project directory.
+        example: /home/me/nebi-projects/data-science
+        type: string
+    type: object
+  api.ProjectDetail:
+    properties:
+      created_at:
+        example: "2026-11-30T10:00:00Z"
+        type: string
+      id:
+        example: 1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50
+        format: uuid
+        type: string
+      installed_version:
+        description: |-
+          InstalledVersion is the number of the version nebi last installed.
+          Check State to know whether it is on disk now.
+        example: 3
+        type: integer
+      installed_version_id:
+        description: |-
+          InstalledVersionID is the version installed in the directory. Null
+          when nothing is installed.
+        format: uuid
+        type: string
+      job_id:
+        description: |-
+          JobID is the job behind State: the active job, or the failed one
+          while the serving process keeps it.
+        format: uuid
+        type: string
+      last_installed_version:
+        description: |-
+          LastInstalledVersion is the version most recently installed with
+          success, kept by an uninstall and a failed install.
+        example: 3
+        type: integer
+      last_installed_version_id:
+        description: |-
+          LastInstalledVersionID is the version most recently installed with
+          success. An uninstall keeps it. Null when none was.
+        format: uuid
+        type: string
+      latest_version:
+        description: LatestVersion is the newest version number; null with no versions.
+        example: 4
+        type: integer
+      managed_dir:
+        description: |-
+          ManagedDir is true when nebi created the directory; only then can a
+          delete remove it.
+        type: boolean
+      name:
+        example: data-science
+        type: string
+      path:
+        example: /home/me/nebi-projects/data-science
+        type: string
+      remotes:
+        items:
+          $ref: '#/definitions/api.RemoteRef'
+        type: array
+      size_bytes:
+        description: SizeBytes is the cached size on disk; null until it is computed.
+        example: 734003200
+        type: integer
+      state:
+        description: State is what the project is doing or how its last job ended.
+        enum:
+        - creating
+        - lock_failed
+        - installing
+        - uninstalling
+        - install_failed
+        - installed
+        - not_installed
+        example: installed
+        type: string
+      version_count:
+        example: 4
+        type: integer
+    type: object
+  api.ProjectList:
+    properties:
+      projects:
+        description: Projects are ordered by name.
+        items:
+          $ref: '#/definitions/api.ProjectSummary'
+        type: array
+    type: object
+  api.ProjectName:
+    properties:
+      name:
+        example: data-science
+        type: string
+    type: object
+  api.ProjectPath:
+    properties:
+      path:
+        example: /home/me/nebi-projects/data-science
+        type: string
+    type: object
+  api.ProjectSpec:
+    properties:
+      channels:
+        example:
+        - conda-forge
+        items:
+          type: string
+        type: array
+      packages:
+        items:
+          $ref: '#/definitions/api.PackageSpec'
+        type: array
+      platforms:
+        description: Platforms needs at least one platform.
+        example:
+        - linux-64
+        - osx-arm64
+        items:
+          type: string
+        type: array
+    type: object
+  api.ProjectSummary:
+    properties:
+      created_at:
+        example: "2026-11-30T10:00:00Z"
+        type: string
+      id:
+        example: 1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50
+        format: uuid
+        type: string
+      installed_version:
+        description: |-
+          InstalledVersion is the number of the version nebi last installed.
+          Check State to know whether it is on disk now.
+        example: 3
+        type: integer
+      job_id:
+        description: |-
+          JobID is the job behind State: the active job, or the failed one
+          while the serving process keeps it.
+        format: uuid
+        type: string
+      last_installed_version:
+        description: |-
+          LastInstalledVersion is the version most recently installed with
+          success, kept by an uninstall and a failed install.
+        example: 3
+        type: integer
+      latest_version:
+        description: LatestVersion is the newest version number; null with no versions.
+        example: 4
+        type: integer
+      name:
+        example: data-science
+        type: string
+      path:
+        example: /home/me/nebi-projects/data-science
+        type: string
+      remotes:
+        items:
+          $ref: '#/definitions/api.RemoteRef'
+        type: array
+      size_bytes:
+        description: SizeBytes is the cached size on disk; null until it is computed.
+        example: 734003200
+        type: integer
+      state:
+        description: State is what the project is doing or how its last job ended.
+        enum:
+        - creating
+        - lock_failed
+        - installing
+        - uninstalling
+        - install_failed
+        - installed
+        - not_installed
+        example: installed
+        type: string
+    type: object
+  api.RemoteRef:
+    properties:
+      remote_project_id:
+        type: string
+      server_url:
+        example: https://nebi.example.com
+        type: string
+    type: object
+  api.RenameProjectRequest:
+    properties:
+      name:
+        example: data-science-2
         type: string
     type: object
   api.VersionResponse:
@@ -449,6 +736,309 @@ paths:
       summary: Follow a job's output
       tags:
       - jobs
+  /projects:
+    get:
+      description: Returns every local project, ordered by name. Sizes come from a
+        cache that is refreshed in the background, so a project's first listing has
+        no size.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ProjectList'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: List projects
+      tags:
+      - projects
+    post:
+      consumes:
+      - application/json
+      description: Writes the project directory and pixi.toml, records the project
+        and starts its create job, which solves the lock file and records version
+        1 (and installs it with install). Set exactly one of spec and manifest. The
+        project is listed at once, in state creating; when the create job fails it
+        stays, in state lock_failed.
+      parameters:
+      - description: The new project
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.CreateProjectRequest'
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/api.CreatedProject'
+        "400":
+          description: invalid_body
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host, or forbidden_origin for a request authenticated
+            by the session cookie from another origin
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: name_taken, path_taken or path_not_empty
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "413":
+          description: body_too_large
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: invalid_name, no_platform, invalid_manifest or invalid_tag
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Create a project
+      tags:
+      - projects
+  /projects/{id}:
+    delete:
+      description: Deletes the project's records and answers 204; its files stay on
+        disk. With delete_files=true it also removes the project directory, which
+        only a directory nebi created allows, and answers 202 with the job that removes
+        it. A project with a pending or running job is refused with 409 project_busy,
+        whose details carry project_id and the job_ids to cancel first.
+      parameters:
+      - description: Project ID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Also remove the project directory
+        in: query
+        name: delete_files
+        type: boolean
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/api.JobResponse'
+        "204":
+          description: No Content
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host, or forbidden_origin for a request authenticated
+            by the session cookie from another origin
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: project_busy, with details project_id and job_ids; files_not_managed;
+            or path_taken when the directory holds another project
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: invalid_parameter
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Delete a project
+      tags:
+      - projects
+    get:
+      description: Returns one project with everything the list shows, and its managed_dir,
+        installed version IDs and version count.
+      parameters:
+      - description: Project ID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ProjectDetail'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Get a project
+      tags:
+      - projects
+    patch:
+      consumes:
+      - application/json
+      description: 'Changes the project''s name and returns the project''s record.
+        Only the record changes: the directory and the name in pixi.toml stay as they
+        are. GET /projects/{id} returns the project with its state.'
+      parameters:
+      - description: Project ID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: The new name
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.RenameProjectRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.Project'
+        "400":
+          description: invalid_body
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host, or forbidden_origin for a request authenticated
+            by the session cookie from another origin
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: name_taken
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "413":
+          description: body_too_large
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: invalid_name
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Rename a project
+      tags:
+      - projects
+  /projects/default-path:
+    get:
+      description: Returns the directory a project named name gets when it is created
+        without a path. Writes nothing and does not check whether the directory exists.
+      parameters:
+      - description: The project name
+        in: query
+        name: name
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ProjectPath'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: invalid_name
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Get the default project path
+      tags:
+      - projects
+  /projects/validate-name:
+    get:
+      description: Checks name against the project name rule and the names in use,
+        ignoring case, so a client can check a name as the user types. Pass the project's
+        own ID as exclude_id when renaming. Writes nothing.
+      parameters:
+      - description: The name to check
+        in: query
+        name: name
+        required: true
+        type: string
+      - description: A project whose name does not count
+        format: uuid
+        in: query
+        name: exclude_id
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ProjectName'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: name_taken
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: invalid_name, or invalid_parameter for exclude_id
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Check a project name
+      tags:
+      - projects
   /version:
     get:
       description: Returns the nebi version, the client API version and the runtime

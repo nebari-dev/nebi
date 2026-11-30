@@ -44,7 +44,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host",
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another page",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -84,7 +84,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another page",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -127,7 +127,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another page",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -251,7 +251,7 @@ const docTemplateclientapi = `{
     },
     "securityDefinitions": {
         "SessionToken": {
-            "description": "\"Bearer \" followed by the session token from owner.json. A browser sends the token instead as the session cookie nebi_session_\u003cport\u003e, which the sign-in URL sets (OpenAPI 2.0 cannot describe a cookie scheme). A request authenticated by that cookie that changes state must carry the server's own Origin, or it gets 403 forbidden_origin.",
+            "description": "\"Bearer \" followed by the session token from owner.json. A browser sends the token instead as the session cookie nebi_session_\u003cport\u003e, which the sign-in URL sets (OpenAPI 2.0 cannot describe a cookie scheme). A request authenticated by that cookie gets 403 forbidden_origin when it comes from another page (Sec-Fetch-Site other than same-origin or none), or when it changes state without the server's own Origin.",
             "type": "apiKey",
             "name": "Authorization",
             "in": "header"

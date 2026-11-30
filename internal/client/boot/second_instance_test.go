@@ -178,6 +178,11 @@ func startHelper(t *testing.T, mode string, kind jobs.OwnerKind, dir string, env
 		close(h.done)
 	}()
 	t.Cleanup(func() {
+		if t.Failed() {
+			// A helper still waiting for the lock does not read stdin yet,
+			// so closing it would leave the cleanup waiting helperTimeout.
+			_ = h.cmd.Process.Kill()
+		}
 		_ = h.stdin.Close()
 		// Read what the test left unread, so the helper never blocks
 		// writing to stdout and cleanup cannot hang.

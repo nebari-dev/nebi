@@ -254,6 +254,30 @@ func TestRouterRecoversPanics(t *testing.T) {
 	}
 }
 
+// A request cancelled because its client went away answers as any error
+// does, but is not logged as a server error; a real one is.
+func TestRouterDoesNotLogCancelledRequests(t *testing.T) {
+	var logs strings.Builder
+	r := newRouter(slog.New(slog.NewTextHandler(&logs, nil)), errorMap{})
+	r.handle(http.MethodGet, "/wait", func(_ http.ResponseWriter, req *http.Request) error {
+		<-req.Context().Done()
+		return fmt.Errorf("picking: %w", req.Context().Err())
+	})
+	r.handle(http.MethodGet, "/fail", func(http.ResponseWriter, *http.Request) error {
+		return context.Canceled // not this request's: a real failure
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	rec := do(r, http.MethodGet, "/api/v1/wait", func(req *http.Request) { *req = *req.WithContext(ctx) })
+	if rec.Code != http.StatusInternalServerError || logs.Len() != 0 {
+		t.Fatalf("cancelled request = %d, logged %q; want 500 and no log", rec.Code, logs.String())
+	}
+	do(r, http.MethodGet, "/api/v1/fail")
+	if !strings.Contains(logs.String(), "client API request failed") {
+		t.Fatalf("a server error was not logged: %q", logs.String())
+	}
+}
+
 func TestRouterRefusesDuplicateRoute(t *testing.T) {
 	r := newRouter(testLogger(), errorMap{})
 	h := func(http.ResponseWriter, *http.Request) error { return nil }

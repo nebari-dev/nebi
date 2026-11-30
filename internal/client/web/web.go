@@ -79,7 +79,7 @@ func Run(ctx context.Context, opts Options) error {
 		})
 	case errors.Is(err, boot.ErrPortInUse):
 		return fmt.Errorf("%w; choose another port with --port", err)
-	case err != nil && ctx.Err() != nil:
+	case err != nil && errors.Is(ctx.Err(), context.Canceled):
 		return nil
 	case err != nil:
 		return err

@@ -116,7 +116,7 @@ func startFailed(ctx context.Context, assets fs.FS, err error, stopSignals func(
 				r.DataDir, boot.KindName(r.Owner.Kind), r.Owner.PID, r.SignInURL()))
 		})
 	}
-	if ctx.Err() != nil {
+	if errors.Is(ctx.Err(), context.Canceled) {
 		return nil
 	}
 	stopSignals()

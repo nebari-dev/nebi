@@ -25,7 +25,7 @@
 //	@securityDefinitions.apikey	SessionToken
 //	@in							header
 //	@name						Authorization
-//	@description				"Bearer " followed by the session token from owner.json. A browser sends the token instead as the session cookie nebi_session_<port>, which the sign-in URL sets (OpenAPI 2.0 cannot describe a cookie scheme). A request authenticated by that cookie that changes state must carry the server's own Origin, or it gets 403 forbidden_origin.
+//	@description				"Bearer " followed by the session token from owner.json. A browser sends the token instead as the session cookie nebi_session_<port>, which the sign-in URL sets (OpenAPI 2.0 cannot describe a cookie scheme). A request authenticated by that cookie gets 403 forbidden_origin when it comes from another page (Sec-Fetch-Site other than same-origin or none), or when it changes state without the server's own Origin.
 package api
 
 // Prefix is the path every client API route is under.

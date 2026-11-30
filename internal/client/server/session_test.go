@@ -179,14 +179,53 @@ func TestCookieStateChangeNeedsOrigin(t *testing.T) {
 	if rec := do(h, http.MethodPost, path, onHost, withCookie, header("Origin", "http://"+testAddr)); rec.Code != http.StatusNoContent {
 		t.Errorf("POST with the cookie from the own origin = %d %s", rec.Code, rec.Body)
 	}
-	// Reads need no Origin; the browser does not let another origin read
-	// the response, because no CORS header allows it.
+	// Reads from a browser that sends no Sec-Fetch-Site need no Origin.
 	if rec := do(h, http.MethodGet, "/api/v1/capabilities", onHost, withCookie); rec.Code != http.StatusOK {
 		t.Errorf("GET with the cookie and no Origin = %d %s", rec.Code, rec.Body)
 	}
 	// The CLI sends the bearer token and no Origin.
 	if rec := do(h, http.MethodPost, path, onHost, bearer(s.Token())); rec.Code != http.StatusNoContent {
 		t.Errorf("POST with the bearer token and no Origin = %d %s", rec.Code, rec.Body)
+	}
+}
+
+// A request authenticated by the cookie from another page is refused, a
+// read too: a page on another port of 127.0.0.1 is the same site, so the
+// browser sends it the cookie. The client UI's own requests and URLs the
+// user opens pass.
+func TestCookieRequestFromAnotherPage(t *testing.T) {
+	opts := testOptions(t)
+	opts.Window = &fakeWindow{}
+	g, s := newTestGuard(t)
+	h := protected(t, g, opts)
+	withCookie := cookie(g.cookie, s.Token())
+	own := header("Origin", "http://"+testAddr)
+
+	for site, want := range map[string]int{
+		"same-origin": http.StatusOK,
+		"none":        http.StatusOK,
+		"same-site":   http.StatusForbidden,
+		"cross-site":  http.StatusForbidden,
+		"bogus":       http.StatusForbidden,
+	} {
+		rec := do(h, http.MethodGet, "/api/v1/capabilities", onHost, withCookie, header("Sec-Fetch-Site", site))
+		if rec.Code != want || (want == http.StatusForbidden && decodeError(t, rec).Code != api.CodeForbiddenOrigin) {
+			t.Errorf("GET with the cookie and Sec-Fetch-Site %s = %d %s, want %d", site, rec.Code, rec.Body, want)
+		}
+	}
+	// A state change from the UI itself still needs the own Origin.
+	if rec := do(h, http.MethodPost, "/api/v1/desktop/show-window", onHost, withCookie, header("Sec-Fetch-Site", "same-origin")); rec.Code != http.StatusForbidden {
+		t.Errorf("POST with the cookie, same-origin and no Origin = %d %s, want 403", rec.Code, rec.Body)
+	}
+	if rec := do(h, http.MethodPost, "/api/v1/desktop/show-window", onHost, withCookie, own, header("Sec-Fetch-Site", "same-site")); rec.Code != http.StatusForbidden {
+		t.Errorf("POST with the cookie, the own Origin and same-site = %d %s, want 403", rec.Code, rec.Body)
+	}
+	if rec := do(h, http.MethodPost, "/api/v1/desktop/show-window", onHost, withCookie, own, header("Sec-Fetch-Site", "same-origin")); rec.Code != http.StatusNoContent {
+		t.Errorf("POST with the cookie from the UI = %d %s, want 204", rec.Code, rec.Body)
+	}
+	// The bearer token is not a browser's: no Sec-Fetch-Site check.
+	if rec := do(h, http.MethodGet, "/api/v1/capabilities", onHost, bearer(s.Token()), header("Sec-Fetch-Site", "cross-site")); rec.Code != http.StatusOK {
+		t.Errorf("GET with the bearer token and cross-site = %d %s, want 200", rec.Code, rec.Body)
 	}
 }
 

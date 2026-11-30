@@ -34,7 +34,7 @@ func (s *server) getVersion(w http.ResponseWriter, _ *http.Request) error {
 //	@Security		SessionToken
 //	@Success		200	{object}	api.CapabilitiesResponse
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another page"
 //	@Router			/capabilities [get]
 func (s *server) getCapabilities(w http.ResponseWriter, _ *http.Request) error {
 	writeJSON(w, http.StatusOK, api.CapabilitiesResponse{FolderPicker: s.opts.FolderPicker != nil})

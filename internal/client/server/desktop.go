@@ -36,7 +36,7 @@ type Window interface {
 //	@Success		200	{object}	api.PickFolderResponse
 //	@Success		204	"The user cancelled the dialog"
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another page"
 //	@Failure		404	{object}	api.ErrorResponse	"folder_picker_unavailable"
 //	@Failure		503	{object}	api.ErrorResponse	"window_not_ready: the window has closed"
 //	@Router			/desktop/pick-folder [post]
@@ -65,7 +65,7 @@ func (s *server) pickFolder(w http.ResponseWriter, r *http.Request) error {
 //	@Security		SessionToken
 //	@Success		204	"The window was raised"
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another page"
 //	@Failure		404	{object}	api.ErrorResponse	"window_unavailable"
 //	@Failure		503	{object}	api.ErrorResponse	"window_not_ready: the window has closed, or the request ended before it opened"
 //	@Router			/desktop/show-window [post]

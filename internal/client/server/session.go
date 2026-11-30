@@ -98,10 +98,15 @@ func (g *Guard) RequireHost(next http.Handler) http.Handler {
 
 // RequireToken lets a request through to the API only with the session
 // token, either as "Authorization: Bearer <token>" or as the session cookie.
-// GET /api/v1/version is the one route that needs neither. A request that
-// changes state and is authenticated by the cookie must also carry the
-// listener's own Origin, because a browser sends the cookie with requests
-// from other pages on the same site, such as another port on 127.0.0.1.
+// GET /api/v1/version is the one route that needs neither.
+//
+// A browser sends the cookie with requests from other pages on the same
+// site, such as another port on 127.0.0.1, even with SameSite=Strict. So a
+// request authenticated by the cookie must come from the client UI itself
+// or from a URL the user opened: its Sec-Fetch-Site, when the browser sends
+// one, must be same-origin or none, for reads too. One that changes state
+// must also carry the listener's own Origin, which covers browsers that do
+// not send Sec-Fetch-Site.
 //
 // No Access-Control-Allow-Origin header is ever sent: the client UI is
 // served from the same origin, and other origins must not read responses.
@@ -125,14 +130,29 @@ func (g *Guard) RequireToken(next http.Handler) http.Handler {
 			g.unauthorized(w)
 			return
 		}
-		if changesState(r.Method) && r.Header.Get("Origin") != g.origin {
+		if !g.fromUI(r) {
 			writeJSON(w, http.StatusForbidden, api.ErrorResponse{Error: api.ErrorBody{Code: api.CodeForbiddenOrigin,
-				Message: "a request that changes state and is authenticated by the session cookie must come from " + g.origin,
+				Message: "a request authenticated by the session cookie must come from " + g.origin,
 				Details: map[string]any{}}})
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// fromUI reports whether a request authenticated by the session cookie
+// comes from the client UI, or from a URL the user opened; see
+// RequireToken.
+func (g *Guard) fromUI(r *http.Request) bool {
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "same-origin", "none":
+	case "":
+		// A browser that does not send it: only the Origin check below.
+	default:
+		// same-site or cross-site: another page, a GET too.
+		return false
+	}
+	return !changesState(r.Method) || r.Header.Get("Origin") == g.origin
 }
 
 // SignIn handles the sign-in URL on the client UI: a GET or HEAD whose

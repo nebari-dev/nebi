@@ -1,7 +1,9 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -98,10 +100,13 @@ func (r *router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 }
 
 // writeError writes err as an ErrorResponse. Server errors are logged with
-// the method and path, never the query, which can hold a token.
+// the method and path, never the query, which can hold a token. A request
+// cancelled because its client went away, or because the server is
+// shutting down, is not a server error and is not logged.
 func (r *router) writeError(w http.ResponseWriter, req *http.Request, err error) {
 	status, body := r.errors.resolve(err)
-	if status >= http.StatusInternalServerError {
+	cancelled := errors.Is(err, context.Canceled) && req.Context().Err() != nil
+	if status >= http.StatusInternalServerError && !cancelled {
 		r.logger.Error("client API request failed", "method", req.Method, "path", req.URL.Path, "status", status, "error", err)
 	}
 	writeJSON(w, status, api.ErrorResponse{Error: body})

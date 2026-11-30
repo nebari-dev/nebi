@@ -11,8 +11,9 @@
 // listener: it checks the Host header, the session token and, for requests
 // authenticated by cookie, the Origin.
 //
-// Each resource registers its routes and its errors from its own file; see
-// routeGroups. Every error response has the body ErrorResponse describes.
+// Every route is listed in routes, and every SDK error the handlers return
+// in errorTable, both in routes.go. Every error response has the body
+// ErrorResponse describes.
 //
 // The OpenAPI spec of this API is generated from the annotations in this
 // package into internal/client/api/openapi by `make swagger`, separately
@@ -47,9 +48,9 @@ import (
 // (#664).
 const ClientAPIVersion = "1.0"
 
-// Mode is the runtime mode GET /version reports. The client API is only
-// served in local mode.
-const Mode = "local"
+// ModeLocal is the runtime mode GET /version reports. The client API is
+// only served in local mode.
+const ModeLocal = "local"
 
 // VersionInfo is the build information GET /version reports.
 type VersionInfo struct {
@@ -94,9 +95,13 @@ func New(opts Options) (http.Handler, error) {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	r := newRouter(opts.Logger)
-	for _, register := range routeGroups {
-		register(r, &opts)
-	}
+	s := &server{opts: opts}
+	r := newRouter(opts.Logger, newErrorMap(errorTable))
+	s.routes(r)
 	return r, nil
+}
+
+// server holds what the handlers need. Each handler is a method on it.
+type server struct {
+	opts Options
 }

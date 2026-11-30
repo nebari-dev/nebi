@@ -24,19 +24,6 @@ type Window interface {
 	Show(ctx context.Context) error
 }
 
-// desktopRoutes registers the routes only the desktop app serves. Without a
-// folder picker or a window they answer 404.
-func desktopRoutes(r *router, opts *Options) {
-	h := desktopHandlers{picker: opts.FolderPicker, window: opts.Window}
-	r.handle(http.MethodPost, "/desktop/pick-folder", h.pickFolder)
-	r.handle(http.MethodPost, "/desktop/show-window", h.showWindow)
-}
-
-type desktopHandlers struct {
-	picker FolderPicker
-	window Window
-}
-
 // PickFolderResponse is the body of a POST /desktop/pick-folder that chose
 // a folder.
 type PickFolderResponse struct {
@@ -58,12 +45,12 @@ type PickFolderResponse struct {
 //	@Failure		404	{object}	ErrorResponse	"folder_picker_unavailable"
 //	@Failure		503	{object}	ErrorResponse	"window_not_ready: the window has closed"
 //	@Router			/desktop/pick-folder [post]
-func (h desktopHandlers) pickFolder(w http.ResponseWriter, r *http.Request) error {
-	if h.picker == nil {
+func (s *server) pickFolder(w http.ResponseWriter, r *http.Request) error {
+	if s.opts.FolderPicker == nil {
 		return &Error{Status: http.StatusNotFound, Code: CodeFolderPickerUnavailable,
 			Message: "this process has no folder picker; only the desktop app has one"}
 	}
-	path, err := h.picker.PickFolder(r.Context())
+	path, err := s.opts.FolderPicker.PickFolder(r.Context())
 	if err != nil {
 		return err
 	}
@@ -87,12 +74,12 @@ func (h desktopHandlers) pickFolder(w http.ResponseWriter, r *http.Request) erro
 //	@Failure		404	{object}	ErrorResponse	"window_unavailable"
 //	@Failure		503	{object}	ErrorResponse	"window_not_ready: the window has closed, or the request ended before it opened"
 //	@Router			/desktop/show-window [post]
-func (h desktopHandlers) showWindow(w http.ResponseWriter, r *http.Request) error {
-	if h.window == nil {
+func (s *server) showWindow(w http.ResponseWriter, r *http.Request) error {
+	if s.opts.Window == nil {
 		return &Error{Status: http.StatusNotFound, Code: CodeWindowUnavailable,
 			Message: "this process has no window; only the desktop app has one"}
 	}
-	if err := h.window.Show(r.Context()); err != nil {
+	if err := s.opts.Window.Show(r.Context()); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)

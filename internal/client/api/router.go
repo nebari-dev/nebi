@@ -14,22 +14,22 @@ const Prefix = "/api/v1"
 
 // handlerFunc is a route handler. It writes the response itself on
 // success, and returns an error, without writing anything, on failure; the
-// router turns the error into an ErrorResponse with the router's ErrorMap.
+// router turns the error into an ErrorResponse with the router's errorMap.
 type handlerFunc func(w http.ResponseWriter, r *http.Request) error
 
-// router dispatches /api/v1 requests to the handlers route groups register,
+// router dispatches /api/v1 requests to the handlers routes registers,
 // and writes every error in the API's error format, including a route or
 // method it does not have.
 type router struct {
 	mux    *http.ServeMux
-	errors ErrorMap
+	errors errorMap
 	logger *slog.Logger
 	// routes maps a mux pattern to its handlers by method.
 	routes map[string]map[string]handlerFunc
 }
 
-func newRouter(logger *slog.Logger) *router {
-	r := &router{mux: http.NewServeMux(), logger: logger, routes: map[string]map[string]handlerFunc{}}
+func newRouter(logger *slog.Logger, errs errorMap) *router {
+	r := &router{mux: http.NewServeMux(), errors: errs, logger: logger, routes: map[string]map[string]handlerFunc{}}
 	r.mux.HandleFunc("/", func(w http.ResponseWriter, req *http.Request) {
 		r.writeError(w, req, &Error{Status: http.StatusNotFound, Code: CodeNotFound,
 			Message: fmt.Sprintf("no route %s", req.URL.Path)})
@@ -101,7 +101,7 @@ func (r *router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 // writeError writes err as an ErrorResponse. Server errors are logged with
 // the method and path, never the query, which can hold a token.
 func (r *router) writeError(w http.ResponseWriter, req *http.Request, err error) {
-	status, body := r.errors.Resolve(err)
+	status, body := r.errors.resolve(err)
 	if status >= http.StatusInternalServerError {
 		r.logger.Error("client API request failed", "method", req.Method, "path", req.URL.Path, "status", status, "error", err)
 	}

@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -246,7 +245,7 @@ func TestRouterErrors(t *testing.T) {
 }
 
 func TestRouterRecoversPanics(t *testing.T) {
-	r := newRouter(testLogger())
+	r := newRouter(testLogger(), errorMap{})
 	r.handle(http.MethodGet, "/boom", func(http.ResponseWriter, *http.Request) error { panic("boom") })
 	rec := do(r, http.MethodGet, "/api/v1/boom")
 	if rec.Code != http.StatusInternalServerError || decodeError(t, rec).Code != CodeInternal {
@@ -255,7 +254,7 @@ func TestRouterRecoversPanics(t *testing.T) {
 }
 
 func TestRouterRefusesDuplicateRoute(t *testing.T) {
-	r := newRouter(testLogger())
+	r := newRouter(testLogger(), errorMap{})
 	h := func(http.ResponseWriter, *http.Request) error { return nil }
 	r.handle(http.MethodGet, "/x", h)
 	r.handle(http.MethodPost, "/x", h) // another method on the same path is fine
@@ -267,36 +266,29 @@ func TestRouterRefusesDuplicateRoute(t *testing.T) {
 	r.handle(http.MethodGet, "/x", h)
 }
 
-// A resource adds a file with a route group, which registers its routes
-// and its errors, and one line in routeGroups. This is what such a file
-// does, with an SDK error and its details.
-func TestRouteGroupRegistersRoutesAndErrors(t *testing.T) {
+// A handler returns an SDK error, wrapped; the router writes the status and
+// code errorTable gives it, with the error's text and details.
+func TestRouterMapsErrors(t *testing.T) {
 	busy := &local.BusyError{ProjectID: uuid.New(), JobIDs: []uuid.UUID{uuid.New(), uuid.New()}}
-	group := func(r *router, _ *Options) {
-		r.errors.Register(
-			ErrorMapping{Err: local.ErrNameTaken, Status: http.StatusConflict, Code: "name_taken"},
-			ErrorMapping{Err: local.ErrProjectBusy, Status: http.StatusConflict, Code: "project_busy",
-				Details: func(err error) map[string]any {
-					var b *local.BusyError
-					if errors.As(err, &b) {
-						return map[string]any{"job_ids": b.JobIDs}
-					}
-					return nil
-				}},
-		)
-		r.handle(http.MethodPost, "/things", func(http.ResponseWriter, *http.Request) error {
-			return fmt.Errorf("creating thing: %w", local.ErrNameTaken)
-		})
-		r.handle(http.MethodDelete, "/things/{id}", func(http.ResponseWriter, *http.Request) error {
-			return fmt.Errorf("deleting: %w", busy)
-		})
-	}
-	orig := routeGroups
-	routeGroups = append(slices.Clone(orig), group)
-	t.Cleanup(func() { routeGroups = orig })
+	r := newRouter(testLogger(), newErrorMap([]errorMapping{
+		{Err: local.ErrNameTaken, Status: http.StatusConflict, Code: "name_taken"},
+		{Err: local.ErrProjectBusy, Status: http.StatusConflict, Code: "project_busy",
+			Details: func(err error) map[string]any {
+				var b *local.BusyError
+				if errors.As(err, &b) {
+					return map[string]any{"job_ids": b.JobIDs}
+				}
+				return nil
+			}},
+	}))
+	r.handle(http.MethodPost, "/things", func(http.ResponseWriter, *http.Request) error {
+		return fmt.Errorf("creating thing: %w", local.ErrNameTaken)
+	})
+	r.handle(http.MethodDelete, "/things/{id}", func(http.ResponseWriter, *http.Request) error {
+		return fmt.Errorf("deleting: %w", busy)
+	})
 
-	h := newHandler(t, testOptions(t))
-	rec := do(h, http.MethodPost, "/api/v1/things")
+	rec := do(r, http.MethodPost, "/api/v1/things")
 	body := decodeError(t, rec)
 	if rec.Code != http.StatusConflict || body.Code != "name_taken" || body.Message != "creating thing: project name is already taken" ||
 		len(body.Details) != 0 {
@@ -306,7 +298,7 @@ func TestRouteGroupRegistersRoutesAndErrors(t *testing.T) {
 		t.Errorf("empty details are not {} in %s", rec.Body)
 	}
 
-	rec = do(h, http.MethodDelete, "/api/v1/things/"+uuid.NewString())
+	rec = do(r, http.MethodDelete, "/api/v1/things/"+uuid.NewString())
 	body = decodeError(t, rec)
 	if rec.Code != http.StatusConflict || body.Code != "project_busy" {
 		t.Fatalf("busy = %d %s", rec.Code, rec.Body)
@@ -318,13 +310,12 @@ func TestRouteGroupRegistersRoutesAndErrors(t *testing.T) {
 }
 
 func TestErrorMapResolve(t *testing.T) {
-	var m ErrorMap
 	specific := errors.New("specific")
 	general := fmt.Errorf("general: %w", specific)
-	m.Register(
-		ErrorMapping{Err: general, Status: http.StatusConflict, Code: "general"},
-		ErrorMapping{Err: specific, Status: http.StatusUnprocessableEntity, Code: "specific"},
-	)
+	m := newErrorMap([]errorMapping{
+		{Err: general, Status: http.StatusConflict, Code: "general"},
+		{Err: specific, Status: http.StatusUnprocessableEntity, Code: "specific"},
+	})
 	for name, tc := range map[string]struct {
 		err    error
 		status int
@@ -342,78 +333,50 @@ func TestErrorMapResolve(t *testing.T) {
 		"unknown": {errors.New("disk on fire at /secret/path"), http.StatusInternalServerError, CodeInternal, "internal error"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			status, body := m.Resolve(tc.err)
+			status, body := m.resolve(tc.err)
 			if status != tc.status || body.Code != tc.code || body.Message != tc.msg || body.Details == nil {
-				t.Fatalf("Resolve(%v) = %d %+v, want %d %s %q", tc.err, status, body, tc.status, tc.code, tc.msg)
+				t.Fatalf("resolve(%v) = %d %+v, want %d %s %q", tc.err, status, body, tc.status, tc.code, tc.msg)
 			}
 		})
 	}
 }
 
-func TestErrorMapRegisterRefusesInvalidMappings(t *testing.T) {
+func TestNewErrorMapRefusesInvalidMappings(t *testing.T) {
 	sentinel := errors.New("x")
-	for name, mp := range map[string]ErrorMapping{
-		"nil error":     {Status: 400, Code: "x"},
-		"status 200":    {Err: sentinel, Status: 200, Code: "x"},
-		"status 600":    {Err: sentinel, Status: 600, Code: "x"},
-		"empty code":    {Err: sentinel, Status: 400},
-		"code case":     {Err: sentinel, Status: 400, Code: "NameTaken"},
-		"code dash":     {Err: sentinel, Status: 400, Code: "name-taken"},
-		"code trailing": {Err: sentinel, Status: 400, Code: "name_"},
+	valid := errorMapping{Err: sentinel, Status: 400, Code: "a"}
+	for name, mappings := range map[string][]errorMapping{
+		"nil error":     {{Status: 400, Code: "x"}},
+		"status 200":    {{Err: sentinel, Status: 200, Code: "x"}},
+		"status 600":    {{Err: sentinel, Status: 600, Code: "x"}},
+		"empty code":    {{Err: sentinel, Status: 400}},
+		"code case":     {{Err: sentinel, Status: 400, Code: "NameTaken"}},
+		"code dash":     {{Err: sentinel, Status: 400, Code: "name-taken"}},
+		"code trailing": {{Err: sentinel, Status: 400, Code: "name_"}},
+		// errorTable lists each error once, even with the same mapping.
+		"listed twice": {valid, valid},
+		"other status": {valid, {Err: sentinel, Status: 409, Code: "a"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			defer func() {
 				if recover() == nil {
-					t.Fatalf("Register(%+v) did not panic", mp)
+					t.Fatalf("newErrorMap(%+v) did not panic", mappings)
 				}
 			}()
-			var m ErrorMap
-			m.Register(mp)
-		})
-	}
-	for name, again := range map[string]ErrorMapping{
-		"other status": {Err: sentinel, Status: 409, Code: "a"},
-		"other code":   {Err: sentinel, Status: 400, Code: "b"},
-	} {
-		t.Run("twice with "+name, func(t *testing.T) {
-			defer func() {
-				if recover() == nil {
-					t.Fatal("registering an error again with another status or code did not panic")
-				}
-			}()
-			var m ErrorMap
-			m.Register(ErrorMapping{Err: sentinel, Status: 400, Code: "a"})
-			m.Register(again)
+			newErrorMap(mappings)
 		})
 	}
 }
 
-// Resources share SDK errors: two route groups that both register
-// local.ErrNotFound as 404 not_found, each from its own file, build one
-// handler.
-func TestRouteGroupsShareSDKErrors(t *testing.T) {
-	notFound := ErrorMapping{Err: local.ErrNotFound, Status: http.StatusNotFound, Code: CodeNotFound}
-	projects := func(r *router, _ *Options) {
-		r.errors.Register(notFound, ErrorMapping{Err: local.ErrNameTaken, Status: http.StatusConflict, Code: "name_taken"})
-		r.handle(http.MethodGet, "/projects/{id}", func(http.ResponseWriter, *http.Request) error {
-			return fmt.Errorf("%w: project x", local.ErrNotFound)
-		})
-	}
-	versions := func(r *router, _ *Options) {
-		r.errors.Register(notFound)
-		r.handle(http.MethodGet, "/projects/{id}/versions/{n}", func(http.ResponseWriter, *http.Request) error {
-			return fmt.Errorf("%w: version 3", local.ErrNotFound)
-		})
-	}
-	orig := routeGroups
-	routeGroups = append(slices.Clone(orig), projects, versions)
-	t.Cleanup(func() { routeGroups = orig })
-
-	h := newHandler(t, testOptions(t))
-	for _, path := range []string{"/api/v1/projects/x", "/api/v1/projects/x/versions/3"} {
-		rec := do(h, http.MethodGet, path)
-		if rec.Code != http.StatusNotFound || decodeError(t, rec).Code != CodeNotFound {
-			t.Fatalf("GET %s = %d %s", path, rec.Code, rec.Body)
+// errorTable is valid, and maps an SDK error that several resources return
+// once for all of them.
+func TestErrorTable(t *testing.T) {
+	m := newErrorMap(errorTable)
+	for _, err := range []error{
+		fmt.Errorf("%w: project x", local.ErrNotFound),
+		fmt.Errorf("%w: version 3", local.ErrNotFound),
+	} {
+		if status, body := m.resolve(err); status != http.StatusNotFound || body.Code != CodeNotFound || body.Message != err.Error() {
+			t.Fatalf("resolve(%v) = %d %+v, want 404 %s", err, status, body, CodeNotFound)
 		}
 	}
 }

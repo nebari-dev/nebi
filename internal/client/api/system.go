@@ -2,18 +2,6 @@ package api
 
 import "net/http"
 
-// systemRoutes registers the routes that describe the serving process.
-func systemRoutes(r *router, opts *Options) {
-	h := systemHandlers{version: opts.Version, folderPicker: opts.FolderPicker != nil}
-	r.handle(http.MethodGet, "/version", h.getVersion)
-	r.handle(http.MethodGet, "/capabilities", h.getCapabilities)
-}
-
-type systemHandlers struct {
-	version      VersionInfo
-	folderPicker bool
-}
-
 // VersionResponse is the body of GET /version.
 type VersionResponse struct {
 	// NebiVersion is the nebi release of the serving process.
@@ -35,12 +23,12 @@ type VersionResponse struct {
 //	@Success		200	{object}	VersionResponse
 //	@Failure		403	{object}	ErrorResponse	"forbidden_host"
 //	@Router			/version [get]
-func (h systemHandlers) getVersion(w http.ResponseWriter, _ *http.Request) error {
+func (s *server) getVersion(w http.ResponseWriter, _ *http.Request) error {
 	writeJSON(w, http.StatusOK, VersionResponse{
-		NebiVersion:      h.version.NebiVersion,
-		Commit:           h.version.Commit,
+		NebiVersion:      s.opts.Version.NebiVersion,
+		Commit:           s.opts.Version.Commit,
 		ClientAPIVersion: ClientAPIVersion,
-		Mode:             Mode,
+		Mode:             ModeLocal,
 	})
 	return nil
 }
@@ -63,7 +51,7 @@ type CapabilitiesResponse struct {
 //	@Failure		401	{object}	ErrorResponse
 //	@Failure		403	{object}	ErrorResponse	"forbidden_host"
 //	@Router			/capabilities [get]
-func (h systemHandlers) getCapabilities(w http.ResponseWriter, _ *http.Request) error {
-	writeJSON(w, http.StatusOK, CapabilitiesResponse{FolderPicker: h.folderPicker})
+func (s *server) getCapabilities(w http.ResponseWriter, _ *http.Request) error {
+	writeJSON(w, http.StatusOK, CapabilitiesResponse{FolderPicker: s.opts.FolderPicker != nil})
 	return nil
 }

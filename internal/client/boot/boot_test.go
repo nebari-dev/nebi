@@ -630,6 +630,42 @@ func TestShutdownWaitsForJobsDespiteOpenRequest(t *testing.T) {
 	requireLockFree(t, dir)
 }
 
+// A client following a job's log through shutdown gets the job's end, not
+// a stream cut before it: requests are cancelled only once the jobs end.
+func TestShutdownEndsLogStreamWithJob(t *testing.T) {
+	inst := start(t, testOptions(t, jobs.OwnerWeb, t.TempDir()))
+	started := make(chan struct{})
+	job, err := inst.runner.Submit(context.Background(), uuid.New(), jobs.TypeInstall, func(ctx context.Context, _ io.Writer) error {
+		close(started)
+		<-ctx.Done()
+		time.Sleep(100 * time.Millisecond)
+		return ctx.Err()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	within(t, started, "the job to start")
+
+	req, _ := http.NewRequest(http.MethodGet, "http://"+inst.Addr()+api.Prefix+"/jobs/"+job.ID.String()+"/logs/stream", nil)
+	req.Header.Set("Authorization", "Bearer "+inst.info.Token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("stream status %d", resp.StatusCode)
+	}
+
+	if err := inst.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if !strings.Contains(string(body), "event: done") || !strings.Contains(string(body), `"status":"cancelled"`) {
+		t.Fatalf("stream after shutdown = %q, want done with the cancelled job", body)
+	}
+}
+
 // blockingPicker is a folder picker whose dialog stays open until the
 // request's context is cancelled or the test ends.
 type blockingPicker struct {

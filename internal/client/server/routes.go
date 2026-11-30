@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/nebari-dev/nebi/internal/client/api"
+	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 )
 
@@ -15,6 +16,11 @@ func (s *server) routes(r *router) {
 	r.handle(http.MethodGet, "/capabilities", s.getCapabilities)
 	r.handle(http.MethodPost, "/desktop/pick-folder", s.pickFolder)
 	r.handle(http.MethodPost, "/desktop/show-window", s.showWindow)
+	r.handle(http.MethodGet, "/jobs", s.listJobs)
+	r.handle(http.MethodGet, "/jobs/{id}", s.getJob)
+	r.handle(http.MethodPost, "/jobs/{id}/cancel", s.cancelJob)
+	r.handle(http.MethodGet, "/jobs/{id}/logs", s.jobLogs)
+	r.handle(http.MethodGet, "/jobs/{id}/logs/stream", s.streamJobLogs)
 }
 
 // errorTable maps every SDK error the handlers return to a status and a
@@ -23,4 +29,6 @@ func (s *server) routes(r *router) {
 // list a more specific error before one it wraps.
 var errorTable = []errorMapping{
 	{Err: local.ErrNotFound, Status: http.StatusNotFound, Code: api.CodeNotFound},
+	{Err: jobs.ErrUnknownJob, Status: http.StatusNotFound, Code: api.CodeUnknownJob},
+	{Err: jobs.ErrNotCancellable, Status: http.StatusConflict, Code: api.CodeNotCancellable, Details: notCancellableDetails},
 }

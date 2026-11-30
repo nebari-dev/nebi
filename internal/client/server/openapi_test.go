@@ -2,11 +2,13 @@ package server
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/api/openapi"
+	"github.com/nebari-dev/nebi/internal/client/jobs"
 )
 
 // The generated spec must describe every route the API serves, and carry
@@ -49,5 +51,38 @@ func TestOpenAPISpecCoversEveryRoute(t *testing.T) {
 				t.Errorf("the spec has %s %s, which the API does not serve", strings.ToUpper(method), path)
 			}
 		}
+	}
+}
+
+// The spec's values for a job's type and status must be the runner's: a
+// type added in internal/client/jobs without updating the enums tag on Job
+// fails here.
+func TestOpenAPISpecJobEnums(t *testing.T) {
+	var spec struct {
+		Definitions map[string]struct {
+			Properties map[string]struct {
+				Enum []string `json:"enum"`
+			} `json:"properties"`
+		} `json:"definitions"`
+	}
+	if err := json.Unmarshal([]byte(openapi.SwaggerInfoclientapi.ReadDoc()), &spec); err != nil {
+		t.Fatalf("decoding the generated spec: %v", err)
+	}
+	job, ok := spec.Definitions["api.Job"]
+	if !ok {
+		t.Fatal("the spec has no api.Job definition")
+	}
+	var types, statuses []string
+	for _, typ := range jobs.Types() {
+		types = append(types, string(typ))
+	}
+	for _, s := range jobs.Statuses() {
+		statuses = append(statuses, string(s))
+	}
+	if got := job.Properties["type"].Enum; !slices.Equal(got, types) {
+		t.Errorf("spec job types %v, want jobs.Types() %v", got, types)
+	}
+	if got := job.Properties["status"].Enum; !slices.Equal(got, statuses) {
+		t.Errorf("spec job statuses %v, want jobs.Statuses() %v", got, statuses)
 	}
 }

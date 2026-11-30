@@ -440,8 +440,19 @@ func (i *Instance) release(ctx context.Context) error {
 
 	// Stop accepting requests first, then stop the jobs while the requests
 	// in flight drain: both share the one wait instead of taking turns.
+	// The requests are cancelled once the jobs have ended, so a request
+	// following a job's log sees the job end before its stream closes.
 	requestsDone := i.stopServing(ctx)
 	jobsDone := i.closeRunner()
+	if i.cancelRequests != nil {
+		go func() {
+			select {
+			case <-jobsDone:
+			case <-ctx.Done():
+			}
+			i.cancelRequests()
+		}()
+	}
 	select {
 	case <-jobsDone:
 	case <-ctx.Done():
@@ -465,15 +476,14 @@ func (i *Instance) release(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// stopServing closes the listener, cancels the requests in flight and
-// drains them, cutting any still running when ctx ends. It returns once
+// stopServing closes the listener and drains the requests in flight,
+// cutting any still running when ctx ends. release cancels them. It returns once
 // the listener is closed; the returned channel is closed once the requests
 // are done.
 func (i *Instance) stopServing(ctx context.Context) <-chan struct{} {
 	done := make(chan struct{})
 	switch {
 	case i.server != nil:
-		i.cancelRequests()
 		go func() {
 			defer close(done)
 			if err := i.server.Shutdown(ctx); err != nil {

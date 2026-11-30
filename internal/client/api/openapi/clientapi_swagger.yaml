@@ -31,6 +31,75 @@ definitions:
       error:
         $ref: '#/definitions/api.ErrorBody'
     type: object
+  api.Job:
+    properties:
+      created_at:
+        example: "2026-11-30T10:00:00Z"
+        type: string
+      error:
+        description: Error is why a failed job failed.
+        example: ""
+        type: string
+      finished_at:
+        description: FinishedAt is absent until the job finishes.
+        example: "2026-11-30T10:02:30Z"
+        type: string
+      id:
+        example: 8c4f7a52-5d0e-4c43-9a4f-0b7d0c1e6f21
+        format: uuid
+        type: string
+      project_id:
+        description: ProjectID is the project the job works on.
+        example: 1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50
+        format: uuid
+        type: string
+      project_name:
+        description: ProjectName is the project's name, when the project still exists.
+        example: data-science
+        type: string
+      stage:
+        description: Stage is the last step the job reported, such as "lock" or "install".
+        example: install
+        type: string
+      started_at:
+        description: |-
+          StartedAt is absent until the job starts, and for a job cancelled
+          while pending.
+        example: "2026-11-30T10:00:01Z"
+        type: string
+      status:
+        description: Status is where the job is in its life cycle.
+        enum:
+        - pending
+        - running
+        - completed
+        - failed
+        - cancelled
+        example: running
+        type: string
+      type:
+        description: Type is what the job does.
+        enum:
+        - create
+        - create_version
+        - install
+        - uninstall
+        - delete_files
+        example: install
+        type: string
+      version_id:
+        description: VersionID is the project version the job recorded, once it has.
+        format: uuid
+        type: string
+    type: object
+  api.JobList:
+    properties:
+      jobs:
+        description: Jobs are the matching jobs, newest first.
+        items:
+          $ref: '#/definitions/api.Job'
+        type: array
+    type: object
   api.PickFolderResponse:
     properties:
       path:
@@ -160,6 +229,226 @@ paths:
       summary: Bring the desktop window to the front
       tags:
       - desktop
+  /jobs:
+    get:
+      description: |-
+        Returns the jobs the serving process keeps, across every project, newest first, without their output. The filters combine; status and type take comma-separated lists. An unknown status, type or project_id value, or a limit that is not a positive integer, is 422 invalid_parameter, not an empty list.
+
+        Jobs live in the memory of the serving process. It keeps every pending and running job, the latest finished job of each type for each project, and the 200 most recently finished others. When the process exits, all of its jobs are gone.
+      parameters:
+      - description: 'Comma-separated statuses: pending, running, completed, failed,
+          cancelled'
+        in: query
+        name: status
+        type: string
+      - description: 'Comma-separated types: create, create_version, install, uninstall,
+          delete_files'
+        in: query
+        name: type
+        type: string
+      - description: Only the jobs of this project
+        format: uuid
+        in: query
+        name: project_id
+        type: string
+      - description: The most jobs returned
+        in: query
+        minimum: 1
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.JobList'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: invalid_parameter
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: List jobs
+      tags:
+      - jobs
+  /jobs/{id}:
+    get:
+      description: |-
+        Returns the job's status and times. The client computes the duration from started_at and finished_at.
+
+        Jobs live in the memory of the serving process. It keeps every pending and running job, the latest finished job of each type for each project, and the 200 most recently finished others. When the process exits, all of its jobs are gone. A job ID from before a restart, or of a job dropped since, returns 404 unknown_job.
+      parameters:
+      - description: Job ID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.Job'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: unknown_job
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Get a job
+      tags:
+      - jobs
+  /jobs/{id}/cancel:
+    post:
+      description: |-
+        Cancels the job and returns it as it is after the call. A pending job ends as cancelled. A running job has its work stopped and may still be running in the response; it ends as cancelled. A finished job is returned unchanged. A file removal job cannot be cancelled while it is active: 409 not_cancellable.
+
+        Jobs live in the memory of the serving process. It keeps every pending and running job, the latest finished job of each type for each project, and the 200 most recently finished others. When the process exits, all of its jobs are gone. A job ID from before a restart, or of a job dropped since, returns 404 unknown_job.
+      parameters:
+      - description: Job ID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.Job'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host, or forbidden_origin for a request authenticated
+            by the session cookie from another origin
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: unknown_job
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: not_cancellable; details carry job_id and type
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Cancel a job
+      tags:
+      - jobs
+  /jobs/{id}/logs:
+    get:
+      description: |-
+        Returns the output the job has kept so far, as plain text: the last 1 MiB it wrote. Use it to download the log; GET /jobs/{id}/logs/stream follows a running job.
+
+        Jobs live in the memory of the serving process. It keeps every pending and running job, the latest finished job of each type for each project, and the 200 most recently finished others. When the process exits, all of its jobs are gone. A job ID from before a restart, or of a job dropped since, returns 404 unknown_job.
+      parameters:
+      - description: Job ID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - text/plain
+      responses:
+        "200":
+          description: The kept output
+          schema:
+            type: string
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: unknown_job
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Get a job's output
+      tags:
+      - jobs
+  /jobs/{id}/logs/stream:
+    get:
+      description: |-
+        Streams the job's output as server-sent events: the kept output first, then new output as the job writes it. Several clients can follow one job. Following a finished job sends its kept output and then done.
+
+        Events:
+        - log: a chunk of output. The data is the text as a JSON string, which keeps carriage returns. A chunk never ends inside a UTF-8 character; bytes that are not UTF-8 arrive as U+FFFD. The event id is the byte offset after the chunk.
+        - skipped: the reader fell behind the output the job keeps (its last 1 MiB). The data is the number of bytes dropped.
+        - done: the job finished. The data is the final Job as JSON, and the server then closes the stream. A client must stop following on done (EventSource.close()); a reconnect gets done again.
+
+        A request with Last-Event-ID continues after that byte offset, so a reconnecting client receives no byte twice. A request without it starts from the oldest kept output, so a client that reconnects without it must replace the output it shows, not append to it.
+
+        Jobs live in the memory of the serving process. It keeps every pending and running job, the latest finished job of each type for each project, and the 200 most recently finished others. When the process exits, all of its jobs are gone. A job ID from before a restart, or of a job dropped since, returns 404 unknown_job.
+      parameters:
+      - description: Job ID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 'The id of the last event received: the byte offset to continue
+          after'
+        in: header
+        name: Last-Event-ID
+        type: integer
+      produces:
+      - text/event-stream
+      responses:
+        "200":
+          description: An event stream
+          schema:
+            type: string
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: unknown_job
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: invalid_last_event_id
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Follow a job's output
+      tags:
+      - jobs
   /version:
     get:
       description: Returns the nebi version, the client API version and the runtime

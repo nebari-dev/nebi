@@ -90,6 +90,14 @@ func (m errorMap) resolve(err error) (int, api.ErrorBody) {
 	return http.StatusInternalServerError, api.ErrorBody{Code: api.CodeInternal, Message: "internal error", Details: map[string]any{}}
 }
 
+// invalidParameter is the error for a query parameter value the route
+// does not accept.
+func invalidParameter(param, value, why string) error {
+	return &Error{Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidParameter,
+		Message: fmt.Sprintf("%s %q: %s", param, value, why),
+		Details: map[string]any{"parameter": param, "value": value}}
+}
+
 func nonNil(details map[string]any) map[string]any {
 	if details == nil {
 		return map[string]any{}

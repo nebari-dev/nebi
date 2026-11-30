@@ -13,9 +13,9 @@ import (
 	"log/slog"
 	"os"
 
-	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/boot"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
+	"github.com/nebari-dev/nebi/internal/client/server"
 )
 
 // DefaultPort is the port nebi-web listens on when --port is not given.
@@ -32,7 +32,7 @@ type Options struct {
 	// process holds the lock.
 	PixiPath string
 	// Version is the build's version.
-	Version api.VersionInfo
+	Version server.VersionInfo
 	// Assets is the built client UI, frontend.ClientApp().
 	Assets fs.FS
 	// Stdout receives the sign-in URL, or the running instance's URL. Nil

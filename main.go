@@ -5,9 +5,9 @@ package main
 import (
 	"os"
 
-	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/boot"
 	"github.com/nebari-dev/nebi/internal/client/desktop"
+	"github.com/nebari-dev/nebi/internal/client/server"
 	"github.com/nebari-dev/nebi/internal/frontend"
 )
 
@@ -32,7 +32,7 @@ func main() {
 	if err := desktop.Run(desktop.Options{
 		DataDir:     dataDir,
 		ProjectsDir: boot.ProjectsDir(),
-		Version:     api.VersionInfo{NebiVersion: Version, Commit: Commit},
+		Version:     server.VersionInfo{NebiVersion: Version, Commit: Commit},
 		Assets:      assets,
 	}); err != nil {
 		println("Error:", err.Error())

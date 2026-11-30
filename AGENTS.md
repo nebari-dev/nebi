@@ -47,7 +47,7 @@ make swagger         # regenerate API docs from server annotations into internal
 ### Separate Binaries
 - `cmd/nebi-cli/main.go` — the **CLI client** binary. Uses cobra; subcommands (`init`, `push`, `pull`, `diff`, `login`, …) are one file each in `cmd/nebi-cli/`.
 - `cmd/nebi-server/main.go` — the **team server** binary. It boots the HTTP API server and worker in team mode.
-- `cmd/nebi-web/main.go` — the **local web** binary. It calls the `internal/client/web` composition root: the process takes the job-runner owner lock for its data directory, opens `nebi-client.db`, and serves the client API (`internal/client/api`, behind a session token) and the client UI (`internal/client/ui`) on `127.0.0.1` only. It prints a one-time sign-in URL.
+- `cmd/nebi-web/main.go` — the **local web** binary. It calls the `internal/client/web` composition root: the process takes the job-runner owner lock for its data directory, opens `nebi-client.db`, and serves the client API (contract in `internal/client/api`, server in `internal/client/server`, behind a session token) and the client UI (`internal/client/ui`) on `127.0.0.1` only. It prints a one-time sign-in URL.
 - `main.go` (repo root, `package main`) — the **Wails desktop app**. It calls the `internal/client/desktop` composition root, which runs the same startup and serves the client API and UI to its window in-process (no Wails bindings) and on a loopback port the OS picks, for the CLI.
 - `internal/client/boot` holds the startup and shutdown both roots share, including what a second instance does when another process owns the database. The old local-mode server (`internal/server` + `internal/api`) is still used by the team server and the CLI end-to-end tests, but no longer by these two binaries.
 

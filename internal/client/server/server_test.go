@@ -1,4 +1,4 @@
-package api
+package server
 
 import (
 	"context"
@@ -15,6 +15,7 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"github.com/google/uuid"
+	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"gorm.io/gorm"
@@ -77,9 +78,9 @@ func do(h http.Handler, method, path string, edit ...func(*http.Request)) *httpt
 	return rec
 }
 
-func decodeError(t *testing.T, rec *httptest.ResponseRecorder) ErrorBody {
+func decodeError(t *testing.T, rec *httptest.ResponseRecorder) api.ErrorBody {
 	t.Helper()
-	var resp ErrorResponse
+	var resp api.ErrorResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("error body %q is not an ErrorResponse: %v", rec.Body, err)
 	}
@@ -114,7 +115,7 @@ func TestVersion(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]any{"nebi_version": "1.2.3", "commit": "abc123", "client_api_version": ClientAPIVersion, "mode": "local"}
+	want := map[string]any{"nebi_version": "1.2.3", "commit": "abc123", "client_api_version": api.ClientAPIVersion, "mode": "local"}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("GET /version = %v, want %v", got, want)
 	}
@@ -125,9 +126,9 @@ func TestVersion(t *testing.T) {
 
 func TestClientAPIVersionIsMajorMinor(t *testing.T) {
 	var major, minor int
-	if n, err := fmt.Sscanf(ClientAPIVersion, "%d.%d", &major, &minor); n != 2 || err != nil ||
-		fmt.Sprintf("%d.%d", major, minor) != ClientAPIVersion {
-		t.Fatalf("ClientAPIVersion %q is not major.minor", ClientAPIVersion)
+	if n, err := fmt.Sscanf(api.ClientAPIVersion, "%d.%d", &major, &minor); n != 2 || err != nil ||
+		fmt.Sprintf("%d.%d", major, minor) != api.ClientAPIVersion {
+		t.Fatalf("api.ClientAPIVersion %q is not major.minor", api.ClientAPIVersion)
 	}
 }
 
@@ -159,11 +160,11 @@ func TestCapabilitiesAndPickFolder(t *testing.T) {
 			t.Fatalf("GET /capabilities = %d %s", rec.Code, rec.Body)
 		}
 		rec = do(h, http.MethodPost, "/api/v1/desktop/pick-folder")
-		if rec.Code != http.StatusNotFound || decodeError(t, rec).Code != CodeFolderPickerUnavailable {
+		if rec.Code != http.StatusNotFound || decodeError(t, rec).Code != api.CodeFolderPickerUnavailable {
 			t.Fatalf("POST /desktop/pick-folder without a picker = %d %s", rec.Code, rec.Body)
 		}
 		rec = do(h, http.MethodPost, "/api/v1/desktop/show-window")
-		if rec.Code != http.StatusNotFound || decodeError(t, rec).Code != CodeWindowUnavailable {
+		if rec.Code != http.StatusNotFound || decodeError(t, rec).Code != api.CodeWindowUnavailable {
 			t.Fatalf("POST /desktop/show-window without a window = %d %s", rec.Code, rec.Body)
 		}
 	})
@@ -196,7 +197,7 @@ func TestCapabilitiesAndPickFolder(t *testing.T) {
 		opts.FolderPicker = fakePicker{err: errors.New("secret internal detail")}
 		rec := do(newHandler(t, opts), http.MethodPost, "/api/v1/desktop/pick-folder")
 		body := decodeError(t, rec)
-		if rec.Code != http.StatusInternalServerError || body.Code != CodeInternal || strings.Contains(rec.Body.String(), "secret") {
+		if rec.Code != http.StatusInternalServerError || body.Code != api.CodeInternal || strings.Contains(rec.Body.String(), "secret") {
 			t.Fatalf("POST /desktop/pick-folder with a failing picker = %d %s", rec.Code, rec.Body)
 		}
 	})
@@ -215,10 +216,10 @@ func TestCapabilitiesAndPickFolder(t *testing.T) {
 	// after it has closed; the router passes it on as it is.
 	t.Run("window not ready", func(t *testing.T) {
 		opts := testOptions(t)
-		opts.Window = &fakeWindow{err: &Error{Status: http.StatusServiceUnavailable, Code: CodeWindowNotReady,
+		opts.Window = &fakeWindow{err: &Error{Status: http.StatusServiceUnavailable, Code: api.CodeWindowNotReady,
 			Message: "the desktop window is not open"}}
 		rec := do(newHandler(t, opts), http.MethodPost, "/api/v1/desktop/show-window")
-		if body := decodeError(t, rec); rec.Code != http.StatusServiceUnavailable || body.Code != CodeWindowNotReady {
+		if body := decodeError(t, rec); rec.Code != http.StatusServiceUnavailable || body.Code != api.CodeWindowNotReady {
 			t.Fatalf("POST /desktop/show-window before the window opened = %d %s", rec.Code, rec.Body)
 		}
 	})
@@ -229,11 +230,11 @@ func TestCapabilitiesAndPickFolder(t *testing.T) {
 func TestRouterErrors(t *testing.T) {
 	h := newHandler(t, testOptions(t))
 	rec := do(h, http.MethodGet, "/api/v1/nothing-here")
-	if rec.Code != http.StatusNotFound || decodeError(t, rec).Code != CodeNotFound {
+	if rec.Code != http.StatusNotFound || decodeError(t, rec).Code != api.CodeNotFound {
 		t.Fatalf("unknown route = %d %s", rec.Code, rec.Body)
 	}
 	rec = do(h, http.MethodDelete, "/api/v1/version")
-	if rec.Code != http.StatusMethodNotAllowed || decodeError(t, rec).Code != CodeMethodNotAllowed {
+	if rec.Code != http.StatusMethodNotAllowed || decodeError(t, rec).Code != api.CodeMethodNotAllowed {
 		t.Fatalf("wrong method = %d %s", rec.Code, rec.Body)
 	}
 	if rec.Header().Get("Allow") != "GET" {
@@ -248,7 +249,7 @@ func TestRouterRecoversPanics(t *testing.T) {
 	r := newRouter(testLogger(), errorMap{})
 	r.handle(http.MethodGet, "/boom", func(http.ResponseWriter, *http.Request) error { panic("boom") })
 	rec := do(r, http.MethodGet, "/api/v1/boom")
-	if rec.Code != http.StatusInternalServerError || decodeError(t, rec).Code != CodeInternal {
+	if rec.Code != http.StatusInternalServerError || decodeError(t, rec).Code != api.CodeInternal {
 		t.Fatalf("panicking handler = %d %s", rec.Code, rec.Body)
 	}
 }
@@ -330,7 +331,7 @@ func TestErrorMapResolve(t *testing.T) {
 		"joined":      {errors.Join(errors.New("other"), specific), http.StatusUnprocessableEntity, "specific", "other\nspecific"},
 		"api error": {&Error{Status: http.StatusTeapot, Code: "teapot", Message: "short and stout"},
 			http.StatusTeapot, "teapot", "short and stout"},
-		"unknown": {errors.New("disk on fire at /secret/path"), http.StatusInternalServerError, CodeInternal, "internal error"},
+		"unknown": {errors.New("disk on fire at /secret/path"), http.StatusInternalServerError, api.CodeInternal, "internal error"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			status, body := m.resolve(tc.err)
@@ -375,8 +376,8 @@ func TestErrorTable(t *testing.T) {
 		fmt.Errorf("%w: project x", local.ErrNotFound),
 		fmt.Errorf("%w: version 3", local.ErrNotFound),
 	} {
-		if status, body := m.resolve(err); status != http.StatusNotFound || body.Code != CodeNotFound || body.Message != err.Error() {
-			t.Fatalf("resolve(%v) = %d %+v, want 404 %s", err, status, body, CodeNotFound)
+		if status, body := m.resolve(err); status != http.StatusNotFound || body.Code != api.CodeNotFound || body.Message != err.Error() {
+			t.Fatalf("resolve(%v) = %d %+v, want 404 %s", err, status, body, api.CodeNotFound)
 		}
 	}
 }

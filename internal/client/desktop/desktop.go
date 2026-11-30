@@ -25,6 +25,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/boot"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
+	"github.com/nebari-dev/nebi/internal/client/server"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
@@ -37,7 +38,7 @@ type Options struct {
 	DataDir     string
 	ProjectsDir string
 	// Version is the build's version.
-	Version api.VersionInfo
+	Version server.VersionInfo
 	// Assets is the built client UI, frontend.ClientApp().
 	Assets fs.FS
 	// Logger receives progress and errors. Nil means slog.Default().
@@ -149,7 +150,7 @@ func appOptions(handler http.Handler, win *window, stop func()) *options.App {
 
 // errNotReady is returned by the window once it has closed, or when a
 // request ends before the window has opened.
-var errNotReady error = &api.Error{
+var errNotReady error = &server.Error{
 	Status:  http.StatusServiceUnavailable,
 	Code:    api.CodeWindowNotReady,
 	Message: "the desktop window is not open",
@@ -165,8 +166,8 @@ var wailsRuntime = struct {
 	openDirectory func(ctx context.Context, opts runtime.OpenDialogOptions) (string, error)
 }{runtime.Quit, runtime.WindowUnminimise, runtime.WindowShow, runtime.OpenDirectoryDialog}
 
-// window is the Wails window. It implements api.FolderPicker and
-// api.Window; both need the context Wails passes to OnStartup.
+// window is the Wails window. It implements server.FolderPicker and
+// server.Window; both need the context Wails passes to OnStartup.
 //
 // boot.Start publishes the address before Wails opens the window, so a
 // second desktop app can ask to raise the window before it exists. The

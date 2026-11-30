@@ -1,4 +1,4 @@
-package api
+package server
 
 import (
 	"crypto/rand"
@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/nebari-dev/nebi/internal/client/api"
 )
 
 // tokenBytes is how many random bytes a session token has.
@@ -48,7 +50,7 @@ func (s *Session) Valid(candidate string) bool {
 }
 
 // String hides the token from fmt.
-func (s *Session) String() string { return "api.Session{token: REDACTED}" }
+func (s *Session) String() string { return "server.Session{token: REDACTED}" }
 
 // Guard protects the client API and the client UI on the loopback listener
 // at Addr. The desktop app's own window reaches both in-process, without a
@@ -86,7 +88,7 @@ func (g *Guard) SignInURL() string {
 func (g *Guard) RequireHost(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.EqualFold(r.Host, g.addr) {
-			writeJSON(w, http.StatusForbidden, ErrorResponse{Error: ErrorBody{Code: CodeForbiddenHost,
+			writeJSON(w, http.StatusForbidden, api.ErrorResponse{Error: api.ErrorBody{Code: api.CodeForbiddenHost,
 				Message: fmt.Sprintf("this server only answers requests for %s", g.addr), Details: map[string]any{}}})
 			return
 		}
@@ -124,7 +126,7 @@ func (g *Guard) RequireToken(next http.Handler) http.Handler {
 			return
 		}
 		if changesState(r.Method) && r.Header.Get("Origin") != g.origin {
-			writeJSON(w, http.StatusForbidden, ErrorResponse{Error: ErrorBody{Code: CodeForbiddenOrigin,
+			writeJSON(w, http.StatusForbidden, api.ErrorResponse{Error: api.ErrorBody{Code: api.CodeForbiddenOrigin,
 				Message: "a request that changes state and is authenticated by the session cookie must come from " + g.origin,
 				Details: map[string]any{}}})
 			return
@@ -184,14 +186,14 @@ func signInRedirect(u *url.URL) string {
 
 func (g *Guard) unauthorized(w http.ResponseWriter) {
 	w.Header().Set("WWW-Authenticate", `Bearer realm="nebi"`)
-	writeJSON(w, http.StatusUnauthorized, ErrorResponse{Error: ErrorBody{Code: CodeUnauthorized,
+	writeJSON(w, http.StatusUnauthorized, api.ErrorResponse{Error: api.ErrorBody{Code: api.CodeUnauthorized,
 		Message: "a valid session token is required", Details: map[string]any{}}})
 }
 
 // isOpenRoute reports whether r is GET /api/v1/version, the one route that
 // needs no token.
 func isOpenRoute(r *http.Request) bool {
-	return (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.URL.Path == Prefix+"/version"
+	return (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.URL.Path == api.Prefix+"/version"
 }
 
 func changesState(method string) bool {

@@ -1,4 +1,4 @@
-package api
+package server
 
 import (
 	"encoding/json"
@@ -7,10 +7,9 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-)
 
-// Prefix is the path every client API route is under.
-const Prefix = "/api/v1"
+	"github.com/nebari-dev/nebi/internal/client/api"
+)
 
 // handlerFunc is a route handler. It writes the response itself on
 // success, and returns an error, without writing anything, on failure; the
@@ -31,7 +30,7 @@ type router struct {
 func newRouter(logger *slog.Logger, errs errorMap) *router {
 	r := &router{mux: http.NewServeMux(), errors: errs, logger: logger, routes: map[string]map[string]handlerFunc{}}
 	r.mux.HandleFunc("/", func(w http.ResponseWriter, req *http.Request) {
-		r.writeError(w, req, &Error{Status: http.StatusNotFound, Code: CodeNotFound,
+		r.writeError(w, req, &Error{Status: http.StatusNotFound, Code: api.CodeNotFound,
 			Message: fmt.Sprintf("no route %s", req.URL.Path)})
 	})
 	return r
@@ -41,7 +40,7 @@ func newRouter(logger *slog.Logger, errs errorMap) *router {
 // may hold net/http wildcards such as {id}. It panics when the route is
 // registered twice.
 func (r *router) handle(method, path string, h handlerFunc) {
-	pattern := Prefix + path
+	pattern := api.Prefix + path
 	methods, ok := r.routes[pattern]
 	if !ok {
 		methods = map[string]handlerFunc{}
@@ -49,7 +48,7 @@ func (r *router) handle(method, path string, h handlerFunc) {
 		r.mux.Handle(pattern, r.dispatch(methods))
 	}
 	if _, dup := methods[method]; dup {
-		panic(fmt.Sprintf("api: route %s %s is registered twice", method, pattern))
+		panic(fmt.Sprintf("server: route %s %s is registered twice", method, pattern))
 	}
 	methods[method] = h
 }
@@ -71,7 +70,7 @@ func (r *router) dispatch(methods map[string]handlerFunc) http.Handler {
 			}
 			slices.Sort(allowed)
 			w.Header().Set("Allow", strings.Join(allowed, ", "))
-			r.writeError(w, req, &Error{Status: http.StatusMethodNotAllowed, Code: CodeMethodNotAllowed,
+			r.writeError(w, req, &Error{Status: http.StatusMethodNotAllowed, Code: api.CodeMethodNotAllowed,
 				Message: fmt.Sprintf("%s is not allowed on %s", req.Method, req.URL.Path)})
 			return
 		}
@@ -105,7 +104,7 @@ func (r *router) writeError(w http.ResponseWriter, req *http.Request, err error)
 	if status >= http.StatusInternalServerError {
 		r.logger.Error("client API request failed", "method", req.Method, "path", req.URL.Path, "status", status, "error", err)
 	}
-	writeJSON(w, status, ErrorResponse{Error: body})
+	writeJSON(w, status, api.ErrorResponse{Error: body})
 }
 
 // writeJSON writes v as the JSON response body with status.
@@ -113,7 +112,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	data, err := json.Marshal(v)
 	if err != nil {
 		status = http.StatusInternalServerError
-		data, _ = json.Marshal(ErrorResponse{Error: ErrorBody{Code: CodeInternal, Message: "encoding the response failed", Details: map[string]any{}}})
+		data, _ = json.Marshal(api.ErrorResponse{Error: api.ErrorBody{Code: api.CodeInternal, Message: "encoding the response failed", Details: map[string]any{}}})
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)

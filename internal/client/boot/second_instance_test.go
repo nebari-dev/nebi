@@ -16,6 +16,7 @@ import (
 
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
+	"github.com/nebari-dev/nebi/internal/client/server"
 )
 
 // The second-instance tests run this test binary again as the other
@@ -72,7 +73,7 @@ func runHelper(mode string) int {
 			Kind:     kind,
 			DataDir:  dir,
 			PixiPath: "pixi",
-			Version:  api.VersionInfo{NebiVersion: "1.2.3"},
+			Version:  server.VersionInfo{NebiVersion: "1.2.3"},
 			Assets:   testAssets,
 			Logger:   quietLogger(),
 			Status:   os.Stdout,

@@ -1,4 +1,4 @@
-package api
+package server
 
 import (
 	"encoding/base64"
@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/nebari-dev/nebi/internal/client/api"
 )
 
 const testAddr = "127.0.0.1:8460"
@@ -125,8 +127,8 @@ func TestTokenRequiredOnEveryRoute(t *testing.T) {
 					t.Errorf("%s: %d %s, want 401", name, rec.Code, rec.Body)
 					continue
 				}
-				if body := decodeError(t, rec); body.Code != CodeUnauthorized {
-					t.Errorf("%s: code %s, want %s", name, body.Code, CodeUnauthorized)
+				if body := decodeError(t, rec); body.Code != api.CodeUnauthorized {
+					t.Errorf("%s: code %s, want %s", name, body.Code, api.CodeUnauthorized)
 				}
 				if rec.Header().Get("WWW-Authenticate") == "" {
 					t.Errorf("%s: 401 without WWW-Authenticate", name)
@@ -170,8 +172,8 @@ func TestCookieStateChangeNeedsOrigin(t *testing.T) {
 			edits = append(edits, header("Origin", origin))
 		}
 		rec := do(h, http.MethodPost, path, edits...)
-		if rec.Code != http.StatusForbidden || decodeError(t, rec).Code != CodeForbiddenOrigin {
-			t.Errorf("%s: POST with the cookie = %d %s, want 403 %s", name, rec.Code, rec.Body, CodeForbiddenOrigin)
+		if rec.Code != http.StatusForbidden || decodeError(t, rec).Code != api.CodeForbiddenOrigin {
+			t.Errorf("%s: POST with the cookie = %d %s, want 403 %s", name, rec.Code, rec.Body, api.CodeForbiddenOrigin)
 		}
 	}
 	if rec := do(h, http.MethodPost, path, onHost, withCookie, header("Origin", "http://"+testAddr)); rec.Code != http.StatusNoContent {
@@ -196,8 +198,8 @@ func TestForeignHostRefused(t *testing.T) {
 	for _, host := range []string{"evil.example", "evil.example:8460", "localhost:8460", "127.0.0.1", "127.0.0.1:9999", "[::1]:8460", ""} {
 		for _, path := range []string{"/api/v1/version", "/api/v1/capabilities"} {
 			rec := do(h, http.MethodGet, path, bearer(s.Token()), func(r *http.Request) { r.Host = host })
-			if rec.Code != http.StatusForbidden || decodeError(t, rec).Code != CodeForbiddenHost {
-				t.Errorf("GET %s with Host %q = %d %s, want 403 %s", path, host, rec.Code, rec.Body, CodeForbiddenHost)
+			if rec.Code != http.StatusForbidden || decodeError(t, rec).Code != api.CodeForbiddenHost {
+				t.Errorf("GET %s with Host %q = %d %s, want 403 %s", path, host, rec.Code, rec.Body, api.CodeForbiddenHost)
 			}
 		}
 	}

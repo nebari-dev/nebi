@@ -7,8 +7,8 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/boot"
+	"github.com/nebari-dev/nebi/internal/client/server"
 	"github.com/nebari-dev/nebi/internal/client/web"
 	"github.com/nebari-dev/nebi/internal/frontend"
 	"github.com/spf13/cobra"
@@ -96,7 +96,7 @@ func run(cmd *cobra.Command, _ []string) error {
 		Port:        port,
 		DataDir:     dataDir,
 		ProjectsDir: boot.ProjectsDir(),
-		Version:     api.VersionInfo{NebiVersion: Version, Commit: Commit},
+		Version:     server.VersionInfo{NebiVersion: Version, Commit: Commit},
 		Assets:      assets,
 		Stdout:      cmd.OutOrStdout(),
 		Stderr:      cmd.ErrOrStderr(),

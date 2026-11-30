@@ -1,10 +1,11 @@
-package api
+package server
 
 import (
 	"encoding/json"
 	"strings"
 	"testing"
 
+	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/api/openapi"
 )
 
@@ -22,18 +23,18 @@ func TestOpenAPISpecCoversEveryRoute(t *testing.T) {
 	if err := json.Unmarshal([]byte(openapi.SwaggerInfoclientapi.ReadDoc()), &spec); err != nil {
 		t.Fatalf("decoding the generated spec: %v", err)
 	}
-	if spec.Info.Version != ClientAPIVersion {
-		t.Errorf("spec version %q, want ClientAPIVersion %q: change @version in api.go", spec.Info.Version, ClientAPIVersion)
+	if spec.Info.Version != api.ClientAPIVersion {
+		t.Errorf("spec version %q, want api.ClientAPIVersion %q: change @version in api.go", spec.Info.Version, api.ClientAPIVersion)
 	}
-	if spec.BasePath != Prefix {
-		t.Errorf("spec base path %q, want %q", spec.BasePath, Prefix)
+	if spec.BasePath != api.Prefix {
+		t.Errorf("spec base path %q, want %q", spec.BasePath, api.Prefix)
 	}
 
 	h := newHandler(t, testOptions(t))
 	r := h.(*router)
 	served := map[string]bool{}
 	for pattern, methods := range r.routes {
-		path := strings.TrimPrefix(pattern, Prefix)
+		path := strings.TrimPrefix(pattern, api.Prefix)
 		for method := range methods {
 			key := strings.ToLower(method) + " " + path
 			served[key] = true

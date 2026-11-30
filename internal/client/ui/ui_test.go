@@ -7,7 +7,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/nebari-dev/nebi/internal/client/api"
+	"github.com/nebari-dev/nebi/internal/client/server"
 )
 
 var testAssets = fstest.MapFS{
@@ -80,8 +80,8 @@ func TestServesAppWithLoopbackPolicy(t *testing.T) {
 // With a guard, the UI handler swaps the sign-in URL's token for the
 // session cookie.
 func TestSignInThroughUI(t *testing.T) {
-	session := api.NewSession()
-	guard, err := api.NewGuard(session, "127.0.0.1:8460")
+	session := server.NewSession()
+	guard, err := server.NewGuard(session, "127.0.0.1:8460")
 	if err != nil {
 		t.Fatal(err)
 	}

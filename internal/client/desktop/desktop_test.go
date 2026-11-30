@@ -17,6 +17,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/boot"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
+	"github.com/nebari-dev/nebi/internal/client/server"
 	"github.com/nebari-dev/nebi/internal/client/ui"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -123,7 +124,7 @@ func TestWindowBeforeAndAfterWails(t *testing.T) {
 func requireNotReady(t *testing.T, what string, call func() error) {
 	t.Helper()
 	err := call()
-	var apiErr *api.Error
+	var apiErr *server.Error
 	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusServiceUnavailable || apiErr.Code != api.CodeWindowNotReady {
 		t.Fatalf("%s = %v, want 503 %s", what, err, api.CodeWindowNotReady)
 	}

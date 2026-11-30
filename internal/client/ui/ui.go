@@ -14,7 +14,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/nebari-dev/nebi/internal/client/api"
+	"github.com/nebari-dev/nebi/internal/client/server"
 	"github.com/nebari-dev/nebi/internal/frontend"
 )
 
@@ -29,9 +29,9 @@ type Options struct {
 	// Required.
 	Assets fs.FS
 	// Guard, when set, makes the handler accept the sign-in URL: it swaps
-	// the token in the URL for the session cookie (api.Guard.SignIn). The
+	// the token in the URL for the session cookie (server.Guard.SignIn). The
 	// desktop app's in-process handler has no listener and no guard.
-	Guard *api.Guard
+	Guard *server.Guard
 	// Logger receives errors reading the assets. Nil means slog.Default().
 	Logger *slog.Logger
 }

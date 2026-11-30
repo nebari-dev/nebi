@@ -52,6 +52,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/exec"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
+	"github.com/nebari-dev/nebi/internal/client/server"
 	"github.com/nebari-dev/nebi/internal/client/ui"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -98,13 +99,13 @@ type Options struct {
 	Port int
 	// Version is published in owner.json and served by GET /version.
 	// NebiVersion is required.
-	Version api.VersionInfo
+	Version server.VersionInfo
 	// Assets is the built client UI, usually frontend.ClientApp().
 	// Required.
 	Assets fs.FS
 	// FolderPicker and Window are the desktop app's; nebi-web has neither.
-	FolderPicker api.FolderPicker
-	Window       api.Window
+	FolderPicker server.FolderPicker
+	Window       server.Window
 	// Logger receives progress and errors. It never receives the token.
 	// Nil means slog.Default().
 	Logger *slog.Logger
@@ -131,7 +132,7 @@ type Instance struct {
 
 	listener  net.Listener
 	server    *http.Server
-	guard     *api.Guard
+	guard     *server.Guard
 	inProcess http.Handler
 	// cancelRequests cancels the context of every request the server is
 	// handling, so Shutdown does not wait for requests that would end only
@@ -266,7 +267,7 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 	inst.recover(ctx)
 	step("recovered")
 
-	apiHandler, err := api.New(api.Options{
+	apiHandler, err := server.New(server.Options{
 		Service:      inst.svc,
 		Jobs:         inst.runner,
 		Logger:       opts.Logger,
@@ -284,8 +285,8 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 	inst.inProcess = mount(apiHandler, uiInProcess)
 
 	// 8. Publish the address and token.
-	session := api.NewSession()
-	if inst.guard, err = api.NewGuard(session, inst.listener.Addr().String()); err != nil {
+	session := server.NewSession()
+	if inst.guard, err = server.NewGuard(session, inst.listener.Addr().String()); err != nil {
 		return nil, err
 	}
 	uiNetwork, err := ui.New(ui.Options{Assets: opts.Assets, Guard: inst.guard, Logger: opts.Logger})

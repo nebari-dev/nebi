@@ -1,8 +1,9 @@
-package api
+package server
 
 import (
 	"net/http"
 
+	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 )
 
@@ -21,5 +22,5 @@ func (s *server) routes(r *router) {
 // so each error is listed once, here. The first entry that matches wins:
 // list a more specific error before one it wraps.
 var errorTable = []errorMapping{
-	{Err: local.ErrNotFound, Status: http.StatusNotFound, Code: CodeNotFound},
+	{Err: local.ErrNotFound, Status: http.StatusNotFound, Code: api.CodeNotFound},
 }

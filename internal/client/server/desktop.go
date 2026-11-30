@@ -1,8 +1,10 @@
-package api
+package server
 
 import (
 	"context"
 	"net/http"
+
+	"github.com/nebari-dev/nebi/internal/client/api"
 )
 
 // FolderPicker shows the operating system's folder dialog. The desktop app
@@ -24,13 +26,6 @@ type Window interface {
 	Show(ctx context.Context) error
 }
 
-// PickFolderResponse is the body of a POST /desktop/pick-folder that chose
-// a folder.
-type PickFolderResponse struct {
-	// Path is the absolute path of the chosen folder.
-	Path string `json:"path" example:"/home/me/nebi-projects/data-science"`
-}
-
 // pickFolder godoc
 //
 //	@Summary		Choose a folder with the native dialog
@@ -38,16 +33,16 @@ type PickFolderResponse struct {
 //	@Tags			desktop
 //	@Produce		json
 //	@Security		SessionToken
-//	@Success		200	{object}	PickFolderResponse
+//	@Success		200	{object}	api.PickFolderResponse
 //	@Success		204	"The user cancelled the dialog"
-//	@Failure		401	{object}	ErrorResponse
-//	@Failure		403	{object}	ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
-//	@Failure		404	{object}	ErrorResponse	"folder_picker_unavailable"
-//	@Failure		503	{object}	ErrorResponse	"window_not_ready: the window has closed"
+//	@Failure		401	{object}	api.ErrorResponse
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		404	{object}	api.ErrorResponse	"folder_picker_unavailable"
+//	@Failure		503	{object}	api.ErrorResponse	"window_not_ready: the window has closed"
 //	@Router			/desktop/pick-folder [post]
 func (s *server) pickFolder(w http.ResponseWriter, r *http.Request) error {
 	if s.opts.FolderPicker == nil {
-		return &Error{Status: http.StatusNotFound, Code: CodeFolderPickerUnavailable,
+		return &Error{Status: http.StatusNotFound, Code: api.CodeFolderPickerUnavailable,
 			Message: "this process has no folder picker; only the desktop app has one"}
 	}
 	path, err := s.opts.FolderPicker.PickFolder(r.Context())
@@ -58,7 +53,7 @@ func (s *server) pickFolder(w http.ResponseWriter, r *http.Request) error {
 		w.WriteHeader(http.StatusNoContent)
 		return nil
 	}
-	writeJSON(w, http.StatusOK, PickFolderResponse{Path: path})
+	writeJSON(w, http.StatusOK, api.PickFolderResponse{Path: path})
 	return nil
 }
 
@@ -69,14 +64,14 @@ func (s *server) pickFolder(w http.ResponseWriter, r *http.Request) error {
 //	@Tags			desktop
 //	@Security		SessionToken
 //	@Success		204	"The window was raised"
-//	@Failure		401	{object}	ErrorResponse
-//	@Failure		403	{object}	ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
-//	@Failure		404	{object}	ErrorResponse	"window_unavailable"
-//	@Failure		503	{object}	ErrorResponse	"window_not_ready: the window has closed, or the request ended before it opened"
+//	@Failure		401	{object}	api.ErrorResponse
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		404	{object}	api.ErrorResponse	"window_unavailable"
+//	@Failure		503	{object}	api.ErrorResponse	"window_not_ready: the window has closed, or the request ended before it opened"
 //	@Router			/desktop/show-window [post]
 func (s *server) showWindow(w http.ResponseWriter, r *http.Request) error {
 	if s.opts.Window == nil {
-		return &Error{Status: http.StatusNotFound, Code: CodeWindowUnavailable,
+		return &Error{Status: http.StatusNotFound, Code: api.CodeWindowUnavailable,
 			Message: "this process has no window; only the desktop app has one"}
 	}
 	if err := s.opts.Window.Show(r.Context()); err != nil {

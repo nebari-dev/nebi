@@ -6,33 +6,23 @@ import (
 	"testing"
 )
 
-// TestImports checks the package boundary from #680: the client API is
-// built by the composition roots and must not depend on them, on the CLI
-// or on Wails.
-func TestImports(t *testing.T) {
+// TestImportsOnlyStandardLibrary keeps the contract free of the server: a
+// client of the API, such as the CLI, reads its types without importing
+// the SDK, the job runner or the router.
+func TestImportsOnlyStandardLibrary(t *testing.T) {
 	// go test puts its own GOROOT/bin first in PATH.
 	goBin, err := osexec.LookPath("go")
 	if err != nil {
 		t.Fatalf("go command: %v", err)
 	}
-	out, err := osexec.Command(goBin, "list", "-deps", "github.com/nebari-dev/nebi/internal/client/api").CombinedOutput()
+	const self = "github.com/nebari-dev/nebi/internal/client/api"
+	out, err := osexec.Command(goBin, "list", "-deps", "-f", "{{if not .Standard}}{{.ImportPath}}{{end}}", self).CombinedOutput()
 	if err != nil {
 		t.Fatalf("go list: %v\n%s", err, out)
 	}
-	forbidden := []string{
-		"github.com/nebari-dev/nebi/internal/client/web",
-		"github.com/nebari-dev/nebi/internal/client/desktop",
-		"github.com/nebari-dev/nebi/internal/client/cli",
-		"github.com/nebari-dev/nebi/internal/client/boot",
-		"github.com/nebari-dev/nebi/internal/client/ui",
-		"github.com/nebari-dev/nebi/cmd",
-		"github.com/wailsapp/",
-	}
 	for _, dep := range strings.Fields(string(out)) {
-		for _, f := range forbidden {
-			if dep == strings.TrimSuffix(f, "/") || strings.HasPrefix(dep, strings.TrimSuffix(f, "/")+"/") {
-				t.Errorf("internal/client/api must not import %s", dep)
-			}
+		if dep != self {
+			t.Errorf("internal/client/api must import only the standard library, but imports %s", dep)
 		}
 	}
 }

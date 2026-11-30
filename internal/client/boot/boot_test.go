@@ -24,6 +24,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
+	"github.com/nebari-dev/nebi/internal/client/server"
 	"github.com/nebari-dev/nebi/internal/datadir"
 )
 
@@ -64,7 +65,7 @@ func testOptions(t *testing.T, kind jobs.OwnerKind, dir string) Options {
 		DataDir:     dir,
 		ProjectsDir: filepath.Join(t.TempDir(), "projects"),
 		PixiPath:    "pixi",
-		Version:     api.VersionInfo{NebiVersion: "1.2.3"},
+		Version:     server.VersionInfo{NebiVersion: "1.2.3"},
 		Assets:      testAssets,
 		Logger:      quietLogger(),
 		Status:      io.Discard,

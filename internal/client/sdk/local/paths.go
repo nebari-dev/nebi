@@ -57,20 +57,21 @@ func (s *Service) checkOwnable(dir string) error {
 	if err != nil {
 		return err
 	}
-	guarded := [][2]string{{"the projects directory", projectsDir}}
+	type guard struct{ what, dir string }
+	guarded := []guard{{what: "the projects directory", dir: projectsDir}}
 	if home, err := os.UserHomeDir(); err == nil {
 		if home, err = normalizePath(home); err != nil {
 			return err
 		}
-		guarded = append(guarded, [2]string{"the home directory", home})
+		guarded = append(guarded, guard{what: "the home directory", dir: home})
 	}
 	for _, g := range guarded {
-		hit, err := isOrParentOf(dir, g[1])
+		hit, err := isOrParentOf(dir, g.dir)
 		if err != nil {
-			return fmt.Errorf("checking %s against %s: %w", dir, g[0], err)
+			return fmt.Errorf("checking %s against %s: %w", dir, g.what, err)
 		}
 		if hit {
-			return fmt.Errorf("%w: %s is or contains %s", ErrProtectedPath, dir, g[0])
+			return fmt.Errorf("%w: %s is or contains %s", ErrProtectedPath, dir, g.what)
 		}
 	}
 	return nil

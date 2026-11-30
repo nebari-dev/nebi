@@ -583,12 +583,16 @@ func TestVersionAuthorDefaults(t *testing.T) {
 
 func TestCreateRejectsCaseVariantOfTrackedPath(t *testing.T) {
 	h := newHarness(t)
-	outer, _ := h.mustCreate(specRequest("outer"))
-	projects := filepath.Dir(outer.Path)
-	if !caseInsensitive(t, projects) {
+	// A variant of the projects directory hits ErrProtectedPath first, so
+	// use a project outside it.
+	req := specRequest("outer")
+	req.Path = filepath.Join(t.TempDir(), "group", "outer")
+	outer, _ := h.mustCreate(req)
+	group := filepath.Dir(outer.Path)
+	if !caseInsensitive(t, group) {
 		t.Skip("the filesystem is case-sensitive")
 	}
-	variant := filepath.Join(filepath.Dir(projects), strings.ToUpper(filepath.Base(projects)))
+	variant := filepath.Join(filepath.Dir(group), strings.ToUpper(filepath.Base(group)))
 
 	for name, path := range map[string]string{
 		"inside":   filepath.Join(variant, "outer", "inner"),

@@ -13,92 +13,128 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/nebari-dev/nebi/internal/artifact"
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 )
 
-const specBody = `{"platforms": ["linux-64"], "channels": ["conda-forge"], "packages": [{"name": "numpy", "operator": ">=", "constraint": "1.26"}]}`
+const fakeSpecBody = `{"platforms": ["linux-64"], "channels": ["conda-forge"], "packages": [{"name": "numpy", "operator": ">=", "constraint": "1.26"}]}`
 
-// createAtPath is the body of POST /projects for a project at path.
-func createAtPath(t *testing.T, name, path string) string {
+// createFakeProjectBody is the body of POST /projects for a project with the
+// default path for testing only.
+func createFakeProjectBody(t *testing.T, name string) string {
 	t.Helper()
-	b, err := json.Marshal(map[string]any{"name": name, "path": path, "spec": json.RawMessage(specBody)})
+
+	return `{"name": "` + name + `", "spec": ` + fakeSpecBody + `}`
+}
+
+// createFakeProjectAtPathBody is the body of POST /projects for a project at path.
+func createFakeProjectAtPathBody(t *testing.T, name, path string) string {
+	t.Helper()
+
+	b, err := json.Marshal(map[string]any{"name": name, "path": path, "spec": json.RawMessage(fakeSpecBody)})
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	return string(b)
 }
 
-// createThroughAPI creates a project with POST /projects and waits for its
-// create job.
-func (e jobEnv) createThroughAPI(t *testing.T, body string) api.CreatedProject {
+// parseTestID parses a project or job ID from a response.
+func parseTestID(t *testing.T, s string) uuid.UUID {
 	t.Helper()
-	out := decodeResponse[api.CreatedProject](t, do(e.h, http.MethodPost, api.Prefix+"/projects", withBody(body)), http.StatusAccepted)
 
-	uid, err := uuid.Parse(out.Job.ID)
+	id, err := uuid.Parse(s)
 	if err != nil {
-		t.Fatalf("failed to parse job ID %q to UUID", out.Job.ID)
+		t.Fatalf("parse ID %q: %v", s, err)
 	}
 
-	e.wait(t, uid)
-	return out
+	return id
 }
 
-func TestCreateProject(t *testing.T) {
+func TestCreateProject_Spec(t *testing.T) {
 	e := newJobEnv(t)
 	rec := do(e.h, http.MethodPost, api.Prefix+"/projects",
-		withBody(`{"name": "data-science", "description": "Analysis", "tags": ["first"], "spec": `+specBody+`}`))
+		withBody(`{"name": "data-science", "description": "Analysis", "tags": ["first"], "spec": `+fakeSpecBody+`}`))
 	out := decodeResponse[api.CreatedProject](t, rec, http.StatusAccepted)
+
+	created := decodeResponse[map[string]map[string]json.RawMessage](t, rec, http.StatusAccepted)
+	for _, k := range []string{"installed_version_id", "last_installed_version_id"} {
+		if v := string(created["project"][k]); v != "null" {
+			t.Errorf("created project %s = %s, want null", k, v)
+		}
+	}
 
 	if out.Project.ID == "" || out.Project.Name != "data-science" || filepath.Base(out.Project.Path) != "data-science" {
 		t.Fatalf("project %+v", out.Project)
 	}
+
 	if !out.Project.ManagedDir {
 		t.Error("a project at the default path is not managed")
 	}
+
 	if out.Job.Type != string(jobs.TypeCreate) || out.Job.ProjectID != out.Project.ID || out.Job.ProjectName != "data-science" {
 		t.Fatalf("job %+v", out.Job)
 	}
 
-	uid, err := uuid.Parse(out.Job.ID)
-	if err != nil {
-		t.Fatalf("failed to parse job ID %q to UUID", out.Job.ID)
-	}
-
-	if j := e.wait(t, uid); j.Status != jobs.StatusCompleted {
+	if j := e.wait(t, parseTestID(t, out.Job.ID)); j.Status != jobs.StatusCompleted {
 		t.Fatalf("create job %+v", j)
 	}
+
 	manifest, err := os.ReadFile(filepath.Join(out.Project.Path, artifact.ManifestFile))
 	if err != nil || !strings.Contains(string(manifest), "numpy") || !strings.Contains(string(manifest), "Analysis") {
 		t.Fatalf("pixi.toml %q, %v", manifest, err)
 	}
 
-	detail := decodeResponse[api.ProjectDetail](t, do(e.h, http.MethodGet, api.Prefix+"/projects/"+out.Project.ID), http.StatusOK)
+	rec = do(e.h, http.MethodGet, api.Prefix+"/projects/"+out.Project.ID)
+	detail := decodeResponse[api.ProjectDetail](t, rec, http.StatusOK)
+
+	got := decodeResponse[map[string]json.RawMessage](t, rec, http.StatusOK)
+	for _, k := range []string{"installed_version_id", "last_installed_version_id", "job_id"} {
+		if v := string(got[k]); v != "null" {
+			t.Errorf("project %s = %s, want null", k, v)
+		}
+	}
+
 	if detail.State != string(local.StateNotInstalled) || detail.VersionCount != 1 || detail.LatestVersion == nil || *detail.LatestVersion != 1 {
 		t.Fatalf("project after create %+v", detail)
 	}
 }
 
-func TestCreateProjectFromManifestAtPath(t *testing.T) {
+func TestCreateProject_ManifestAtPath(t *testing.T) {
 	e := newJobEnv(t)
 	dir := filepath.Join(t.TempDir(), "elsewhere")
 	manifest := "[workspace]\nname = \"x\"\nchannels = [\"conda-forge\"]\nplatforms = [\"osx-arm64\"]\n"
-	body, _ := json.Marshal(map[string]any{"name": "from-toml", "path": dir, "manifest": manifest})
-	out := e.createThroughAPI(t, string(body))
+	body, err := json.Marshal(map[string]any{"name": "from-toml", "path": dir, "manifest": manifest})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out := decodeResponse[api.CreatedProject](t, do(e.h, http.MethodPost, api.Prefix+"/projects", withBody(string(body))), http.StatusAccepted)
+	if j := e.wait(t, parseTestID(t, out.Job.ID)); j.Status != jobs.StatusCompleted {
+		t.Fatalf("create job %+v", j)
+	}
+
 	if out.Project.Path != dir {
 		t.Fatalf("path %s, want %s", out.Project.Path, dir)
 	}
+
+	if out.Project.ManagedDir {
+		t.Error("a project at a given path is managed")
+	}
+
 	if _, err := os.Stat(filepath.Join(dir, artifact.ManifestFile)); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestCreateProjectErrors(t *testing.T) {
+func TestCreateProject_Errors(t *testing.T) {
 	e := newJobEnv(t)
-	taken := e.createThroughAPI(t, `{"name": "taken", "spec": `+specBody+`}`)
+	taken := e.createProject(t, "taken")
 	withToml := t.TempDir()
+
 	if err := os.WriteFile(filepath.Join(withToml, artifact.ManifestFile), []byte("[workspace]\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -109,73 +145,163 @@ func TestCreateProjectErrors(t *testing.T) {
 		status int
 		code   string
 	}{
-		{"invalid name", `{"name": "Bad Name", "spec": ` + specBody + `}`, http.StatusUnprocessableEntity, "invalid_name"},
+		{"invalid name", createFakeProjectBody(t, "Bad Name"), http.StatusUnprocessableEntity, "invalid_name"},
 		{"no platform", `{"name": "p", "spec": {"channels": ["conda-forge"]}}`, http.StatusUnprocessableEntity, "no_platform"},
-		{"spec and manifest", `{"name": "p", "manifest": "[workspace]", "spec": ` + specBody + `}`, http.StatusUnprocessableEntity, "invalid_manifest"},
+		{"spec and manifest", `{"name": "p", "manifest": "[workspace]", "spec": ` + fakeSpecBody + `}`, http.StatusUnprocessableEntity, "invalid_manifest"},
 		{"bad manifest", `{"name": "p", "manifest": "not toml ["}`, http.StatusUnprocessableEntity, "invalid_manifest"},
-		{"reserved tag", `{"name": "p", "tags": ["latest"], "spec": ` + specBody + `}`, http.StatusUnprocessableEntity, "invalid_tag"},
-		{"name taken", `{"name": "taken", "spec": ` + specBody + `}`, http.StatusConflict, "name_taken"},
-		{"path taken", createAtPath(t, "other", taken.Project.Path), http.StatusConflict, "path_taken"},
-		{"path not empty", createAtPath(t, "other", withToml), http.StatusConflict, "path_not_empty"},
+		{"reserved tag", `{"name": "p", "tags": ["latest"], "spec": ` + fakeSpecBody + `}`, http.StatusUnprocessableEntity, "invalid_tag"},
+		{"name taken", createFakeProjectBody(t, "taken"), http.StatusConflict, "name_taken"},
+		{"path taken", createFakeProjectAtPathBody(t, "other", taken.Path), http.StatusConflict, "path_taken"},
+		{"path not empty", createFakeProjectAtPathBody(t, "other", withToml), http.StatusConflict, "path_not_empty"},
 		{"malformed JSON", `{"name": `, http.StatusBadRequest, api.CodeInvalidBody},
 		{"unknown field", `{"name": "p", "plaforms": ["linux-64"]}`, http.StatusBadRequest, api.CodeInvalidBody},
 		{"two values", `{"name": "p"} {}`, http.StatusBadRequest, api.CodeInvalidBody},
 		{"no body", ``, http.StatusBadRequest, api.CodeInvalidBody},
 		{"too large", `{"name": "p", "manifest": "` + strings.Repeat("#", maxRequestBody) + `"}`, http.StatusRequestEntityTooLarge, api.CodeBodyTooLarge},
 	}
+
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			wantError(t, do(e.h, http.MethodPost, api.Prefix+"/projects", withBody(tt.body)), tt.status, tt.code)
 		})
 	}
+
 	list := decodeResponse[api.ProjectList](t, do(e.h, http.MethodGet, api.Prefix+"/projects"), http.StatusOK)
 	if len(list.Projects) != 1 {
 		t.Fatalf("a refused create left a project: %+v", list.Projects)
 	}
 }
 
-func TestListProjects(t *testing.T) {
+func TestListProjects_Empty(t *testing.T) {
 	e := newJobEnv(t)
 	rec := do(e.h, http.MethodGet, api.Prefix+"/projects")
+
 	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"projects":[]}` {
 		t.Fatalf("empty list: %d %s", rec.Code, rec.Body)
 	}
-	e.createThroughAPI(t, `{"name": "zeta", "spec": `+specBody+`}`)
-	e.createThroughAPI(t, `{"name": "alpha", "spec": `+specBody+`}`)
+}
+
+func TestListProjects_SortedByName(t *testing.T) {
+	e := newJobEnv(t)
+	e.createProject(t, "zeta")
+	e.createProject(t, "alpha")
 
 	list := decodeResponse[api.ProjectList](t, do(e.h, http.MethodGet, api.Prefix+"/projects"), http.StatusOK)
+
 	var names []string
+
 	for _, p := range list.Projects {
 		names = append(names, p.Name)
+
 		if p.State != string(local.StateNotInstalled) || p.Remotes == nil {
 			t.Errorf("project %+v", p)
 		}
 	}
+
 	if !slices.Equal(names, []string{"alpha", "zeta"}) {
 		t.Fatalf("names %v, want ordered by name", names)
 	}
 }
 
-func TestGetProjectNotFound(t *testing.T) {
+func TestGetProject_Found(t *testing.T) {
 	e := newJobEnv(t)
-	for _, id := range []string{uuid.NewString(), "not-a-uuid"} {
-		wantError(t, do(e.h, http.MethodGet, api.Prefix+"/projects/"+id), http.StatusNotFound, api.CodeNotFound)
+	p := e.createProject(t, "found")
+
+	got := decodeResponse[api.ProjectDetail](t, do(e.h, http.MethodGet, api.Prefix+"/projects/"+p.ID.String()), http.StatusOK)
+	if got.ID != p.ID.String() || got.Name != "found" || got.Path != p.Path || got.State != string(local.StateNotInstalled) {
+		t.Fatalf("project %+v", got)
+	}
+
+	job, err := e.opts.Service.InstallVersion(context.Background(), local.InstallRequest{ProjectID: p.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if j := e.wait(t, job.ID); j.Status != jobs.StatusCompleted {
+		t.Fatalf("install job %+v", j)
+	}
+
+	ids := decodeResponse[map[string]json.RawMessage](t, do(e.h, http.MethodGet, api.Prefix+"/projects/"+p.ID.String()), http.StatusOK)
+	if installed, last := string(ids["installed_version_id"]), string(ids["last_installed_version_id"]); installed == "null" || installed != last {
+		t.Fatalf("after install installed_version_id = %s, last_installed_version_id = %s, want the same version", installed, last)
 	}
 }
 
-func TestRenameProject(t *testing.T) {
+func TestGetProject_NotFound(t *testing.T) {
 	e := newJobEnv(t)
-	p := e.createThroughAPI(t, `{"name": "before", "spec": `+specBody+`}`).Project
-	e.createThroughAPI(t, `{"name": "other", "spec": `+specBody+`}`)
-	path := api.Prefix + "/projects/" + p.ID
+
+	tests := []struct {
+		name, id string
+	}{
+		{"unknown project", uuid.NewString()},
+		{"not a uuid", "not-a-uuid"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			wantError(t, do(e.h, http.MethodGet, api.Prefix+"/projects/"+tt.id), http.StatusNotFound, api.CodeNotFound)
+		})
+	}
+}
+
+func TestGetProject_AfterUninstall(t *testing.T) {
+	e := newJobEnv(t)
+	p := e.createProject(t, "uninstalled")
+	path := api.Prefix + "/projects/" + p.ID.String()
+
+	install, err := e.opts.Service.InstallVersion(context.Background(), local.InstallRequest{ProjectID: p.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if j := e.wait(t, install.ID); j.Status != jobs.StatusCompleted {
+		t.Fatalf("install job %+v", j)
+	}
+
+	before := decodeResponse[api.ProjectDetail](t, do(e.h, http.MethodGet, path), http.StatusOK)
+	if before.InstalledVersionID == nil {
+		t.Fatalf("project after install %+v, want an installed version", before)
+	}
+
+	uninstall, err := e.opts.Service.Uninstall(context.Background(), p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if j := e.wait(t, uninstall.ID); j.Status != jobs.StatusCompleted {
+		t.Fatalf("uninstall job %+v", j)
+	}
+
+	ids := decodeResponse[map[string]json.RawMessage](t, do(e.h, http.MethodGet, path), http.StatusOK)
+	if v := string(ids["installed_version_id"]); v != "null" {
+		t.Errorf("installed_version_id = %s, want null after uninstall", v)
+	}
+
+	if v := string(ids["last_installed_version_id"]); v != `"`+*before.InstalledVersionID+`"` {
+		t.Errorf("last_installed_version_id = %s, want the version installed before, %s", v, *before.InstalledVersionID)
+	}
+}
+
+func TestRenameProject_Valid(t *testing.T) {
+	e := newJobEnv(t)
+	p := e.createProject(t, "before")
+	path := api.Prefix + "/projects/" + p.ID.String()
 
 	got := decodeResponse[api.Project](t, do(e.h, http.MethodPatch, path, withBody(`{"name": "after"}`)), http.StatusOK)
-	if got.ID != p.ID || got.Name != "after" || got.Path != p.Path {
+	if got.ID != p.ID.String() || got.Name != "after" || got.Path != p.Path {
 		t.Fatalf("renamed %+v", got)
 	}
+
 	if d := decodeResponse[api.ProjectDetail](t, do(e.h, http.MethodGet, path), http.StatusOK); d.Name != "after" {
 		t.Fatalf("name after rename %q", d.Name)
 	}
+}
+
+func TestRenameProject_Errors(t *testing.T) {
+	e := newJobEnv(t)
+	p := e.createProject(t, "before")
+	e.createProject(t, "other")
+	path := api.Prefix + "/projects/" + p.ID.String()
 
 	tests := []struct {
 		name, path, body string
@@ -186,7 +312,10 @@ func TestRenameProject(t *testing.T) {
 		{"invalid", path, `{"name": "no spaces"}`, http.StatusUnprocessableEntity, "invalid_name"},
 		{"unknown project", api.Prefix + "/projects/" + uuid.NewString(), `{"name": "x"}`, http.StatusNotFound, api.CodeNotFound},
 		{"unknown field", path, `{"name": "x", "path": "/tmp"}`, http.StatusBadRequest, api.CodeInvalidBody},
+		{"malformed JSON", path, `{"name": `, http.StatusBadRequest, api.CodeInvalidBody},
+		{"no body", path, ``, http.StatusBadRequest, api.CodeInvalidBody},
 	}
+
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			wantError(t, do(e.h, http.MethodPatch, tt.path, withBody(tt.body)), tt.status, tt.code)
@@ -194,90 +323,72 @@ func TestRenameProject(t *testing.T) {
 	}
 }
 
-func TestDeleteProjectRecordsOnly(t *testing.T) {
+func TestDeleteProject_RecordsOnly(t *testing.T) {
 	e := newJobEnv(t)
-	p := e.createThroughAPI(t, `{"name": "keep-files", "spec": `+specBody+`}`).Project
-	path := api.Prefix + "/projects/" + p.ID
+	p := e.createProject(t, "keep-files")
+	path := api.Prefix + "/projects/" + p.ID.String()
 
 	rec := do(e.h, http.MethodDelete, path)
 	if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
 		t.Fatalf("DELETE = %d %q, want 204 with no body", rec.Code, rec.Body)
 	}
+
 	wantError(t, do(e.h, http.MethodGet, path), http.StatusNotFound, api.CodeNotFound)
 	if _, err := os.Stat(filepath.Join(p.Path, artifact.ManifestFile)); err != nil {
 		t.Fatalf("files removed without delete_files: %v", err)
 	}
+
 	wantError(t, do(e.h, http.MethodDelete, path), http.StatusNotFound, api.CodeNotFound)
 }
 
-func TestDeleteProjectWithFiles(t *testing.T) {
+func TestDeleteProject_WithFiles(t *testing.T) {
 	e := newJobEnv(t)
-	p := e.createThroughAPI(t, `{"name": "remove-me", "spec": `+specBody+`}`).Project
+	p := e.createProject(t, "remove-me")
 
-	out := decodeResponse[api.JobResponse](t, do(e.h, http.MethodDelete, api.Prefix+"/projects/"+p.ID+"?delete_files=true"), http.StatusAccepted)
-	if out.Job.Type != string(jobs.TypeDeleteFiles) || out.Job.ProjectID != p.ID {
+	out := decodeResponse[api.JobResponse](t, do(e.h, http.MethodDelete, api.Prefix+"/projects/"+p.ID.String()+"?delete_files=true"), http.StatusAccepted)
+	if out.Job.Type != string(jobs.TypeDeleteFiles) || out.Job.ProjectID != p.ID.String() {
 		t.Fatalf("job %+v", out.Job)
 	}
 
-	uid, err := uuid.Parse(out.Job.ID)
-	if err != nil {
-		t.Fatalf("failed to parse job ID %q to UUID", out.Job.ID)
-	}
-
-	if j := e.wait(t, uid); j.Status != jobs.StatusCompleted {
+	if j := e.wait(t, parseTestID(t, out.Job.ID)); j.Status != jobs.StatusCompleted {
 		t.Fatalf("delete job %+v", j)
 	}
+
 	if _, err := os.Stat(p.Path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("project directory still there: %v", err)
 	}
 }
 
-func TestDeleteProjectErrors(t *testing.T) {
+func TestDeleteProject_BusyInstall(t *testing.T) {
 	e := newJobEnv(t)
-	unmanaged := e.createThroughAPI(t, createAtPath(t, "unmanaged", t.TempDir())).Project
-	path := api.Prefix + "/projects/" + unmanaged.ID
+	p := e.createProject(t, "busy")
 
-	wantError(t, do(e.h, http.MethodDelete, path+"?delete_files=true"), http.StatusConflict, "files_not_managed")
-	body := wantError(t, do(e.h, http.MethodDelete, path+"?delete_files=yes"), http.StatusUnprocessableEntity, api.CodeInvalidParameter)
-	if body.Details["parameter"] != "delete_files" || body.Details["value"] != "yes" {
-		t.Fatalf("details %v", body.Details)
-	}
-	wantError(t, do(e.h, http.MethodDelete, api.Prefix+"/projects/"+uuid.NewString()), http.StatusNotFound, api.CodeNotFound)
-	decodeResponse[api.ProjectDetail](t, do(e.h, http.MethodGet, path), http.StatusOK)
-}
-
-func TestDeleteBusyProjectReportsJobs(t *testing.T) {
-	e := newJobEnv(t)
-	p := e.createThroughAPI(t, `{"name": "busy", "spec": `+specBody+`}`).Project
 	h := newHold()
 	t.Cleanup(func() { close(h.release) })
 
-	pid, err := uuid.Parse(p.ID)
-	if err != nil {
-		t.Fatalf("failed to parse job ID %q to UUID", p.ID)
-	}
-
-	j := e.submit(t, pid, jobs.TypeInstall, h.body)
+	j := e.submit(t, p.ID, jobs.TypeInstall, h.body)
 	h.waitStarted(t)
 
-	body := wantError(t, do(e.h, http.MethodDelete, api.Prefix+"/projects/"+p.ID), http.StatusConflict, "project_busy")
+	body := wantError(t, do(e.h, http.MethodDelete, api.Prefix+"/projects/"+p.ID.String()), http.StatusConflict, "project_busy")
+
 	ids, ok := body.Details["job_ids"].([]any)
-	if !ok || len(ids) != 1 || ids[0] != j.ID.String() || body.Details["project_id"] != p.ID {
+	if !ok || len(ids) != 1 || ids[0] != j.ID.String() || body.Details["project_id"] != p.ID.String() {
 		t.Fatalf("details %v, want job_ids [%s] and project_id %s", body.Details, j.ID, p.ID)
 	}
 }
 
-// heldPixi is a fakePixi whose Lock waits for its hold, so a create job
+// fakeHeldPixi is a fakePixi whose Lock waits for its hold, so a create job
 // stays running.
-type heldPixi struct {
+type fakeHeldPixi struct {
 	fakePixi
 	hold *hold
 }
 
-func (p heldPixi) Lock(ctx context.Context, dir string, log io.Writer) error {
+func (p fakeHeldPixi) Lock(ctx context.Context, dir string, log io.Writer) error {
 	if err := p.hold.body(ctx, log); err != nil {
 		return err
 	}
+
 	return p.fakePixi.Lock(ctx, dir, log)
 }
 
@@ -285,48 +396,83 @@ func (p heldPixi) Lock(ctx context.Context, dir string, log io.Writer) error {
 // job's ID, and the project is listed as creating, not lock_failed. A CLI
 // that does not own the database sends its delete through this API, so
 // the owner's runner sees the create job.
-func TestDeleteRefusedWhileCreateRuns(t *testing.T) {
+func TestDeleteProject_BusyCreate(t *testing.T) {
 	h := newHold()
-	opts := testOptionsWithPixi(t, jobs.Options{}, heldPixi{hold: h})
+	opts := testOptionsWithPixi(t, jobs.Options{}, fakeHeldPixi{hold: h})
 	e := jobEnv{opts: opts, h: newHandler(t, opts)}
-
-	out := decodeResponse[api.CreatedProject](t, do(e.h, http.MethodPost, api.Prefix+"/projects", withBody(`{"name": "slow", "spec": `+specBody+`}`)), http.StatusAccepted)
-	h.waitStarted(t)
+	out := decodeResponse[api.CreatedProject](t, do(e.h, http.MethodPost, api.Prefix+"/projects", withBody(createFakeProjectBody(t, "slow"))), http.StatusAccepted)
 	path := api.Prefix + "/projects/" + out.Project.ID
+
+	h.waitStarted(t)
 
 	body := wantError(t, do(e.h, http.MethodDelete, path+"?delete_files=true"), http.StatusConflict, "project_busy")
 	if ids, _ := body.Details["job_ids"].([]any); len(ids) != 1 || ids[0] != out.Job.ID {
 		t.Fatalf("job_ids %v, want the create job %s", body.Details["job_ids"], out.Job.ID)
 	}
+
 	list := decodeResponse[api.ProjectList](t, do(e.h, http.MethodGet, api.Prefix+"/projects"), http.StatusOK)
-	if len(list.Projects) != 1 || list.Projects[0].State != string(local.StateCreating) {
-		t.Fatalf("projects during create %+v, want one in state creating", list.Projects)
+	if len(list.Projects) != 1 || list.Projects[0].State != string(local.StateCreating) ||
+		list.Projects[0].JobID == nil || *list.Projects[0].JobID != out.Job.ID {
+		t.Fatalf("projects during create %+v, want one in state creating with the create job's ID", list.Projects)
 	}
 
 	close(h.release)
 
-	uid, err := uuid.Parse(out.Job.ID)
-	if err != nil {
-		t.Fatalf("failed to parse job ID %q to UUID", out.Job.ID)
-	}
-
-	if j := e.wait(t, uid); j.Status != jobs.StatusCompleted {
+	if j := e.wait(t, parseTestID(t, out.Job.ID)); j.Status != jobs.StatusCompleted {
 		t.Fatalf("create job %+v", j)
 	}
+
 	if rec := do(e.h, http.MethodDelete, path); rec.Code != http.StatusNoContent {
 		t.Fatalf("DELETE after create = %d %s", rec.Code, rec.Body)
 	}
 }
 
-func TestValidateProjectName(t *testing.T) {
+func TestDeleteProject_Errors(t *testing.T) {
 	e := newJobEnv(t)
-	p := e.createThroughAPI(t, `{"name": "existing", "spec": `+specBody+`}`).Project
+	unmanaged, job, err := e.opts.Service.CreateProject(context.Background(), local.CreateProjectRequest{
+		Name: "unmanaged",
+		Path: t.TempDir(),
+		Spec: &artifact.Spec{Platforms: []string{"linux-64"}, Channels: []string{"conda-forge"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if j := e.wait(t, job.ID); j.Status != jobs.StatusCompleted {
+		t.Fatalf("create job %+v", j)
+	}
+
+	path := api.Prefix + "/projects/" + unmanaged.ID.String()
+
+	wantError(t, do(e.h, http.MethodDelete, path+"?delete_files=true"), http.StatusConflict, "files_not_managed")
+
+	body := wantError(t, do(e.h, http.MethodDelete, path+"?delete_files=yes"), http.StatusUnprocessableEntity, api.CodeInvalidParameter)
+	if body.Details["parameter"] != "delete_files" || body.Details["value"] != "yes" {
+		t.Fatalf("details %v", body.Details)
+	}
+
+	wantError(t, do(e.h, http.MethodDelete, api.Prefix+"/projects/"+uuid.NewString()), http.StatusNotFound, api.CodeNotFound)
+	decodeResponse[api.ProjectDetail](t, do(e.h, http.MethodGet, path), http.StatusOK)
+}
+
+func TestValidateProjectName_Valid(t *testing.T) {
+	e := newJobEnv(t)
+	p := e.createProject(t, "existing")
 
 	got := decodeResponse[api.ProjectName](t, do(e.h, http.MethodGet, api.Prefix+"/projects/validate-name?name=fresh"), http.StatusOK)
 	if got.Name != "fresh" {
 		t.Fatalf("body %+v", got)
 	}
-	decodeResponse[api.ProjectName](t, do(e.h, http.MethodGet, api.Prefix+"/projects/validate-name?name=existing&exclude_id="+p.ID), http.StatusOK)
+
+	got = decodeResponse[api.ProjectName](t, do(e.h, http.MethodGet, api.Prefix+"/projects/validate-name?name=existing&exclude_id="+p.ID.String()), http.StatusOK)
+	if got.Name != "existing" {
+		t.Fatalf("body with exclude_id %+v", got)
+	}
+}
+
+func TestValidateProjectName_Errors(t *testing.T) {
+	e := newJobEnv(t)
+	e.createProject(t, "existing")
 
 	tests := []struct {
 		name, query string
@@ -338,29 +484,39 @@ func TestValidateProjectName(t *testing.T) {
 		{"missing", "", http.StatusUnprocessableEntity, "invalid_name"},
 		{"bad exclude_id", "name=fresh&exclude_id=x", http.StatusUnprocessableEntity, api.CodeInvalidParameter},
 	}
+
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			wantError(t, do(e.h, http.MethodGet, api.Prefix+"/projects/validate-name?"+tt.query), tt.status, tt.code)
 		})
 	}
+
 	list := decodeResponse[api.ProjectList](t, do(e.h, http.MethodGet, api.Prefix+"/projects"), http.StatusOK)
 	if len(list.Projects) != 1 {
 		t.Fatalf("validate-name changed the projects: %+v", list.Projects)
 	}
 }
 
-func TestDefaultProjectPath(t *testing.T) {
+func TestDefaultProjectPath_Valid(t *testing.T) {
 	e := newJobEnv(t)
 	got := decodeResponse[api.ProjectPath](t, do(e.h, http.MethodGet, api.Prefix+"/projects/default-path?name=new-one"), http.StatusOK)
+
 	want, err := e.opts.Service.DefaultProjectPath("new-one")
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	if got.Path != want || filepath.Base(got.Path) != "new-one" {
 		t.Fatalf("path %q, want %q", got.Path, want)
 	}
+
 	if _, err := os.Stat(got.Path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("default-path created the directory: %v", err)
 	}
+}
+
+func TestDefaultProjectPath_Invalid(t *testing.T) {
+	e := newJobEnv(t)
+
 	wantError(t, do(e.h, http.MethodGet, api.Prefix+"/projects/default-path?name=Bad"), http.StatusUnprocessableEntity, "invalid_name")
 }

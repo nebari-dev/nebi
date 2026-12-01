@@ -226,7 +226,7 @@ func TestProjectJobsInSubmissionOrder(t *testing.T) {
 func TestContextCarriesJobIDAndStage(t *testing.T) {
 	m := newRunner(t, Options{})
 	var seen uuid.UUID
-	version := uuid.New()
+	version := strings.Repeat("ab", 32)
 	j := mustSubmit(t, m, uuid.New(), TypeCreate, func(ctx context.Context, _ io.Writer) error {
 		id, ok := IDFromContext(ctx)
 		if !ok {

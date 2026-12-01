@@ -61,10 +61,10 @@ func TestCreateFromSpec(t *testing.T) {
 		t.Fatalf("want version 1 recorded, got %d versions", len(versions))
 	}
 	v := versions[0]
-	if v.Number != 1 || v.Origin != OriginCreated || v.BaseVersionID != nil {
+	if !fullVersionID.MatchString(v.ID) || v.Origin != OriginCreated || v.BaseVersionID != nil {
 		t.Fatalf("version 1 = %+v; want origin created, no base", v)
 	}
-	if tags := h.versions.tagsOf(t, p.ID); len(tags) != 2 || tags["stable"] != 1 || tags["q3"] != 1 {
+	if tags := h.versions.tagsOf(t, p.ID); len(tags) != 2 || tags["stable"] != v.ID || tags["q3"] != v.ID {
 		t.Fatalf("tags = %v; want stable and q3 on version 1", tags)
 	}
 	if v.Author != "tester" || v.Description != "" {
@@ -84,7 +84,7 @@ func TestCreateFromSpec(t *testing.T) {
 	}
 
 	d := h.detail(p.ID)
-	if d.State != StateNotInstalled || d.LatestVersion == nil || *d.LatestVersion != 1 || d.InstalledVersion != nil {
+	if d.State != StateNotInstalled || d.LatestVersion == nil || *d.LatestVersion != v.ID || d.InstalledVersion != nil {
 		t.Fatalf("after create: %+v", d.ProjectSummary)
 	}
 }
@@ -164,7 +164,7 @@ func TestCreateAndInstall(t *testing.T) {
 	if d.InstalledVersionID == nil || *d.InstalledVersionID != v[0].ID {
 		t.Fatalf("InstalledVersionID = %v, want version 1 (%s)", d.InstalledVersionID, v[0].ID)
 	}
-	if d.State != StateInstalled || d.InstalledVersion == nil || *d.InstalledVersion != 1 {
+	if d.State != StateInstalled || d.InstalledVersion == nil || *d.InstalledVersion != v[0].ID {
 		t.Fatalf("want installed v1, got %+v", d.ProjectSummary)
 	}
 }
@@ -232,7 +232,7 @@ func TestCreateRecordVersionFailure(t *testing.T) {
 		t.Fatalf("no version recorded means lock_failed, got %s", d.State)
 	}
 	if job.VersionID != nil {
-		t.Fatalf("a job that recorded no version must not report one, got %s", job.VersionID)
+		t.Fatalf("a job that recorded no version must not report one, got %s", *job.VersionID)
 	}
 }
 

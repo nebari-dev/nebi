@@ -20,7 +20,7 @@ import (
 // CreateVersionRequest describes a new version made from a base version.
 type CreateVersionRequest struct {
 	ProjectID     uuid.UUID
-	BaseVersionID uuid.UUID // required
+	BaseVersionID string // required
 
 	// AllowOlderBase must be true when the base is not the latest version.
 	// Without it, CreateVersion returns ErrOlderBase, so every caller has to
@@ -107,7 +107,7 @@ func (s *Service) CreateVersion(ctx context.Context, req CreateVersionRequest) (
 	if err != nil {
 		return nil, err
 	}
-	if req.BaseVersionID == uuid.Nil {
+	if req.BaseVersionID == "" {
 		return nil, fmt.Errorf("%w: a base version is required", ErrInvalidRequest)
 	}
 	db := s.db.WithContext(ctx)
@@ -119,14 +119,14 @@ func (s *Service) CreateVersion(ctx context.Context, req CreateVersionRequest) (
 	if err != nil {
 		return nil, err
 	}
-	if latest != nil && base.Number != latest.Number && !req.AllowOlderBase {
-		return nil, fmt.Errorf("%w: version %d is not the latest version (%d); confirm to create from it", ErrOlderBase, base.Number, latest.Number)
+	if latest != nil && base.ID != latest.ID && !req.AllowOlderBase {
+		return nil, fmt.Errorf("%w: version %s is not the latest version (%s); confirm to create from it", ErrOlderBase, ShortID(base.ID), ShortID(latest.ID))
 	}
 	manifest, err := versionManifest(base.Manifest, req)
 	if err != nil {
 		return nil, err
 	}
-	if err := tagsFree(db, p.ID, uuid.Nil, tags); err != nil {
+	if err := tagsFree(db, p.ID, "", tags); err != nil {
 		return nil, err
 	}
 	// The project directory is checked here only when no job is pending or
@@ -199,7 +199,7 @@ func (s *Service) copyVersion(ctx context.Context, p *Project, base *ProjectVers
 	})
 	if err != nil {
 		// The version exists, so this is not a failed create.
-		res.InstallError = fmt.Sprintf("version %d is recorded, but its install could not be started: %v", v.Number, err)
+		res.InstallError = fmt.Sprintf("version %s is recorded, but its install could not be started: %v", ShortID(v.ID), err)
 		return res, nil
 	}
 	res.Job = job
@@ -443,24 +443,24 @@ func checkProjectDir(dir string) error {
 // loses nothing.
 func (s *Service) isRecorded(ctx context.Context, projectID uuid.UUID, wc workingCopy) (bool, error) {
 	id, err := s.recordedVersionID(ctx, projectID, wc)
-	return id != uuid.Nil, err
+	return id != "", err
 }
 
 // recordedVersionID returns the ID of the newest version of the project
-// that wc matches as isRecorded does, or uuid.Nil when there is none.
-func (s *Service) recordedVersionID(ctx context.Context, projectID uuid.UUID, wc workingCopy) (uuid.UUID, error) {
+// that wc matches as isRecorded does, or "" when there is none.
+func (s *Service) recordedVersionID(ctx context.Context, projectID uuid.UUID, wc workingCopy) (string, error) {
 	q := s.db.WithContext(ctx).Model(&ProjectVersion{}).Where("project_id = ?", projectID)
 	if wc.HasLock {
 		q = q.Where("content_hash = ?", wc.Hash())
 	} else {
 		q = q.Where("manifest = ?", wc.Manifest)
 	}
-	var ids []uuid.UUID
-	if err := q.Order("number DESC").Limit(1).Pluck("id", &ids).Error; err != nil {
-		return uuid.Nil, fmt.Errorf("checking the working copy: %w", err)
+	var ids []string
+	if err := q.Order(newestFirst).Limit(1).Pluck("id", &ids).Error; err != nil {
+		return "", fmt.Errorf("checking the working copy: %w", err)
 	}
 	if len(ids) == 0 {
-		return uuid.Nil, nil
+		return "", nil
 	}
 	return ids[0], nil
 }
@@ -511,7 +511,7 @@ func (s *Service) installStep(ctx context.Context, projectID uuid.UUID, dir stri
 			"last_installed_version_id": v.ID,
 			"installing_version_id":     nil,
 		}).Error; err != nil {
-		return fmt.Errorf("marking version %d installed: %w", v.Number, err)
+		return fmt.Errorf("marking version %s installed: %w", ShortID(v.ID), err)
 	}
 	return nil
 }
@@ -593,7 +593,8 @@ func writeFileAtomic(path, content string) error {
 // write these files, and holds off new jobs for the project until the
 // version is recorded.
 //
-// The version's origin is resolved and its base is the installed version.
+// The version's origin is resolved and its base is the installed version,
+// or the latest version when nothing is installed.
 // InstalledVersionID is not changed: the environment on disk may not match
 // until the version is installed.
 func (s *Service) CreateResolvedVersion(ctx context.Context, projectID uuid.UUID, description string, tags []string) (*CreateVersionResult, error) {
@@ -623,7 +624,7 @@ func (s *Service) CreateResolvedVersion(ctx context.Context, projectID uuid.UUID
 	if _, err := artifact.ParseManifest(wc.Manifest); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidManifest, err)
 	}
-	if err := tagsFree(s.db.WithContext(ctx), p.ID, uuid.Nil, tags); err != nil {
+	if err := tagsFree(s.db.WithContext(ctx), p.ID, "", tags); err != nil {
 		return nil, err
 	}
 
@@ -651,9 +652,19 @@ func (s *Service) CreateResolvedVersion(ctx context.Context, projectID uuid.UUID
 		if err != nil {
 			return err
 		}
+		base := current.InstalledVersionID
+		if base == nil {
+			latest, err := latestVersion(tx, p.ID, "id")
+			if err != nil {
+				return err
+			}
+			if latest != nil {
+				base = &latest.ID
+			}
+		}
 		v, err = s.recordVersion(tx, recordVersionRequest{
 			ProjectID:                p.ID,
-			BaseVersionID:            current.InstalledVersionID,
+			BaseVersionID:            base,
 			EnvironmentSpecification: wc.EnvironmentSpecification,
 			Origin:                   OriginResolved,
 			Author:                   s.author,

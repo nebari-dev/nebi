@@ -145,28 +145,32 @@ func (p *versionProbe) inserts() []bool {
 func (p *versionProbe) versionsOf(t *testing.T, projectID uuid.UUID) []ProjectVersion {
 	t.Helper()
 	var list []ProjectVersion
-	if err := p.db.Where("project_id = ?", projectID).Order("number").Find(&list).Error; err != nil {
+	if err := p.db.Where("project_id = ?", projectID).Order("created_at, id").Find(&list).Error; err != nil {
 		t.Fatal(err)
 	}
 	return list
 }
 
-// tagsOf maps each stored tag of the project to its version number.
-func (p *versionProbe) tagsOf(t *testing.T, projectID uuid.UUID) map[string]int {
+// nth returns the project's n-th version in creation order, counting from 1.
+func (p *versionProbe) nth(t *testing.T, projectID uuid.UUID, n int) ProjectVersion {
 	t.Helper()
-	var rows []struct {
-		Name   string
-		Number int
+	list := p.versionsOf(t, projectID)
+	if n < 1 || n > len(list) {
+		t.Fatalf("want a version %d, the project has %d versions", n, len(list))
 	}
-	if err := p.db.Table("client_project_tags AS t").
-		Select("t.name AS name, v.number AS number").
-		Joins("JOIN client_project_versions v ON v.id = t.version_id").
-		Where("t.project_id = ?", projectID).Scan(&rows).Error; err != nil {
+	return list[n-1]
+}
+
+// tagsOf maps each stored tag of the project to its version ID.
+func (p *versionProbe) tagsOf(t *testing.T, projectID uuid.UUID) map[string]string {
+	t.Helper()
+	var tags []ProjectTag
+	if err := p.db.Where("project_id = ?", projectID).Find(&tags).Error; err != nil {
 		t.Fatal(err)
 	}
-	out := make(map[string]int, len(rows))
-	for _, r := range rows {
-		out[r.Name] = r.Number
+	out := make(map[string]string, len(tags))
+	for _, tag := range tags {
+		out[tag.Name] = tag.VersionID
 	}
 	return out
 }

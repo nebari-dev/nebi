@@ -28,23 +28,15 @@ func busyDetails(err error) map[string]any {
 }
 
 func newProject(p *local.Project) api.Project {
-	out := api.Project{
-		ID:         p.ID.String(),
-		Name:       p.Name,
-		Path:       p.Path,
-		ManagedDir: p.ManagedDir,
-		CreatedAt:  p.CreatedAt,
+	return api.Project{
+		ID:                     p.ID.String(),
+		Name:                   p.Name,
+		Path:                   p.Path,
+		ManagedDir:             p.ManagedDir,
+		InstalledVersionID:     nullableID(p.InstalledVersionID),
+		LastInstalledVersionID: nullableID(p.LastInstalledVersionID),
+		CreatedAt:              p.CreatedAt,
 	}
-
-	if p.InstalledVersionID != nil {
-		out.InstalledVersionID = p.InstalledVersionID.String()
-	}
-
-	if p.LastInstalledVersionID != nil {
-		out.LastInstalledVersionID = p.LastInstalledVersionID.String()
-	}
-
-	return out
 }
 
 func newProjectSummary(p local.ProjectSummary) api.ProjectSummary {
@@ -53,11 +45,12 @@ func newProjectSummary(p local.ProjectSummary) api.ProjectSummary {
 		remotes[i] = api.RemoteRef{ServerURL: r.ServerURL, RemoteProjectID: r.RemoteProjectID}
 	}
 
-	out := api.ProjectSummary{
+	return api.ProjectSummary{
 		ID:                   p.ID.String(),
 		Name:                 p.Name,
 		Path:                 p.Path,
 		State:                string(p.State),
+		JobID:                nullableID(p.JobID),
 		InstalledVersion:     p.InstalledVersion,
 		LastInstalledVersion: p.LastInstalledVersion,
 		LatestVersion:        p.LatestVersion,
@@ -65,30 +58,16 @@ func newProjectSummary(p local.ProjectSummary) api.ProjectSummary {
 		Remotes:              remotes,
 		CreatedAt:            p.CreatedAt,
 	}
-
-	if p.JobID != nil {
-		out.JobID = p.JobID.String()
-	}
-
-	return out
 }
 
 func newProjectDetail(p *local.ProjectDetail) api.ProjectDetail {
-	out := api.ProjectDetail{
-		ProjectSummary: newProjectSummary(p.ProjectSummary),
-		ManagedDir:     p.ManagedDir,
-		VersionCount:   p.VersionCount,
+	return api.ProjectDetail{
+		ProjectSummary:         newProjectSummary(p.ProjectSummary),
+		ManagedDir:             p.ManagedDir,
+		InstalledVersionID:     nullableID(p.InstalledVersionID),
+		LastInstalledVersionID: nullableID(p.LastInstalledVersionID),
+		VersionCount:           p.VersionCount,
 	}
-
-	if p.InstalledVersionID != nil {
-		out.InstalledVersionID = p.InstalledVersionID.String()
-	}
-
-	if p.LastInstalledVersionID != nil {
-		out.LastInstalledVersionID = p.LastInstalledVersionID.String()
-	}
-
-	return out
 }
 
 // projectID returns the project ID in the path. An ID that is not a UUID
@@ -326,4 +305,15 @@ func (s *server) projectDefaultPath(w http.ResponseWriter, r *http.Request) erro
 	}
 	writeJSON(w, http.StatusOK, api.ProjectPath{Path: path})
 	return nil
+}
+
+func nullableID(uid *uuid.UUID) *string {
+	if uid == nil {
+		return nil
+	}
+
+	s := uid.String()
+
+	return &s
+
 }

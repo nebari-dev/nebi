@@ -1190,7 +1190,7 @@ const docTemplateclientapi = `{
                     "format": "uuid"
                 },
                 "job_id": {
-                    "description": "JobID is the job behind State: the active job, or the failed one\nwhile the serving process keeps it.",
+                    "description": "JobID is the job behind State: the active job, or the failed one\nwhile the serving process keeps it. Null when there is none.",
                     "type": "string",
                     "format": "uuid"
                 },
@@ -1331,7 +1331,7 @@ const docTemplateclientapi = `{
                     "example": 3
                 },
                 "job_id": {
-                    "description": "JobID is the job behind State: the active job, or the failed one\nwhile the serving process keeps it.",
+                    "description": "JobID is the job behind State: the active job, or the failed one\nwhile the serving process keeps it. Null when there is none.",
                     "type": "string",
                     "format": "uuid"
                 },

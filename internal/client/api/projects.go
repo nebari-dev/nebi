@@ -55,10 +55,10 @@ type Project struct {
 	ManagedDir bool `json:"managed_dir"`
 	// InstalledVersionID is the version installed in the directory.
 	// Null when nothing is installed.
-	InstalledVersionID string `json:"installed_version_id" swaggertype:"string" format:"uuid"`
+	InstalledVersionID *string `json:"installed_version_id" swaggertype:"string" format:"uuid"`
 	// LastInstalledVersionID is the version most recently installed with
 	// success. An uninstall keeps it. Null when none was.
-	LastInstalledVersionID string    `json:"last_installed_version_id" swaggertype:"string" format:"uuid"`
+	LastInstalledVersionID *string   `json:"last_installed_version_id" swaggertype:"string" format:"uuid"`
 	CreatedAt              time.Time `json:"created_at" example:"2026-11-30T10:00:00Z"`
 }
 
@@ -76,8 +76,8 @@ type ProjectSummary struct {
 	// State is what the project is doing or how its last job ended.
 	State string `json:"state" swaggertype:"string" enums:"creating,lock_failed,installing,uninstalling,install_failed,installed,not_installed" example:"installed"`
 	// JobID is the job behind State: the active job, or the failed one
-	// while the serving process keeps it.
-	JobID string `json:"job_id,omitempty" swaggertype:"string" format:"uuid"`
+	// while the serving process keeps it. Null when there is none.
+	JobID *string `json:"job_id" swaggertype:"string" format:"uuid"`
 	// InstalledVersion is the number of the version nebi last installed.
 	// Check State to know whether it is on disk now.
 	InstalledVersion *int `json:"installed_version" example:"3"`
@@ -100,11 +100,11 @@ type ProjectDetail struct {
 	ManagedDir bool `json:"managed_dir"`
 	// InstalledVersionID is the version installed in the directory. Null
 	// when nothing is installed.
-	InstalledVersionID string `json:"installed_version_id" swaggertype:"string" format:"uuid"`
+	InstalledVersionID *string `json:"installed_version_id" swaggertype:"string" format:"uuid"`
 	// LastInstalledVersionID is the version most recently installed with
 	// success. An uninstall keeps it. Null when none was.
-	LastInstalledVersionID string `json:"last_installed_version_id" swaggertype:"string" format:"uuid"`
-	VersionCount           int    `json:"version_count" example:"4"`
+	LastInstalledVersionID *string `json:"last_installed_version_id" swaggertype:"string" format:"uuid"`
+	VersionCount           int     `json:"version_count" example:"4"`
 }
 
 // ProjectList is the body of GET /projects.

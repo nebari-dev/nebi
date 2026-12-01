@@ -58,6 +58,7 @@ func (s *Service) checkOwnable(dir string) error {
 		return err
 	}
 	type guard struct{ what, dir string }
+	// TODO(#703): also guard the nebi data directory once local.New gets it.
 	guarded := []guard{{what: "the projects directory", dir: projectsDir}}
 	if home, err := os.UserHomeDir(); err == nil {
 		if home, err = normalizePath(home); err != nil {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -122,4 +123,27 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_, _ = w.Write(append(data, '\n'))
+}
+
+// maxRequestBody caps a request body. The largest is a pixi.toml, a few
+// KiB.
+const maxRequestBody = 1 << 20
+
+// decodeBody decodes the request body, one JSON object with only the
+// fields of v, into v.
+func decodeBody(w http.ResponseWriter, r *http.Request, v any) error {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody))
+	dec.DisallowUnknownFields()
+	err := dec.Decode(v)
+	if err == nil {
+		if _, err = dec.Token(); errors.Is(err, io.EOF) {
+			return nil
+		}
+		err = errors.New("data after the JSON object")
+	}
+	if tooLarge := new(http.MaxBytesError); errors.As(err, &tooLarge) {
+		return &Error{Status: http.StatusRequestEntityTooLarge, Code: api.CodeBodyTooLarge,
+			Message: fmt.Sprintf("the request body is over %d bytes", tooLarge.Limit)}
+	}
+	return &Error{Status: http.StatusBadRequest, Code: api.CodeInvalidBody, Message: fmt.Sprintf("decoding the request body: %v", err)}
 }

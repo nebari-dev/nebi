@@ -1,0 +1,132 @@
+package api
+
+import (
+	"time"
+)
+
+// PackageSpec is one dependency of a ProjectSpec.
+type PackageSpec struct {
+	Name string `json:"name" example:"numpy"`
+	// Operator and Constraint form the version spec: ">=" and "1.26" give
+	// ">=1.26". An empty operator uses the constraint as written, such as
+	// "1.2.*"; both empty mean any version.
+	Operator   string `json:"operator,omitempty" example:">="`
+	Constraint string `json:"constraint,omitempty" example:"1.26"`
+}
+
+// ProjectSpec is the structured form of a new project's pixi.toml.
+type ProjectSpec struct {
+	// Platforms needs at least one platform.
+	Platforms []string      `json:"platforms" example:"linux-64,osx-arm64"`
+	Channels  []string      `json:"channels" example:"conda-forge"`
+	Packages  []PackageSpec `json:"packages"`
+}
+
+// CreateProjectRequest is the body of POST /projects. Set exactly one of
+// spec and manifest.
+type CreateProjectRequest struct {
+	Name string `json:"name" example:"data-science"`
+	// Path is the project directory. Empty means the default path, which
+	// GET /projects/default-path returns.
+	Path string       `json:"path,omitempty" example:"/home/me/nebi-projects/data-science"`
+	Spec *ProjectSpec `json:"spec,omitempty"`
+	// Manifest is a raw pixi.toml.
+	Manifest    string `json:"manifest,omitempty"`
+	Description string `json:"description,omitempty" example:"Analysis notebooks"`
+	// Tags are applied to version 1 when the create job records it.
+	Tags []string `json:"tags,omitempty" example:"first"`
+	// Install also installs the environment once version 1 is recorded.
+	Install bool `json:"install,omitempty"`
+}
+
+// RenameProjectRequest is the body of PATCH /projects/{id}.
+type RenameProjectRequest struct {
+	Name string `json:"name" example:"data-science-2"`
+}
+
+// Project is a project's record: the payload of create and rename.
+type Project struct {
+	ID   string `json:"id" swaggertype:"string" format:"uuid" example:"1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50"`
+	Name string `json:"name" example:"data-science"`
+	// Path is the absolute project directory.
+	Path string `json:"path" example:"/home/me/nebi-projects/data-science"`
+	// ManagedDir is true when nebi created the directory; only then can a
+	// delete remove it.
+	ManagedDir bool `json:"managed_dir"`
+	// InstalledVersionID is the version installed in the directory.
+	// Null when nothing is installed.
+	InstalledVersionID *string `json:"installed_version_id" swaggertype:"string" format:"uuid"`
+	// LastInstalledVersionID is the version most recently installed with
+	// success. An uninstall keeps it. Null when none was.
+	LastInstalledVersionID *string   `json:"last_installed_version_id" swaggertype:"string" format:"uuid"`
+	CreatedAt              time.Time `json:"created_at" example:"2026-11-30T10:00:00Z"`
+}
+
+// RemoteRef links a local project to a project on a nebi server.
+type RemoteRef struct {
+	ServerURL       string `json:"server_url" example:"https://nebi.example.com"`
+	RemoteProjectID string `json:"remote_project_id"`
+}
+
+// ProjectSummary is one project in the projects list.
+type ProjectSummary struct {
+	ID   string `json:"id" swaggertype:"string" format:"uuid" example:"1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50"`
+	Name string `json:"name" example:"data-science"`
+	Path string `json:"path" example:"/home/me/nebi-projects/data-science"`
+	// State is what the project is doing or how its last job ended.
+	State string `json:"state" swaggertype:"string" enums:"creating,lock_failed,installing,uninstalling,install_failed,installed,not_installed" example:"installed"`
+	// JobID is the job behind State: the active job, or the failed one
+	// while the serving process keeps it. Null when there is none.
+	JobID *string `json:"job_id" swaggertype:"string" format:"uuid"`
+	// InstalledVersion is the number of the version nebi last installed.
+	// Check State to know whether it is on disk now.
+	InstalledVersion *int `json:"installed_version" example:"3"`
+	// LastInstalledVersion is the version most recently installed with
+	// success, kept by an uninstall and a failed install.
+	LastInstalledVersion *int `json:"last_installed_version" example:"3"`
+	// LatestVersion is the newest version number; null with no versions.
+	LatestVersion *int `json:"latest_version" example:"4"`
+	// SizeBytes is the cached size on disk; null until it is computed.
+	SizeBytes *int64      `json:"size_bytes" example:"734003200"`
+	Remotes   []RemoteRef `json:"remotes"`
+	CreatedAt time.Time   `json:"created_at" example:"2026-11-30T10:00:00Z"`
+}
+
+// ProjectDetail is one project with everything the list shows and more.
+type ProjectDetail struct {
+	ProjectSummary
+	// ManagedDir is true when nebi created the directory; only then can a
+	// delete remove it.
+	ManagedDir bool `json:"managed_dir"`
+	// InstalledVersionID is the version installed in the directory. Null
+	// when nothing is installed.
+	InstalledVersionID *string `json:"installed_version_id" swaggertype:"string" format:"uuid"`
+	// LastInstalledVersionID is the version most recently installed with
+	// success. An uninstall keeps it. Null when none was.
+	LastInstalledVersionID *string `json:"last_installed_version_id" swaggertype:"string" format:"uuid"`
+	VersionCount           int     `json:"version_count" example:"4"`
+}
+
+// ProjectList is the body of GET /projects.
+type ProjectList struct {
+	// Projects are ordered by name.
+	Projects []ProjectSummary `json:"projects"`
+}
+
+// CreatedProject is the body of POST /projects.
+type CreatedProject struct {
+	Project Project `json:"project"`
+	// Job is the create job, which solves the lock file and records
+	// version 1. Follow it through the job routes.
+	Job Job `json:"job"`
+}
+
+// ProjectName is the body of GET /projects/validate-name.
+type ProjectName struct {
+	Name string `json:"name" example:"data-science"`
+}
+
+// ProjectPath is the body of GET /projects/default-path.
+type ProjectPath struct {
+	Path string `json:"path" example:"/home/me/nebi-projects/data-science"`
+}

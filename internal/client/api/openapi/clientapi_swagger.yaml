@@ -227,7 +227,7 @@ definitions:
       job_id:
         description: |-
           JobID is the job behind State: the active job, or the failed one
-          while the serving process keeps it.
+          while the serving process keeps it. Null when there is none.
         format: uuid
         type: string
       last_installed_version:
@@ -340,7 +340,7 @@ definitions:
       job_id:
         description: |-
           JobID is the job behind State: the active job, or the failed one
-          while the serving process keeps it.
+          while the serving process keeps it. Null when there is none.
         format: uuid
         type: string
       last_installed_version:

@@ -160,8 +160,8 @@ func TestSameDirAndInside(t *testing.T) {
 
 // TestSameDirAndInsideFailClosed checks that a path that cannot be checked,
 // here because the directory holding it cannot be read, is an error and
-// not reported as unrelated: callers use these checks to guard another
-// project's files.
+// not reported as unrelated: callers use these checks, and isOrParentOf,
+// to guard another project's files.
 func TestSameDirAndInsideFailClosed(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs a directory the test cannot read")
@@ -189,6 +189,12 @@ func TestSameDirAndInsideFailClosed(t *testing.T) {
 	if _, err := inside(unreadable, filepath.Join(outer, "x")); err == nil {
 		t.Error("inside must return an error for a directory it cannot stat")
 	}
+	if _, err := isOrParentOf(outer, unreadable); err == nil {
+		t.Error("isOrParentOf must return an error for a path it cannot stat")
+	}
+	if _, err := isOrParentOf(unreadable, outer); err == nil {
+		t.Error("isOrParentOf must return an error for a directory it cannot stat")
+	}
 
 	// A path that cannot be resolved is still inside a directory that
 	// matches one of its ancestors on disk; only a check that finds no
@@ -197,6 +203,9 @@ func TestSameDirAndInsideFailClosed(t *testing.T) {
 	if os.Symlink(base, alias) == nil {
 		if !mustInside(t, base, filepath.Join(alias, "locked", "inner")) {
 			t.Error("an ancestor that matches must win over a path that cannot be resolved")
+		}
+		if hit, err := isOrParentOf(base, filepath.Join(alias, "locked", "inner")); err != nil || !hit {
+			t.Errorf("isOrParentOf: an ancestor that matches must win, got %v, %v", hit, err)
 		}
 	}
 }

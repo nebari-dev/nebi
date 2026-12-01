@@ -41,6 +41,73 @@ func (s *Service) resolvedProjectsDir() (string, error) {
 	return normalizePath(dir)
 }
 
+// checkOwnable refuses a directory nebi must not own: a filesystem root,
+// or a directory that is or contains the home directory or the projects
+// directory. DeleteProject can remove a project directory with everything
+// in it, and removeProjectDir only guards the moved-aside path.
+//
+// Without a known home directory only the root and projects directory
+// checks apply. The default projects directory needs the home directory,
+// so then only a configured Options.ProjectsDir lets the check pass.
+func (s *Service) checkOwnable(dir string) error {
+	if filepath.Dir(dir) == dir {
+		return fmt.Errorf("%w: %s is a filesystem root", ErrProtectedPath, dir)
+	}
+	projectsDir, err := s.resolvedProjectsDir()
+	if err != nil {
+		return err
+	}
+	type guard struct{ what, dir string }
+	// TODO(#703): also guard the nebi data directory once local.New gets it.
+	guarded := []guard{{what: "the projects directory", dir: projectsDir}}
+	if home, err := os.UserHomeDir(); err == nil {
+		if home, err = normalizePath(home); err != nil {
+			return err
+		}
+		guarded = append(guarded, guard{what: "the home directory", dir: home})
+	}
+	for _, g := range guarded {
+		hit, err := isOrParentOf(dir, g.dir)
+		if err != nil {
+			return fmt.Errorf("checking %s against %s: %w", dir, g.what, err)
+		}
+		if hit {
+			return fmt.Errorf("%w: %s is or contains %s", ErrProtectedPath, dir, g.what)
+		}
+	}
+	return nil
+}
+
+// isOrParentOf reports whether dir is g or a parent of g: by path, or
+// because g or one of its parents is the same file on disk as dir. It does
+// sameDir and inside in one upward walk and does not resolve symlinks in
+// g, so g must already be normalized. Like inside, a path that cannot be
+// checked does not end the walk; the first error is returned only when
+// nothing matched. Both must be clean absolute paths.
+func isOrParentOf(dir, g string) (bool, error) {
+	if dir == g || isWithin(dir, g) {
+		return true, nil
+	}
+	di, err := statDir(dir)
+	if di == nil || err != nil {
+		return false, err
+	}
+	var firstErr error
+	for cur := g; ; cur = filepath.Dir(cur) {
+		ci, err := statDir(cur)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+		} else if ci != nil && os.SameFile(di, ci) {
+			return true, nil
+		}
+		if filepath.Dir(cur) == cur {
+			return false, firstErr
+		}
+	}
+}
+
 // normalizePath expands a leading ~, makes p absolute and resolves symlinks
 // in the part of the path that exists.
 func normalizePath(p string) (string, error) {

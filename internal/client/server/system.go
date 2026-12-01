@@ -1,0 +1,42 @@
+package server
+
+import (
+	"net/http"
+
+	"github.com/nebari-dev/nebi/internal/client/api"
+)
+
+// getVersion godoc
+//
+//	@Summary		Get the version of the serving process
+//	@Description	Returns the nebi version, the client API version and the runtime mode. It is the only route that needs no session token, and it returns nothing secret.
+//	@Tags			system
+//	@Produce		json
+//	@Success		200	{object}	api.VersionResponse
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
+//	@Router			/version [get]
+func (s *server) getVersion(w http.ResponseWriter, _ *http.Request) error {
+	writeJSON(w, http.StatusOK, api.VersionResponse{
+		NebiVersion:      s.opts.Version.NebiVersion,
+		Commit:           s.opts.Version.Commit,
+		ClientAPIVersion: api.ClientAPIVersion,
+		Mode:             api.ModeLocal,
+	})
+	return nil
+}
+
+// getCapabilities godoc
+//
+//	@Summary		Get the capabilities of the serving process
+//	@Description	Reports what this process can do beyond the common API, such as showing a native folder dialog, so a client knows which controls to show.
+//	@Tags			system
+//	@Produce		json
+//	@Security		SessionToken
+//	@Success		200	{object}	api.CapabilitiesResponse
+//	@Failure		401	{object}	api.ErrorResponse
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another page"
+//	@Router			/capabilities [get]
+func (s *server) getCapabilities(w http.ResponseWriter, _ *http.Request) error {
+	writeJSON(w, http.StatusOK, api.CapabilitiesResponse{FolderPicker: s.opts.FolderPicker != nil})
+	return nil
+}

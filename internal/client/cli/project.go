@@ -6,9 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"text/tabwriter"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 
 	"github.com/nebari-dev/nebi/internal/artifact"
@@ -422,6 +425,43 @@ func runProjectList(ctx context.Context, s *service, outputJson bool) error {
 }
 
 func runProjectShow(ctx context.Context, s *service, name string, outputJson bool) error {
+	id, err := findProjectID(ctx, s, name)
+	if err != nil {
+		return err
+	}
+
+	p, err := s.sdk.GetProject(ctx, id)
+	if err != nil {
+		return fmt.Errorf("unable to request project %q: %w", name, err)
+	}
+
+	if outputJson {
+		return writeJSON(p)
+	}
+
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintf(w, "Name:\t%s\n", p.Name)
+	fmt.Fprintf(w, "ID:\t%s\n", p.ID)
+	fmt.Fprintf(w, "Path:\t%s\n", p.Path)
+	fmt.Fprintf(w, "State:\t%s\n", p.State)
+
+	if p.JobID != nil {
+		fmt.Fprintf(w, "Job:\t%s\n", p.JobID)
+	}
+
+	fmt.Fprintf(w, "Versions:\t%d\n", p.VersionCount)
+	fmt.Fprintf(w, "Latest version:\t%s\n", versionText(p.LatestVersion))
+	fmt.Fprintf(w, "Installed version:\t%s\n", versionText(p.InstalledVersion))
+	fmt.Fprintf(w, "Last installed version:\t%s\n", versionText(p.LastInstalledVersion))
+	// Origin is always "-" for now, as in list.
+	// TODO: fill it from Remotes once sdk/remote lands.
+	fmt.Fprintf(w, "Origin:\t%s\n", "-")
+	fmt.Fprintf(w, "Created:\t%s\n", p.CreatedAt.Local().Format(time.DateTime))
+
+	if err := w.Flush(); err != nil {
+		return fmt.Errorf("unable to write project details: %w", err)
+	}
+
 	return nil
 }
 
@@ -442,4 +482,31 @@ func writeJSON(v any) error {
 	}
 
 	return nil
+}
+
+// findProjectID returns the ID of the project with the given name. Names are
+// unique ignoring case (see local.Service.ValidateProjectName), so at most one
+// project matches.
+func findProjectID(ctx context.Context, s *service, name string) (uuid.UUID, error) {
+	projects, err := s.sdk.ListProjects(ctx)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("unable to request list project: %w", err)
+	}
+
+	for _, p := range projects {
+		if strings.EqualFold(p.Name, name) {
+			return p.ID, nil
+		}
+	}
+
+	return uuid.Nil, fmt.Errorf("%w: project %q", local.ErrNotFound, name)
+}
+
+// versionText returns the version number, or "-" when there is none.
+func versionText(v *int) string {
+	if v == nil {
+		return "-"
+	}
+
+	return strconv.Itoa(*v)
 }

@@ -24,9 +24,9 @@ var Commit = ""
 // service is what the commands use to reach the projects. Today it runs the
 // SDK in this process, while this process holds the owner lock.
 type service struct {
-	local *local.Service
+	sdk *local.Service
 
-	// What local needs, kept so close can shut it down in order.
+	// What sdk needs, kept so close can shut it down in order.
 	owner  *jobs.Owner
 	db     *gorm.DB
 	runner *jobs.Memory
@@ -94,7 +94,7 @@ func createService(ctx context.Context) (_ *service, err error) {
 		return nil, err
 	}
 
-	s.local, err = local.New(local.Options{
+	s.sdk, err = local.New(local.Options{
 		DB:          s.db,
 		Jobs:        s.runner,
 		Pixi:        pixi,
@@ -121,8 +121,8 @@ func (s *service) close() error {
 		s.runner.Close()
 	}
 
-	if s.local != nil {
-		s.local.Close()
+	if s.sdk != nil {
+		s.sdk.Close()
 	}
 
 	if s.db != nil {

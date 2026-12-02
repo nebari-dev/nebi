@@ -2,10 +2,12 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"strings"
+	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
@@ -110,7 +112,7 @@ Examples:
 }
 
 func newProjectListCmd() *cobra.Command {
-	var json bool
+	var outputJson bool
 
 	cmd := &cobra.Command{
 		Use:     "list",
@@ -132,7 +134,7 @@ Examples:
 			}
 			defer func() { err = errors.Join(err, s.close()) }()
 
-			if err := runProjectList(cmd.Context(), s, json); err != nil {
+			if err := runProjectList(cmd.Context(), s, outputJson); err != nil {
 				return fmt.Errorf("project list failed: %w", err)
 			}
 
@@ -140,13 +142,13 @@ Examples:
 		},
 	}
 
-	cmd.Flags().BoolVar(&json, "json", false, "Output as JSON")
+	cmd.Flags().BoolVar(&outputJson, "json", false, "Output as JSON")
 
 	return cmd
 }
 
 func newProjectShowCmd() *cobra.Command {
-	var json bool
+	var outputJson bool
 
 	cmd := &cobra.Command{
 		Use:   "show <name>",
@@ -167,7 +169,7 @@ Examples:
 			}
 			defer func() { err = errors.Join(err, s.close()) }()
 
-			if err := runProjectShow(cmd.Context(), s, args[0], json); err != nil {
+			if err := runProjectShow(cmd.Context(), s, args[0], outputJson); err != nil {
 				return fmt.Errorf("project show failed: %w", err)
 			}
 
@@ -175,7 +177,7 @@ Examples:
 		},
 	}
 
-	cmd.Flags().BoolVar(&json, "json", false, "Output as JSON")
+	cmd.Flags().BoolVar(&outputJson, "json", false, "Output as JSON")
 
 	return cmd
 }
@@ -244,7 +246,6 @@ Examples:
   nebi project delete myproject --delete-files            # Also remove the project directory, after confirmation
   nebi project delete myproject --delete-files --force    # Remove the project directory without confirmation`,
 		Args: cobra.MaximumNArgs(1),
-		// ValidArgsFunction: completeProjectRemove,
 		RunE: func(cmd *cobra.Command, args []string) (err error) {
 			s, err := createService(cmd.Context())
 			if err != nil {
@@ -382,12 +383,45 @@ func runProjectCreate(ctx context.Context, s *service, cfg local.CreateProjectRe
 	return nil
 }
 
-func runProjectList(ctx context.Context, s *service, json bool) error {
-	// TODO
+func runProjectList(ctx context.Context, s *service, outputJson bool) error {
+	projects, err := s.sdk.ListProjects(ctx)
+	if err != nil {
+		return fmt.Errorf("unable to request list project: %w", err)
+	}
+
+	if len(projects) == 0 {
+		if outputJson {
+			return writeJSON([]local.ProjectSummary{})
+		}
+
+		fmt.Fprintln(os.Stderr, "No tracked projects. Run 'nebi project create' to create one.")
+
+		return nil
+	}
+
+	if outputJson {
+		return writeJSON(projects)
+	}
+
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "NAME\tSTATE\tORIGIN\tORIGIN_ID\tID\tPATH")
+
+	for _, p := range projects {
+		// ORIGIN and ORIGIN_ID are always "-" for now. They come from the
+		// project's Remotes, which stay empty until sdk/remote lands.
+		// TODO: fill them from Remotes once sdk/remote lands.
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
+			p.Name, p.State, "-", "-", p.ID.String(), p.Path)
+	}
+
+	if err := w.Flush(); err != nil {
+		return fmt.Errorf("unable to write project list: %w", err)
+	}
+
 	return nil
 }
 
-func runProjectShow(ctx context.Context, s *service, name string, json bool) error {
+func runProjectShow(ctx context.Context, s *service, name string, outputJson bool) error {
 	return nil
 }
 
@@ -396,5 +430,16 @@ func runProjectRename(ctx context.Context, s *service, name, newName string) err
 }
 
 func runProjectDelete(ctx context.Context, s *service, cfg local.DeleteProjectOptions) error {
+	return nil
+}
+
+func writeJSON(v any) error {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+
+	if err := enc.Encode(v); err != nil {
+		return fmt.Errorf("unable to write JSON: %w", err)
+	}
+
 	return nil
 }

@@ -85,6 +85,8 @@ Examples:
 				return err
 			}
 
+			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
+
 			s, err := createService(cmd.Context())
 			if err != nil {
 				return err
@@ -132,6 +134,8 @@ Examples:
   nebi project list --json    # List projects in JSON format`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) (err error) {
+			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
+
 			s, err := createService(cmd.Context())
 			if err != nil {
 				return err
@@ -167,6 +171,8 @@ Examples:
   nebi project show myproject --json    # Show project details in JSON format`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) (err error) {
+			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
+
 			s, err := createService(cmd.Context())
 			if err != nil {
 				return err
@@ -201,6 +207,8 @@ Examples:
   nebi project rename myproject newname    # Rename myproject to newname`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) (err error) {
+			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
+
 			s, err := createService(cmd.Context())
 			if err != nil {
 				return err
@@ -251,6 +259,8 @@ Examples:
   nebi project delete myproject --delete-files --force    # Remove the project directory without confirmation`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) (err error) {
+			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
+
 			s, err := createService(cmd.Context())
 			if err != nil {
 				return err
@@ -275,7 +285,7 @@ Examples:
 func runProjectCreate(ctx context.Context, s *service, cfg local.CreateProjectRequest) error {
 	p, job, err := s.sdk.CreateProject(ctx, cfg)
 	if err != nil {
-		return fmt.Errorf("unable to create project %q: %w", cfg.Name, err)
+		return fmt.Errorf("create project request failed: %w", err)
 	}
 
 	fmt.Fprintf(os.Stderr, "Creating project %q at %s\n", p.Name, p.Path)
@@ -294,14 +304,14 @@ func runProjectCreate(ctx context.Context, s *service, cfg local.CreateProjectRe
 	case jobs.StatusCancelled:
 		return fmt.Errorf("the create job was cancelled; project %q is kept, remove it with 'nebi project delete %s'", p.Name, p.Name)
 	default:
-		return fmt.Errorf("%s; project %q is kept, remove it with 'nebi project delete %s'", res.Job.Error, p.Name, p.Name)
+		return fmt.Errorf("the create job failed: %s; project %q is kept, remove it with 'nebi project delete %s'", res.Job.Error, p.Name, p.Name)
 	}
 }
 
 func runProjectList(ctx context.Context, s *service, outputJson bool) error {
 	projects, err := s.sdk.ListProjects(ctx)
 	if err != nil {
-		return fmt.Errorf("unable to request list project: %w", err)
+		return fmt.Errorf("list projects request failed: %w", err)
 	}
 
 	if len(projects) == 0 {
@@ -344,7 +354,7 @@ func runProjectShow(ctx context.Context, s *service, name string, outputJson boo
 
 	p, err := s.sdk.GetProject(ctx, id)
 	if err != nil {
-		return fmt.Errorf("unable to request project %q: %w", name, err)
+		return fmt.Errorf("get project request failed: %w", err)
 	}
 
 	if outputJson {
@@ -385,7 +395,7 @@ func runProjectRename(ctx context.Context, s *service, name, newName string) err
 
 	p, err := s.sdk.RenameProject(ctx, id, newName)
 	if err != nil {
-		return fmt.Errorf("unable to rename project %q: %w", name, err)
+		return fmt.Errorf("rename project request failed: %w", err)
 	}
 
 	fmt.Fprintf(os.Stderr, "Renamed project %q to %q\n", name, p.Name)
@@ -487,7 +497,7 @@ func parseCreateProjectFlags(
 	if manifestFname != "" {
 		data, err := os.ReadFile(manifestFname)
 		if err != nil {
-			return fmt.Errorf("failed to read manifest file: %w", err)
+			return fmt.Errorf("unable to read manifest file: %w", err)
 		}
 
 		cfg.Manifest = string(data)
@@ -499,7 +509,7 @@ func parseCreateProjectFlags(
 	if buildSpec {
 		pkgs, err := parsePackages(packages)
 		if err != nil {
-			return fmt.Errorf("failed to parse packages: %w", err)
+			return err
 		}
 
 		cfg.Spec.Packages = pkgs
@@ -527,7 +537,7 @@ func writeJSON(v any) error {
 func findProjectID(ctx context.Context, s *service, name string) (uuid.UUID, error) {
 	projects, err := s.sdk.ListProjects(ctx)
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("unable to request list project: %w", err)
+		return uuid.Nil, fmt.Errorf("list projects request failed: %w", err)
 	}
 
 	for _, p := range projects {
@@ -536,7 +546,7 @@ func findProjectID(ctx context.Context, s *service, name string) (uuid.UUID, err
 		}
 	}
 
-	return uuid.Nil, fmt.Errorf("%w: project %q", local.ErrNotFound, name)
+	return uuid.Nil, fmt.Errorf("project %q %w", name, local.ErrNotFound)
 }
 
 // versionText returns the version number, or "-" when there is none.

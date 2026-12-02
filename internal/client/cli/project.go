@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nebari-dev/nebi/internal/artifact"
+	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 )
 
@@ -272,8 +273,29 @@ Examples:
 }
 
 func runProjectCreate(ctx context.Context, s *service, cfg local.CreateProjectRequest) error {
-	// TODO
-	return nil
+	p, job, err := s.sdk.CreateProject(ctx, cfg)
+	if err != nil {
+		return fmt.Errorf("unable to create project %q: %w", cfg.Name, err)
+	}
+
+	fmt.Fprintf(os.Stderr, "Creating project %q at %s\n", p.Name, p.Path)
+
+	// Wait before s.close: closing the runner cancels running jobs.
+	res, err := Wait(ctx, Runner(s.runner), job.ID, os.Stderr)
+	if err != nil {
+		return fmt.Errorf("unable to follow the create job: %w", err)
+	}
+
+	switch res.Job.Status {
+	case jobs.StatusCompleted:
+		fmt.Fprintf(os.Stderr, "Created project %q\n", p.Name)
+
+		return nil
+	case jobs.StatusCancelled:
+		return fmt.Errorf("the create job was cancelled; project %q is kept, remove it with 'nebi project delete %s'", p.Name, p.Name)
+	default:
+		return fmt.Errorf("%s; project %q is kept, remove it with 'nebi project delete %s'", res.Job.Error, p.Name, p.Name)
+	}
 }
 
 func runProjectList(ctx context.Context, s *service, outputJson bool) error {

@@ -394,6 +394,9 @@ func runProjectRename(ctx context.Context, s *service, name, newName string) err
 }
 
 func runProjectDelete(ctx context.Context, s *service, cfg local.DeleteProjectOptions) error {
+	// TODO(#664): write delete after this branch is rebased onto
+	// origin/ux-rework-dev. That brings in #694, which removes ErrFilesNotManaged
+	// and adds ErrProtectedPath, the behaviour the delete help describes.
 	return nil
 }
 

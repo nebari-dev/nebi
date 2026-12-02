@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -70,7 +71,7 @@ Examples:
   nebi project create myproject --from-file ./pixi.toml                      # Create a project from a pixi.toml file
   nebi project create myproject --from-file ./pixi.toml --path ./myproject   # Create a project in the given directory`,
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) (err error) {
 			cfg.Name = args[0]
 
 			if err := parseCreateProjectFlags(&cfg, packages, manifestFname); err != nil {
@@ -78,8 +79,13 @@ Examples:
 				return err
 			}
 
-			err := runProjectCreate(cfg)
+			s, err := createService(cmd.Context())
 			if err != nil {
+				return err
+			}
+			defer func() { err = errors.Join(err, s.close()) }()
+
+			if err := runProjectCreate(cmd.Context(), s, cfg); err != nil {
 				return fmt.Errorf("project create failed: %w", err)
 			}
 
@@ -119,9 +125,14 @@ Examples:
   nebi project list           # List projects
   nebi project list --json    # List projects in JSON format`,
 		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			err := runProjectList(json)
+		RunE: func(cmd *cobra.Command, args []string) (err error) {
+			s, err := createService(cmd.Context())
 			if err != nil {
+				return err
+			}
+			defer func() { err = errors.Join(err, s.close()) }()
+
+			if err := runProjectList(cmd.Context(), s, json); err != nil {
 				return fmt.Errorf("project list failed: %w", err)
 			}
 
@@ -149,9 +160,14 @@ Examples:
   nebi project show myproject           # Show project details
   nebi project show myproject --json    # Show project details in JSON format`,
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			err := runProjectShow(args[0], json)
+		RunE: func(cmd *cobra.Command, args []string) (err error) {
+			s, err := createService(cmd.Context())
 			if err != nil {
+				return err
+			}
+			defer func() { err = errors.Join(err, s.close()) }()
+
+			if err := runProjectShow(cmd.Context(), s, args[0], json); err != nil {
 				return fmt.Errorf("project show failed: %w", err)
 			}
 
@@ -178,9 +194,14 @@ Usage:
 Examples:
   nebi project rename myproject newname    # Rename myproject to newname`,
 		Args: cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			err := runProjectRename(args[0], args[1])
+		RunE: func(cmd *cobra.Command, args []string) (err error) {
+			s, err := createService(cmd.Context())
 			if err != nil {
+				return err
+			}
+			defer func() { err = errors.Join(err, s.close()) }()
+
+			if err := runProjectRename(cmd.Context(), s, args[0], args[1]); err != nil {
 				return fmt.Errorf("project rename failed: %w", err)
 			}
 
@@ -224,9 +245,14 @@ Examples:
   nebi project delete myproject --delete-files --force    # Remove the project directory without confirmation`,
 		Args: cobra.MaximumNArgs(1),
 		// ValidArgsFunction: completeProjectRemove,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			err := runProjectDelete(cfg)
+		RunE: func(cmd *cobra.Command, args []string) (err error) {
+			s, err := createService(cmd.Context())
 			if err != nil {
+				return err
+			}
+			defer func() { err = errors.Join(err, s.close()) }()
+
+			if err := runProjectDelete(cmd.Context(), s, cfg); err != nil {
 				return fmt.Errorf("project delete failed: %w", err)
 			}
 
@@ -351,24 +377,24 @@ func parsePackage(s string) (artifact.Package, error) {
 	return p, nil
 }
 
-func runProjectCreate(cfg local.CreateProjectRequest) error {
+func runProjectCreate(ctx context.Context, s *service, cfg local.CreateProjectRequest) error {
 	// TODO
 	return nil
 }
 
-func runProjectList(json bool) error {
+func runProjectList(ctx context.Context, s *service, json bool) error {
 	// TODO
 	return nil
 }
 
-func runProjectShow(name string, json bool) error {
+func runProjectShow(ctx context.Context, s *service, name string, json bool) error {
 	return nil
 }
 
-func runProjectRename(name, newName string) error {
+func runProjectRename(ctx context.Context, s *service, name, newName string) error {
 	return nil
 }
 
-func runProjectDelete(cfg local.DeleteProjectOptions) error {
+func runProjectDelete(ctx context.Context, s *service, cfg local.DeleteProjectOptions) error {
 	return nil
 }

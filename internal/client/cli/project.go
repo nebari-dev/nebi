@@ -356,6 +356,18 @@ func runProjectShow(ctx context.Context, s *service, name string, outputJson boo
 }
 
 func runProjectRename(ctx context.Context, s *service, name, newName string) error {
+	id, err := findProjectID(ctx, s, name)
+	if err != nil {
+		return err
+	}
+
+	p, err := s.sdk.RenameProject(ctx, id, newName)
+	if err != nil {
+		return fmt.Errorf("unable to rename project %q: %w", name, err)
+	}
+
+	fmt.Fprintf(os.Stderr, "Renamed project %q to %q\n", name, p.Name)
+
 	return nil
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 
 	"github.com/glebarez/sqlite"
@@ -104,11 +105,27 @@ func createService(ctx context.Context) (_ *service, err error) {
 		return nil, err
 	}
 
-	// TODO(#664): run RecoverDeletes here, right after taking the lock
-	// (#664, #667). Decide whether RecoverInPlaceSolves runs too, as in
-	// boot's recover.
+	s.recover(ctx)
 
 	return s, nil
+}
+
+// recover finishes what an earlier process left incomplete, as boot's
+// recover does. A failure is not fatal: the records stay, and the next
+// start tries again.
+func (s *service) recover(ctx context.Context) {
+	started, err := s.sdk.RecoverDeletes(ctx)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: unable to finish interrupted project deletes: %v\n", err)
+	}
+
+	for _, j := range started {
+		fmt.Fprintf(os.Stderr, "Removing the files of a project whose delete was interrupted (job %s)\n", j.ID)
+	}
+
+	if err := s.sdk.RecoverInPlaceSolves(ctx); err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: unable to restore the files of interrupted version solves: %v\n", err)
+	}
 }
 
 // close closes the job runner, the SDK service and the database, then

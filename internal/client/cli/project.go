@@ -1,0 +1,374 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/nebari-dev/nebi/internal/artifact"
+	"github.com/nebari-dev/nebi/internal/client/sdk/local"
+)
+
+func newProjectCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "project",
+		Short: "Manage projects",
+	}
+
+	createCmd := newProjectCreateCmd()
+	listCmd := newProjectListCmd()
+	showCmd := newProjectShowCmd()
+	renameCmd := newProjectRenameCmd()
+	deleteCmd := newProjectDeleteCmd()
+
+	cmd.AddCommand(createCmd)
+	cmd.AddCommand(listCmd)
+	cmd.AddCommand(showCmd)
+	cmd.AddCommand(renameCmd)
+	cmd.AddCommand(deleteCmd)
+
+	return cmd
+}
+
+func newProjectCreateCmd() *cobra.Command {
+	var (
+		packages      []string
+		manifestFname string
+	)
+
+	cfg := local.CreateProjectRequest{
+		Spec: &artifact.Spec{},
+	}
+
+	cmd := &cobra.Command{
+		Use:   "create <name>",
+		Short: "Create a new project",
+		Long: `Create a new project and register it for tracking.
+
+The manifest is supplied in one of two ways, which cannot be combined:
+  --platform, --channel, --package   Build a new pixi.toml from flags. At least
+                                     one --platform and one --channel are required.
+  --from-file <pixi.toml>            Copy an existing pixi.toml file. It must declare
+                                     at least one platform. Its [workspace].name is
+                                     set to <name>.
+
+The project directory is set with --path. When --path is omitted, the directory
+is ~/nebi-projects/<name>, or $NEBI_PROJECTS_DIR/<name> when it is set. The
+manifest is written to pixi.toml in that directory, which must not already
+contain a pixi.toml.
+
+Usage:
+  nebi project create <name> [--path <dir>] [--platform <platform>]... [--channel <channel>]...
+                             [--package <spec>]... [--from-file <pixi.toml>]
+                             [--description <text>] [--tag <tag>]... [--install]
+
+Examples:
+  nebi project create myproject --platform linux-64 --channel conda-forge    # Create a project from flags
+  nebi project create myproject --from-file ./pixi.toml                      # Create a project from a pixi.toml file
+  nebi project create myproject --from-file ./pixi.toml --path ./myproject   # Create a project in the given directory`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg.Name = args[0]
+
+			if err := parseCreateProjectFlags(&cfg, packages, manifestFname); err != nil {
+				// parseCreateProjectFlags returns formatted error, use as is
+				return err
+			}
+
+			err := runProjectCreate(cfg)
+			if err != nil {
+				return fmt.Errorf("project create failed: %w", err)
+			}
+
+			return nil
+		},
+	}
+
+	f := cmd.Flags()
+	f.StringVar(&cfg.Path, "path", "", "Project directory; may be an existing directory that has no pixi.toml. 'nebi project delete --delete-files' removes it with all its contents (default: ~/nebi-projects/<name>, or $NEBI_PROJECTS_DIR/<name> when it is set)")
+	f.StringSliceVar(&cfg.Spec.Platforms, "platform", nil, "Target platform (may be repeated)")
+	f.StringSliceVar(&cfg.Spec.Channels, "channel", nil, "Conda channel (may be repeated)")
+	f.StringArrayVar(&packages, "package", nil, "Package specification (may be repeated)")
+	f.StringVar(&manifestFname, "from-file", "", "Path to a pixi.toml file to use as the manifest; cannot be combined with --platform, --channel or --package")
+	f.StringVar(&cfg.Description, "description", "", "Description written to [workspace].description in pixi.toml")
+	f.StringSliceVar(&cfg.Tags, "tag", nil, "Tag for the project's first version (may be repeated)")
+	f.BoolVar(&cfg.Install, "install", false, "Also run pixi install after pixi lock")
+
+	cmd.MarkFlagDirname("path")
+	cmd.MarkFlagFilename("from-file", "toml")
+
+	return cmd
+}
+
+func newProjectListCmd() *cobra.Command {
+	var json bool
+
+	cmd := &cobra.Command{
+		Use:     "list",
+		Aliases: []string{"ls"},
+		Short:   "List tracked projects",
+		Long: `List all projects tracked by nebi.
+
+Usage:
+  nebi project list [--json]
+
+Examples:
+  nebi project list           # List projects
+  nebi project list --json    # List projects in JSON format`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			err := runProjectList(json)
+			if err != nil {
+				return fmt.Errorf("project list failed: %w", err)
+			}
+
+			return nil
+		},
+	}
+
+	cmd.Flags().BoolVar(&json, "json", false, "Output as JSON")
+
+	return cmd
+}
+
+func newProjectShowCmd() *cobra.Command {
+	var json bool
+
+	cmd := &cobra.Command{
+		Use:   "show <name>",
+		Short: "Show the details of a project",
+		Long: `Show the details of a tracked project.
+
+Usage:
+  nebi project show <name> [--json]
+
+Examples:
+  nebi project show myproject           # Show project details
+  nebi project show myproject --json    # Show project details in JSON format`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			err := runProjectShow(args[0], json)
+			if err != nil {
+				return fmt.Errorf("project show failed: %w", err)
+			}
+
+			return nil
+		},
+	}
+
+	cmd.Flags().BoolVar(&json, "json", false, "Output as JSON")
+
+	return cmd
+}
+
+func newProjectRenameCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "rename <name> <new-name>",
+		Short: "Rename a project",
+		Long: `Rename a tracked project. The new name is validated against the same rules
+that apply to 'nebi project create'. The project directory and the name in
+pixi.toml are not changed.
+
+Usage:
+  nebi project rename <name> <new-name>
+
+Examples:
+  nebi project rename myproject newname    # Rename myproject to newname`,
+		Args: cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			err := runProjectRename(args[0], args[1])
+			if err != nil {
+				return fmt.Errorf("project rename failed: %w", err)
+			}
+
+			return nil
+		},
+	}
+
+	return cmd
+}
+
+func newProjectDeleteCmd() *cobra.Command {
+	var (
+		cfg   local.DeleteProjectOptions
+		force bool
+	)
+
+	cmd := &cobra.Command{
+		Use:     "delete <name>",
+		Aliases: []string{"rm"},
+		Short:   "Delete a project",
+		Long: `Delete a tracked project.
+
+Without --delete-files, nebi's records of the project are removed. The files
+in the project directory are left in place, and the directory path is printed.
+
+With --delete-files, the whole project directory is also removed, including
+files nebi did not write, whether nebi created the directory or the project
+was created in an existing one. Before anything is removed, the directory is
+printed with a warning that everything in it will be removed, and
+confirmation is requested. --force skips the confirmation. When the input is
+not a terminal, the command refuses unless --force is given.
+
+A project that was pushed to a server is not deleted from the server.
+
+Usage:
+  nebi project delete <name> [--delete-files] [--force]
+
+Examples:
+  nebi project delete myproject                           # Delete the project and leave its files in place
+  nebi project delete myproject --delete-files            # Also remove the project directory, after confirmation
+  nebi project delete myproject --delete-files --force    # Remove the project directory without confirmation`,
+		Args: cobra.MaximumNArgs(1),
+		// ValidArgsFunction: completeProjectRemove,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			err := runProjectDelete(cfg)
+			if err != nil {
+				return fmt.Errorf("project delete failed: %w", err)
+			}
+
+			return nil
+		},
+	}
+
+	cmd.Flags().BoolVar(&cfg.DeleteFiles, "delete-files", false,
+		"Also remove the whole project directory, including files nebi did not write")
+	cmd.Flags().BoolVar(&force, "force", false, "Skip the confirmation prompt")
+
+	return cmd
+}
+
+func parseCreateProjectFlags(
+	cfg *local.CreateProjectRequest,
+	packages []string,
+	manifestFname string,
+) error {
+	buildSpec := len(cfg.Spec.Platforms) > 0 || len(cfg.Spec.Channels) > 0 || len(packages) > 0
+	if manifestFname != "" && buildSpec {
+		return fmt.Errorf(
+			"--from-file cannot be combined with --platform, --channel or --package")
+	}
+
+	if manifestFname != "" {
+		data, err := os.ReadFile(manifestFname)
+		if err != nil {
+			return fmt.Errorf("failed to read manifest file: %w", err)
+		}
+
+		cfg.Manifest = string(data)
+		cfg.Spec = nil
+
+		return nil
+	}
+
+	if buildSpec {
+		pkgs, err := parsePackages(packages)
+		if err != nil {
+			return fmt.Errorf("failed to parse packages: %w", err)
+		}
+
+		cfg.Spec.Packages = pkgs
+
+		return nil
+	}
+
+	return fmt.Errorf("either --from-file, or --platform and --channel (and optionally --package), is required")
+}
+
+const packageOperatorChar = "=<>!~"
+
+func parsePackages(in []string) ([]artifact.Package, error) {
+	pkgs := make([]artifact.Package, 0, len(in))
+
+	for _, s := range in {
+		for rest := s; ; {
+			v := rest
+			if i := packageListComma(rest); i >= 0 {
+				v, rest = rest[:i], rest[i+1:]
+			} else {
+				rest = ""
+			}
+
+			p, err := parsePackage(v)
+			if err != nil {
+				return nil, fmt.Errorf("invalid --package value %q: %w", s, err)
+			}
+
+			pkgs = append(pkgs, p)
+			if rest == "" {
+				break
+			}
+		}
+	}
+
+	return pkgs, nil
+}
+
+// packageListComma returns the index of the first comma in s that is followed,
+// after optional spaces, by a letter or '_', or -1 if there is none.
+func packageListComma(s string) int {
+	for i := 0; ; {
+		j := strings.IndexByte(s[i:], ',')
+		if j < 0 {
+			return -1
+		}
+
+		i += j + 1
+		t := strings.TrimLeft(s[i:], " ")
+		if t != "" && (t[0] == '_' || 'a' <= t[0]|0x20 && t[0]|0x20 <= 'z') {
+			return i - 1
+		}
+	}
+}
+
+func parsePackage(s string) (artifact.Package, error) {
+	v := strings.TrimSpace(s)
+	name, rest := v, ""
+
+	if i := strings.IndexAny(v, packageOperatorChar+" "); i >= 0 {
+		name, rest = v[:i], strings.TrimLeft(v[i:], " ")
+	}
+
+	if name == "" {
+		return artifact.Package{}, errors.New("missing package name")
+	}
+
+	constraint := strings.TrimLeft(rest, packageOperatorChar)
+
+	p := artifact.Package{
+		Name:       name,
+		Operator:   rest[:len(rest)-len(constraint)],
+		Constraint: strings.TrimLeft(constraint, " "),
+	}
+
+	if _, err := p.VersionSpec(); err != nil {
+		return artifact.Package{}, err
+	}
+
+	return p, nil
+}
+
+func runProjectCreate(cfg local.CreateProjectRequest) error {
+	// TODO
+	return nil
+}
+
+func runProjectList(json bool) error {
+	// TODO
+	return nil
+}
+
+func runProjectShow(name string, json bool) error {
+	return nil
+}
+
+func runProjectRename(name, newName string) error {
+	return nil
+}
+
+func runProjectDelete(cfg local.DeleteProjectOptions) error {
+	return nil
+}

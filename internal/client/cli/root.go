@@ -2,6 +2,9 @@ package cli
 
 import "github.com/spf13/cobra"
 
+// TODO: handle Ctrl-C. Build the context with signal.NotifyContext and run
+// the root command with ExecuteContext, so that Ctrl-C ends cmd.Context()
+// and Wait cancels a job running in this process.
 func NewRootCmd() *cobra.Command {
 	rootCmd := &cobra.Command{
 		Use:   "nebi",

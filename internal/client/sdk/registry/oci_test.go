@@ -1,0 +1,858 @@
+package registry
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nebari-dev/nebi/internal/oci"
+	"github.com/opencontainers/go-digest"
+	specs "github.com/opencontainers/image-spec/specs-go"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"oras.land/oras-go/v2/registry/remote"
+)
+
+func newOCIEnv(t *testing.T) contractEnv {
+	reg := newTestRegistry(t)
+	return contractEnv{
+		registry: reg.open("", ""),
+		failPutPartway: func(b Bundle) {
+			// Put stores pixi.toml before pixi.lock.
+			reg.set(func(r *testRegistry) { r.failUpload[digest.FromBytes(b.Lock).String()] = true })
+		},
+		failDeletePartway: func() { reg.set(func(r *testRegistry) { r.failDeletes = 1 }) },
+		corrupt: func(data []byte) {
+			reg.set(func(r *testRegistry) { r.corrupt[digest.FromBytes(data).String()] = true })
+		},
+		tag: func(repository, id, tag string) {
+			repo := reg.repository(repository)
+			desc, err := repo.Resolve(context.Background(), id)
+			if err != nil {
+				t.Fatalf("resolving %s: %v", id, err)
+			}
+			if err := repo.Tag(context.Background(), desc, tag); err != nil {
+				t.Fatalf("tagging %s: %v", id, err)
+			}
+		},
+	}
+}
+
+// repository is a plain oras client for the test registry, standing in
+// for other tools.
+func (r *testRegistry) repository(name string) *remote.Repository {
+	r.t.Helper()
+	repo, err := remote.NewRepository(r.host + "/" + name)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	repo.PlainHTTP = true
+	return repo
+}
+
+type testLayer struct {
+	mediaType, title string
+	data             []byte
+}
+
+// pushManifest stores an artifact built by hand in the repository "env",
+// for bundles the OCI implementation would not write itself.
+func (r *testRegistry) pushManifest(tag, configMediaType string, layers ...testLayer) {
+	r.t.Helper()
+	ctx := context.Background()
+	repo := r.repository("env")
+	push := func(mediaType string, data []byte, annotations map[string]string) ocispec.Descriptor {
+		desc := ocispec.Descriptor{MediaType: mediaType, Digest: digest.FromBytes(data), Size: int64(len(data)), Annotations: annotations}
+		if err := repo.Push(ctx, desc, bytes.NewReader(data)); err != nil {
+			r.t.Fatalf("pushing blob: %v", err)
+		}
+		return desc
+	}
+	m := ocispec.Manifest{MediaType: ocispec.MediaTypeImageManifest, Config: push(configMediaType, []byte("{}"), nil)}
+	m.SchemaVersion = 2
+	for _, l := range layers {
+		m.Layers = append(m.Layers, push(l.mediaType, l.data, map[string]string{ocispec.AnnotationTitle: l.title}))
+	}
+	data, err := json.Marshal(m)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	desc := ocispec.Descriptor{MediaType: ocispec.MediaTypeImageManifest, Digest: digest.FromBytes(data), Size: int64(len(data))}
+	if err := repo.PushReference(ctx, desc, bytes.NewReader(data), tag); err != nil {
+		r.t.Fatalf("pushing manifest: %v", err)
+	}
+}
+
+func TestOCIContract(t *testing.T) {
+	runContract(t, newOCIEnv)
+}
+
+func TestNewRegistry(t *testing.T) {
+	for _, kind := range []Kind{"", "s3"} {
+		_, err := NewRegistry(RegistryConfig{Kind: kind, Host: "ghcr.io"})
+		wantErr(t, fmt.Sprintf("kind %q", kind), err, ErrUnknownKind)
+	}
+	for name, cfg := range map[string]RegistryConfig{
+		"unknown setting": {Kind: KindOCI, Host: "ghcr.io", Settings: map[string]string{"bucket": "b"}},
+		"no host":         {Kind: KindOCI},
+		"bad host":        {Kind: KindOCI, Host: "not a host"},
+	} {
+		_, err := NewRegistry(cfg)
+		wantErr(t, name, err, ErrInvalidConfig)
+	}
+	b, err := NewRegistry(RegistryConfig{Kind: KindOCI, Host: "localhost:5000", Settings: map[string]string{}})
+	if err != nil {
+		t.Fatalf("NewRegistry: %v", err)
+	}
+	if _, ok := b.(AssetFetcher); !ok {
+		t.Error("the OCI implementation is not an AssetFetcher")
+	}
+}
+
+// Capabilities and NewRegistry make no request, and nothing is known about
+// a host until the registry tests in #718 fill in a table.
+func TestOCICapabilitiesMakeNoRequest(t *testing.T) {
+	reg := newTestRegistry(t)
+	b := reg.open("u", "p")
+	if got := b.Capabilities(); got != (Capabilities{Delete: Unknown, Browse: Unknown}) {
+		t.Errorf("Capabilities = %+v", got)
+	}
+	if got := reg.requestLog(); len(got) != 0 {
+		t.Errorf("requests made: %q", got)
+	}
+}
+
+func TestOCICheck(t *testing.T) {
+	ctx := context.Background()
+	basic := func(r *testRegistry) { r.user, r.pass = "u", "right" }
+	bearer := func(r *testRegistry) { r.user, r.pass, r.bearer = "u", "right", true }
+	cases := []struct {
+		name             string
+		setup            func(r *testRegistry)
+		username, secret string
+		want             error
+	}{
+		{"open registry", nil, "", "", nil},
+		{"basic, accepted", basic, "u", "right", nil},
+		{"basic, refused", basic, "u", "wrong", ErrAuthFailed},
+		{"basic, username without secret", basic, "u", "", ErrAuthFailed},
+		{"bearer, accepted", bearer, "u", "right", nil},
+		{"bearer, refused by the token server", bearer, "u", "wrong", ErrAuthFailed},
+		{"bearer, token server fails", func(r *testRegistry) { bearer(r); r.tokenStatus = http.StatusBadGateway }, "u", "right", ErrUnreachable},
+		// With no credentials there is nothing to accept: a registry that
+		// answers is reachable, as public registries that refuse an
+		// anonymous /v2/ request still serve public repositories.
+		{"no credentials, registry asks for basic", basic, "", "", nil},
+		{"no credentials, registry asks for a token", bearer, "", "", nil},
+		{"server error", func(r *testRegistry) { r.status = http.StatusServiceUnavailable }, "", "", ErrUnreachable},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			reg := newTestRegistry(t)
+			if c.setup != nil {
+				reg.set(c.setup)
+			}
+			err := reg.open(c.username, c.secret).Check(ctx)
+			if c.want == nil && err != nil {
+				t.Fatalf("Check = %v, want nil", err)
+			}
+			if c.want != nil {
+				wantErr(t, "Check", err, c.want)
+			}
+		})
+	}
+
+	t.Run("not a registry", func(t *testing.T) {
+		srv := httptest.NewServer(http.NotFoundHandler())
+		defer srv.Close()
+		u, _ := url.Parse(srv.URL)
+		b, err := NewRegistry(RegistryConfig{Kind: KindOCI, Host: u.Host, PlainHTTP: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = b.Check(ctx)
+		wantErr(t, "Check", err, ErrUnreachable)
+		if errors.Is(err, ErrReferenceNotFound) {
+			t.Errorf("Check also reports a missing reference: %v", err)
+		}
+	})
+	t.Run("stopped", func(t *testing.T) {
+		reg := newTestRegistry(t)
+		reg.srv.Close()
+		wantErr(t, "Check", reg.open("", "").Check(ctx), ErrUnreachable)
+	})
+}
+
+func TestOCITypedErrors(t *testing.T) {
+	ctx := context.Background()
+	ref := Ref{Repository: "env", Tag: "v1"}
+
+	t.Run("wrong credentials", func(t *testing.T) {
+		for _, bearer := range []bool{false, true} {
+			reg := newTestRegistry(t)
+			reg.set(func(r *testRegistry) { r.user, r.pass, r.bearer = "u", "right", bearer })
+			b := reg.open("u", "wrong")
+			_, err := b.Put(ctx, "env", "v1", bundle("a"), io.Discard)
+			wantErr(t, fmt.Sprintf("Put (bearer %v)", bearer), err, ErrAuthFailed)
+			_, err = b.Stat(ctx, ref)
+			wantErr(t, fmt.Sprintf("Stat (bearer %v)", bearer), err, ErrAuthFailed)
+		}
+	})
+	t.Run("needs credentials and got none", func(t *testing.T) {
+		for _, bearer := range []bool{false, true} {
+			reg := newTestRegistry(t)
+			reg.set(func(r *testRegistry) { r.user, r.pass, r.bearer = "u", "right", bearer })
+			_, err := reg.open("", "").Stat(ctx, ref)
+			wantErr(t, fmt.Sprintf("Stat (bearer %v)", bearer), err, ErrAuthFailed)
+		}
+	})
+	t.Run("token server refuses with 400", func(t *testing.T) {
+		reg := newTestRegistry(t)
+		reg.set(func(r *testRegistry) {
+			r.user, r.pass, r.bearer, r.tokenStatus = "u", "right", true, http.StatusBadRequest
+		})
+		_, err := reg.open("u", "right").Stat(ctx, ref)
+		wantErr(t, "Stat", err, ErrAuthFailed)
+	})
+	t.Run("no push rights", func(t *testing.T) {
+		for _, bearer := range []bool{false, true} {
+			reg := newTestRegistry(t)
+			obj := mustPut(t, reg.open("", ""), "env", "v1", bundle("a"))
+			reg.set(func(r *testRegistry) { r.user, r.pass, r.bearer, r.readOnly = "u", "right", bearer, true })
+			b := reg.open("u", "right")
+			_, err := b.Put(ctx, "env", "v2", bundle("b"), io.Discard)
+			wantErr(t, fmt.Sprintf("Put (bearer %v)", bearer), err, ErrDenied)
+			wantErr(t, fmt.Sprintf("Delete (bearer %v)", bearer), b.Delete(ctx, "env", obj.ID), ErrDenied)
+			if _, err := b.Stat(ctx, ref); err != nil {
+				t.Errorf("Stat with read rights: %v", err)
+			}
+		}
+	})
+	t.Run("unreachable", func(t *testing.T) {
+		reg := newTestRegistry(t)
+		b := reg.open("", "")
+		reg.srv.Close()
+		_, err := b.Stat(ctx, ref)
+		wantErr(t, "Stat", err, ErrUnreachable)
+		_, err = b.Put(ctx, "env", "v1", bundle("a"), io.Discard)
+		wantErr(t, "Put", err, ErrUnreachable)
+	})
+	t.Run("server error", func(t *testing.T) {
+		reg := newTestRegistry(t)
+		reg.set(func(r *testRegistry) { r.status = http.StatusInternalServerError })
+		_, err := reg.open("", "").Stat(ctx, ref)
+		wantErr(t, "Stat", err, ErrUnreachable)
+	})
+	t.Run("rate limited", func(t *testing.T) {
+		reg := newTestRegistry(t)
+		reg.set(func(r *testRegistry) { r.status = http.StatusTooManyRequests })
+		_, err := reg.open("", "").Stat(ctx, ref)
+		wantErr(t, "Stat", err, ErrUnreachable)
+
+		reg = newTestRegistry(t)
+		reg.set(func(r *testRegistry) {
+			r.user, r.pass, r.bearer, r.tokenStatus = "u", "right", true, http.StatusTooManyRequests
+		})
+		_, err = reg.open("u", "right").Stat(ctx, ref)
+		wantErr(t, "Stat with a rate-limited token server", err, ErrUnreachable)
+	})
+	t.Run("connection dropped while reading", func(t *testing.T) {
+		reg := newTestRegistry(t)
+		b := reg.open("", "")
+		mustPut(t, b, "env", "v1", bundle("a"))
+		reg.set(func(r *testRegistry) { r.truncate[digest.FromBytes(bundle("a").Lock).String()] = true })
+		_, _, err := b.Get(ctx, ref)
+		wantErr(t, "Get", err, ErrUnreachable)
+		if errors.Is(err, ErrBundleCorrupt) {
+			t.Errorf("a dropped connection is reported as corrupt content: %v", err)
+		}
+	})
+	t.Run("corrupt manifest", func(t *testing.T) {
+		reg := newTestRegistry(t)
+		body := []byte(`{"schemaVersion":2}`)
+		reg.set(func(r *testRegistry) {
+			r.manifests["v1"] = fakeManifest{ocispec.MediaTypeImageManifest, body, digest.FromBytes([]byte("other")).String()}
+		})
+		_, err := reg.open("", "").Stat(ctx, ref)
+		wantErr(t, "Stat", err, ErrBundleCorrupt)
+	})
+	t.Run("manifest over the size limit", func(t *testing.T) {
+		reg := newTestRegistry(t)
+		body := bytes.Repeat([]byte(" "), maxManifestBytes+1)
+		reg.set(func(r *testRegistry) {
+			r.manifests["v1"] = fakeManifest{ocispec.MediaTypeImageManifest, body, digest.FromBytes(body).String()}
+		})
+		_, err := reg.open("", "").Stat(ctx, ref)
+		wantErr(t, "Stat", err, ErrBundleTooLarge)
+	})
+	t.Run("not a nebi bundle", func(t *testing.T) {
+		reg := newTestRegistry(t)
+		toml := testLayer{oci.MediaTypePixiToml, "pixi.toml", bundle("a").Manifest}
+		lock := testLayer{oci.MediaTypePixiLock, "pixi.lock", bundle("a").Lock}
+		reg.pushManifest("image", ocispec.MediaTypeImageConfig, testLayer{ocispec.MediaTypeImageLayer, "layer", []byte("x")})
+		reg.pushManifest("wrong-config", ocispec.MediaTypeImageConfig, toml, lock)
+		reg.pushManifest("no-lock", oci.MediaTypePixiConfig, toml)
+		reg.pushManifest("two-tomls", oci.MediaTypePixiConfig, toml, toml, lock)
+		reg.pushManifest("unknown-layer", oci.MediaTypePixiConfig, toml, lock, testLayer{"application/x-other", "x", []byte("x")})
+		reg.pushManifest("wrong-title", oci.MediaTypePixiConfig, testLayer{oci.MediaTypePixiToml, "other.toml", bundle("a").Manifest}, lock)
+		// A Docker schema 1 manifest's digest is not the digest of the
+		// body served, because the signature is stripped.
+		sha512Manifest, _ := json.Marshal(ocispec.Manifest{
+			Versioned: specs.Versioned{SchemaVersion: 2},
+			MediaType: ocispec.MediaTypeImageManifest,
+			Config:    descriptor(oci.MediaTypePixiConfig, []byte("{}"), ""),
+			Layers: []ocispec.Descriptor{
+				{MediaType: oci.MediaTypePixiToml, Digest: digest.SHA512.FromBytes(bundle("a").Manifest), Size: int64(len(bundle("a").Manifest)), Annotations: map[string]string{ocispec.AnnotationTitle: "pixi.toml"}},
+				descriptor(oci.MediaTypePixiLock, bundle("a").Lock, "pixi.lock"),
+			},
+		})
+		reg.set(func(r *testRegistry) {
+			r.manifests["sha512"] = fakeManifest{ocispec.MediaTypeImageManifest, sha512Manifest, digest.FromBytes(sha512Manifest).String()}
+			r.manifests["schema1"] = fakeManifest{"application/vnd.docker.distribution.manifest.v1+prettyjws", []byte("{}"), digest.FromBytes([]byte("signed")).String()}
+		})
+		b := reg.open("", "")
+		for _, tag := range []string{"sha512", "schema1", "image", "wrong-config", "no-lock", "two-tomls", "unknown-layer", "wrong-title"} {
+			r := Ref{Repository: "env", Tag: tag}
+			_, err := b.Stat(ctx, r)
+			wantErr(t, "Stat "+tag, err, ErrNotNebiBundle)
+			_, _, err = b.Get(ctx, r)
+			wantErr(t, "Get "+tag, err, ErrNotNebiBundle)
+			_, _, err = b.GetManifest(ctx, r)
+			wantErr(t, "GetManifest "+tag, err, ErrNotNebiBundle)
+		}
+	})
+	t.Run("deletes turned off", func(t *testing.T) {
+		reg := newTestRegistry(t)
+		b := reg.open("", "")
+		obj := mustPut(t, b, "env", "v1", bundle("a"))
+		reg.set(func(r *testRegistry) { r.deletesDisabled = true })
+		wantErr(t, "Delete", b.Delete(ctx, "env", obj.ID), ErrDeleteUnsupported)
+		if _, err := b.Stat(ctx, ref); err != nil {
+			t.Errorf("the refused Delete removed the object: %v", err)
+		}
+	})
+	t.Run("no catalog", func(t *testing.T) {
+		reg := newTestRegistry(t)
+		b := reg.open("", "")
+		mustPut(t, b, "env", "v1", bundle("a"))
+		reg.set(func(r *testRegistry) { r.noCatalog = true })
+		_, _, err := b.ListRepositories(ctx, "", Page{})
+		wantErr(t, "ListRepositories", err, ErrBrowseUnsupported)
+		// A registry that refuses the credentials themselves says so.
+		basic := newTestRegistry(t)
+		basic.set(func(r *testRegistry) { r.user, r.pass = "u", "right" })
+		_, _, err = basic.open("u", "wrong").ListRepositories(ctx, "", Page{})
+		wantErr(t, "ListRepositories with refused credentials", err, ErrAuthFailed)
+		// ghcr.io and Docker Hub refuse the catalog scope at the token
+		// server, also to valid credentials.
+		for _, status := range []int{http.StatusForbidden, http.StatusBadRequest, http.StatusUnauthorized} {
+			reg := newTestRegistry(t)
+			reg.set(func(r *testRegistry) { r.user, r.pass, r.bearer, r.catalogTokenStatus = "u", "right", true, status })
+			_, _, err := reg.open("u", "right").ListRepositories(ctx, "", Page{})
+			wantErr(t, fmt.Sprintf("ListRepositories, token server answers %d", status), err, ErrBrowseUnsupported)
+		}
+		if _, _, err := b.ListTags(ctx, "env", Page{}); err != nil {
+			t.Errorf("ListTags without a catalog: %v", err)
+		}
+	})
+}
+
+// registry:2 (distribution 2.8) ignores n and last on tag listings and
+// returns every tag; the pages are still right.
+func TestOCIListTagsWhenRegistryIgnoresPaging(t *testing.T) {
+	ctx := context.Background()
+	reg := newTestRegistry(t)
+	b := reg.open("", "")
+	var tags []string
+	for _, tag := range []string{"t1", "t2", "t3", "t4", "t5"} {
+		tags = append(tags, tag)
+		mustPut(t, b, "env", tag, bundle(tag))
+	}
+	reg.set(func(r *testRegistry) { r.ignoreTagPaging = true })
+	for _, limit := range []int{1, 2, 0} {
+		got := listAll(t, limit, func(p Page) ([]string, string, error) {
+			page, next, err := b.ListTags(ctx, "env", p)
+			var names []string
+			for _, info := range page {
+				names = append(names, info.Name)
+			}
+			return names, next, err
+		})
+		if !slices.Equal(got, tags) {
+			t.Errorf("limit %d: listed %q, want %q", limit, got, tags)
+		}
+	}
+}
+
+// A registry that ignores last but keeps sending a next page must not keep
+// the listing going forever.
+func TestOCIListTagsStopsWhenPagesRepeat(t *testing.T) {
+	reg := newTestRegistry(t)
+	b := reg.open("", "")
+	for _, tag := range []string{"t1", "t2", "t3"} {
+		mustPut(t, b, "env", tag, bundle(tag))
+	}
+	reg.set(func(r *testRegistry) { r.ignoreTagLast = true })
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, _, err := b.ListTags(ctx, "env", Page{After: "t2", Limit: 2}); err != nil {
+		t.Fatalf("ListTags: %v", err)
+	}
+}
+
+// A catalog that is not in lexical order, or ignores last, can't be paged
+// with a name cursor, so it counts as no listing.
+func TestOCICatalogOutOfOrder(t *testing.T) {
+	ctx := context.Background()
+	reg := newTestRegistry(t)
+	b := reg.open("", "")
+	for _, repo := range []string{"ns/a", "ns/b", "zed/a"} {
+		mustPut(t, b, repo, "v1", bundle(repo))
+	}
+	reg.set(func(r *testRegistry) { r.unorderedCatalog = true })
+	for _, namespace := range []string{"ns", ""} {
+		_, _, err := b.ListRepositories(ctx, namespace, Page{Limit: 2})
+		wantErr(t, fmt.Sprintf("namespace %q", namespace), err, ErrBrowseUnsupported)
+	}
+}
+
+// A Registry value is one session: a Put of one bundle authenticates once.
+func TestOCIPutAuthenticatesOnce(t *testing.T) {
+	reg := newTestRegistry(t)
+	reg.set(func(r *testRegistry) { r.user, r.pass, r.bearer = "u", "right", true })
+	b := reg.open("u", "right")
+	mustPut(t, b, "env", "v1", bundle("a"))
+	if n := reg.tokenCount(); n != 1 {
+		t.Errorf("one Put made %d token requests, want 1", n)
+	}
+}
+
+// Calls on one Registry value share its authentication.
+func TestOCISessionSpansCalls(t *testing.T) {
+	ctx := context.Background()
+	reg := newTestRegistry(t)
+	mustPut(t, reg.open("", ""), "env", "v1", bundle("a"))
+	reg.set(func(r *testRegistry) { r.user, r.pass, r.bearer = "u", "right", true })
+	b := reg.open("u", "right")
+	ref := Ref{Repository: "env", Tag: "v1"}
+	for i := 0; i < 2; i++ {
+		if _, err := b.Stat(ctx, ref); err != nil {
+			t.Fatal(err)
+		}
+		mustGet(t, b, ref)
+	}
+	if n := reg.tokenCount(); n != 1 {
+		t.Errorf("four reads made %d token requests, want 1", n)
+	}
+}
+
+// A listing asks the registry for one page, not the whole listing.
+func TestOCIListingsAskForOnePage(t *testing.T) {
+	ctx := context.Background()
+	reg := newTestRegistry(t)
+	b := reg.open("", "")
+	for _, tag := range []string{"t1", "t2", "t3", "t4", "t5"} {
+		mustPut(t, b, "ns/env", tag, bundle(tag))
+	}
+	var sizes []string
+	reg.set(func(r *testRegistry) {
+		r.onRequest = func(req *http.Request) {
+			if strings.HasSuffix(req.URL.Path, "/tags/list") || strings.HasSuffix(req.URL.Path, "/_catalog") {
+				sizes = append(sizes, req.URL.Query().Get("n"))
+			}
+		}
+	})
+	if _, _, err := b.ListTags(ctx, "ns/env", Page{Limit: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := b.ListRepositories(ctx, "ns", Page{Limit: 2}); err != nil {
+		t.Fatal(err)
+	}
+	reg.set(func(r *testRegistry) { r.onRequest = nil })
+	if len(sizes) == 0 {
+		t.Fatal("no listing request seen")
+	}
+	for _, n := range sizes {
+		if n != "2" {
+			t.Errorf("a listing request asked for n=%q, want 2", n)
+		}
+	}
+}
+
+// Stat and GetManifest do not fetch pixi.lock.
+func TestOCICheapInspect(t *testing.T) {
+	ctx := context.Background()
+	reg := newTestRegistry(t)
+	b := reg.open("", "")
+	a := bundle("a")
+	mustPut(t, b, "env", "v1", a)
+	ref := Ref{Repository: "env", Tag: "v1"}
+	blob := func(data []byte) string { return "GET /v2/env/blobs/" + digest.FromBytes(data).String() }
+
+	reg.resetLog()
+	if _, err := b.Stat(ctx, ref); err != nil {
+		t.Fatal(err)
+	}
+	for _, req := range reg.requestLog() {
+		if strings.Contains(req, "/blobs/") {
+			t.Errorf("Stat fetched a blob: %s", req)
+		}
+	}
+
+	reg.resetLog()
+	if _, _, err := b.GetManifest(ctx, ref); err != nil {
+		t.Fatal(err)
+	}
+	log := reg.requestLog()
+	if slices.Contains(log, blob(a.Lock)) {
+		t.Error("GetManifest fetched pixi.lock")
+	}
+	if !slices.Contains(log, blob(a.Manifest)) {
+		t.Errorf("GetManifest did not fetch pixi.toml; requests %q", log)
+	}
+
+	reg.resetLog()
+	mustGet(t, b, ref)
+	if !slices.Contains(reg.requestLog(), blob(a.Lock)) {
+		t.Error("the request log does not show blob fetches, so the checks above prove nothing")
+	}
+}
+
+// Delete is one DELETE of the manifest by digest; the tag delete is never
+// used.
+func TestOCIDeleteIsByDigest(t *testing.T) {
+	reg := newTestRegistry(t)
+	b := reg.open("", "")
+	obj := mustPut(t, b, "env", "v1", bundle("a"))
+	reg.resetLog()
+	if err := b.Delete(context.Background(), "env", obj.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := reg.requestLog(), []string{"DELETE /v2/env/manifests/" + obj.ID}; !slices.Equal(got, want) {
+		t.Errorf("requests = %q, want %q", got, want)
+	}
+}
+
+// Some registries (Quay) refuse to serve the empty blob, so an empty file
+// is read without fetching it.
+func TestOCIEmptyFiles(t *testing.T) {
+	ctx := context.Background()
+	reg := newTestRegistry(t)
+	b := reg.open("", "")
+	reg.set(func(r *testRegistry) { r.refuseEmptyBlob = true })
+	empty := Bundle{Manifest: bundle("a").Manifest, Lock: []byte{}}
+	mustPut(t, b, "env", "v1", empty)
+	got, _ := mustGet(t, b, Ref{Repository: "env", Tag: "v1"})
+	if !bytes.Equal(got.Manifest, empty.Manifest) || len(got.Lock) != 0 {
+		t.Errorf("Get = %q, %q", got.Manifest, got.Lock)
+	}
+
+	reg.pushManifest("assets", oci.MediaTypePixiConfig,
+		testLayer{oci.MediaTypePixiToml, "pixi.toml", empty.Manifest},
+		testLayer{oci.MediaTypePixiLock, "pixi.lock", bundle("a").Lock},
+		testLayer{oci.MediaTypeNebiAsset, "pkg/__init__.py", nil})
+	dir := t.TempDir()
+	if err := b.(AssetFetcher).WriteAssets(ctx, Ref{Repository: "env", Tag: "assets"}, dir); err != nil {
+		t.Fatalf("WriteAssets: %v", err)
+	}
+	if info, err := os.Stat(filepath.Join(dir, "pkg", "__init__.py")); err != nil || info.Size() != 0 {
+		t.Errorf("empty asset: %v, %v", info, err)
+	}
+	if slices.Contains(reg.requestLog(), "GET /v2/env/blobs/"+emptyDigest) {
+		t.Error("the empty blob was fetched")
+	}
+}
+
+func TestOCIPutLogsProgress(t *testing.T) {
+	reg := newTestRegistry(t)
+	var log bytes.Buffer
+	if _, err := reg.open("", "").Put(context.Background(), "env", "v1", bundle("a"), &log); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"pixi.toml", "pixi.lock"} {
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("progress log does not mention %s:\n%s", want, log.String())
+		}
+	}
+}
+
+// Cancelling the context stops a call that is waiting on the registry,
+// and the tag is left as it was.
+func TestOCICancelStopsPut(t *testing.T) {
+	reg := newTestRegistry(t)
+	b := reg.open("", "")
+	a := bundle("a")
+	waiting := make(chan struct{})
+	// The handler holds the upload until the test ends; the server only
+	// sees a closed connection once the body is read.
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	lockDigest := digest.FromBytes(a.Lock).String()
+	reg.set(func(r *testRegistry) {
+		r.onRequest = func(req *http.Request) {
+			if req.Method == http.MethodPut && req.URL.Query().Get("digest") == lockDigest {
+				close(waiting)
+				<-release
+			}
+		}
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := b.Put(ctx, "env", "v1", a, io.Discard)
+		done <- err
+	}()
+	select {
+	case <-waiting:
+	case err := <-done:
+		t.Fatalf("Put returned before its upload reached the registry: %v", err)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		wantErr(t, "Put", err, context.Canceled)
+	case <-time.After(10 * time.Second):
+		t.Fatal("Put did not stop after the context was cancelled")
+	}
+	reg.set(func(r *testRegistry) { r.onRequest = nil })
+	assertGone(t, b, Ref{Repository: "env", Tag: "v1"})
+}
+
+func TestOCINoSecretLeaks(t *testing.T) {
+	ctx := context.Background()
+	const secret = "s3cr3t-registry-token-7f3a"
+	for _, bearer := range []bool{false, true} {
+		// The registry accepts only another secret, so every call fails
+		// with the secret in play.
+		reg := newTestRegistry(t)
+		obj := mustPut(t, reg.open("", ""), "env", "v1", bundle("a"))
+		reg.set(func(r *testRegistry) { r.user, r.pass, r.bearer = "u", "other", bearer })
+		var log bytes.Buffer
+		b := reg.open("u", secret)
+		ref := Ref{Repository: "env", Tag: "v1"}
+		var errs []error
+		_, err := b.Put(ctx, "env", "v2", bundle("b"), &log)
+		errs = append(errs, err, b.Check(ctx), b.Delete(ctx, "env", obj.ID))
+		_, err = b.Stat(ctx, ref)
+		errs = append(errs, err)
+		_, _, err = b.Get(ctx, ref)
+		errs = append(errs, err)
+		_, _, err = b.GetManifest(ctx, ref)
+		errs = append(errs, err)
+		_, _, err = b.ListRepositories(ctx, "", Page{})
+		errs = append(errs, err)
+		_, _, err = b.ListTags(ctx, "env", Page{})
+		errs = append(errs, err)
+		errs = append(errs, b.(AssetFetcher).WriteAssets(ctx, ref, t.TempDir()))
+
+		// The same secret, accepted but without push rights.
+		reg.set(func(r *testRegistry) { r.pass, r.readOnly = secret, true })
+		_, err = b.Put(ctx, "env", "v2", bundle("b"), &log)
+		errs = append(errs, err, b.Delete(ctx, "env", obj.ID))
+
+		for i, err := range errs {
+			if err == nil {
+				t.Errorf("bearer %v: call %d returned no error", bearer, i)
+				continue
+			}
+			if text := fmt.Sprintf("%v %+v", err, err); strings.Contains(text, secret) {
+				t.Errorf("bearer %v: error contains the secret: %s", bearer, text)
+			}
+		}
+		if strings.Contains(log.String(), secret) {
+			t.Errorf("bearer %v: progress log contains the secret", bearer)
+		}
+	}
+}
+
+// Bundles published by today's nebi publish are read by the OCI
+// implementation, and today's nebi import reads what it stored.
+func TestOCICompatibility(t *testing.T) {
+	ctx := context.Background()
+	reg := newTestRegistry(t)
+	b := reg.open("", "")
+	a := bundle("a")
+
+	t.Run("reads today's publish", func(t *testing.T) {
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "pixi.toml"), a.Manifest)
+		writeFile(t, filepath.Join(dir, "pixi.lock"), a.Lock)
+		res, err := oci.PublishPixiOnly(ctx, dir, oci.Registry{Host: reg.host, PlainHTTP: true}, "old/env", "v1")
+		if err != nil {
+			t.Fatalf("PublishPixiOnly: %v", err)
+		}
+		got, obj := mustGet(t, b, Ref{Repository: "old/env", Tag: "v1"})
+		if !bytes.Equal(got.Manifest, a.Manifest) || !bytes.Equal(got.Lock, a.Lock) {
+			t.Error("Get returned other bytes than today's publish stored")
+		}
+		if obj.ID != res.Digest || obj.ManifestSHA256 != sha256Hex(a.Manifest) || obj.LockSHA256 != sha256Hex(a.Lock) || obj.HasAssets {
+			t.Errorf("object = %+v, publish digest %s", obj, res.Digest)
+		}
+	})
+
+	t.Run("today's import reads it", func(t *testing.T) {
+		obj := mustPut(t, b, "new/env", "v1", a)
+		dir := t.TempDir()
+		peek, err := oci.PullBundle(ctx, reg.host+"/new/env", "v1", oci.PullOptions{PlainHTTP: true})
+		if err != nil || peek.Digest != obj.ID || peek.PixiToml != strings.TrimSpace(string(a.Manifest)) {
+			t.Fatalf("PullBundle = %+v, %v", peek, err)
+		}
+		res, err := oci.ExtractBundle(ctx, reg.host+"/new/env", "v1", dir, oci.PullOptions{PlainHTTP: true})
+		if err != nil {
+			t.Fatalf("ExtractBundle: %v", err)
+		}
+		if res.Digest != obj.ID || len(res.Assets) != 0 {
+			t.Errorf("import result = %+v, want digest %s and no assets", res, obj.ID)
+		}
+		for name, want := range map[string][]byte{"pixi.toml": a.Manifest, "pixi.lock": a.Lock} {
+			got, err := os.ReadFile(filepath.Join(dir, name))
+			if err != nil || !bytes.Equal(got, want) {
+				t.Errorf("imported %s = %q, %v", name, got, err)
+			}
+		}
+	})
+}
+
+func writeFile(t *testing.T, path string, data []byte) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOCIWriteAssets(t *testing.T) {
+	ctx := context.Background()
+	reg := newTestRegistry(t)
+	b := reg.open("", "")
+	fetcher := b.(AssetFetcher)
+	a := bundle("a")
+
+	// An older bundle with an asset file, published by today's nebi publish.
+	project := t.TempDir()
+	writeFile(t, filepath.Join(project, "pixi.toml"), a.Manifest)
+	writeFile(t, filepath.Join(project, "pixi.lock"), a.Lock)
+	asset := []byte("x,y\n1,2\n")
+	writeFile(t, filepath.Join(project, "data", "points.csv"), asset)
+	if _, err := oci.Publish(ctx, project, oci.Registry{Host: reg.host, PlainHTTP: true}, "env", "assets"); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	ref := Ref{Repository: "env", Tag: "assets"}
+
+	t.Run("writes the asset files", func(t *testing.T) {
+		obj, err := b.Stat(ctx, ref)
+		if err != nil || !obj.HasAssets {
+			t.Fatalf("Stat = %+v, %v; want HasAssets", obj, err)
+		}
+		dir := t.TempDir()
+		if err := fetcher.WriteAssets(ctx, ref, dir); err != nil {
+			t.Fatalf("WriteAssets: %v", err)
+		}
+		got, err := os.ReadFile(filepath.Join(dir, "data", "points.csv"))
+		if err != nil || !bytes.Equal(got, asset) {
+			t.Errorf("asset = %q, %v", got, err)
+		}
+		for _, core := range []string{"pixi.toml", "pixi.lock"} {
+			if _, err := os.Stat(filepath.Join(dir, core)); !os.IsNotExist(err) {
+				t.Errorf("WriteAssets wrote %s", core)
+			}
+		}
+	})
+
+	t.Run("by ID", func(t *testing.T) {
+		obj, err := b.Stat(ctx, ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		if err := fetcher.WriteAssets(ctx, Ref{Repository: "env", ID: obj.ID}, dir); err != nil {
+			t.Fatalf("WriteAssets: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "data", "points.csv")); err != nil {
+			t.Error(err)
+		}
+	})
+
+	t.Run("a bundle without assets writes nothing", func(t *testing.T) {
+		mustPut(t, b, "env", "plain", a)
+		dir := t.TempDir()
+		if err := fetcher.WriteAssets(ctx, Ref{Repository: "env", Tag: "plain"}, dir); err != nil {
+			t.Fatalf("WriteAssets: %v", err)
+		}
+		if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+			t.Errorf("wrote %d entries", len(entries))
+		}
+	})
+
+	t.Run("does not overwrite a file", func(t *testing.T) {
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "data", "points.csv"), []byte("mine"))
+		if err := fetcher.WriteAssets(ctx, ref, dir); err == nil {
+			t.Fatal("WriteAssets over an existing file returned no error")
+		}
+		if got, _ := os.ReadFile(filepath.Join(dir, "data", "points.csv")); string(got) != "mine" {
+			t.Errorf("existing file changed to %q", got)
+		}
+	})
+
+	t.Run("refuses unsafe paths", func(t *testing.T) {
+		toml := testLayer{oci.MediaTypePixiToml, "pixi.toml", a.Manifest}
+		lock := testLayer{oci.MediaTypePixiLock, "pixi.lock", a.Lock}
+		for i, title := range []string{"../escape.txt", "/abs.txt", "data/../../escape.txt", `dir\file.txt`, "Pixi.toml", "ok.txt"} {
+			tag := fmt.Sprintf("unsafe%d", i)
+			// The safe title is paired with an unsafe one, so nothing at
+			// all may be written.
+			reg.pushManifest(tag, oci.MediaTypePixiConfig, toml, lock,
+				testLayer{oci.MediaTypeNebiAsset, "ok.txt", []byte("ok")},
+				testLayer{oci.MediaTypeNebiAsset, title, []byte("bad")})
+			parent := t.TempDir()
+			dir := filepath.Join(parent, "project")
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			err := fetcher.WriteAssets(ctx, Ref{Repository: "env", Tag: tag}, dir)
+			wantErr(t, "WriteAssets with title "+title, err, ErrNotNebiBundle)
+			if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+				t.Errorf("title %q: wrote into the project", title)
+			}
+			if entries, _ := os.ReadDir(parent); len(entries) != 1 {
+				t.Errorf("title %q: wrote next to the project", title)
+			}
+		}
+	})
+
+	t.Run("corrupt asset", func(t *testing.T) {
+		reg.set(func(r *testRegistry) { r.corrupt[digest.FromBytes(asset).String()] = true })
+		defer reg.set(func(r *testRegistry) { delete(r.corrupt, digest.FromBytes(asset).String()) })
+		dir := t.TempDir()
+		err := fetcher.WriteAssets(ctx, ref, dir)
+		wantErr(t, "WriteAssets", err, ErrBundleCorrupt)
+		if _, err := os.Stat(filepath.Join(dir, "data", "points.csv")); !os.IsNotExist(err) {
+			t.Error("a corrupt asset was left on disk")
+		}
+	})
+
+	t.Run("missing reference", func(t *testing.T) {
+		err := fetcher.WriteAssets(ctx, Ref{Repository: "env", Tag: "missing"}, t.TempDir())
+		wantErr(t, "WriteAssets", err, ErrReferenceNotFound)
+	})
+
+	t.Run("cancelled", func(t *testing.T) {
+		cancelled, cancel := context.WithCancel(ctx)
+		cancel()
+		wantErr(t, "WriteAssets", fetcher.WriteAssets(cancelled, ref, t.TempDir()), context.Canceled)
+	})
+}

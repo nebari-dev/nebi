@@ -21,8 +21,9 @@ import (
 // it to the service.
 //
 // Its IDs are plain counters, not digests, so a caller that parses an ID
-// fails its own tests. It can be told to fail (Fail, FailPartway), and it
-// records the calls it receives (Calls).
+// fails its own tests. It can be told to fail (Fail, FailPartway) and what
+// to report as its capabilities (SetCapabilities), and it records the calls
+// it receives (Calls).
 type MemoryRegistry struct {
 	mu      sync.Mutex
 	repos   map[string]*memRepo
@@ -30,6 +31,7 @@ type MemoryRegistry struct {
 	fail    map[string]error
 	partway map[string]error
 	calls   []Call
+	caps    Capabilities
 }
 
 type memRepo struct {
@@ -50,13 +52,30 @@ type Call struct {
 	Repository string
 	Tag        string
 	ID         string
+	// Namespace is ListRepositories' namespace.
+	Namespace string
 }
 
 var registryMethods = []string{"Check", "Stat", "Put", "Get", "GetManifest", "Delete", "ListRepositories", "ListTags"}
 
-// NewMemoryRegistry returns an empty in-memory registry.
+// NewMemoryRegistry returns an empty in-memory registry. Its capabilities
+// are Supported until SetCapabilities says otherwise.
 func NewMemoryRegistry() *MemoryRegistry {
-	return &MemoryRegistry{repos: map[string]*memRepo{}, fail: map[string]error{}, partway: map[string]error{}}
+	return &MemoryRegistry{
+		repos:   map[string]*memRepo{},
+		fail:    map[string]error{},
+		partway: map[string]error{},
+		caps:    Capabilities{Delete: Supported, Browse: Supported},
+	}
+}
+
+// SetCapabilities sets what Capabilities reports, so a test can give the
+// service a store whose deletes or listings are Unknown or Unsupported. It
+// changes nothing else: pair it with Fail to make the calls fail as well.
+func (m *MemoryRegistry) SetCapabilities(c Capabilities) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.caps = c
 }
 
 // Fail makes every later call of method, the name of a Registry method such
@@ -110,7 +129,9 @@ func (m *MemoryRegistry) takePartway(method string) error {
 }
 
 func (m *MemoryRegistry) Capabilities() Capabilities {
-	return Capabilities{Delete: Supported, Browse: Supported}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.caps
 }
 
 func (m *MemoryRegistry) Check(ctx context.Context) error {
@@ -158,6 +179,15 @@ func (m *MemoryRegistry) Put(ctx context.Context, repository, tag string, b Bund
 	defer m.mu.Unlock()
 	if err := m.begin(ctx, Call{Method: "Put", Repository: repository, Tag: tag}); err != nil {
 		return nil, err
+	}
+	if err := checkRepository(repository); err != nil {
+		return nil, err
+	}
+	if err := checkTag(tag); err != nil {
+		return nil, err
+	}
+	if log == nil {
+		log = io.Discard
 	}
 	repo := m.repos[repository]
 	if repo == nil {
@@ -243,6 +273,9 @@ func (m *MemoryRegistry) Delete(ctx context.Context, repository, id string) erro
 	if err := m.begin(ctx, Call{Method: "Delete", Repository: repository, ID: id}); err != nil {
 		return err
 	}
+	if err := checkRepository(repository); err != nil {
+		return err
+	}
 	repo := m.repos[repository]
 	if repo == nil || repo.objects[id] == nil {
 		return fmt.Errorf("%w: %s@%s", ErrReferenceNotFound, repository, id)
@@ -262,8 +295,13 @@ func (m *MemoryRegistry) Delete(ctx context.Context, repository, id string) erro
 func (m *MemoryRegistry) ListRepositories(ctx context.Context, namespace string, p Page) ([]string, string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if err := m.begin(ctx, Call{Method: "ListRepositories"}); err != nil {
+	if err := m.begin(ctx, Call{Method: "ListRepositories", Namespace: namespace}); err != nil {
 		return nil, "", err
+	}
+	if namespace != "" {
+		if err := checkRepository(namespace); err != nil {
+			return nil, "", err
+		}
 	}
 	var names []string
 	for name := range m.repos {
@@ -279,6 +317,9 @@ func (m *MemoryRegistry) ListTags(ctx context.Context, repository string, p Page
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.begin(ctx, Call{Method: "ListTags", Repository: repository}); err != nil {
+		return nil, "", err
+	}
+	if err := checkRepository(repository); err != nil {
 		return nil, "", err
 	}
 	repo := m.repos[repository]

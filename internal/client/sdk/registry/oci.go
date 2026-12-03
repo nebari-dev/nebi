@@ -50,7 +50,10 @@ const maxManifestBytes = 4 << 20
 // errStop ends a paged listing early.
 var errStop = errors.New("stop listing")
 
-var errCatalogOrder = errors.New("the catalog is not in lexical order")
+var (
+	errCatalogOrder = errors.New("the catalog is not in lexical order")
+	errTagOrder     = errors.New("the tag listing is paged but not in lexical order")
+)
 
 // ociRegistry is the Registry for OCI registries. One value is one session:
 // its auth client and token cache serve every request made through it.
@@ -61,7 +64,7 @@ type ociRegistry struct {
 	client    *auth.Client
 }
 
-func newOCIRegistry(cfg RegistryConfig) (*ociRegistry, error) {
+func newOCIRegistry(cfg RegistryConfig, client *http.Client) (*ociRegistry, error) {
 	if len(cfg.Settings) > 0 {
 		return nil, fmt.Errorf("%w: the OCI implementation takes no settings", ErrInvalidConfig)
 	}
@@ -73,7 +76,7 @@ func newOCIRegistry(cfg RegistryConfig) (*ociRegistry, error) {
 		host:      cfg.Host,
 		plainHTTP: cfg.PlainHTTP,
 		anonymous: cfg.Username == "" && cfg.Secret == "",
-		client:    &auth.Client{Cache: authCache{auth.NewCache()}},
+		client:    &auth.Client{Client: client, Cache: authCache{auth.NewCache()}},
 	}
 	if !b.anonymous {
 		b.client.Credential = auth.StaticCredential(cfg.Host, auth.Credential{Username: cfg.Username, Password: cfg.Secret})
@@ -401,6 +404,15 @@ func (b *ociRegistry) GetManifest(ctx context.Context, ref Ref) ([]byte, *Object
 // The blobs go one at a time so that every request after the first reuses
 // the session's token.
 func (b *ociRegistry) Put(ctx context.Context, repository, tag string, bun Bundle, log io.Writer) (*Object, error) {
+	if err := checkRepository(repository); err != nil {
+		return nil, err
+	}
+	if err := checkTag(tag); err != nil {
+		return nil, err
+	}
+	if log == nil {
+		log = io.Discard
+	}
 	repo, err := b.repository(repository)
 	if err != nil {
 		return nil, err
@@ -453,6 +465,9 @@ func descriptor(mediaType string, data []byte, title string) ocispec.Descriptor 
 // the manifest and every tag that names it. The tag delete is not used: it
 // would leave the content pullable by digest and under other tags.
 func (b *ociRegistry) Delete(ctx context.Context, repository, id string) error {
+	if err := checkRepository(repository); err != nil {
+		return err
+	}
 	d, err := digest.Parse(id)
 	if err != nil {
 		return fmt.Errorf("%w: %s@%s", ErrReferenceNotFound, repository, id)
@@ -472,14 +487,23 @@ func (b *ociRegistry) Delete(ctx context.Context, repository, id string) error {
 
 // ListRepositories pages through the registry's catalog. The catalog is in
 // lexical order, so the repositories under namespace follow namespace+"/"
-// and end at the first name without that prefix.
+// and end at the first name without that prefix. Lexical order is byte
+// order, or path order as registry:2 sorts its catalog, where "/" comes
+// before every other character ("ns/a" before "ns-x/a"). Both keep the
+// repositories under a namespace together.
 func (b *ociRegistry) ListRepositories(ctx context.Context, namespace string, p Page) ([]string, string, error) {
+	if namespace != "" {
+		if err := checkRepository(namespace); err != nil {
+			return nil, "", err
+		}
+	}
 	reg, err := b.registry()
 	if err != nil {
 		return nil, "", err
 	}
 	limit := pageLimit(p)
-	reg.RepositoryListPageSize = limit
+	// One name past the limit tells whether there is a next page.
+	reg.RepositoryListPageSize = limit + 1
 	prefix := ""
 	if namespace != "" {
 		prefix = namespace + "/"
@@ -490,12 +514,15 @@ func (b *ociRegistry) ListRepositories(ctx context.Context, namespace string, p 
 	}
 	var names []string
 	prev := last
+	byteOrder, pathOrder := true, true
 	err = reg.Repositories(ctx, last, func(page []string) error {
-		// Paging by name needs the order the distribution spec requires,
-		// checked over the whole page before any of it is used. Quay's
-		// catalog, for one, pages by its own token.
+		// Paging by name needs the catalog in one lexical order, checked
+		// over the whole page before any of it is used. Quay's catalog, for
+		// one, pages by its own token.
 		for _, name := range page {
-			if name <= prev {
+			byteOrder = byteOrder && prev < name
+			pathOrder = pathOrder && pathLess(prev, name)
+			if !byteOrder && !pathOrder {
 				return errCatalogOrder
 			}
 			prev = name
@@ -512,51 +539,106 @@ func (b *ociRegistry) ListRepositories(ctx context.Context, namespace string, p 
 		return nil
 	})
 	if err != nil && !errors.Is(err, errStop) {
-		// A registry without a catalog may refuse it rather than say so:
-		// ghcr.io and Docker Hub refuse the catalog scope at the token
-		// server, also to valid credentials, and a token without the scope
-		// is denied. A registry refusing the credentials themselves (basic
-		// auth) is still ErrAuthFailed.
-		mapped := b.mapError(ctx, err)
-		var authErr *authError
-		if ctx.Err() == nil && (errors.Is(err, errCatalogOrder) || refused(err, http.StatusNotFound) || errors.As(err, &authErr) || errors.Is(mapped, ErrDenied)) {
-			return nil, "", fmt.Errorf("%w: %w", ErrBrowseUnsupported, err)
-		}
-		return nil, "", mapped
+		return nil, "", b.catalogError(ctx, err)
 	}
 	names, next := cut(names, limit)
 	return names, next, nil
 }
 
+// catalogError maps an error from reading the catalog. A registry without
+// a catalog may refuse it rather than say so: ghcr.io and Docker Hub
+// refuse the catalog scope at the token server, also to valid credentials,
+// and a token without the scope is denied. Those are ErrBrowseUnsupported.
+// A store that can't be reached, and credentials that are refused, are not.
+func (b *ociRegistry) catalogError(ctx context.Context, err error) error {
+	mapped := b.mapError(ctx, err)
+	unsupported := fmt.Errorf("%w: %w", ErrBrowseUnsupported, err)
+	var authErr *authError
+	switch {
+	case ctx.Err() != nil, errors.Is(mapped, ErrUnreachable):
+		return mapped
+	case errors.Is(err, errCatalogOrder), refused(err, http.StatusNotFound), errors.Is(mapped, ErrDenied):
+		return unsupported
+	case errors.As(err, &authErr):
+		// The token server refused the catalog scope. Whether it refused
+		// the credentials too is told by a request that needs no scope.
+		if b.anonymous {
+			return unsupported
+		}
+		if checkErr := b.Check(ctx); errors.Is(checkErr, ErrAuthFailed) || errors.Is(checkErr, ErrUnreachable) || ctx.Err() != nil {
+			return checkErr
+		}
+		return unsupported
+	}
+	return mapped
+}
+
+// pathLess reports whether a sorts before b in path order: byte order with
+// "/" before every other byte.
+func pathLess(a, b string) bool {
+	for i := 0; i < len(a) && i < len(b); i++ {
+		if a[i] == b[i] {
+			continue
+		}
+		if a[i] == '/' || b[i] == '/' {
+			return a[i] == '/'
+		}
+		return a[i] < b[i]
+	}
+	return len(a) < len(b)
+}
+
 // ListTags pages through the repository's tags and resolves each to the
 // ID of the object it names.
 func (b *ociRegistry) ListTags(ctx context.Context, repository string, p Page) ([]TagInfo, string, error) {
+	if err := checkRepository(repository); err != nil {
+		return nil, "", err
+	}
 	repo, err := b.repository(repository)
 	if err != nil {
 		return nil, "", err
 	}
 	limit := pageLimit(p)
-	repo.TagListPageSize = limit
+	// One name past the limit tells whether there is a next page.
+	repo.TagListPageSize = limit + 1
 	// The names are filtered and sorted here as well: registry:2
-	// (distribution 2.8) ignores n and last and returns every tag.
+	// (distribution 2.8) ignores n and last and returns every tag, in no
+	// particular order. That is fine, as every call then sees every tag.
+	// A registry that pages must page in lexical order, or the names after
+	// the cursor in its order may sort before it and be left out.
 	seen := map[string]bool{}
 	var names []string
+	pages := 0
+	ordered := true
+	prev := p.After
 	err = repo.Tags(ctx, p.After, func(page []string) error {
+		pages++
 		added := false
 		for _, name := range page {
 			if name > p.After && !seen[name] {
+				ordered = ordered && name > prev
+				prev = name
 				seen[name] = true
 				names = append(names, name)
 				added = true
 			}
 		}
-		// One name past the limit tells whether there is a next page. A
-		// page with nothing new means the registry is not paging.
-		if len(names) > limit || !added {
+		switch {
+		case !added:
+			// Nothing new: the registry is not paging.
+			return errStop
+		case !ordered && pages > 1:
+			return errTagOrder
+		case ordered && len(names) > limit:
 			return errStop
 		}
+		// A page out of order is read on, to learn whether it was the
+		// whole listing.
 		return nil
 	})
+	if errors.Is(err, errTagOrder) {
+		return nil, "", fmt.Errorf("%w: %w", ErrBrowseUnsupported, err)
+	}
 	if err != nil && !errors.Is(err, errStop) {
 		return nil, "", b.mapError(ctx, err)
 	}

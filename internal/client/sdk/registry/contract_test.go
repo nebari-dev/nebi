@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nebari-dev/nebi/internal/limits"
@@ -101,6 +103,12 @@ func listAll(t *testing.T, limit int, list func(p Page) ([]string, string, error
 
 // runContract runs the rules in "The contract" of issue #724 against the
 // implementation newEnv returns. Every subtest gets a fresh, empty store.
+func sorted(names []string) []string {
+	out := slices.Clone(names)
+	slices.Sort(out)
+	return out
+}
+
 func runContract(t *testing.T, newEnv func(t *testing.T) contractEnv) {
 	ctx := context.Background()
 
@@ -263,12 +271,44 @@ func runContract(t *testing.T, newEnv func(t *testing.T) contractEnv) {
 		b := newEnv(t).registry
 		obj := mustPut(t, b, "env", "v1", bundle("a"))
 		for _, ref := range []Ref{{Repository: "env"}, {Repository: "env", Tag: "v1", ID: obj.ID}} {
-			if _, err := b.Stat(ctx, ref); err == nil {
-				t.Errorf("Stat %+v returned no error", ref)
+			_, err := b.Stat(ctx, ref)
+			wantErr(t, fmt.Sprintf("Stat %+v", ref), err, ErrInvalidReference)
+			_, _, err = b.Get(ctx, ref)
+			wantErr(t, fmt.Sprintf("Get %+v", ref), err, ErrInvalidReference)
+		}
+	})
+
+	// A name the distribution spec does not allow is refused the same way
+	// by every implementation, so a service tested against the in-memory
+	// registry can't use one a real registry refuses.
+	t.Run("InvalidNames", func(t *testing.T) {
+		b := newEnv(t).registry
+		mustPut(t, b, "env", "v1", bundle("a"))
+		for _, repo := range []string{"", "Env", "env name", "/env", "env/", "env//sub"} {
+			_, err := b.Put(ctx, repo, "v1", bundle("a"), io.Discard)
+			wantErr(t, fmt.Sprintf("Put to repository %q", repo), err, ErrInvalidReference)
+			_, err = b.Stat(ctx, Ref{Repository: repo, Tag: "v1"})
+			wantErr(t, fmt.Sprintf("Stat in repository %q", repo), err, ErrInvalidReference)
+			_, _, err = b.GetManifest(ctx, Ref{Repository: repo, Tag: "v1"})
+			wantErr(t, fmt.Sprintf("GetManifest in repository %q", repo), err, ErrInvalidReference)
+			wantErr(t, fmt.Sprintf("Delete in repository %q", repo), b.Delete(ctx, repo, "id"), ErrInvalidReference)
+			_, _, err = b.ListTags(ctx, repo, Page{})
+			wantErr(t, fmt.Sprintf("ListTags of repository %q", repo), err, ErrInvalidReference)
+			if repo != "" {
+				_, _, err = b.ListRepositories(ctx, repo, Page{})
+				wantErr(t, fmt.Sprintf("ListRepositories under %q", repo), err, ErrInvalidReference)
 			}
-			if _, _, err := b.Get(ctx, ref); err == nil {
-				t.Errorf("Get %+v returned no error", ref)
+		}
+		for _, tag := range []string{"", "bad/tag", "bad tag", ".v1", "-v1", strings.Repeat("v", 129)} {
+			_, err := b.Put(ctx, "env", tag, bundle("a"), io.Discard)
+			wantErr(t, fmt.Sprintf("Put with tag %q", tag), err, ErrInvalidReference)
+			if tag != "" {
+				_, _, err = b.Get(ctx, Ref{Repository: "env", Tag: tag})
+				wantErr(t, fmt.Sprintf("Get of tag %q", tag), err, ErrInvalidReference)
 			}
+		}
+		if tags, _, err := b.ListTags(ctx, "env", Page{}); err != nil || len(tags) != 1 {
+			t.Errorf("tags after refused Puts = %+v, %v; want only v1", tags, err)
 		}
 	})
 
@@ -335,14 +375,17 @@ func runContract(t *testing.T, newEnv func(t *testing.T) contractEnv) {
 				t.Errorf("namespace ns, limit %d: listed %q, want %q", limit, got, inside)
 			}
 		}
+		// Across namespaces the order is the store's: byte order puts
+		// "ns-x/a" before "ns/a", and registry:2's path order, where "/"
+		// comes first, after it. Every repository is listed once.
 		everything := append(append([]string{}, inside...), outside...)
-		got := listAll(t, 3, func(p Page) ([]string, string, error) {
-			return b.ListRepositories(ctx, "", p)
-		})
-		// Lexical order: "ns-x/a" < "ns/..." < "nsx/a" < "other/a".
-		want := []string{"ns-x/a", "ns/a", "ns/b", "ns/c", "ns/d", "ns/e", "ns/sub/f", "nsx/a", "other/a"}
-		if !reflect.DeepEqual(got, want) || len(got) != len(everything) {
-			t.Errorf("no namespace: listed %q, want %q", got, want)
+		for _, limit := range []int{1, 3, 0} {
+			got := listAll(t, limit, func(p Page) ([]string, string, error) {
+				return b.ListRepositories(ctx, "", p)
+			})
+			if !reflect.DeepEqual(sorted(got), sorted(everything)) {
+				t.Errorf("no namespace, limit %d: listed %q, want %q in any order", limit, got, everything)
+			}
 		}
 		names, next, err := b.ListRepositories(ctx, "ns", Page{After: "ns/sub/f"})
 		if err != nil || len(names) != 0 || next != "" {
@@ -383,6 +426,14 @@ func runContract(t *testing.T, newEnv func(t *testing.T) contractEnv) {
 		if err != nil || len(page) != 0 || next != "" {
 			t.Errorf("after the last tag: %+v, %q, %v", page, next, err)
 		}
+	})
+
+	t.Run("NilLog", func(t *testing.T) {
+		b := newEnv(t).registry
+		if _, err := b.Put(ctx, "env", "v1", bundle("a"), nil); err != nil {
+			t.Fatalf("Put with a nil log: %v", err)
+		}
+		mustGet(t, b, Ref{Repository: "env", Tag: "v1"})
 	})
 
 	t.Run("CancelledContext", func(t *testing.T) {

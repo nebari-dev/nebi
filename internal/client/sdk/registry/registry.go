@@ -14,6 +14,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+
+	"oras.land/oras-go/v2/registry/remote/retry"
 )
 
 // Kind names a Registry implementation.
@@ -157,6 +159,9 @@ var (
 	ErrDenied = errors.New("the credentials may not do this in the repository")
 	// ErrUnreachable: the store could not be reached.
 	ErrUnreachable = errors.New("the store could not be reached")
+	// ErrInvalidReference: a repository name, tag, Ref or reference string
+	// is not valid. Nothing is asked of the store.
+	ErrInvalidReference = errors.New("invalid reference")
 	// ErrReferenceNotFound: the repository, tag or ID is not in the store.
 	ErrReferenceNotFound = errors.New("reference not found in the store")
 	// ErrNotNebiBundle: what the reference names is not a nebi bundle.
@@ -176,7 +181,9 @@ var (
 func NewRegistry(cfg RegistryConfig) (Registry, error) {
 	switch cfg.Kind {
 	case KindOCI:
-		return newOCIRegistry(cfg)
+		// oras' retrying client: a request a registry fails for a moment
+		// (a 5xx or 429) is tried again with a backoff.
+		return newOCIRegistry(cfg, retry.DefaultClient)
 	default:
 		return nil, fmt.Errorf("%w: %q", ErrUnknownKind, cfg.Kind)
 	}
@@ -202,9 +209,18 @@ func cut(names []string, limit int) ([]string, string) {
 	return names, ""
 }
 
+// checkRef checks that ref has a valid repository and exactly one of Tag
+// and ID, and that its tag is valid. An ID is opaque, so it is not checked
+// here: one the store does not know is ErrReferenceNotFound.
 func checkRef(ref Ref) error {
 	if (ref.Tag == "") == (ref.ID == "") {
-		return errors.New("registry: a Ref needs exactly one of Tag and ID")
+		return fmt.Errorf("%w: a Ref needs exactly one of Tag and ID", ErrInvalidReference)
+	}
+	if err := checkRepository(ref.Repository); err != nil {
+		return err
+	}
+	if ref.Tag != "" {
+		return checkTag(ref.Tag)
 	}
 	return nil
 }

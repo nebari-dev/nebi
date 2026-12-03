@@ -25,7 +25,10 @@ import (
 )
 
 func newOCIEnv(t *testing.T) contractEnv {
-	reg := newTestRegistry(t)
+	return ociEnv(t, newTestRegistry(t))
+}
+
+func ociEnv(t *testing.T, reg *testRegistry) contractEnv {
 	return contractEnv{
 		registry: reg.open("", ""),
 		failPutPartway: func(b Bundle) {
@@ -96,6 +99,16 @@ func (r *testRegistry) pushManifest(tag, configMediaType string, layers ...testL
 
 func TestOCIContract(t *testing.T) {
 	runContract(t, newOCIEnv)
+}
+
+// The contract suite against a real registry process, behind the adapter
+// that only makes single requests fail. Every subtest gets a namespace of
+// its own, so each sees an empty registry.
+func TestRealRegistryContract(t *testing.T) {
+	if os.Getenv(realRegistryEnv) == "" {
+		t.Skipf("%s is not set", realRegistryEnv)
+	}
+	runContract(t, func(t *testing.T) contractEnv { return ociEnv(t, newRealTestRegistry(t)) })
 }
 
 func TestNewRegistry(t *testing.T) {
@@ -354,6 +367,25 @@ func TestOCITypedErrors(t *testing.T) {
 		basic.set(func(r *testRegistry) { r.user, r.pass = "u", "right" })
 		_, _, err = basic.open("u", "wrong").ListRepositories(ctx, "", Page{})
 		wantErr(t, "ListRepositories with refused credentials", err, ErrAuthFailed)
+		// A token server refusing the credentials themselves is not a
+		// registry without a catalog either.
+		bearer := newTestRegistry(t)
+		bearer.set(func(r *testRegistry) { r.user, r.pass, r.bearer = "u", "right", true })
+		_, _, err = bearer.open("u", "wrong").ListRepositories(ctx, "", Page{})
+		wantErr(t, "ListRepositories with credentials the token server refuses", err, ErrAuthFailed)
+		if errors.Is(err, ErrBrowseUnsupported) {
+			t.Errorf("refused credentials reported as no catalog: %v", err)
+		}
+		// Nor is a token server that is down or rate limiting.
+		for _, status := range []int{http.StatusServiceUnavailable, http.StatusTooManyRequests} {
+			reg := newTestRegistry(t)
+			reg.set(func(r *testRegistry) { r.user, r.pass, r.bearer, r.tokenStatus = "u", "right", true, status })
+			_, _, err := reg.open("u", "right").ListRepositories(ctx, "", Page{})
+			wantErr(t, fmt.Sprintf("ListRepositories, token server answers %d", status), err, ErrUnreachable)
+			if errors.Is(err, ErrBrowseUnsupported) {
+				t.Errorf("token server answering %d reported as no catalog: %v", status, err)
+			}
+		}
 		// ghcr.io and Docker Hub refuse the catalog scope at the token
 		// server, also to valid credentials.
 		for _, status := range []int{http.StatusForbidden, http.StatusBadRequest, http.StatusUnauthorized} {
@@ -411,6 +443,102 @@ func TestOCIListTagsStopsWhenPagesRepeat(t *testing.T) {
 	}
 }
 
+// A registry that pages its tags in another order can't be paged with a
+// name cursor: names after the cursor in its order may sort before it. The
+// listing says so instead of leaving tags out. When the whole listing fits
+// in one page, the order does not matter.
+func TestOCIListTagsOutOfOrderPages(t *testing.T) {
+	ctx := context.Background()
+	reg := newTestRegistry(t)
+	b := reg.open("", "")
+	tags := []string{"t1", "t2", "t3", "t4", "t5"}
+	for _, tag := range tags {
+		mustPut(t, b, "env", tag, bundle(tag))
+	}
+	reg.set(func(r *testRegistry) { r.reverseTags = true })
+	for _, limit := range []int{1, 2} {
+		var got []string
+		after := ""
+		for i := 0; i < 10; i++ {
+			page, next, err := b.ListTags(ctx, "env", Page{After: after, Limit: limit})
+			if err != nil {
+				wantErr(t, fmt.Sprintf("limit %d", limit), err, ErrBrowseUnsupported)
+				break
+			}
+			for _, info := range page {
+				got = append(got, info.Name)
+			}
+			if next == "" {
+				if !slices.Equal(got, tags) {
+					t.Errorf("limit %d: listed %q, want %q or ErrBrowseUnsupported", limit, got, tags)
+				}
+				break
+			}
+			after = next
+		}
+	}
+	got := listAll(t, 0, func(p Page) ([]string, string, error) {
+		page, next, err := b.ListTags(ctx, "env", p)
+		var names []string
+		for _, info := range page {
+			names = append(names, info.Name)
+		}
+		return names, next, err
+	})
+	if !slices.Equal(got, tags) {
+		t.Errorf("one page: listed %q, want %q", got, tags)
+	}
+}
+
+// registry:2 sorts its catalog in path order, with "/" before every other
+// character, so "ns/sub/f" comes before "ns-x/a". That order pages as well
+// as byte order does.
+func TestOCICatalogInPathOrder(t *testing.T) {
+	ctx := context.Background()
+	reg := newTestRegistry(t)
+	b := reg.open("", "")
+	repos := []string{"ns-x/a", "ns/a", "ns/b", "ns/sub/f", "ns.y/a", "nsx/a"}
+	for _, repo := range repos {
+		mustPut(t, b, repo, "v1", bundle(repo))
+	}
+	reg.set(func(r *testRegistry) { r.pathOrderCatalog = true })
+	for _, limit := range []int{1, 2, 0} {
+		got := listAll(t, limit, func(p Page) ([]string, string, error) {
+			return b.ListRepositories(ctx, "", p)
+		})
+		want := []string{"ns/a", "ns/b", "ns/sub/f", "ns-x/a", "ns.y/a", "nsx/a"}
+		if !slices.Equal(got, want) {
+			t.Errorf("limit %d: listed %q, want %q", limit, got, want)
+		}
+		got = listAll(t, limit, func(p Page) ([]string, string, error) {
+			return b.ListRepositories(ctx, "ns", p)
+		})
+		if want := []string{"ns/a", "ns/b", "ns/sub/f"}; !slices.Equal(got, want) {
+			t.Errorf("namespace ns, limit %d: listed %q, want %q", limit, got, want)
+		}
+	}
+}
+
+func TestPathLess(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{
+		{"ns/a", "ns-x/a", true},
+		{"ns-x/a", "ns/a", false},
+		{"ns/sub/f", "ns.y", true},
+		{"a", "a/b", true},
+		{"a/b", "a", false},
+		{"a", "a", false},
+		{"", "a", true},
+		{"a", "b", true},
+	} {
+		if got := pathLess(c.a, c.b); got != c.want {
+			t.Errorf("pathLess(%q, %q) = %v, want %v", c.a, c.b, got, c.want)
+		}
+	}
+}
+
 // A catalog that is not in lexical order, or ignores last, can't be paged
 // with a name cursor, so it counts as no listing.
 func TestOCICatalogOutOfOrder(t *testing.T) {
@@ -424,6 +552,29 @@ func TestOCICatalogOutOfOrder(t *testing.T) {
 	for _, namespace := range []string{"ns", ""} {
 		_, _, err := b.ListRepositories(ctx, namespace, Page{Limit: 2})
 		wantErr(t, fmt.Sprintf("namespace %q", namespace), err, ErrBrowseUnsupported)
+	}
+}
+
+// NewRegistry's registry retries a request the registry failed for a
+// moment (a 5xx or 429), as oras' default client does.
+func TestNewRegistryRetries(t *testing.T) {
+	ctx := context.Background()
+	reg := newTestRegistry(t)
+	a := bundle("a")
+	b, err := NewRegistry(reg.config("", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg.set(func(r *testRegistry) { r.failUpload[digest.FromBytes(a.Lock).String()] = true })
+	if _, err := b.Put(ctx, "env", "v1", a, io.Discard); err != nil {
+		t.Fatalf("Put after one failed upload: %v", err)
+	}
+	reg.set(func(r *testRegistry) { r.transient = 2 })
+	if _, err := b.Stat(ctx, Ref{Repository: "env", Tag: "v1"}); err != nil {
+		t.Fatalf("Stat after two 503s: %v", err)
+	}
+	if err := b.Check(ctx); err != nil {
+		t.Fatalf("Check: %v", err)
 	}
 }
 
@@ -465,28 +616,48 @@ func TestOCIListingsAskForOnePage(t *testing.T) {
 	for _, tag := range []string{"t1", "t2", "t3", "t4", "t5"} {
 		mustPut(t, b, "ns/env", tag, bundle(tag))
 	}
+	for _, repo := range []string{"ns/a", "ns/b", "ns/c"} {
+		mustPut(t, b, repo, "v1", bundle(repo))
+	}
 	var sizes []string
 	reg.set(func(r *testRegistry) {
 		r.onRequest = func(req *http.Request) {
 			if strings.HasSuffix(req.URL.Path, "/tags/list") || strings.HasSuffix(req.URL.Path, "/_catalog") {
-				sizes = append(sizes, req.URL.Query().Get("n"))
+				sizes = append(sizes, req.URL.Path+"?n="+req.URL.Query().Get("n"))
 			}
 		}
 	})
-	if _, _, err := b.ListTags(ctx, "ns/env", Page{Limit: 2}); err != nil {
-		t.Fatal(err)
+	// A page of 2 with more after it: one request, for the page and one
+	// name more, which tells that there is a next page.
+	tags, next, err := b.ListTags(ctx, "ns/env", Page{Limit: 2})
+	if err != nil || len(tags) != 2 || next == "" {
+		t.Fatalf("ListTags = %+v, %q, %v", tags, next, err)
 	}
-	if _, _, err := b.ListRepositories(ctx, "ns", Page{Limit: 2}); err != nil {
-		t.Fatal(err)
+	names, next, err := b.ListRepositories(ctx, "ns", Page{Limit: 2})
+	if err != nil || len(names) != 2 || next == "" {
+		t.Fatalf("ListRepositories = %q, %q, %v", names, next, err)
 	}
 	reg.set(func(r *testRegistry) { r.onRequest = nil })
-	if len(sizes) == 0 {
-		t.Fatal("no listing request seen")
+	want := []string{"/v2/ns/env/tags/list?n=3", "/v2/_catalog?n=3"}
+	if !slices.Equal(sizes, want) {
+		t.Errorf("listing requests = %q, want %q", sizes, want)
 	}
-	for _, n := range sizes {
-		if n != "2" {
-			t.Errorf("a listing request asked for n=%q, want 2", n)
-		}
+}
+
+// A name the registry would refuse is refused before any request, so a Put
+// with a bad tag stores no blobs.
+func TestOCIInvalidNamesMakeNoRequest(t *testing.T) {
+	ctx := context.Background()
+	reg := newTestRegistry(t)
+	b := reg.open("", "")
+	b.Put(ctx, "env", "bad/tag", bundle("a"), io.Discard)
+	b.Put(ctx, "Env", "v1", bundle("a"), io.Discard)
+	b.Stat(ctx, Ref{Repository: "env", Tag: "bad tag"})
+	b.Delete(ctx, "env name", "sha256:"+sha256Hex(nil))
+	b.ListTags(ctx, "Env", Page{})
+	b.ListRepositories(ctx, "Ns", Page{})
+	if got := reg.requestLog(); len(got) != 0 {
+		t.Errorf("requests made: %q", got)
 	}
 }
 
@@ -679,8 +850,15 @@ func TestOCINoSecretLeaks(t *testing.T) {
 // Bundles published by today's nebi publish are read by the OCI
 // implementation, and today's nebi import reads what it stored.
 func TestOCICompatibility(t *testing.T) {
+	testCompatibility(t, newTestRegistry(t))
+}
+
+func TestRealRegistryCompatibility(t *testing.T) {
+	testCompatibility(t, newRealTestRegistry(t))
+}
+
+func testCompatibility(t *testing.T, reg *testRegistry) {
 	ctx := context.Background()
-	reg := newTestRegistry(t)
 	b := reg.open("", "")
 	a := bundle("a")
 
@@ -842,6 +1020,73 @@ func TestOCIWriteAssets(t *testing.T) {
 		wantErr(t, "WriteAssets", err, ErrBundleCorrupt)
 		if _, err := os.Stat(filepath.Join(dir, "data", "points.csv")); !os.IsNotExist(err) {
 			t.Error("a corrupt asset was left on disk")
+		}
+	})
+
+	t.Run("over the size cap", func(t *testing.T) {
+		// A manifest can declare any size. The assets of this one add up to
+		// more than the cap, so nothing is fetched or written.
+		big := func(title string) ocispec.Descriptor {
+			return ocispec.Descriptor{
+				MediaType:   oci.MediaTypeNebiAsset,
+				Digest:      digest.FromString(title),
+				Size:        maxAssetBytes/2 + 1,
+				Annotations: map[string]string{ocispec.AnnotationTitle: title},
+			}
+		}
+		body, _ := json.Marshal(ocispec.Manifest{
+			Versioned: specs.Versioned{SchemaVersion: 2},
+			MediaType: ocispec.MediaTypeImageManifest,
+			Config:    descriptor(oci.MediaTypePixiConfig, []byte("{}"), ""),
+			Layers: []ocispec.Descriptor{
+				descriptor(oci.MediaTypePixiToml, a.Manifest, "pixi.toml"),
+				descriptor(oci.MediaTypePixiLock, a.Lock, "pixi.lock"),
+				big("one.bin"), big("two.bin"),
+			},
+		})
+		reg.set(func(r *testRegistry) {
+			r.manifests["huge"] = fakeManifest{ocispec.MediaTypeImageManifest, body, digest.FromBytes(body).String()}
+		})
+		reg.resetLog()
+		dir := t.TempDir()
+		err := fetcher.WriteAssets(ctx, Ref{Repository: "env", Tag: "huge"}, dir)
+		wantErr(t, "WriteAssets", err, ErrBundleTooLarge)
+		for _, req := range reg.requestLog() {
+			if strings.Contains(req, "/blobs/") {
+				t.Errorf("fetched a blob: %s", req)
+			}
+		}
+		if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+			t.Errorf("wrote %d entries", len(entries))
+		}
+	})
+
+	t.Run("a failure leaves nothing behind", func(t *testing.T) {
+		toml := testLayer{oci.MediaTypePixiToml, "pixi.toml", a.Manifest}
+		lock := testLayer{oci.MediaTypePixiLock, "pixi.lock", a.Lock}
+		bad := []byte("corrupt in transit")
+		reg.pushManifest("partial", oci.MediaTypePixiConfig, toml, lock,
+			testLayer{oci.MediaTypeNebiAsset, "keep/one.txt", []byte("one")},
+			testLayer{oci.MediaTypeNebiAsset, "new/sub/two.txt", []byte("two")},
+			testLayer{oci.MediaTypeNebiAsset, "z/three.txt", bad})
+		reg.set(func(r *testRegistry) { r.corrupt[digest.FromBytes(bad).String()] = true })
+		defer reg.set(func(r *testRegistry) { delete(r.corrupt, digest.FromBytes(bad).String()) })
+		dir := t.TempDir()
+		// A directory that was there before stays, even empty.
+		if err := os.Mkdir(filepath.Join(dir, "keep"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		err := fetcher.WriteAssets(ctx, Ref{Repository: "env", Tag: "partial"}, dir)
+		wantErr(t, "WriteAssets", err, ErrBundleCorrupt)
+		var left []string
+		filepath.WalkDir(dir, func(p string, _ os.DirEntry, _ error) error {
+			if rel, _ := filepath.Rel(dir, p); rel != "." {
+				left = append(left, filepath.ToSlash(rel))
+			}
+			return nil
+		})
+		if !slices.Equal(left, []string{"keep"}) {
+			t.Errorf("left behind %q, want only the directory that was there", left)
 		}
 	})
 

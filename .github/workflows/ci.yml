@@ -271,6 +271,36 @@ jobs:
           go test -tags=e2e -v -race -count=1 ./internal/client/sdk/exec/...
           go test -tags=e2e -v -race -count=1 -run RealPixi ./internal/client/sdk/local/...
 
+  # The registry SDK's OCI implementation (internal/client/sdk/registry) runs
+  # its contract suite against a real registry process (#724): registry:2,
+  # the reference implementation of the distribution spec, with deletes
+  # turned on. These tests skip unless NEBI_TEST_REGISTRY is set.
+  backend-test-registry:
+    name: Backend / Test registry SDK
+    runs-on: ubuntu-latest
+    services:
+      registry:
+        image: registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+        ports:
+          - 5000:5000
+        env:
+          REGISTRY_STORAGE_DELETE_ENABLED: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: 'go.mod'
+
+      - name: Wait for the registry
+        run: curl -fsS --retry 30 --retry-connrefused --retry-delay 1 http://localhost:5000/v2/
+
+      - name: Run tests
+        env:
+          NEBI_TEST_REGISTRY: localhost:5000
+        run: go test -tags=e2e -v -race -count=1 -run RealRegistry ./internal/client/sdk/registry/...
+
   backend-security:
     name: Backend / Security
     runs-on: ubuntu-latest

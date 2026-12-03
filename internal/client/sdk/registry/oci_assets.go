@@ -2,8 +2,10 @@ package registry
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -19,18 +21,34 @@ import (
 
 var _ AssetFetcher = (*ociRegistry)(nil)
 
+// maxAssetBytes caps the total size of the assets WriteAssets writes, as
+// today's server-side import caps a bundle (internal/service/project_import.go).
+const maxAssetBytes = 5 << 30
+
 // WriteAssets writes the asset files of a bundle published by an older
-// client into dir, each at the path in its layer's title. pixi.toml and
-// pixi.lock are not written. Every path is checked before anything is
-// written, writes cannot leave dir, and no existing file is overwritten.
-func (b *ociRegistry) WriteAssets(ctx context.Context, ref Ref, dir string) error {
+// client into dir, which must exist, each at the path in its layer's title.
+// pixi.toml and pixi.lock are not written. Every path is checked, and the
+// sizes the manifest declares are added up against maxAssetBytes, before
+// anything is written. Writes cannot leave dir, and no existing file is
+// overwritten. When it fails, the files and directories it made are
+// removed again, so dir is as it was.
+func (b *ociRegistry) WriteAssets(ctx context.Context, ref Ref, dir string) (err error) {
 	repo, bm, _, err := b.resolve(ctx, ref)
 	if err != nil {
 		return err
 	}
 	paths := make([]string, len(bm.assets))
+	var total int64
 	for i, a := range bm.assets {
 		paths[i] = a.Annotations[ocispec.AnnotationTitle]
+		if a.Size < 0 {
+			return fmt.Errorf("%w: asset %s has a negative size", ErrNotNebiBundle, paths[i])
+		}
+		// Compared with what is left, so a huge declared size can't wrap.
+		if a.Size > maxAssetBytes-total {
+			return fmt.Errorf("%w: the assets are over %d bytes", ErrBundleTooLarge, int64(maxAssetBytes))
+		}
+		total += a.Size
 	}
 	if err := validateAssetPaths(paths); err != nil {
 		return fmt.Errorf("%w: unsafe asset path: %w", ErrNotNebiBundle, err)
@@ -43,33 +61,58 @@ func (b *ociRegistry) WriteAssets(ctx context.Context, ref Ref, dir string) erro
 		return err
 	}
 	defer root.Close()
+	// What this call made, in the order it made it, removed newest first
+	// when it fails.
+	var made []string
+	defer func() {
+		if err != nil {
+			for i := len(made) - 1; i >= 0; i-- {
+				_ = root.Remove(made[i]) // the write's error is the one to report
+			}
+		}
+	}()
 	for i, a := range bm.assets {
-		if err := b.writeAsset(ctx, repo, root, a, paths[i]); err != nil {
+		name := filepath.FromSlash(paths[i])
+		if err := mkdirs(root, filepath.Dir(name), &made); err != nil {
+			return fmt.Errorf("asset %s: %w", paths[i], err)
+		}
+		f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err != nil {
+			return fmt.Errorf("asset %s: %w", paths[i], err)
+		}
+		made = append(made, name)
+		err = b.writeAsset(ctx, repo, f, a)
+		if closeErr := f.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
 			return fmt.Errorf("asset %s: %w", paths[i], err)
 		}
 	}
 	return nil
 }
 
-// writeAsset streams one asset to rel under root, checking it against its
-// digest, and removes the file again when that fails.
-func (b *ociRegistry) writeAsset(ctx context.Context, repo *remote.Repository, root *os.Root, desc ocispec.Descriptor, rel string) (err error) {
-	name := filepath.FromSlash(rel)
-	if err := root.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+// mkdirs makes rel and its missing parents under root, adding each
+// directory it makes to made.
+func mkdirs(root *os.Root, rel string, made *[]string) error {
+	if rel == "." {
+		return nil
+	}
+	if err := mkdirs(root, filepath.Dir(rel), made); err != nil {
 		return err
 	}
-	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if err != nil {
+	if _, err := root.Lstat(rel); !errors.Is(err, fs.ErrNotExist) {
+		return err // nil when it exists
+	}
+	if err := root.Mkdir(rel, 0o755); err != nil {
 		return err
 	}
-	defer func() {
-		if closeErr := f.Close(); err == nil {
-			err = closeErr
-		}
-		if err != nil {
-			_ = root.Remove(name) // the write's error is the one to report
-		}
-	}()
+	*made = append(*made, rel)
+	return nil
+}
+
+// writeAsset streams one asset into f, checking it against its digest.
+func (b *ociRegistry) writeAsset(ctx context.Context, repo *remote.Repository, f io.Writer, desc ocispec.Descriptor) error {
 	if desc.Size == 0 {
 		// Some registries (Quay) refuse to serve the empty blob.
 		if desc.Digest != digest.FromBytes(nil) {

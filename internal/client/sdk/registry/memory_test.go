@@ -52,6 +52,25 @@ func TestMemoryCapabilities(t *testing.T) {
 	}
 }
 
+// SetCapabilities lets a test give the service a store whose deletes and
+// listings are Unknown or Unsupported, and makes no call.
+func TestMemorySetCapabilities(t *testing.T) {
+	m := NewMemoryRegistry()
+	for _, c := range []Capabilities{
+		{Delete: Unknown, Browse: Unknown},
+		{Delete: Unsupported, Browse: Supported},
+		{Delete: Supported, Browse: Unsupported},
+	} {
+		m.SetCapabilities(c)
+		if got := m.Capabilities(); got != c {
+			t.Errorf("Capabilities = %+v, want %+v", got, c)
+		}
+	}
+	if calls := m.Calls(); len(calls) != 0 {
+		t.Errorf("calls recorded: %+v", calls)
+	}
+}
+
 // The in-memory registry's IDs are not digests, so a caller that parses an
 // ID or treats it as a digest fails its own tests.
 func TestMemoryIDsAreNotDigests(t *testing.T) {
@@ -146,12 +165,14 @@ func TestMemoryRecordsCalls(t *testing.T) {
 	m.Get(ctx, Ref{Repository: "env", Tag: "v1"})
 	m.Delete(ctx, "env", obj.ID)
 	m.ListTags(ctx, "env", Page{})
+	m.ListRepositories(ctx, "ns", Page{})
 	want := []Call{
 		{Method: "Put", Repository: "env", Tag: "v1"},
 		{Method: "Stat", Repository: "env", ID: obj.ID},
 		{Method: "Get", Repository: "env", Tag: "v1"},
 		{Method: "Delete", Repository: "env", ID: obj.ID},
 		{Method: "ListTags", Repository: "env"},
+		{Method: "ListRepositories", Namespace: "ns"},
 	}
 	if got := m.Calls(); !reflect.DeepEqual(got, want) {
 		t.Errorf("Calls() = %+v\nwant %+v", got, want)

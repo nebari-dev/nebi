@@ -1,14 +1,18 @@
 package registry
 
 import (
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
+	"os"
 	"slices"
 	"sort"
 	"strconv"
@@ -30,11 +34,19 @@ import (
 // honour n and last, and a manifest deleted by digest takes every tag that
 // names it along. It also adds authentication, turned-off deletes and
 // catalog, and switches that make single requests fail.
+//
+// newRealTestRegistry puts the same adapter in front of a real registry
+// process instead. Then only the switches are the adapter's: listings,
+// deletes and everything else come from the registry.
 type testRegistry struct {
 	t     *testing.T
 	srv   *httptest.Server
 	inner http.Handler
 	host  string
+	// upstream is the base URL of the real registry, and prefix the
+	// namespace this value's repositories live under in it, so every test
+	// sees an empty registry. Both are empty for go-containerregistry's.
+	upstream, prefix string
 
 	mu sync.Mutex
 	// user and pass, when set, are the only accepted credentials.
@@ -58,6 +70,14 @@ type testRegistry struct {
 	// ignoreTagLast honours n and sends a Link header but ignores last, so
 	// every page is the first one.
 	ignoreTagLast bool
+	// reverseTags pages tag listings with n, last and a Link header, but
+	// in reverse lexical order.
+	reverseTags bool
+	// pathOrderCatalog sorts the catalog as registry:2 does, with "/"
+	// before every other character, and pages it in that order.
+	pathOrderCatalog bool
+	// transient is the number of next /v2/ requests answered with 503.
+	transient int
 	// unorderedCatalog answers the catalog in reverse order and ignores
 	// last, as Quay's catalog, which pages by its own token, does.
 	unorderedCatalog bool
@@ -94,15 +114,59 @@ var emptyDigest = digest.FromBytes(nil).String()
 
 func newTestRegistry(t *testing.T) *testRegistry {
 	t.Helper()
-	r := &testRegistry{
-		t:          t,
-		inner:      ggcrregistry.New(ggcrregistry.Logger(log.New(io.Discard, "", 0))),
-		tokens:     map[string]bool{},
-		failUpload: map[string]bool{},
-		corrupt:    map[string]bool{},
-		manifests:  map[string]fakeManifest{},
-		truncate:   map[string]bool{},
+	r := &testRegistry{inner: ggcrregistry.New(ggcrregistry.Logger(log.New(io.Discard, "", 0)))}
+	r.start(t)
+	return r
+}
+
+// realRegistryEnv names the real registry the RealRegistry tests run
+// against, as host:port, served over plain HTTP with deletes turned on. CI
+// sets it (the backend-test-registry job); the tests skip without it.
+const realRegistryEnv = "NEBI_TEST_REGISTRY"
+
+// newRealTestRegistry returns the adapter in front of the registry
+// NEBI_TEST_REGISTRY names, and skips the test when it is not set. Each
+// value keeps its repositories under a namespace of its own, which the
+// adapter adds to every request and takes off every answer.
+func newRealTestRegistry(t *testing.T) *testRegistry {
+	t.Helper()
+	host := os.Getenv(realRegistryEnv)
+	if host == "" {
+		t.Skipf("%s is not set", realRegistryEnv)
 	}
+	upstream, err := url.Parse("http://" + host)
+	if err != nil {
+		t.Fatalf("%s: %v", realRegistryEnv, err)
+	}
+	var id [6]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		t.Fatal(err)
+	}
+	r := &testRegistry{upstream: upstream.String(), prefix: "nebitest" + hex.EncodeToString(id[:])}
+	r.inner = &httputil.ReverseProxy{Rewrite: func(pr *httputil.ProxyRequest) {
+		pr.SetURL(upstream)
+		// The registry writes upload locations for the host it was asked
+		// for, so they lead back through the adapter.
+		pr.Out.Host = pr.In.Host
+		// A location the registry wrote already has the namespace.
+		path := pr.Out.URL.Path
+		if strings.HasPrefix(path, "/v2/") && path != "/v2/" && !strings.HasPrefix(path, "/v2/"+r.prefix+"/") {
+			pr.Out.URL.Path = "/v2/" + r.prefix + "/" + strings.TrimPrefix(path, "/v2/")
+			pr.Out.URL.RawPath = ""
+		}
+	}}
+	r.start(t)
+	return r
+}
+
+func (r *testRegistry) start(t *testing.T) {
+	t.Helper()
+	r.t = t
+	r.tokens = map[string]bool{}
+	r.failUpload = map[string]bool{}
+	r.corrupt = map[string]bool{}
+	r.manifests = map[string]fakeManifest{}
+	r.truncate = map[string]bool{}
 	r.srv = httptest.NewServer(http.HandlerFunc(r.serve))
 	t.Cleanup(r.srv.Close)
 	u, err := url.Parse(r.srv.URL)
@@ -110,7 +174,6 @@ func newTestRegistry(t *testing.T) *testRegistry {
 		t.Fatal(err)
 	}
 	r.host = u.Host
-	return r
 }
 
 // config returns a RegistryConfig for this registry with the given
@@ -119,11 +182,14 @@ func (r *testRegistry) config(username, secret string) RegistryConfig {
 	return RegistryConfig{Kind: KindOCI, Host: r.host, PlainHTTP: true, Username: username, Secret: secret}
 }
 
+// open returns an OCI registry for this registry that does not retry, so a
+// failure the test sets up is the answer the call gets. NewRegistry's
+// retries are tested on their own (TestNewRegistryRetries).
 func (r *testRegistry) open(username, secret string) Registry {
 	r.t.Helper()
-	b, err := NewRegistry(r.config(username, secret))
+	b, err := newOCIRegistry(r.config(username, secret), &http.Client{})
 	if err != nil {
-		r.t.Fatalf("NewRegistry: %v", err)
+		r.t.Fatalf("newOCIRegistry: %v", err)
 	}
 	return b
 }
@@ -176,6 +242,10 @@ func (r *testRegistry) serve(w http.ResponseWriter, req *http.Request) {
 
 	r.mu.Lock()
 	status := r.status
+	if r.transient > 0 {
+		r.transient--
+		status = http.StatusServiceUnavailable
+	}
 	r.mu.Unlock()
 	if status != 0 {
 		writeRegError(w, status, "UNKNOWN", "forced status")
@@ -261,6 +331,10 @@ func (r *testRegistry) serveV2(w http.ResponseWriter, req *http.Request) {
 			writeRegError(w, http.StatusNotFound, "NOT_FOUND", "page not found")
 			return
 		}
+		if r.upstream != "" {
+			r.serveRealCatalog(w, req)
+			return
+		}
 		r.servePaged(w, req, "/v2/_catalog", "repositories", func(body []byte) ([]string, error) {
 			var c struct {
 				Repositories []string `json:"repositories"`
@@ -274,7 +348,7 @@ func (r *testRegistry) serveV2(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Docker-Content-Digest", m.digest)
 		w.Header().Set("Content-Length", strconv.Itoa(len(m.body)))
 		w.Write(m.body)
-	case strings.HasSuffix(path, "/tags/list") && req.Method == http.MethodGet:
+	case strings.HasSuffix(path, "/tags/list") && req.Method == http.MethodGet && r.upstream == "":
 		r.servePaged(w, req, path, "tags", func(body []byte) ([]string, error) {
 			var l struct {
 				Tags []string `json:"tags"`
@@ -358,6 +432,8 @@ func (r *testRegistry) servePaged(w http.ResponseWriter, req *http.Request, path
 	r.mu.Lock()
 	ignorePaging := r.ignoreTagPaging && field == "tags"
 	ignoreLast := r.ignoreTagLast && field == "tags"
+	reverse := r.reverseTags && field == "tags"
+	pathOrder := r.pathOrderCatalog && field == "repositories"
 	unordered := r.unorderedCatalog && field == "repositories"
 	r.mu.Unlock()
 	if ignorePaging || unordered {
@@ -367,7 +443,25 @@ func (r *testRegistry) servePaged(w http.ResponseWriter, req *http.Request, path
 		return
 	}
 	q := req.URL.Query()
-	if last := q.Get("last"); last != "" && !ignoreLast {
+	last := q.Get("last")
+	switch {
+	case pathOrder:
+		slices.SortFunc(all, func(a, b string) int {
+			if pathLess(a, b) {
+				return -1
+			}
+			return 1
+		})
+		if last != "" {
+			all = slices.DeleteFunc(all, func(name string) bool { return !pathLess(last, name) })
+		}
+	case reverse:
+		// The entries after last, in reverse order, are the smaller ones.
+		slices.Reverse(all)
+		if last != "" {
+			all = slices.DeleteFunc(all, func(name string) bool { return name >= last })
+		}
+	case last != "" && !ignoreLast:
 		i := sort.SearchStrings(all, last)
 		for i < len(all) && all[i] <= last {
 			i++
@@ -414,6 +508,10 @@ func (r *testRegistry) serveDelete(w http.ResponseWriter, req *http.Request) {
 		writeRegError(w, http.StatusInternalServerError, "UNKNOWN", "delete failed")
 		return
 	}
+	if r.upstream != "" {
+		r.inner.ServeHTTP(w, req)
+		return
+	}
 	path := req.URL.Path
 	target := path[strings.LastIndex(path, "/")+1:]
 	if !strings.HasPrefix(target, "sha256:") {
@@ -438,4 +536,56 @@ func (r *testRegistry) serveDelete(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	r.inner.ServeHTTP(w, req)
+}
+
+// serveRealCatalog answers a catalog listing from the real registry's
+// catalog, with only the repositories under this value's namespace, the
+// namespace taken off. The page stops at the first repository outside it.
+func (r *testRegistry) serveRealCatalog(w http.ResponseWriter, req *http.Request) {
+	q := req.URL.Query()
+	// prefix+"/" sorts before every repository under the namespace.
+	upstream := url.Values{"last": {r.prefix + "/" + q.Get("last")}}
+	if n := q.Get("n"); n != "" {
+		upstream.Set("n", n)
+	}
+	resp, err := http.Get(r.upstream + "/v2/_catalog?" + upstream.Encode())
+	if err != nil {
+		r.t.Errorf("real registry catalog: %v", err)
+		w.WriteHeader(http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		r.t.Errorf("real registry catalog: %d %s %v", resp.StatusCode, body, err)
+		w.WriteHeader(http.StatusBadGateway)
+		return
+	}
+	var c struct {
+		Repositories []string `json:"repositories"`
+	}
+	if err := json.Unmarshal(body, &c); err != nil {
+		r.t.Errorf("real registry catalog: %v", err)
+		w.WriteHeader(http.StatusBadGateway)
+		return
+	}
+	names := []string{}
+	ended := false
+	for _, name := range c.Repositories {
+		rest, ok := strings.CutPrefix(name, r.prefix+"/")
+		if !ok {
+			ended = true
+			break
+		}
+		names = append(names, rest)
+	}
+	if resp.Header.Get("Link") != "" && !ended && len(names) > 0 {
+		next := url.Values{"last": {names[len(names)-1]}}
+		if n := q.Get("n"); n != "" {
+			next.Set("n", n)
+		}
+		w.Header().Set("Link", fmt.Sprintf(`</v2/_catalog?%s>; rel="next"`, next.Encode()))
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string][]string{"repositories": names})
 }

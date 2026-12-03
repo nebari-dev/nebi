@@ -73,6 +73,11 @@ type testRegistry struct {
 	// reverseTags pages tag listings with n, last and a Link header, but
 	// in reverse lexical order.
 	reverseTags bool
+	// maxCatalogEntries is the largest n a catalog request may ask for, as
+	// registry:2's catalog.maxentries (1000 by default) is: a larger n is
+	// answered with 400 PAGINATION_NUMBER_INVALID, as registry:2 does since
+	// 2.8.2.
+	maxCatalogEntries int
 	// pathOrderCatalog sorts the catalog as registry:2 does, with "/"
 	// before every other character, and pages it in that order.
 	pathOrderCatalog bool
@@ -167,6 +172,7 @@ func (r *testRegistry) start(t *testing.T) {
 	r.corrupt = map[string]bool{}
 	r.manifests = map[string]fakeManifest{}
 	r.truncate = map[string]bool{}
+	r.maxCatalogEntries = 1000
 	r.srv = httptest.NewServer(http.HandlerFunc(r.serve))
 	t.Cleanup(r.srv.Close)
 	u, err := url.Parse(r.srv.URL)
@@ -435,7 +441,12 @@ func (r *testRegistry) servePaged(w http.ResponseWriter, req *http.Request, path
 	reverse := r.reverseTags && field == "tags"
 	pathOrder := r.pathOrderCatalog && field == "repositories"
 	unordered := r.unorderedCatalog && field == "repositories"
+	maxEntries := r.maxCatalogEntries
 	r.mu.Unlock()
+	if n, err := strconv.Atoi(req.URL.Query().Get("n")); err == nil && field == "repositories" && n > maxEntries {
+		writeRegError(w, http.StatusBadRequest, "PAGINATION_NUMBER_INVALID", "invalid number of results requested")
+		return
+	}
 	if ignorePaging || unordered {
 		slices.Reverse(all)
 		w.Header().Set("Content-Type", "application/json")

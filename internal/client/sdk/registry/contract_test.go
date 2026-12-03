@@ -101,14 +101,15 @@ func listAll(t *testing.T, limit int, list func(p Page) ([]string, string, error
 	}
 }
 
-// runContract runs the rules in "The contract" of issue #724 against the
-// implementation newEnv returns. Every subtest gets a fresh, empty store.
+// sorted returns a sorted copy of names.
 func sorted(names []string) []string {
 	out := slices.Clone(names)
 	slices.Sort(out)
 	return out
 }
 
+// runContract runs the rules in "The contract" of issue #724 against the
+// implementation newEnv returns. Every subtest gets a fresh, empty store.
 func runContract(t *testing.T, newEnv func(t *testing.T) contractEnv) {
 	ctx := context.Background()
 
@@ -367,7 +368,9 @@ func runContract(t *testing.T, newEnv func(t *testing.T) contractEnv) {
 		for _, repo := range append(append([]string{}, outside...), inside...) {
 			mustPut(t, b, repo, "v1", bundle(repo))
 		}
-		for _, limit := range []int{1, 2, 4, 0} {
+		// 1000 and more: registry:2 refuses a catalog request for more
+		// than 1000 names, so a large limit is read over several requests.
+		for _, limit := range []int{1, 2, 4, 0, 1000, 5000} {
 			got := listAll(t, limit, func(p Page) ([]string, string, error) {
 				return b.ListRepositories(ctx, "ns", p)
 			})
@@ -379,7 +382,7 @@ func runContract(t *testing.T, newEnv func(t *testing.T) contractEnv) {
 		// "ns-x/a" before "ns/a", and registry:2's path order, where "/"
 		// comes first, after it. Every repository is listed once.
 		everything := append(append([]string{}, inside...), outside...)
-		for _, limit := range []int{1, 3, 0} {
+		for _, limit := range []int{1, 3, 0, 1000, 5000} {
 			got := listAll(t, limit, func(p Page) ([]string, string, error) {
 				return b.ListRepositories(ctx, "", p)
 			})
@@ -402,7 +405,7 @@ func runContract(t *testing.T, newEnv func(t *testing.T) contractEnv) {
 			tags = append(tags, tag)
 			ids[tag] = mustPut(t, b, "env", tag, bundle(tag)).ID
 		}
-		for _, limit := range []int{1, 2, 0} {
+		for _, limit := range []int{1, 2, 0, 1000, 5000} {
 			var infos []TagInfo
 			got := listAll(t, limit, func(p Page) ([]string, string, error) {
 				page, next, err := b.ListTags(ctx, "env", p)

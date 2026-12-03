@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -641,6 +642,100 @@ func TestOCIListingsAskForOnePage(t *testing.T) {
 	want := []string{"/v2/ns/env/tags/list?n=3", "/v2/_catalog?n=3"}
 	if !slices.Equal(sizes, want) {
 		t.Errorf("listing requests = %q, want %q", sizes, want)
+	}
+}
+
+// A large limit asks for no more than maxListPageSize names per request:
+// registry:2 refuses a catalog request for more than 1000.
+func TestOCIListingsCapPageSize(t *testing.T) {
+	ctx := context.Background()
+	reg := newTestRegistry(t)
+	b := reg.open("", "")
+	mustPut(t, b, "ns/env", "v1", bundle("a"))
+	var sizes []string
+	reg.set(func(r *testRegistry) {
+		r.onRequest = func(req *http.Request) {
+			if strings.HasSuffix(req.URL.Path, "/tags/list") || strings.HasSuffix(req.URL.Path, "/_catalog") {
+				sizes = append(sizes, req.URL.Path+"?n="+req.URL.Query().Get("n"))
+			}
+		}
+	})
+	for _, limit := range []int{maxListPageSize - 1, maxListPageSize, 5000} {
+		if tags, next, err := b.ListTags(ctx, "ns/env", Page{Limit: limit}); err != nil || len(tags) != 1 || next != "" {
+			t.Errorf("ListTags limit %d = %+v, %q, %v", limit, tags, next, err)
+		}
+		if names, next, err := b.ListRepositories(ctx, "ns", Page{Limit: limit}); err != nil || len(names) != 1 || next != "" {
+			t.Errorf("ListRepositories limit %d = %q, %q, %v", limit, names, next, err)
+		}
+	}
+	reg.set(func(r *testRegistry) { r.onRequest = nil })
+	want := []string{
+		"/v2/ns/env/tags/list?n=1000", "/v2/_catalog?n=1000",
+		"/v2/ns/env/tags/list?n=1000", "/v2/_catalog?n=1000",
+		"/v2/ns/env/tags/list?n=1000", "/v2/_catalog?n=1000",
+	}
+	if !slices.Equal(sizes, want) {
+		t.Errorf("listing requests = %q, want %q", sizes, want)
+	}
+}
+
+// A limit over the page size the registry allows is read over several
+// requests, following the registry's next links, with nothing skipped or
+// repeated.
+func TestOCIListingsReadSeveralPages(t *testing.T) {
+	ctx := context.Background()
+	reg := newTestRegistry(t)
+	b := reg.open("", "")
+	var tags []string
+	for i := 1; i <= 7; i++ {
+		tag := fmt.Sprintf("t%d", i)
+		tags = append(tags, tag)
+		mustPut(t, b, "ns/env", tag, bundle(tag))
+	}
+	repos := []string{"ns/a", "ns/b", "ns/c", "ns/d", "ns/e", "ns/env"}
+	for _, repo := range append([]string{"ns-x/a", "other/a"}, repos[:5]...) {
+		mustPut(t, b, repo, "v1", bundle(repo))
+	}
+	b.(*ociRegistry).maxPageSize = 2
+	var requests atomic.Int32
+	var badSizes atomic.Int32
+	reg.set(func(r *testRegistry) {
+		r.maxCatalogEntries = 2
+		r.onRequest = func(req *http.Request) {
+			if strings.HasSuffix(req.URL.Path, "/tags/list") || strings.HasSuffix(req.URL.Path, "/_catalog") {
+				requests.Add(1)
+				if req.URL.Query().Get("n") != "2" {
+					badSizes.Add(1)
+				}
+			}
+		}
+	})
+	for _, limit := range []int{3, 5, 0} {
+		requests.Store(0)
+		got := listAll(t, limit, func(p Page) ([]string, string, error) {
+			return b.ListRepositories(ctx, "ns", p)
+		})
+		if !slices.Equal(got, repos) {
+			t.Errorf("ListRepositories limit %d: listed %q, want %q", limit, got, repos)
+		}
+		gotTags := listAll(t, limit, func(p Page) ([]string, string, error) {
+			page, next, err := b.ListTags(ctx, "ns/env", p)
+			var names []string
+			for _, info := range page {
+				names = append(names, info.Name)
+			}
+			return names, next, err
+		})
+		if !slices.Equal(gotTags, tags) {
+			t.Errorf("ListTags limit %d: listed %q, want %q", limit, gotTags, tags)
+		}
+		if n := requests.Load(); n <= 2 {
+			t.Errorf("limit %d: %d listing requests; a page was not read over several", limit, n)
+		}
+	}
+	reg.set(func(r *testRegistry) { r.onRequest = nil })
+	if n := badSizes.Load(); n != 0 {
+		t.Errorf("%d listing requests asked for a page size other than 2", n)
 	}
 }
 

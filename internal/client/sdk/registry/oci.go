@@ -42,6 +42,13 @@ const (
 // each tag's ID.
 const resolveConcurrency = 8
 
+// maxListPageSize is the most entries a listing asks a registry for in one
+// request. registry:2 (distribution 2.8.2 and later) refuses a catalog
+// request for more than its catalog.maxentries, 1000 by default, with 400
+// PAGINATION_NUMBER_INVALID. A larger Page.Limit is read over several
+// requests.
+const maxListPageSize = 1000
+
 // maxManifestBytes caps the manifest read, as oras does by default for
 // manifests it is not told the size of. A nebi bundle's manifest is a few
 // hundred bytes per layer.
@@ -62,6 +69,9 @@ type ociRegistry struct {
 	plainHTTP bool
 	anonymous bool
 	client    *auth.Client
+	// maxPageSize is maxListPageSize; tests lower it to read a page over
+	// several requests.
+	maxPageSize int
 }
 
 func newOCIRegistry(cfg RegistryConfig, client *http.Client) (*ociRegistry, error) {
@@ -73,10 +83,11 @@ func newOCIRegistry(cfg RegistryConfig, client *http.Client) (*ociRegistry, erro
 		return nil, fmt.Errorf("%w: the host is not a valid registry host", ErrInvalidConfig)
 	}
 	b := &ociRegistry{
-		host:      cfg.Host,
-		plainHTTP: cfg.PlainHTTP,
-		anonymous: cfg.Username == "" && cfg.Secret == "",
-		client:    &auth.Client{Client: client, Cache: authCache{auth.NewCache()}},
+		host:        cfg.Host,
+		plainHTTP:   cfg.PlainHTTP,
+		anonymous:   cfg.Username == "" && cfg.Secret == "",
+		client:      &auth.Client{Client: client, Cache: authCache{auth.NewCache()}},
+		maxPageSize: maxListPageSize,
 	}
 	if !b.anonymous {
 		b.client.Credential = auth.StaticCredential(cfg.Host, auth.Credential{Username: cfg.Username, Password: cfg.Secret})
@@ -502,8 +513,7 @@ func (b *ociRegistry) ListRepositories(ctx context.Context, namespace string, p 
 		return nil, "", err
 	}
 	limit := pageLimit(p)
-	// One name past the limit tells whether there is a next page.
-	reg.RepositoryListPageSize = limit + 1
+	reg.RepositoryListPageSize = b.requestPageSize(limit)
 	prefix := ""
 	if namespace != "" {
 		prefix = namespace + "/"
@@ -543,6 +553,17 @@ func (b *ociRegistry) ListRepositories(ctx context.Context, namespace string, p 
 	}
 	names, next := cut(names, limit)
 	return names, next, nil
+}
+
+// requestPageSize is the page size a listing of limit entries asks for: one
+// name past the limit, which tells whether there is a next page, but no
+// more than maxPageSize. Past that, the rest comes from the next pages the
+// registry links to.
+func (b *ociRegistry) requestPageSize(limit int) int {
+	if limit >= b.maxPageSize {
+		return b.maxPageSize
+	}
+	return limit + 1
 }
 
 // catalogError maps an error from reading the catalog. A registry without
@@ -599,8 +620,7 @@ func (b *ociRegistry) ListTags(ctx context.Context, repository string, p Page) (
 		return nil, "", err
 	}
 	limit := pageLimit(p)
-	// One name past the limit tells whether there is a next page.
-	repo.TagListPageSize = limit + 1
+	repo.TagListPageSize = b.requestPageSize(limit)
 	// The names are filtered and sorted here as well: registry:2
 	// (distribution 2.8) ignores n and last and returns every tag, in no
 	// particular order. That is fine, as every call then sees every tag.

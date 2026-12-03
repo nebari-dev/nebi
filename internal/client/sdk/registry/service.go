@@ -1,0 +1,374 @@
+package registry
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"sync"
+
+	"github.com/google/uuid"
+	"github.com/nebari-dev/nebi/internal/oci"
+	"gorm.io/gorm"
+	orasregistry "oras.land/oras-go/v2/registry"
+)
+
+// Options configures a Service. Both fields are required.
+type Options struct {
+	DB *gorm.DB
+	// Secrets keeps registry passwords and tokens. The composition roots
+	// pass NewSecretStore's result; tests pass an in-memory one.
+	Secrets SecretStore
+}
+
+// Service is the registry SDK.
+type Service struct {
+	db      *gorm.DB
+	secrets SecretStore
+
+	// mu serializes the operations that write registries, so the checks
+	// they make and the writes those checks guard cannot interleave.
+	mu sync.Mutex
+}
+
+// New returns a Service. The client_registries table must exist; see
+// Migrate.
+func New(opts Options) (*Service, error) {
+	switch {
+	case opts.DB == nil:
+		return nil, errors.New("registry: Options.DB is required")
+	case opts.Secrets == nil:
+		return nil, errors.New("registry: Options.Secrets is required")
+	}
+	return &Service{db: opts.DB, secrets: opts.Secrets}, nil
+}
+
+// AddRegistryRequest describes a registry to add.
+type AddRegistryRequest struct {
+	Name string
+	// URL is a host with an optional scheme and path: "ghcr.io",
+	// "https://quay.io/nebari" or "http://localhost:5000".
+	URL string
+	// Namespace overrides the path in URL when both are given.
+	Namespace string
+	Username  string
+	// Secret is the password or token. Empty stores none.
+	Secret string
+}
+
+// UpdateRegistryRequest changes the fields that are not nil. A registry's
+// host and PlainHTTP cannot be changed: remove it and add it again.
+type UpdateRegistryRequest struct {
+	ID        uuid.UUID
+	Name      *string
+	Namespace *string
+	Username  *string
+	// Secret: nil leaves the stored secret alone, "" deletes it.
+	Secret *string
+}
+
+// namespacePattern is the OCI distribution spec's rule for a repository
+// path: components of lowercase letters and digits, in runs separated by
+// one '.', one '_', two '_' or any number of '-', joined by '/'.
+var namespacePattern = regexp.MustCompile(`^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*$`)
+
+func validateName(name string) error {
+	if name == "" {
+		return fmt.Errorf("%w: the name is empty", ErrInvalidRegistry)
+	}
+	return nil
+}
+
+func validateNamespace(namespace string) error {
+	if namespace != "" && !namespacePattern.MatchString(namespace) {
+		// The namespace is not quoted: one taken from a URL path can carry
+		// a token, as in ghcr.io/org?token=...
+		return fmt.Errorf("%w: the namespace is not a valid repository path: use lowercase letters and digits, separated by '.', '_', '__' or '-', with '/' between components", ErrInvalidRegistry)
+	}
+	return nil
+}
+
+// parseURL splits a registry URL into its host, namespace and whether it
+// uses plain HTTP, as oci.ParseRegistryURLFull does, and checks the host.
+func parseURL(rawURL string) (host, namespace string, plainHTTP bool, err error) {
+	host, namespace, plainHTTP = oci.ParseRegistryURLFull(rawURL)
+	if host == "" {
+		return "", "", false, fmt.Errorf("%w: the URL has no host", ErrInvalidRegistry)
+	}
+	// The host is not quoted: a URL such as https://user:token@host would
+	// put the token in the message. ValidateRegistry accepts an empty port,
+	// which is also the host left by a scheme other than http:// or
+	// https://, such as "oci:" from oci://ghcr.io.
+	if (orasregistry.Reference{Registry: host}).ValidateRegistry() != nil || strings.HasSuffix(host, ":") {
+		return "", "", false, fmt.Errorf("%w: the URL's host is not a valid registry host", ErrInvalidRegistry)
+	}
+	return host, namespace, plainHTTP, nil
+}
+
+// checkNameFree returns ErrNameTaken when a registry other than excludeID
+// has the name.
+func checkNameFree(db *gorm.DB, name string, excludeID uuid.UUID) error {
+	var count int64
+	if err := db.Model(&Registry{}).Where("name = ? AND id <> ?", name, excludeID).Count(&count).Error; err != nil {
+		return fmt.Errorf("checking registry name: %w", err)
+	}
+	if count > 0 {
+		return fmt.Errorf("%w: %q", ErrNameTaken, name)
+	}
+	return nil
+}
+
+// writeError wraps an error from writing a registry row. A unique-index
+// violation on the name, from a write that raced with another process using
+// the same database after checkNameFree, becomes ErrNameTaken.
+func writeError(action, name string, err error) error {
+	if strings.Contains(err.Error(), "UNIQUE constraint failed: client_registries.name") {
+		return fmt.Errorf("%w: %q", ErrNameTaken, name)
+	}
+	return fmt.Errorf("%s: %w", action, err)
+}
+
+// secretStoreError wraps an error from the secret store. It names the
+// registry, never the secret.
+func secretStoreError(action string, registryID uuid.UUID, err error) error {
+	return fmt.Errorf("%w: %s the secret of registry %s: %w", ErrSecretStore, action, registryID, err)
+}
+
+// putSecret stores secret for the registry, or deletes the stored one when
+// secret is empty.
+func (s *Service) putSecret(registryID uuid.UUID, secret string) error {
+	if secret == "" {
+		if err := s.secrets.Delete(registryID); err != nil {
+			return secretStoreError("deleting", registryID, err)
+		}
+		return nil
+	}
+	if err := s.secrets.Set(registryID, secret); err != nil {
+		return secretStoreError("storing", registryID, err)
+	}
+	return nil
+}
+
+// restoreSecret puts back the registry's previous secret ("" for none)
+// after the row write that followed a secret change failed with err. A
+// failure to put it back is joined to err, so the caller sees
+// ErrSecretStore too.
+func (s *Service) restoreSecret(err error, registryID uuid.UUID, prev string) error {
+	if restoreErr := s.putSecret(registryID, prev); restoreErr != nil {
+		return errors.Join(err, restoreErr)
+	}
+	return err
+}
+
+// AddRegistry adds a registry and stores its secret. If the secret cannot
+// be stored, the registry is not kept and ErrSecretStore is returned.
+func (s *Service) AddRegistry(ctx context.Context, req AddRegistryRequest) (*RegistrySummary, error) {
+	name := strings.TrimSpace(req.Name)
+	if err := validateName(name); err != nil {
+		return nil, err
+	}
+	host, namespace, plainHTTP, err := parseURL(req.URL)
+	if err != nil {
+		return nil, err
+	}
+	if req.Namespace != "" {
+		namespace = req.Namespace
+	}
+	if err := validateNamespace(namespace); err != nil {
+		return nil, err
+	}
+	reg := Registry{
+		ID:        uuid.New(),
+		Name:      name,
+		Host:      host,
+		PlainHTTP: plainHTTP,
+		Namespace: namespace,
+		Username:  req.Username,
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	db := s.db.WithContext(ctx)
+	if err := checkNameFree(db, name, reg.ID); err != nil {
+		return nil, err
+	}
+	// The secret store is called outside any database transaction, so the
+	// client database is not locked while it waits, for example for the
+	// user to unlock the keyring. The secret is stored first and deleted
+	// again if the row cannot be written.
+	if req.Secret != "" {
+		if err := s.putSecret(reg.ID, req.Secret); err != nil {
+			return nil, err
+		}
+	}
+	if err := db.Create(&reg).Error; err != nil {
+		err = writeError("adding registry", name, err)
+		if req.Secret != "" {
+			err = s.restoreSecret(err, reg.ID, "")
+		}
+		return nil, err
+	}
+	return &RegistrySummary{Registry: reg, HasSecret: req.Secret != ""}, nil
+}
+
+// ListRegistries returns every registry, ordered by name.
+func (s *Service) ListRegistries(ctx context.Context) ([]RegistrySummary, error) {
+	var regs []Registry
+	if err := s.db.WithContext(ctx).Order("name").Order("id").Find(&regs).Error; err != nil {
+		return nil, fmt.Errorf("listing registries: %w", err)
+	}
+	out := make([]RegistrySummary, 0, len(regs))
+	for _, reg := range regs {
+		summary, err := s.summarize(reg)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *summary)
+	}
+	return out, nil
+}
+
+// GetRegistry returns the registry with the given ID.
+func (s *Service) GetRegistry(ctx context.Context, id uuid.UUID) (*RegistrySummary, error) {
+	reg, err := getRegistry(s.db.WithContext(ctx), id)
+	if err != nil {
+		return nil, err
+	}
+	return s.summarize(*reg)
+}
+
+// UpdateRegistry changes a registry's name, namespace, username or
+// secret. A changed namespace only changes the default for later
+// publishes. If the secret store cannot be read or written, nothing is
+// changed and ErrSecretStore is returned.
+func (s *Service) UpdateRegistry(ctx context.Context, req UpdateRegistryRequest) (*RegistrySummary, error) {
+	var name string
+	if req.Name != nil {
+		name = strings.TrimSpace(*req.Name)
+		if err := validateName(name); err != nil {
+			return nil, err
+		}
+	}
+	if req.Namespace != nil {
+		if err := validateNamespace(*req.Namespace); err != nil {
+			return nil, err
+		}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	db := s.db.WithContext(ctx)
+	reg, err := getRegistry(db, req.ID)
+	if err != nil {
+		return nil, err
+	}
+	if req.Name != nil {
+		if err := checkNameFree(db, name, reg.ID); err != nil {
+			return nil, err
+		}
+		reg.Name = name
+	}
+	if req.Namespace != nil {
+		reg.Namespace = *req.Namespace
+	}
+	if req.Username != nil {
+		reg.Username = *req.Username
+	}
+	// As in AddRegistry, the secret is written before the row, and put
+	// back if the row cannot be written.
+	prevSecret, err := s.secret(reg.ID)
+	if err != nil {
+		return nil, err
+	}
+	hasSecret := prevSecret != ""
+	if req.Secret != nil {
+		if err := s.putSecret(reg.ID, *req.Secret); err != nil {
+			return nil, err
+		}
+		hasSecret = *req.Secret != ""
+	}
+	reg.UpdatedAt = db.NowFunc()
+	res := db.Model(&Registry{}).Where("id = ?", reg.ID).Updates(map[string]any{
+		"name":       reg.Name,
+		"namespace":  reg.Namespace,
+		"username":   reg.Username,
+		"updated_at": reg.UpdatedAt,
+	})
+	restoreTo := prevSecret
+	switch {
+	case res.Error != nil:
+		err = writeError("updating registry", reg.Name, res.Error)
+	case res.RowsAffected == 0:
+		// Another process removed the registry, and with it its secret,
+		// after it was read.
+		err = fmt.Errorf("%w: %s", ErrNotFound, reg.ID)
+		restoreTo = ""
+	}
+	if err != nil {
+		if req.Secret != nil {
+			err = s.restoreSecret(err, reg.ID, restoreTo)
+		}
+		return nil, err
+	}
+	return &RegistrySummary{Registry: *reg, HasSecret: hasSecret}, nil
+}
+
+// RemoveRegistry deletes a registry and its secret. If the secret cannot
+// be deleted, the registry is kept and ErrSecretStore is returned.
+func (s *Service) RemoveRegistry(ctx context.Context, id uuid.UUID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	db := s.db.WithContext(ctx)
+	if _, err := getRegistry(db, id); err != nil {
+		return err
+	}
+	// As in AddRegistry, the secret is deleted before the row, and put
+	// back if the row cannot be deleted.
+	prevSecret, err := s.secret(id)
+	if err != nil {
+		return err
+	}
+	if err := s.putSecret(id, ""); err != nil {
+		return err
+	}
+	if err := db.Delete(&Registry{}, "id = ?", id).Error; err != nil {
+		err = fmt.Errorf("removing registry: %w", err)
+		if prevSecret != "" {
+			err = s.restoreSecret(err, id, prevSecret)
+		}
+		return err
+	}
+	return nil
+}
+
+func getRegistry(db *gorm.DB, id uuid.UUID) (*Registry, error) {
+	var reg Registry
+	if err := db.First(&reg, "id = ?", id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("%w: %s", ErrNotFound, id)
+		}
+		return nil, fmt.Errorf("reading registry: %w", err)
+	}
+	return &reg, nil
+}
+
+// secret returns the registry's stored secret, or "" when none is stored.
+func (s *Service) secret(id uuid.UUID) (string, error) {
+	secret, err := s.secrets.Get(id)
+	if errors.Is(err, ErrNoSecret) {
+		return "", nil
+	}
+	if err != nil {
+		return "", secretStoreError("reading", id, err)
+	}
+	return secret, nil
+}
+
+func (s *Service) summarize(reg Registry) (*RegistrySummary, error) {
+	secret, err := s.secret(reg.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &RegistrySummary{Registry: reg, HasSecret: secret != ""}, nil
+}

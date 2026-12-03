@@ -347,6 +347,11 @@ func runProjectList(ctx context.Context, s *service, outputJson bool) error {
 }
 
 func runProjectShow(ctx context.Context, s *service, name string, outputJson bool) error {
+	// check given name format before use
+	if err := local.CheckNameFormat(name); err != nil {
+		return err
+	}
+
 	id, err := findProjectID(ctx, s, name)
 	if err != nil {
 		return err
@@ -388,6 +393,13 @@ func runProjectShow(ctx context.Context, s *service, name string, outputJson boo
 }
 
 func runProjectRename(ctx context.Context, s *service, name, newName string) error {
+	// check name and new name format before use
+	if err := local.CheckNameFormat(name); err != nil {
+		return err
+	} else if err := local.CheckNameFormat(newName); err != nil {
+		return err
+	}
+
 	id, err := findProjectID(ctx, s, name)
 	if err != nil {
 		return err
@@ -538,8 +550,7 @@ func writeJSON(v any) error {
 }
 
 // findProjectID returns the ID of the project with the given name. Names are
-// unique ignoring case (see local.Service.ValidateProjectName), so at most one
-// project matches.
+// unique (see local.Service.ValidateProjectName), so at most one project matches.
 func findProjectID(ctx context.Context, s *service, name string) (uuid.UUID, error) {
 	projects, err := s.sdk.ListProjects(ctx)
 	if err != nil {
@@ -547,7 +558,7 @@ func findProjectID(ctx context.Context, s *service, name string) (uuid.UUID, err
 	}
 
 	for _, p := range projects {
-		if strings.EqualFold(p.Name, name) {
+		if p.Name == name {
 			return p.ID, nil
 		}
 	}

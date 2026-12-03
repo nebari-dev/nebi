@@ -97,7 +97,7 @@ docker compose -f docker-compose.yml -f docker/local.override.yml --env-file .en
 
 Then create users in the Keycloak admin console (`https://<KEYCLOAK_DOMAIN>/admin/`, realm `nebi`) and add admins to the `nebi-admin` group. Group membership changes reach Nebi within a few minutes, the next time a user's access token is renewed.
 
-For a single-user browser UI on your own machine, use `nebi-web` instead. It runs the same embedded React frontend in local mode and binds to `127.0.0.1` by default.
+For a single-user browser UI on your own machine, use `nebi-web` instead. It runs the client UI on `127.0.0.1` only and prints a one-time sign-in URL to open.
 
 ## Background Jobs
 

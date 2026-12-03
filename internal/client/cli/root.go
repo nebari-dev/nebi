@@ -1,14 +1,18 @@
 package cli
 
-import "github.com/spf13/cobra"
+import (
+	"context"
 
-// Execute runs the nebi command with the process arguments.
-//
-// TODO: handle Ctrl-C. Build the context with signal.NotifyContext and run
-// the root command with ExecuteContext, so that Ctrl-C ends cmd.Context()
-// and Wait cancels a job running in this process.
-func Execute() error {
-	return newRootCmd().Execute()
+	"github.com/spf13/cobra"
+)
+
+// Execute runs the nebi command with the process arguments and ctx as the
+// command's context. When ctx ends, as on Ctrl-C, Wait cancels a job running
+// in this process. A caller that builds ctx with signal.NotifyContext should
+// call its stop function once ctx ends, so that a second Ctrl-C ends the
+// process (see Wait).
+func Execute(ctx context.Context) error {
+	return newRootCmd().ExecuteContext(ctx)
 }
 
 func newRootCmd() *cobra.Command {

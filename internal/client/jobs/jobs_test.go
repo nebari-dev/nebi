@@ -1347,7 +1347,7 @@ func TestSlowFollowerSkipsDroppedOutputWithoutBlockingJob(t *testing.T) {
 		t.Fatalf("FollowLogs: %v", err)
 	}
 	skipped := len(burst) - limit
-	want := "abc" + fmt.Sprintf("\n[nebi] %d bytes of output skipped: this reader fell behind, and a job keeps only its last %d bytes\n", skipped, limit) + burst[len(burst)-limit:]
+	want := "abc" + fmt.Sprintf("\n[nebi] %d bytes of output skipped: this reader fell behind the output the job keeps\n", skipped) + burst[len(burst)-limit:]
 	if got := w.buf.String(); got != want {
 		t.Fatalf("slow follower got %q, want %q", got, want)
 	}

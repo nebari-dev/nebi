@@ -35,4 +35,7 @@ const (
 	// CodeWindowNotReady: the desktop app has a window, but it is not open,
 	// because it is still starting or has closed.
 	CodeWindowNotReady = "window_not_ready"
+	// CodeInvalidParameter: a query parameter or header has a value the
+	// route does not accept. Details name the parameter and the value.
+	CodeInvalidParameter = "invalid_parameter"
 )

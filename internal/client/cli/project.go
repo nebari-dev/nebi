@@ -304,7 +304,7 @@ func runProjectCreate(ctx context.Context, s *service, cfg local.CreateProjectRe
 	case jobs.StatusCancelled:
 		return fmt.Errorf("the create job was cancelled; project %q is kept, remove it with 'nebi project delete %s'", p.Name, p.Name)
 	default:
-		return fmt.Errorf("the create job failed: %s; project %q is kept, remove it with 'nebi project delete %s'", res.Job.Error, p.Name, p.Name)
+		return fmt.Errorf("the create job failed; project %q is kept, remove it with 'nebi project delete %s'", p.Name, p.Name)
 	}
 }
 
@@ -391,6 +391,12 @@ func runProjectRename(ctx context.Context, s *service, name, newName string) err
 	id, err := findProjectID(ctx, s, name)
 	if err != nil {
 		return err
+	}
+
+	if newName == name {
+		fmt.Fprintf(os.Stderr, "New name %q is the same as the current name, project %q unchanged\n", newName, name)
+
+		return nil
 	}
 
 	p, err := s.sdk.RenameProject(ctx, id, newName)

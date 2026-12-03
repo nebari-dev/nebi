@@ -142,6 +142,9 @@ func TestGetVersionByReference(t *testing.T) {
 		if file, err := h.svc.GetVersionFile(ctx, p.ID, ref, FileManifest); err != nil || file == "" {
 			t.Errorf("GetVersionFile(%q) = %q, %v", ref, file, err)
 		}
+		if v, err := h.svc.ResolveTag(ctx, p.ID, ref); err != nil || v.ID != want || v.Manifest == "" {
+			t.Errorf("ResolveTag(%q) = %v, %v; want %s", ref, v, err, ShortID(want))
+		}
 	}
 	for ref, wantErr := range map[string]error{
 		"":                      ErrInvalidRequest,
@@ -155,6 +158,9 @@ func TestGetVersionByReference(t *testing.T) {
 		}
 		if _, err := h.svc.GetVersionFile(ctx, p.ID, ref, FileLock); !errors.Is(err, wantErr) {
 			t.Errorf("GetVersionFile(%q): want %v, got %v", ref, wantErr, err)
+		}
+		if _, err := h.svc.ResolveTag(ctx, p.ID, ref); !errors.Is(err, wantErr) {
+			t.Errorf("ResolveTag(%q): want %v, got %v", ref, wantErr, err)
 		}
 	}
 	_, q1 := h.newProject("refs-other", false)

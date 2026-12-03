@@ -76,7 +76,9 @@ type ProjectVersion struct {
 	Description string        `gorm:"type:text" json:"description,omitempty"`
 
 	// CreatedAt orders the versions of a project: the newest is the
-	// latest. recordVersion keeps it strictly increasing per project.
+	// latest. SQLite stores it as text, so the order holds only while every
+	// row is UTC. Write versions only through recordVersion, which stores
+	// UTC and keeps CreatedAt strictly increasing per project.
 	CreatedAt time.Time `gorm:"index:idx_client_version_created" json:"created_at"`
 
 	// Project gives the table its foreign key to client_projects. It is
@@ -159,6 +161,9 @@ func validateTagName(name string) error {
 	if strings.HasPrefix(lower, "sha-") {
 		return fmt.Errorf("%w: %q: the \"sha-\" prefix is reserved for content-hash tags", ErrInvalidTag, name)
 	}
+	if len(lower) == 64 && idPrefixPattern.MatchString(lower) {
+		return fmt.Errorf("%w: %q looks like a version ID", ErrInvalidTag, name)
+	}
 	return nil
 }
 
@@ -234,6 +239,15 @@ func (s *Service) recordVersion(tx *gorm.DB, req recordVersionRequest) (*Project
 	}
 	if projects == 0 {
 		return nil, fmt.Errorf("%w: project %s", ErrNotFound, req.ProjectID)
+	}
+	if req.BaseVersionID == nil {
+		first, err := latestVersion(tx, req.ProjectID, "id")
+		if err != nil {
+			return nil, err
+		}
+		if first != nil {
+			return nil, fmt.Errorf("%w: only the first version of project %s can have no base", ErrInvalidRequest, req.ProjectID)
+		}
 	}
 	if req.BaseVersionID != nil {
 		var bases int64
@@ -413,35 +427,20 @@ func (s *Service) GetVersionFile(ctx context.Context, projectID uuid.UUID, ref s
 	return v.Lock, nil
 }
 
-// ResolveTag returns the whole version a tag points at. "latest" resolves
-// to the newest version.
-func (s *Service) ResolveTag(ctx context.Context, projectID uuid.UUID, tag string) (*ProjectVersion, error) {
+// ResolveTag returns the whole version ref names: a tag, "latest", a
+// version ID or a prefix of one (see resolveRef).
+func (s *Service) ResolveTag(ctx context.Context, projectID uuid.UUID, ref string) (*ProjectVersion, error) {
 	var out *ProjectVersion
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		p, err := projectIn(tx, projectID)
 		if err != nil {
 			return err
 		}
-		if tag == LatestTag {
-			v, err := latestVersion(tx, projectID)
-			if err != nil {
-				return err
-			}
-			if v == nil {
-				return fmt.Errorf("%w: project %s has no versions", ErrNotFound, p.Name)
-			}
-			out = v
-			return nil
-		}
-		var t ProjectTag
-		err = tx.Where("project_id = ? AND name = ?", projectID, tag).First(&t).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return fmt.Errorf("%w: tag %q of project %s", ErrNotFound, tag, p.Name)
-		}
+		id, err := resolveRef(tx, p, ref)
 		if err != nil {
-			return fmt.Errorf("reading tag %q: %w", tag, err)
+			return err
 		}
-		out, err = versionByID(tx, projectID, t.VersionID)
+		out, err = versionByID(tx, projectID, id)
 		return err
 	})
 	if err != nil {

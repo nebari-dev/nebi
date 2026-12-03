@@ -593,8 +593,10 @@ func writeFileAtomic(path, content string) error {
 // write these files, and holds off new jobs for the project until the
 // version is recorded.
 //
-// The version's origin is resolved and its base is the installed version,
-// or the latest version when nothing is installed.
+// The version's origin is resolved and its base is the version whose
+// files are on disk: the installed one, the one a failed install wrote,
+// the last installed one after an uninstall, or the latest when none was
+// ever installed.
 // InstalledVersionID is not changed: the environment on disk may not match
 // until the version is installed.
 func (s *Service) CreateResolvedVersion(ctx context.Context, projectID uuid.UUID, description string, tags []string) (*CreateVersionResult, error) {
@@ -653,6 +655,12 @@ func (s *Service) CreateResolvedVersion(ctx context.Context, projectID uuid.UUID
 			return err
 		}
 		base := current.InstalledVersionID
+		if base == nil {
+			base = current.InstallingVersionID
+		}
+		if base == nil {
+			base = current.LastInstalledVersionID
+		}
 		if base == nil {
 			latest, err := latestVersion(tx, p.ID, "id")
 			if err != nil {

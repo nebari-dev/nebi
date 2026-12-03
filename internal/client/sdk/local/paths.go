@@ -17,7 +17,7 @@ const defaultProjectsDirName = "nebi-projects"
 // gets when it is created without a path. projects_dir is
 // Options.ProjectsDir, else ~/nebi-projects.
 func (s *Service) DefaultProjectPath(name string) (string, error) {
-	if err := checkNameFormat(name); err != nil {
+	if err := CheckNameFormat(name); err != nil {
 		return "", err
 	}
 	dir, err := s.resolvedProjectsDir()

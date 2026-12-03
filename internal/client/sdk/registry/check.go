@@ -22,10 +22,11 @@ import (
 // being reachable, since public registries such as ghcr.io refuse an
 // anonymous request to /v2/ that they would allow on a public repository.
 //
-// It returns ErrUnreachable when no answer came back or the host did not
-// answer as an OCI registry, and ErrAuthFailed when the registry refused
-// the credentials or they could not be used, for example a username with
-// no password for a registry that asks for basic auth.
+// It returns ErrUnreachable when no answer came back, the host did not
+// answer as an OCI registry or it failed with a server error (5xx), and
+// ErrAuthFailed when the registry or its token server refused the
+// credentials or they could not be used, for example a username with no
+// password for a registry that asks for basic auth.
 func (s *Service) CheckRegistry(ctx context.Context, id uuid.UUID) error {
 	reg, err := getRegistry(s.db.WithContext(ctx), id)
 	if err != nil {
@@ -50,13 +51,16 @@ func (s *Service) CheckRegistry(ctx context.Context, id uuid.UUID) error {
 
 // answered reports whether err, from oci.Ping, came after the registry
 // answered as an OCI registry, so it is about authentication: a 401 or 403,
-// or a failure of the client's own authentication step. A transport error
-// (*url.Error, which a cancelled context also gives), a 404 and any other
-// status mean it did not.
+// a 4xx from the token server the registry sent the client to, or a failure
+// of the client's own authentication step. A transport error (*url.Error,
+// which a cancelled context also gives), a 404 from /v2/, a 5xx and any
+// other status from /v2/ mean it did not.
 func answered(err error) bool {
 	var resp *errcode.ErrorResponse
 	if errors.As(err, &resp) {
-		return resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden
+		fromTokenServer := resp.URL != nil && resp.URL.Path != "/v2/"
+		return resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden ||
+			(fromTokenServer && resp.StatusCode < http.StatusInternalServerError)
 	}
 	var urlErr *url.Error
 	return !errors.As(err, &urlErr) && !errors.Is(err, errdef.ErrNotFound)

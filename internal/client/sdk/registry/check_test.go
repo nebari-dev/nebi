@@ -56,6 +56,26 @@ func (r *testRegistry) sawUsername(name string) bool {
 	return false
 }
 
+// newTokenRegistry is an OCI registry that sends every /v2/ request to its
+// token server, which answers with tokenStatus.
+func newTokenRegistry(t *testing.T, tokenStatus int) *httptest.Server {
+	t.Helper()
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/v2/":
+			w.Header().Set("WWW-Authenticate", `Bearer realm="`+srv.URL+`/token",service="test"`)
+			w.WriteHeader(http.StatusUnauthorized)
+		case "/token":
+			w.WriteHeader(tokenStatus)
+		default:
+			http.NotFound(w, req)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
 func TestCheckRegistry(t *testing.T) {
 	ctx := context.Background()
 
@@ -115,25 +135,44 @@ func TestCheckRegistry(t *testing.T) {
 
 	t.Run("no credentials, anonymous token refused", func(t *testing.T) {
 		svc, _, _ := newTestService(t)
-		var srv *httptest.Server
-		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			switch req.URL.Path {
-			case "/v2/":
-				w.Header().Set("WWW-Authenticate", `Bearer realm="`+srv.URL+`/token",service="test"`)
-				w.WriteHeader(http.StatusUnauthorized)
-			case "/token":
-				w.WriteHeader(http.StatusForbidden)
-			default:
-				http.NotFound(w, req)
+		for _, status := range []int{http.StatusForbidden, http.StatusBadRequest} {
+			srv := newTokenRegistry(t, status)
+			r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: srv.URL, URL: srv.URL})
+			if err != nil {
+				t.Fatalf("AddRegistry: %v", err)
 			}
-		}))
-		t.Cleanup(srv.Close)
-		r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: srv.URL})
+			if err := svc.CheckRegistry(ctx, r.ID); err != nil {
+				t.Fatalf("token status %d: CheckRegistry: %v", status, err)
+			}
+		}
+	})
+
+	// The registry answered /v2/ and sent the client to its token server,
+	// so a 4xx from the token server is a refusal of the credentials, and
+	// a 5xx is the registry failing to answer.
+	t.Run("token server refuses the credentials", func(t *testing.T) {
+		svc, _, _ := newTestService(t)
+		for _, status := range []int{http.StatusUnauthorized, http.StatusBadRequest} {
+			srv := newTokenRegistry(t, status)
+			r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: srv.URL, URL: srv.URL, Username: "bot", Secret: "tok"})
+			if err != nil {
+				t.Fatalf("AddRegistry: %v", err)
+			}
+			if err := svc.CheckRegistry(ctx, r.ID); !errors.Is(err, ErrAuthFailed) {
+				t.Fatalf("token status %d: CheckRegistry: got %v, want ErrAuthFailed", status, err)
+			}
+		}
+	})
+
+	t.Run("token server fails", func(t *testing.T) {
+		svc, _, _ := newTestService(t)
+		srv := newTokenRegistry(t, http.StatusNotImplemented)
+		r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: srv.URL, Username: "bot", Secret: "tok"})
 		if err != nil {
 			t.Fatalf("AddRegistry: %v", err)
 		}
-		if err := svc.CheckRegistry(ctx, r.ID); err != nil {
-			t.Fatalf("CheckRegistry: %v", err)
+		if err := svc.CheckRegistry(ctx, r.ID); !errors.Is(err, ErrUnreachable) {
+			t.Fatalf("CheckRegistry: got %v, want ErrUnreachable", err)
 		}
 	})
 
@@ -177,14 +216,18 @@ func TestCheckRegistry(t *testing.T) {
 
 	t.Run("not an OCI registry", func(t *testing.T) {
 		svc, _, _ := newTestService(t)
-		srv := httptest.NewServer(http.NotFoundHandler())
-		t.Cleanup(srv.Close)
-		r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: srv.URL, Username: "bot", Secret: "tok"})
-		if err != nil {
-			t.Fatalf("AddRegistry: %v", err)
-		}
-		if err := svc.CheckRegistry(ctx, r.ID); !errors.Is(err, ErrUnreachable) {
-			t.Fatalf("CheckRegistry: got %v, want ErrUnreachable", err)
+		for _, status := range []int{http.StatusNotFound, http.StatusBadRequest} {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(status)
+			}))
+			t.Cleanup(srv.Close)
+			r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: srv.URL, URL: srv.URL, Username: "bot", Secret: "tok"})
+			if err != nil {
+				t.Fatalf("AddRegistry: %v", err)
+			}
+			if err := svc.CheckRegistry(ctx, r.ID); !errors.Is(err, ErrUnreachable) {
+				t.Fatalf("/v2/ status %d: CheckRegistry: got %v, want ErrUnreachable", status, err)
+			}
 		}
 	})
 

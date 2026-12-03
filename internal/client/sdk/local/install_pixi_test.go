@@ -169,7 +169,7 @@ func testRealPixiInstallUninstall(t *testing.T, r *sdkexec.Runner, platform stri
 		t.Fatal("uninstall must keep pixi.toml and pixi.lock")
 	}
 	d := h.detail(p.ID)
-	if d.State != StateNotInstalled || d.InstalledVersionID != nil || deref(d.LastInstalledVersion) != v1.ID {
+	if d.State != StateNotInstalled || d.InstalledVersion != nil || deref(d.LastInstalledVersion) != v1.ID {
 		t.Fatalf("after uninstall want not_installed, last installed version 1, got %+v", d)
 	}
 }

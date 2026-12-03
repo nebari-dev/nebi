@@ -242,14 +242,14 @@ func TestStateAfterRestartFollowingFailedInstall(t *testing.T) {
 	if !envInstalled(p.Path) {
 		t.Fatal("precondition: the failed install must leave .pixi/envs behind")
 	}
-	if d := h.detail(p.ID); d.State != StateInstallFailed || d.InstalledVersionID != nil {
+	if d := h.detail(p.ID); d.State != StateInstallFailed || d.InstalledVersion != nil {
 		t.Fatalf("precondition: before the restart want install_failed and no installed version, got %+v", d)
 	}
 
 	r := h.restarted()
 	checkAfterRestart(t, r, p.ID, StateInstallFailed, nil)
-	if d := r.detail(p.ID); d.InstalledVersionID != nil {
-		t.Fatalf("InstalledVersionID = %s, want nil", *d.InstalledVersionID)
+	if d := r.detail(p.ID); d.InstalledVersion != nil {
+		t.Fatalf("InstalledVersion = %s, want nil", *d.InstalledVersion)
 	}
 }
 
@@ -308,7 +308,7 @@ func TestStateOfEnvInstalledOutsideNebi(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := h.detail(p.ID)
-	if d.State != StateNotInstalled || d.InstalledVersion != nil || d.InstalledVersionID != nil || d.JobID != nil {
+	if d.State != StateNotInstalled || d.InstalledVersion != nil || d.JobID != nil {
 		t.Fatalf("want not_installed with no installed version, got %+v", d)
 	}
 }
@@ -331,7 +331,7 @@ func TestStateOfInstalledEnvRemovedFromDisk(t *testing.T) {
 	if d.State != StateNotInstalled {
 		t.Fatalf("want not_installed once .pixi is removed, got %s", d.State)
 	}
-	if d.InstalledVersion == nil || *d.InstalledVersion != h.versions.versionsOf(t, p.ID)[0].ID || d.InstalledVersionID == nil {
+	if d.InstalledVersion == nil || *d.InstalledVersion != h.versions.versionsOf(t, p.ID)[0].ID {
 		t.Fatalf("InstalledVersion = %v, want version 1, the version nebi last recorded as installed", deref(d.InstalledVersion))
 	}
 }
@@ -481,10 +481,10 @@ func TestStateWhenInstallStartsDuringRead(t *testing.T) {
 				req.Install = true
 				p, _ := h.mustCreate(req)
 				installed := h.detail(p.ID)
-				if installed.State != StateInstalled || installed.InstalledVersionID == nil {
+				if installed.State != StateInstalled || installed.InstalledVersion == nil {
 					t.Fatalf("setup: want installed, got %+v", installed)
 				}
-				versionID := *installed.InstalledVersionID
+				versionID := *installed.InstalledVersion
 
 				gate := make(chan struct{})
 				var reinstall *jobs.Job

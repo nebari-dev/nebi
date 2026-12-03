@@ -255,7 +255,7 @@ func (s *Service) recordVersion(tx *gorm.DB, req recordVersionRequest) (*Project
 			return nil, fmt.Errorf("checking base version: %w", err)
 		}
 		if bases == 0 {
-			return nil, fmt.Errorf("%w: base version %s of project %s", ErrNotFound, *req.BaseVersionID, req.ProjectID)
+			return nil, fmt.Errorf("%w: base version %s of project %s", ErrNotFound, ShortID(*req.BaseVersionID), req.ProjectID)
 		}
 	}
 	if err := tagsFree(tx, req.ProjectID, "", tags); err != nil {
@@ -427,9 +427,9 @@ func (s *Service) GetVersionFile(ctx context.Context, projectID uuid.UUID, ref s
 	return v.Lock, nil
 }
 
-// ResolveTag returns the whole version ref names: a tag, "latest", a
+// ResolveVersion returns the whole version ref names: a tag, "latest", a
 // version ID or a prefix of one (see resolveRef).
-func (s *Service) ResolveTag(ctx context.Context, projectID uuid.UUID, ref string) (*ProjectVersion, error) {
+func (s *Service) ResolveVersion(ctx context.Context, projectID uuid.UUID, ref string) (*ProjectVersion, error) {
 	var out *ProjectVersion
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		p, err := projectIn(tx, projectID)
@@ -624,50 +624,18 @@ type versionCounts struct {
 	Count int
 	// Latest is the newest version's ID; nil when there are no versions.
 	Latest *string
-	// Installed is installedID when that is a version of the project, and
-	// nil otherwise.
-	Installed *string
-	// LastInstalled is the same for lastInstalledID.
-	LastInstalled *string
 }
 
-// versionCounts reports the project's version count, its latest version
-// and which of installedID and lastInstalledID are versions of it.
-func (s *Service) versionCounts(ctx context.Context, projectID uuid.UUID, installedID, lastInstalledID *string) (versionCounts, error) {
-	var count int64
-	db := s.db.WithContext(ctx)
-	if err := db.Model(&ProjectVersion{}).Where("project_id = ?", projectID).Count(&count).Error; err != nil {
+// versionCounts reports the project's version count and its latest version
+// in one query.
+func (s *Service) versionCounts(ctx context.Context, projectID uuid.UUID) (versionCounts, error) {
+	var out versionCounts
+	if err := s.db.WithContext(ctx).Raw(`SELECT
+	(SELECT COUNT(*) FROM client_project_versions WHERE project_id = ?) AS count,
+	(SELECT id FROM client_project_versions WHERE project_id = ?
+		ORDER BY `+newestFirst+` LIMIT 1) AS latest`,
+		projectID, projectID).Scan(&out).Error; err != nil {
 		return versionCounts{}, fmt.Errorf("counting versions: %w", err)
-	}
-	out := versionCounts{Count: int(count)}
-	latest, err := latestVersion(db, projectID, "id")
-	if err != nil {
-		return versionCounts{}, err
-	}
-	if latest != nil {
-		out.Latest = &latest.ID
-	}
-	var ids []string
-	for _, id := range []*string{installedID, lastInstalledID} {
-		if id != nil {
-			ids = append(ids, *id)
-		}
-	}
-	if len(ids) == 0 {
-		return out, nil
-	}
-	var rows []ProjectVersion
-	if err := db.Select("id").Where("project_id = ? AND id IN ?", projectID, ids).
-		Find(&rows).Error; err != nil {
-		return versionCounts{}, fmt.Errorf("reading the installed versions: %w", err)
-	}
-	for i := range rows {
-		if installedID != nil && rows[i].ID == *installedID {
-			out.Installed = &rows[i].ID
-		}
-		if lastInstalledID != nil && rows[i].ID == *lastInstalledID {
-			out.LastInstalled = &rows[i].ID
-		}
 	}
 	return out, nil
 }

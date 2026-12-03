@@ -87,9 +87,7 @@ type ProjectSummary struct {
 // ProjectDetail is one project with everything the list shows and more.
 type ProjectDetail struct {
 	ProjectSummary
-	InstalledVersionID     *string `json:"installed_version_id,omitempty"`
-	LastInstalledVersionID *string `json:"last_installed_version_id,omitempty"`
-	VersionCount           int     `json:"version_count"`
+	VersionCount int `json:"version_count"`
 }
 
 // ListProjects returns every local project, ordered by name. It only reads:
@@ -281,7 +279,7 @@ func (s *Service) ProjectSize(ctx context.Context, id uuid.UUID) (int64, error) 
 // project's jobs. Call it through readProjects, which reads the jobs on
 // both sides of the row so the two are consistent.
 func (s *Service) describe(ctx context.Context, p *Project, projectJobs []jobs.Job) (*ProjectDetail, error) {
-	info, err := s.versionCounts(ctx, p.ID, p.InstalledVersionID, p.LastInstalledVersionID)
+	info, err := s.versionCounts(ctx, p.ID)
 	if err != nil {
 		return nil, fmt.Errorf("reading versions of %s: %w", p.Name, err)
 	}
@@ -298,16 +296,14 @@ func (s *Service) describe(ctx context.Context, p *Project, projectJobs []jobs.J
 			Path:                 p.Path,
 			State:                state,
 			JobID:                jobID,
-			InstalledVersion:     info.Installed,
-			LastInstalledVersion: info.LastInstalled,
+			InstalledVersion:     p.InstalledVersionID,
+			LastInstalledVersion: p.LastInstalledVersionID,
 			LatestVersion:        info.Latest,
 			SizeBytes:            size,
 			Remotes:              []RemoteRef{},
 			CreatedAt:            p.CreatedAt,
 		},
-		InstalledVersionID:     p.InstalledVersionID,
-		LastInstalledVersionID: p.LastInstalledVersionID,
-		VersionCount:           info.Count,
+		VersionCount: info.Count,
 	}, nil
 }
 

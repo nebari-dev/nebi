@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -123,7 +124,7 @@ func TestCreateVersionFromSpec(t *testing.T) {
 	if got := readFile(t, filepath.Join(p.Path, artifact.LockFile)); got != v1.Lock {
 		t.Fatal("the project's pixi.lock must not change until install")
 	}
-	if d := h.detail(p.ID); d.LatestVersion == nil || *d.LatestVersion != v2.ID || d.InstalledVersionID != nil {
+	if d := h.detail(p.ID); d.LatestVersion == nil || *d.LatestVersion != v2.ID || d.InstalledVersion != nil {
 		t.Fatalf("project after create version: %+v", d.ProjectSummary)
 	}
 }
@@ -197,7 +198,7 @@ func TestCreateVersionUnchangedCopy(t *testing.T) {
 	if lockCalls, _ = h.pixi.calls(); len(lockCalls) != locks {
 		t.Fatal("an unchanged copy must not solve")
 	}
-	latest, err := h.svc.ResolveTag(context.Background(), p.ID, LatestTag)
+	latest, err := h.svc.ResolveVersion(context.Background(), p.ID, LatestTag)
 	if err != nil || latest.ID != v4.ID {
 		t.Fatalf("latest must move to the copy: %v, %v", latest, err)
 	}
@@ -295,7 +296,7 @@ func TestCreateVersionAndInstall(t *testing.T) {
 		t.Fatal("install must write the new version's pixi.lock")
 	}
 	d := h.detail(p.ID)
-	if d.State != StateInstalled || d.InstalledVersionID == nil || *d.InstalledVersionID != v2.ID || *d.InstalledVersion != v2.ID {
+	if d.State != StateInstalled || d.InstalledVersion == nil || *d.InstalledVersion != v2.ID {
 		t.Fatalf("want version 2 installed, got %+v", d.ProjectSummary)
 	}
 	if st, _ := h.svc.WorkingCopyStatus(context.Background(), p.ID); st != WorkingCopyClean {
@@ -359,7 +360,7 @@ func TestCreateVersionInstallFailure(t *testing.T) {
 		t.Fatalf("want a job that recorded version 2 and failed installing it, got %+v", done)
 	}
 	d := h.detail(p.ID)
-	if d.VersionCount != 2 || d.State != StateInstallFailed || d.JobID == nil || *d.JobID != done.ID || d.InstalledVersionID != nil {
+	if d.VersionCount != 2 || d.State != StateInstallFailed || d.JobID == nil || *d.JobID != done.ID || d.InstalledVersion != nil {
 		t.Fatalf("want install_failed linked to the job, got %+v", d)
 	}
 }
@@ -597,8 +598,8 @@ func TestCreateVersionWithInstallWhileASolveRuns(t *testing.T) {
 	if done := h.wait(copied.Job); done.Status != jobs.StatusCompleted {
 		t.Fatalf("install: %+v", done)
 	}
-	if d := h.detail(p.ID); d.InstalledVersionID == nil || *d.InstalledVersionID != copied.Version.ID {
-		t.Fatalf("version 2 must be installed, got %+v", d.InstalledVersionID)
+	if d := h.detail(p.ID); d.InstalledVersion == nil || *d.InstalledVersion != copied.Version.ID {
+		t.Fatalf("version 2 must be installed, got %+v", d.InstalledVersion)
 	}
 }
 
@@ -658,8 +659,8 @@ func TestQueuedCreatesRefuseAnEditMadeWhileAJobRuns(t *testing.T) {
 	if got := readFile(t, manifestPath); got != edit {
 		t.Fatalf("the edit must be left on disk, got:\n%s", got)
 	}
-	if d := h.detail(p.ID); d.InstalledVersionID == nil || *d.InstalledVersionID != v1.ID {
-		t.Fatalf("version 1 must stay installed, got %+v", d.InstalledVersionID)
+	if d := h.detail(p.ID); d.InstalledVersion == nil || *d.InstalledVersion != v1.ID {
+		t.Fatalf("version 1 must stay installed, got %+v", d.InstalledVersion)
 	}
 }
 
@@ -867,6 +868,159 @@ func TestResolvedVersionBaseIsTheVersionOnDisk(t *testing.T) {
 			t.Fatalf("base = %q, want the version that failed to install %s", ShortID(base), ShortID(v2.ID))
 		}
 	})
+
+	t.Run("after an install that could not write the files", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("needs a directory the test cannot write")
+		}
+		h := newHarness(t)
+		p, v1 := h.newProject("unwritable", true)
+		h.createVersion(CreateVersionRequest{ProjectID: p.ID, BaseVersionID: v1.ID, Spec: newerSpec()})
+		v2 := h.versions.versionsOf(t, p.ID)[1]
+		if err := os.Chmod(p.Path, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(p.Path, 0o755) })
+		job := h.install(InstallRequest{ProjectID: p.ID, VersionID: &v2.ID})
+		if err := os.Chmod(p.Path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if job.Status != jobs.StatusFailed {
+			t.Fatalf("install: want failed, got %+v", job)
+		}
+		if readFile(t, filepath.Join(p.Path, artifact.ManifestFile)) != v1.Manifest {
+			t.Fatal("the failed write must leave version 1's pixi.toml in place")
+		}
+		if base := baseOfResolved(t, h, p); base != v1.ID {
+			t.Fatalf("base = %q, want version 1 %s, whose files are still on disk", ShortID(base), ShortID(v1.ID))
+		}
+	})
+
+	t.Run("after an install that could not write files already in place", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("needs a directory the test cannot write")
+		}
+		h := newHarness(t)
+		p, v1 := h.newProject("copied", true)
+		h.createVersion(CreateVersionRequest{ProjectID: p.ID, BaseVersionID: v1.ID, Spec: newerSpec()})
+		v2 := h.versions.versionsOf(t, p.ID)[1]
+		// The user copies version 2's files in by hand before installing it.
+		if err := os.WriteFile(filepath.Join(p.Path, artifact.ManifestFile), []byte(v2.Manifest), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(p.Path, artifact.LockFile), []byte(v2.Lock), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p.Path, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(p.Path, 0o755) })
+		job := h.install(InstallRequest{ProjectID: p.ID, VersionID: &v2.ID})
+		if err := os.Chmod(p.Path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if job.Status != jobs.StatusFailed {
+			t.Fatalf("install: want failed, got %+v", job)
+		}
+		if base := baseOfResolved(t, h, p); base != v2.ID {
+			t.Fatalf("base = %q, want version 2 %s, whose files are on disk", ShortID(base), ShortID(v2.ID))
+		}
+	})
+
+	t.Run("after an install that wrote only pixi.toml", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("needs a directory the test cannot write")
+		}
+		h := newHarness(t)
+		p, v1 := h.newProject("half-written", true)
+		h.createVersion(CreateVersionRequest{ProjectID: p.ID, BaseVersionID: v1.ID, Spec: newerSpec()})
+		v2 := h.versions.versionsOf(t, p.ID)[1]
+		// pixi.lock links into a directory the test cannot write, so the
+		// install writes pixi.toml and then fails to write pixi.lock.
+		lockDir := t.TempDir()
+		lockPath := filepath.Join(p.Path, artifact.LockFile)
+		if err := os.Rename(lockPath, filepath.Join(lockDir, artifact.LockFile)); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(lockDir, artifact.LockFile), lockPath); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(lockDir, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(lockDir, 0o755) })
+		job := h.install(InstallRequest{ProjectID: p.ID, VersionID: &v2.ID})
+		if err := os.Chmod(lockDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if job.Status != jobs.StatusFailed {
+			t.Fatalf("install: want failed, got %+v", job)
+		}
+		if readFile(t, filepath.Join(p.Path, artifact.ManifestFile)) != v2.Manifest {
+			t.Fatal("the install must have written version 2's pixi.toml")
+		}
+		if base := baseOfResolved(t, h, p); base != v2.ID {
+			t.Fatalf("base = %q, want version 2 %s, whose pixi.toml is on disk", ShortID(base), ShortID(v2.ID))
+		}
+	})
+
+	t.Run("after a version created without install", func(t *testing.T) {
+		h := newHarness(t)
+		p, v1 := h.newProject("never-installed", false)
+		h.createVersion(CreateVersionRequest{ProjectID: p.ID, BaseVersionID: v1.ID, Spec: newerSpec()})
+		if base := baseOfResolved(t, h, p); base != v1.ID {
+			t.Fatalf("base = %q, want version 1 %s, whose files the solve put back", ShortID(base), ShortID(v1.ID))
+		}
+	})
+
+	t.Run("after a failed install and an uninstall", func(t *testing.T) {
+		h := newHarness(t)
+		p, v1 := h.newProject("failed-uninstalled", true)
+		h.createVersion(CreateVersionRequest{ProjectID: p.ID, BaseVersionID: v1.ID, Spec: newerSpec()})
+		v2 := h.versions.versionsOf(t, p.ID)[1]
+		h.setPixi(func(f *fakePixi) { f.installErr = errors.New("download failed") })
+		if job := h.install(InstallRequest{ProjectID: p.ID, VersionID: &v2.ID}); job.Status != jobs.StatusFailed {
+			t.Fatalf("install: want failed, got %+v", job)
+		}
+		h.setPixi(func(f *fakePixi) { f.installErr = nil })
+		if job := h.uninstall(p.ID); job.Status != jobs.StatusCompleted {
+			t.Fatalf("uninstall: %+v", job)
+		}
+		if base := baseOfResolved(t, h, p); base != v2.ID {
+			t.Fatalf("base = %q, want the version that failed to install %s", ShortID(base), ShortID(v2.ID))
+		}
+	})
+
+	t.Run("after a failed install and a resolved version", func(t *testing.T) {
+		h := newHarness(t)
+		p, v1 := h.newProject("failed-resolved", true)
+		h.createVersion(CreateVersionRequest{ProjectID: p.ID, BaseVersionID: v1.ID, Spec: newerSpec()})
+		v2 := h.versions.versionsOf(t, p.ID)[1]
+		h.setPixi(func(f *fakePixi) { f.installErr = errors.New("download failed") })
+		if job := h.install(InstallRequest{ProjectID: p.ID, VersionID: &v2.ID}); job.Status != jobs.StatusFailed {
+			t.Fatalf("install: want failed, got %+v", job)
+		}
+		h.setPixi(func(f *fakePixi) { f.installErr = nil })
+		if base := baseOfResolved(t, h, p); base != v2.ID {
+			t.Fatalf("first resolved: base = %q, want the version that failed to install %s", ShortID(base), ShortID(v2.ID))
+		}
+		r3 := h.versions.versionsOf(t, p.ID)[2]
+		if base := baseOfResolved(t, h, p); base != r3.ID {
+			t.Fatalf("second resolved: base = %q, want the first resolved version %s", ShortID(base), ShortID(r3.ID))
+		}
+	})
+
+	t.Run("after a resolved version with one installed", func(t *testing.T) {
+		h := newHarness(t)
+		p, v1 := h.newProject("installed-chain", true)
+		if base := baseOfResolved(t, h, p); base != v1.ID {
+			t.Fatalf("first resolved: base = %q, want version 1 %s", ShortID(base), ShortID(v1.ID))
+		}
+		r2 := h.versions.versionsOf(t, p.ID)[1]
+		if base := baseOfResolved(t, h, p); base != r2.ID {
+			t.Fatalf("second resolved: base = %q, want the first resolved version %s", ShortID(base), ShortID(r2.ID))
+		}
+	})
 }
 
 func TestCreateResolvedVersion(t *testing.T) {
@@ -907,7 +1061,7 @@ func TestCreateResolvedVersion(t *testing.T) {
 		t.Fatalf("tags = %v", tags)
 	}
 	d := h.detail(p.ID)
-	if d.InstalledVersionID == nil || *d.InstalledVersionID != v1.ID {
+	if d.InstalledVersion == nil || *d.InstalledVersion != v1.ID {
 		t.Fatal("a resolved version must not change InstalledVersionID")
 	}
 
@@ -980,7 +1134,7 @@ func TestCreateResolvedVersionRefusals(t *testing.T) {
 	}
 }
 
-func TestCreateResolvedVersionWithNothingInstalledBasesOnTheLatest(t *testing.T) {
+func TestCreateResolvedVersionWithNothingInstalledBasesOnTheVersionOnDisk(t *testing.T) {
 	h := newHarness(t)
 	p, v1 := h.newProject("not-installed", false)
 	manifestPath := filepath.Join(p.Path, artifact.ManifestFile)
@@ -1000,7 +1154,7 @@ func TestCreateResolvedVersionWithNothingInstalledBasesOnTheLatest(t *testing.T)
 			want = h.versions.nth(t, p.ID, 2).ID
 		}
 		if res.Version.BaseVersionID == nil || *res.Version.BaseVersionID != want {
-			t.Fatalf("resolved version %d: base = %v, want the latest version %s", i+2, deref(res.Version.BaseVersionID), ShortID(want))
+			t.Fatalf("resolved version %d: base = %v, want the version on disk %s", i+2, deref(res.Version.BaseVersionID), ShortID(want))
 		}
 	}
 }
@@ -1192,8 +1346,8 @@ func TestTags(t *testing.T) {
 	if tag, err = h.svc.SetTag(ctx, SetTagRequest{ProjectID: p.ID, Name: "prod", VersionID: v2.ID, Move: true}); err != nil || tag.VersionID != v2.ID {
 		t.Fatalf("Move: %+v, %v", tag, err)
 	}
-	if v, err := h.svc.ResolveTag(ctx, p.ID, "prod"); err != nil || v.ID != v2.ID || v.Manifest != v2.Manifest {
-		t.Fatalf("ResolveTag(prod) = %v, %v", v, err)
+	if v, err := h.svc.ResolveVersion(ctx, p.ID, "prod"); err != nil || v.ID != v2.ID || v.Manifest != v2.Manifest {
+		t.Fatalf("ResolveVersion(prod) = %v, %v", v, err)
 	}
 	if _, err := h.svc.SetTag(ctx, SetTagRequest{ProjectID: p.ID, Name: "x", VersionID: strings.Repeat("0", 64)}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown version: want ErrNotFound, got %v", err)
@@ -1211,7 +1365,7 @@ func TestTags(t *testing.T) {
 	if err := h.svc.DeleteTag(ctx, p.ID, "prod"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.svc.ResolveTag(ctx, p.ID, "prod"); !errors.Is(err, ErrNotFound) {
+	if _, err := h.svc.ResolveVersion(ctx, p.ID, "prod"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("deleted tag: want ErrNotFound, got %v", err)
 	}
 	if n := len(h.versions.versionsOf(t, p.ID)); n != 2 {
@@ -1235,7 +1389,7 @@ func TestLatestAlwaysResolvesToTheNewestVersion(t *testing.T) {
 	check := func(n int) {
 		t.Helper()
 		want := h.versions.nth(t, p.ID, n).ID
-		v, err := h.svc.ResolveTag(ctx, p.ID, LatestTag)
+		v, err := h.svc.ResolveVersion(ctx, p.ID, LatestTag)
 		if err != nil || v.ID != want {
 			t.Fatalf("latest = %v, %v; want version %d", v, err, n)
 		}
@@ -1260,7 +1414,7 @@ func TestLatestAlwaysResolvesToTheNewestVersion(t *testing.T) {
 	empty := newHarness(t)
 	empty.pixi.lockErr = errors.New("no solve")
 	ep, _ := empty.mustCreate(specRequest("empty"))
-	if _, err := empty.svc.ResolveTag(ctx, ep.ID, LatestTag); !errors.Is(err, ErrNotFound) {
+	if _, err := empty.svc.ResolveVersion(ctx, ep.ID, LatestTag); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("latest of a project without versions: want ErrNotFound, got %v", err)
 	}
 }

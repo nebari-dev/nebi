@@ -51,6 +51,13 @@ type Project struct {
 	// it apart from a .pixi/envs created by running pixi outside nebi.
 	InstallingVersionID *string `gorm:"type:text" json:"installing_version_id,omitempty"`
 
+	// WorkingCopyVersionID is the version whose pixi.toml and pixi.lock
+	// nebi last put in Path: the first version, the version an install
+	// wrote, or the last resolved version. CreateResolvedVersion bases the
+	// next version on it. An in-place solve puts the files back, and an
+	// uninstall keeps them, so neither changes it.
+	WorkingCopyVersionID *string `gorm:"type:text" json:"working_copy_version_id,omitempty"`
+
 	CreatedAt time.Time `json:"created_at"`
 }
 

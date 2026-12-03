@@ -318,7 +318,10 @@ func (s *Service) createJob(projectID uuid.UUID, dir string, tags []string, inst
 				Author: s.author,
 				Tags:   tags,
 			})
-			return err
+			if err != nil {
+				return err
+			}
+			return setWorkingCopyVersion(tx, projectID, v.ID)
 		})
 		if err != nil {
 			return fmt.Errorf("recording the first version: %w", err)

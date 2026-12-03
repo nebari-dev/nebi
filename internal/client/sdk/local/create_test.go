@@ -161,9 +161,6 @@ func TestCreateAndInstall(t *testing.T) {
 	if st, err := h.svc.WorkingCopyStatus(context.Background(), p.ID); err != nil || st != WorkingCopyClean {
 		t.Fatalf("WorkingCopyStatus = %q, %v; want clean", st, err)
 	}
-	if d.InstalledVersionID == nil || *d.InstalledVersionID != v[0].ID {
-		t.Fatalf("InstalledVersionID = %v, want version 1 (%s)", d.InstalledVersionID, v[0].ID)
-	}
 	if d.State != StateInstalled || d.InstalledVersion == nil || *d.InstalledVersion != v[0].ID {
 		t.Fatalf("want installed v1, got %+v", d.ProjectSummary)
 	}
@@ -216,7 +213,7 @@ func TestCreateInstallFailureAfterLock(t *testing.T) {
 	if d.State != StateInstallFailed || d.JobID == nil || *d.JobID != job.ID {
 		t.Fatalf("want install_failed linked to the job, got %+v", d.ProjectSummary)
 	}
-	if d.InstalledVersionID != nil {
+	if d.InstalledVersion != nil {
 		t.Fatal("InstalledVersionID must stay nil when the install failed")
 	}
 }
@@ -850,7 +847,7 @@ func TestCancelCreateDuringInstall(t *testing.T) {
 		t.Fatalf("want cancelled at the install stage after recording version 1, got %+v", done)
 	}
 	d := h.detail(p.ID)
-	if d.VersionCount != 1 || d.InstalledVersionID != nil {
+	if d.VersionCount != 1 || d.InstalledVersion != nil {
 		t.Fatalf("version 1 is kept but not installed: %+v", d)
 	}
 	// The fake leaves a partial .pixi/envs behind, as pixi can.
@@ -885,7 +882,7 @@ func TestCancelAfterInstallSucceededRecordsInstall(t *testing.T) {
 		t.Fatalf("the work was done before the cancel, so the job completes: %+v", job)
 	}
 	d := h.detail(p.ID)
-	if d.InstalledVersionID == nil || d.State != StateInstalled {
+	if d.InstalledVersion == nil || d.State != StateInstalled {
 		t.Fatalf("a finished install must be recorded, got %+v", d)
 	}
 }

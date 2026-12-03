@@ -474,29 +474,47 @@ func (s *Service) recordedVersionID(ctx context.Context, projectID uuid.UUID, wc
 // directory is gone. The check is made here, in the job, even when the
 // caller made it before submitting, because the files may have changed
 // while the job was pending. Then, before touching any file, it clears
-// InstalledVersionID and sets InstallingVersionID to v in one statement,
-// so a crash midway neither leaves the old version reported as installed
-// nor loses the failure, and only after that reports StageInstall: a job
-// that fails that statement changed nothing, so it counts as a refusal
+// InstalledVersionID and sets InstallingVersionID and WorkingCopyVersionID
+// to v in one statement, so a crash midway neither leaves the old version
+// reported as installed nor loses the failure, and only after that
+// reports StageInstall: a job that fails that statement changed nothing,
+// so it counts as a refusal
 // and the state is the same before and after a restart. It writes the version's pixi.toml and pixi.lock with atomic renames and
 // runs pixi install, which never changes pixi.lock. On success it sets
 // InstalledVersionID and LastInstalledVersionID to v and clears
 // InstallingVersionID in one statement. A failed, cancelled or interrupted
 // install leaves InstalledVersionID nil, InstallingVersionID set,
-// LastInstalledVersionID as it was and v's files in place.
+// LastInstalledVersionID as it was and v's files in place. When writing
+// the files fails and leaves them as they were, and they are not v's, it
+// sets WorkingCopyVersionID back, since the directory still holds the
+// version it held before.
 func (s *Service) installStep(ctx context.Context, projectID uuid.UUID, dir string, v *ProjectVersion, force bool, log io.Writer) error {
 	if err := s.checkInstallable(ctx, projectID, dir, force); err != nil {
 		return err
 	}
+	p, err := projectIn(s.db.WithContext(ctx), projectID)
+	if err != nil {
+		return err
+	}
+	before, beforeErr := readWorkingCopy(dir)
 	if err := s.db.WithContext(ctx).Model(&Project{}).Where("id = ?", projectID).
 		Updates(map[string]any{
-			"installed_version_id":  nil,
-			"installing_version_id": v.ID,
+			"installed_version_id":    nil,
+			"installing_version_id":   v.ID,
+			"working_copy_version_id": v.ID,
 		}).Error; err != nil {
 		return fmt.Errorf("recording the start of the install: %w", err)
 	}
 	jobs.ReportStage(ctx, StageInstall)
 	if err := writeVersionFiles(dir, v.Manifest, v.Lock); err != nil {
+		after, afterErr := readWorkingCopy(dir)
+		if beforeErr != nil || afterErr != nil || after != before || before.EnvironmentSpecification == v.EnvironmentSpecification {
+			return err
+		}
+		if rerr := s.db.WithContext(context.WithoutCancel(ctx)).Model(&Project{}).Where("id = ?", projectID).
+			Update("working_copy_version_id", p.WorkingCopyVersionID).Error; rerr != nil {
+			return errors.Join(err, fmt.Errorf("restoring the version on disk: %w", rerr))
+		}
 		return err
 	}
 	if err := s.pixi.Install(ctx, dir, log); err != nil {
@@ -512,6 +530,16 @@ func (s *Service) installStep(ctx context.Context, projectID uuid.UUID, dir stri
 			"installing_version_id":     nil,
 		}).Error; err != nil {
 		return fmt.Errorf("marking version %s installed: %w", ShortID(v.ID), err)
+	}
+	return nil
+}
+
+// setWorkingCopyVersion records inside tx that the project directory holds
+// version versionID's files.
+func setWorkingCopyVersion(tx *gorm.DB, projectID uuid.UUID, versionID string) error {
+	if err := tx.Model(&Project{}).Where("id = ?", projectID).
+		Update("working_copy_version_id", versionID).Error; err != nil {
+		return fmt.Errorf("recording the version on disk: %w", err)
 	}
 	return nil
 }
@@ -594,9 +622,8 @@ func writeFileAtomic(path, content string) error {
 // version is recorded.
 //
 // The version's origin is resolved and its base is the version whose
-// files are on disk: the installed one, the one a failed install wrote,
-// the last installed one after an uninstall, or the latest when none was
-// ever installed.
+// files nebi last put in the project directory (WorkingCopyVersionID),
+// which becomes the new version.
 // InstalledVersionID is not changed: the environment on disk may not match
 // until the version is installed.
 func (s *Service) CreateResolvedVersion(ctx context.Context, projectID uuid.UUID, description string, tags []string) (*CreateVersionResult, error) {
@@ -649,37 +676,24 @@ func (s *Service) CreateResolvedVersion(ctx context.Context, projectID uuid.UUID
 
 	var v *ProjectVersion
 	err = s.versionTx(ctx, func(tx *gorm.DB) error {
-		// The installed version as of the write, not of the first read.
+		// The version on disk as of the write, not of the first read.
 		current, err := projectIn(tx, p.ID)
 		if err != nil {
 			return err
 		}
-		base := current.InstalledVersionID
-		if base == nil {
-			base = current.InstallingVersionID
-		}
-		if base == nil {
-			base = current.LastInstalledVersionID
-		}
-		if base == nil {
-			latest, err := latestVersion(tx, p.ID, "id")
-			if err != nil {
-				return err
-			}
-			if latest != nil {
-				base = &latest.ID
-			}
-		}
 		v, err = s.recordVersion(tx, recordVersionRequest{
 			ProjectID:                p.ID,
-			BaseVersionID:            base,
+			BaseVersionID:            current.WorkingCopyVersionID,
 			EnvironmentSpecification: wc.EnvironmentSpecification,
 			Origin:                   OriginResolved,
 			Author:                   s.author,
 			Description:              description,
 			Tags:                     tags,
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		return setWorkingCopyVersion(tx, p.ID, v.ID)
 	})
 	if err != nil {
 		return nil, err

@@ -23,8 +23,8 @@ var projectNamePattern = regexp.MustCompile(`^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]
 // which sets no per-component limit.
 const maxProjectNameLen = 63
 
-// checkNameFormat applies the name rule without looking at the database.
-func checkNameFormat(name string) error {
+// CheckNameFormat applies the name rule without looking at the database.
+func CheckNameFormat(name string) error {
 	if len(name) > maxProjectNameLen || !projectNamePattern.MatchString(name) {
 		return fmt.Errorf("%w: %q: use up to 63 lowercase letters and digits, separated by '.', '_', '__' or '-', starting and ending with a letter or digit", ErrInvalidName, name)
 	}
@@ -36,7 +36,7 @@ func checkNameFormat(name string) error {
 // the project's own ID as excludeID when renaming, so a project does not
 // collide with itself.
 func (s *Service) ValidateProjectName(ctx context.Context, name string, excludeID *uuid.UUID) error {
-	if err := checkNameFormat(name); err != nil {
+	if err := CheckNameFormat(name); err != nil {
 		return err
 	}
 	q := s.db.WithContext(ctx).Model(&Project{}).Where("name = ? COLLATE NOCASE", name)

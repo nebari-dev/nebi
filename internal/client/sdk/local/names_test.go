@@ -20,12 +20,12 @@ func TestNameFormat(t *testing.T) {
 		"a-", "x_", "a.", "a..b", "a._b", "a-.b", "a_-b", "a___b", "a__", "__a",
 	}
 	for _, n := range valid {
-		if err := checkNameFormat(n); err != nil {
+		if err := CheckNameFormat(n); err != nil {
 			t.Errorf("%q should be valid: %v", n, err)
 		}
 	}
 	for _, n := range invalid {
-		if err := checkNameFormat(n); !errors.Is(err, ErrInvalidName) {
+		if err := CheckNameFormat(n); !errors.Is(err, ErrInvalidName) {
 			t.Errorf("%q: want ErrInvalidName, got %v", n, err)
 		}
 	}

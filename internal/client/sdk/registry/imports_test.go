@@ -48,7 +48,10 @@ func TestImports(t *testing.T) {
 
 	imports := map[string]bool{}
 	fset := token.NewFileSet()
-	for _, file := range []string{"registry.go", "oci.go", "oci_assets.go", "memory.go"} {
+	// The implementations and the files they use, not the whole package:
+	// the service (#717) keeps its database model in this package. A new
+	// implementation, such as an S3 one, adds its files here.
+	for _, file := range []string{"registry.go", "reference.go", "oci.go", "oci_assets.go", "memory.go"} {
 		f, err := parser.ParseFile(fset, file, nil, parser.ImportsOnly)
 		if err != nil {
 			t.Fatalf("parsing %s: %v", file, err)

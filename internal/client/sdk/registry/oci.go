@@ -60,6 +60,7 @@ var errStop = errors.New("stop listing")
 var (
 	errCatalogOrder = errors.New("the catalog is not in lexical order")
 	errTagOrder     = errors.New("the tag listing is paged but not in lexical order")
+	errTagRepeat    = errors.New("the tag listing repeats a page, as the registry ignores last")
 )
 
 // ociRegistry is the Registry for OCI registries. One value is one session:
@@ -623,9 +624,12 @@ func (b *ociRegistry) ListTags(ctx context.Context, repository string, p Page) (
 	repo.TagListPageSize = b.requestPageSize(limit)
 	// The names are filtered and sorted here as well: registry:2
 	// (distribution 2.8) ignores n and last and returns every tag, in no
-	// particular order. That is fine, as every call then sees every tag.
-	// A registry that pages must page in lexical order, or the names after
-	// the cursor in its order may sort before it and be left out.
+	// particular order, on one page. That is fine, as every call then sees
+	// every tag. A registry that pages must page in lexical order, or the
+	// names after the cursor in its order may sort before it and be left
+	// out. And it must honour last: one that ignores it serves its first
+	// page again as every next page, so the tags past that page can't be
+	// reached.
 	seen := map[string]bool{}
 	var names []string
 	pages := 0
@@ -644,8 +648,15 @@ func (b *ociRegistry) ListTags(ctx context.Context, repository string, p Page) (
 			}
 		}
 		switch {
+		case !added && pages == 1:
+			// Nothing after the cursor on the first page. The listing ends
+			// here, unless the registry links a next page: then that page
+			// tells whether it ignored last.
+			return nil
+		case !added && len(page) > 0:
+			// A next page with nothing new on it is one already read.
+			return errTagRepeat
 		case !added:
-			// Nothing new: the registry is not paging.
 			return errStop
 		case !ordered && pages > 1:
 			return errTagOrder
@@ -656,7 +667,7 @@ func (b *ociRegistry) ListTags(ctx context.Context, repository string, p Page) (
 		// whole listing.
 		return nil
 	})
-	if errors.Is(err, errTagOrder) {
+	if errors.Is(err, errTagOrder) || errors.Is(err, errTagRepeat) {
 		return nil, "", fmt.Errorf("%w: %w", ErrBrowseUnsupported, err)
 	}
 	if err != nil && !errors.Is(err, errStop) {

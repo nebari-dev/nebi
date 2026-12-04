@@ -428,20 +428,69 @@ func TestOCIListTagsWhenRegistryIgnoresPaging(t *testing.T) {
 	}
 }
 
-// A registry that ignores last but keeps sending a next page must not keep
-// the listing going forever.
-func TestOCIListTagsStopsWhenPagesRepeat(t *testing.T) {
+// A registry that ignores last but links a next page serves its first page
+// again as every next page, so the tags past it can't be reached. Paging
+// through it ends with ErrBrowseUnsupported, not with a short listing, and
+// no call goes on forever.
+func TestOCIListTagsWhenRegistryIgnoresLast(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 	reg := newTestRegistry(t)
 	b := reg.open("", "")
-	for _, tag := range []string{"t1", "t2", "t3"} {
+	var tags []string
+	for i := 1; i <= 9; i++ {
+		tag := fmt.Sprintf("t%d", i)
+		tags = append(tags, tag)
 		mustPut(t, b, "env", tag, bundle(tag))
 	}
 	reg.set(func(r *testRegistry) { r.ignoreTagLast = true })
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if _, _, err := b.ListTags(ctx, "env", Page{After: "t2", Limit: 2}); err != nil {
-		t.Fatalf("ListTags: %v", err)
+	for _, limit := range []int{1, 2, 4} {
+		var got []string
+		after := ""
+		for calls := 0; ; calls++ {
+			if calls > len(tags) {
+				t.Fatalf("limit %d: listing did not end", limit)
+			}
+			page, next, err := b.ListTags(ctx, "env", Page{After: after, Limit: limit})
+			if err != nil {
+				wantErr(t, fmt.Sprintf("limit %d, after %q", limit, after), err, ErrBrowseUnsupported)
+				break
+			}
+			for _, info := range page {
+				got = append(got, info.Name)
+			}
+			if next == "" {
+				t.Errorf("limit %d: the listing ended without an error after %q", limit, got)
+				break
+			}
+			after = next
+		}
+		if !slices.Equal(got, tags[:len(got)]) {
+			t.Errorf("limit %d: listed %q before the error, want a prefix of %q", limit, got, tags)
+		}
 	}
+
+	// When the rest of the listing fits on the first page, no next page is
+	// linked and the listing is whole.
+	got := listAll(t, 20, func(p Page) ([]string, string, error) {
+		page, next, err := b.ListTags(ctx, "env", p)
+		var names []string
+		for _, info := range page {
+			names = append(names, info.Name)
+		}
+		return names, next, err
+	})
+	if !slices.Equal(got, tags) {
+		t.Errorf("one page: listed %q, want %q", got, tags)
+	}
+	page, next, err := b.ListTags(ctx, "env", Page{After: "t7", Limit: 20})
+	if err != nil || len(page) != 2 || page[0].Name != "t8" || page[1].Name != "t9" || next != "" {
+		t.Errorf("after t7, one page: %+v, %q, %v; want t8 and t9 and no next page", page, next, err)
+	}
+	// A cursor past the first page the registry serves can't be reached;
+	// before, the listing came back empty and complete.
+	_, _, err = b.ListTags(ctx, "env", Page{After: "t7", Limit: 2})
+	wantErr(t, "after t7, past the first page", err, ErrBrowseUnsupported)
 }
 
 // A registry that pages its tags in another order can't be paged with a

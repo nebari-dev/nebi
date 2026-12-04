@@ -56,6 +56,8 @@ type Call struct {
 	Namespace string
 }
 
+var _ Registry = (*MemoryRegistry)(nil)
+
 var registryMethods = []string{"Check", "Stat", "Put", "Get", "GetManifest", "Delete", "ListRepositories", "ListTags"}
 
 // NewMemoryRegistry returns an empty in-memory registry. Its capabilities

@@ -28,6 +28,9 @@ type contractEnv struct {
 	corrupt func(data []byte)
 	// tag points another tag at an existing object, as another tool might.
 	tag func(repository, id, tag string)
+	// requests counts what the implementation has asked of its store so
+	// far: requests to the registry, or calls the in-memory one recorded.
+	requests func() int
 }
 
 func bundle(name string) Bundle {
@@ -351,6 +354,18 @@ func runContract(t *testing.T, newEnv func(t *testing.T) contractEnv) {
 		if err := b.Delete(ctx, "env", obj.ID); err == nil {
 			t.Fatal("Delete that failed part way returned no error")
 		}
+		// Tags are removed before content: a tag left by the failed Delete
+		// still names the whole bundle, never content that is gone.
+		for _, tag := range []string{"v1", "alias"} {
+			got, _, err := b.Get(ctx, Ref{Repository: "env", Tag: tag})
+			switch {
+			case errors.Is(err, ErrReferenceNotFound):
+			case err != nil:
+				t.Errorf("after a failed Delete, Get of tag %s: %v; want the bundle or ErrReferenceNotFound", tag, err)
+			case !bytes.Equal(got.Manifest, bundle("a").Manifest) || !bytes.Equal(got.Lock, bundle("a").Lock):
+				t.Errorf("after a failed Delete, tag %s names other content", tag)
+			}
+		}
 		if err := b.Delete(ctx, "env", obj.ID); err != nil {
 			t.Fatalf("repeated Delete: %v", err)
 		}
@@ -428,6 +443,20 @@ func runContract(t *testing.T, newEnv func(t *testing.T) contractEnv) {
 		page, next, err := b.ListTags(ctx, "env", Page{After: "t5"})
 		if err != nil || len(page) != 0 || next != "" {
 			t.Errorf("after the last tag: %+v, %q, %v", page, next, err)
+		}
+	})
+
+	t.Run("CapabilitiesMakeNoRequest", func(t *testing.T) {
+		env := newEnv(t)
+		before := env.requests()
+		got := env.registry.Capabilities()
+		for name, s := range map[string]Support{"Delete": got.Delete, "Browse": got.Browse} {
+			if s != Supported && s != Unsupported && s != Unknown {
+				t.Errorf("Capabilities().%s = %q", name, s)
+			}
+		}
+		if n := env.requests() - before; n != 0 {
+			t.Errorf("Capabilities made %d requests", n)
 		}
 	})
 

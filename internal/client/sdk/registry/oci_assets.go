@@ -11,9 +11,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"golang.org/x/sync/errgroup"
 	"golang.org/x/text/unicode/norm"
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/registry/remote"
@@ -24,6 +26,11 @@ var _ AssetFetcher = (*ociRegistry)(nil)
 // maxAssetBytes caps the total size of the assets WriteAssets writes, as
 // today's server-side import caps a bundle (internal/service/project_import.go).
 const maxAssetBytes = 5 << 30
+
+// assetConcurrency bounds the assets WriteAssets fetches at once, as
+// today's import does (internal/oci, defaultConcurrency). The fetches share
+// the session's token.
+const assetConcurrency = 8
 
 // WriteAssets writes the asset files of a bundle published by an older
 // client into dir, which must exist, each at the path in its layer's title.
@@ -62,8 +69,10 @@ func (b *ociRegistry) WriteAssets(ctx context.Context, ref Ref, dir string) (err
 	}
 	defer root.Close()
 	// What this call made, in the order it made it, removed newest first
-	// when it fails.
+	// when it fails. The directories come first, so every file is removed
+	// before the directory that holds it.
 	var made []string
+	var mu sync.Mutex
 	defer func() {
 		if err != nil {
 			for i := len(made) - 1; i >= 0; i-- {
@@ -71,25 +80,37 @@ func (b *ociRegistry) WriteAssets(ctx context.Context, ref Ref, dir string) (err
 			}
 		}
 	}()
-	for i, a := range bm.assets {
-		name := filepath.FromSlash(paths[i])
-		if err := mkdirs(root, filepath.Dir(name), &made); err != nil {
-			return fmt.Errorf("asset %s: %w", paths[i], err)
-		}
-		f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-		if err != nil {
-			return fmt.Errorf("asset %s: %w", paths[i], err)
-		}
-		made = append(made, name)
-		err = b.writeAsset(ctx, repo, f, a)
-		if closeErr := f.Close(); err == nil {
-			err = closeErr
-		}
-		if err != nil {
+	names := make([]string, len(bm.assets))
+	for i := range bm.assets {
+		names[i] = filepath.FromSlash(paths[i])
+		if err := mkdirs(root, filepath.Dir(names[i]), &made); err != nil {
 			return fmt.Errorf("asset %s: %w", paths[i], err)
 		}
 	}
-	return nil
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(assetConcurrency)
+	for i, a := range bm.assets {
+		g.Go(func() error {
+			f, err := root.OpenFile(names[i], os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+			if err != nil {
+				return fmt.Errorf("asset %s: %w", paths[i], err)
+			}
+			mu.Lock()
+			made = append(made, names[i])
+			mu.Unlock()
+			err = b.writeAsset(gctx, repo, f, a)
+			// Closed before the cleanup runs, which can't remove an open
+			// file on Windows.
+			if closeErr := f.Close(); err == nil {
+				err = closeErr
+			}
+			if err != nil {
+				return fmt.Errorf("asset %s: %w", paths[i], err)
+			}
+			return nil
+		})
+	}
+	return g.Wait()
 }
 
 // mkdirs makes rel and its missing parents under root, adding each

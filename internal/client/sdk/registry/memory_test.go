@@ -35,6 +35,7 @@ func newMemoryEnv(t *testing.T) contractEnv {
 			defer m.mu.Unlock()
 			m.repos[repository].tags[tag] = id
 		},
+		requests: func() int { return len(m.Calls()) },
 	}
 }
 

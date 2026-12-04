@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -50,6 +51,7 @@ func ociEnv(t *testing.T, reg *testRegistry) contractEnv {
 				t.Fatalf("tagging %s: %v", id, err)
 			}
 		},
+		requests: func() int { return len(reg.requestLog()) },
 	}
 }
 
@@ -114,16 +116,23 @@ func TestRealRegistryContract(t *testing.T) {
 
 func TestNewRegistry(t *testing.T) {
 	for _, kind := range []Kind{"", "s3"} {
-		_, err := NewRegistry(RegistryConfig{Kind: kind, Host: "ghcr.io"})
+		r, err := NewRegistry(RegistryConfig{Kind: kind, Host: "ghcr.io"})
 		wantErr(t, fmt.Sprintf("kind %q", kind), err, ErrUnknownKind)
+		if r != nil {
+			t.Errorf("kind %q: NewRegistry returned %#v with its error", kind, r)
+		}
 	}
 	for name, cfg := range map[string]RegistryConfig{
 		"unknown setting": {Kind: KindOCI, Host: "ghcr.io", Settings: map[string]string{"bucket": "b"}},
 		"no host":         {Kind: KindOCI},
 		"bad host":        {Kind: KindOCI, Host: "not a host"},
 	} {
-		_, err := NewRegistry(cfg)
+		r, err := NewRegistry(cfg)
 		wantErr(t, name, err, ErrInvalidConfig)
+		// A nil *ociRegistry in the interface would not compare equal to nil.
+		if r != nil {
+			t.Errorf("%s: NewRegistry returned %#v with its error", name, r)
+		}
 	}
 	b, err := NewRegistry(RegistryConfig{Kind: KindOCI, Host: "localhost:5000", Settings: map[string]string{}})
 	if err != nil {
@@ -134,16 +143,17 @@ func TestNewRegistry(t *testing.T) {
 	}
 }
 
-// Capabilities and NewRegistry make no request, and nothing is known about
-// a host until the registry tests in #718 fill in a table.
-func TestOCICapabilitiesMakeNoRequest(t *testing.T) {
+// Opening a registry makes no request, and nothing is known about a host
+// until the registry tests in #718 fill in a table. That Capabilities makes
+// no request is in the contract suite.
+func TestOCICapabilities(t *testing.T) {
 	reg := newTestRegistry(t)
 	b := reg.open("u", "p")
+	if got := reg.requestLog(); len(got) != 0 {
+		t.Errorf("opening made requests: %q", got)
+	}
 	if got := b.Capabilities(); got != (Capabilities{Delete: Unknown, Browse: Unknown}) {
 		t.Errorf("Capabilities = %+v", got)
-	}
-	if got := reg.requestLog(); len(got) != 0 {
-		t.Errorf("requests made: %q", got)
 	}
 }
 
@@ -169,6 +179,7 @@ func TestOCICheck(t *testing.T) {
 		// anonymous /v2/ request still serve public repositories.
 		{"no credentials, registry asks for basic", basic, "", "", nil},
 		{"no credentials, registry asks for a token", bearer, "", "", nil},
+		{"no credentials, registry refuses with 403", func(r *testRegistry) { r.denyAnonymous = true }, "", "", nil},
 		{"server error", func(r *testRegistry) { r.status = http.StatusServiceUnavailable }, "", "", ErrUnreachable},
 	}
 	for _, c := range cases {
@@ -230,6 +241,24 @@ func TestOCITypedErrors(t *testing.T) {
 			_, err := reg.open("", "").Stat(ctx, ref)
 			wantErr(t, fmt.Sprintf("Stat (bearer %v)", bearer), err, ErrAuthFailed)
 		}
+	})
+	// A registry that refuses an anonymous client with 403 needs
+	// credentials: there are none that could lack the rights.
+	t.Run("needs credentials, refused with 403", func(t *testing.T) {
+		reg := newTestRegistry(t)
+		obj := mustPut(t, reg.open("", ""), "env", "v1", bundle("a"))
+		reg.set(func(r *testRegistry) { r.denyAnonymous = true })
+		b := reg.open("", "")
+		_, err := b.Stat(ctx, ref)
+		wantErr(t, "Stat", err, ErrAuthFailed)
+		if errors.Is(err, ErrDenied) {
+			t.Errorf("Stat without credentials reports denied credentials: %v", err)
+		}
+		_, err = b.Put(ctx, "env", "v2", bundle("b"), io.Discard)
+		wantErr(t, "Put", err, ErrAuthFailed)
+		wantErr(t, "Delete", b.Delete(ctx, "env", obj.ID), ErrAuthFailed)
+		_, _, err = b.ListTags(ctx, "env", Page{})
+		wantErr(t, "ListTags", err, ErrAuthFailed)
 	})
 	t.Run("token server refuses with 400", func(t *testing.T) {
 		reg := newTestRegistry(t)
@@ -602,6 +631,40 @@ func TestOCICatalogOutOfOrder(t *testing.T) {
 	for _, namespace := range []string{"ns", ""} {
 		_, _, err := b.ListRepositories(ctx, namespace, Page{Limit: 2})
 		wantErr(t, fmt.Sprintf("namespace %q", namespace), err, ErrBrowseUnsupported)
+	}
+}
+
+// A catalog that links a next page after every empty page ends at the
+// first empty next page, instead of being followed until the context ends.
+func TestOCICatalogEmptyPagesEnd(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/v2/_catalog" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		n := requests.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Link", fmt.Sprintf(`</v2/_catalog?n=2&last=x%d>; rel="next"`, n))
+		fmt.Fprint(w, `{"repositories":[]}`)
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	b, err := newOCIRegistry(RegistryConfig{Kind: KindOCI, Host: u.Host, PlainHTTP: true}, &http.Client{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for _, namespace := range []string{"", "ns"} {
+		requests.Store(0)
+		names, next, err := b.ListRepositories(ctx, namespace, Page{Limit: 10})
+		if err != nil || len(names) != 0 || next != "" {
+			t.Errorf("namespace %q: ListRepositories = %q, %q, %v; want an empty, complete listing", namespace, names, next, err)
+		}
+		if n := requests.Load(); n != 2 {
+			t.Errorf("namespace %q: %d catalog requests, want 2", namespace, n)
+		}
 	}
 }
 
@@ -1231,6 +1294,60 @@ func TestOCIWriteAssets(t *testing.T) {
 		})
 		if !slices.Equal(left, []string{"keep"}) {
 			t.Errorf("left behind %q, want only the directory that was there", left)
+		}
+	})
+
+	// The assets are fetched in parallel, as today's import does: each
+	// fetch here waits until another one is in flight, and gives up after
+	// a few seconds when none comes.
+	t.Run("fetches in parallel", func(t *testing.T) {
+		toml := testLayer{oci.MediaTypePixiToml, "pixi.toml", a.Manifest}
+		lock := testLayer{oci.MediaTypePixiLock, "pixi.lock", a.Lock}
+		blobs := map[string]bool{}
+		layers := []testLayer{toml, lock}
+		for i := 1; i <= 4; i++ {
+			data := []byte(fmt.Sprintf("asset %d", i))
+			blobs["/v2/env/blobs/"+digest.FromBytes(data).String()] = true
+			layers = append(layers, testLayer{oci.MediaTypeNebiAsset, fmt.Sprintf("p/%d.txt", i), data})
+		}
+		reg.pushManifest("parallel", oci.MediaTypePixiConfig, layers...)
+		var inFlight, most atomic.Int32
+		overlapped := make(chan struct{})
+		var once sync.Once
+		reg.set(func(r *testRegistry) {
+			r.onRequest = func(req *http.Request) {
+				if req.Method != http.MethodGet || !blobs[req.URL.Path] {
+					return
+				}
+				n := inFlight.Add(1)
+				defer inFlight.Add(-1)
+				for {
+					if m := most.Load(); n <= m || most.CompareAndSwap(m, n) {
+						break
+					}
+				}
+				if n >= 2 {
+					once.Do(func() { close(overlapped) })
+				}
+				select {
+				case <-overlapped:
+				case <-time.After(5 * time.Second):
+				}
+			}
+		})
+		defer reg.set(func(r *testRegistry) { r.onRequest = nil })
+		dir := t.TempDir()
+		if err := fetcher.WriteAssets(ctx, Ref{Repository: "env", Tag: "parallel"}, dir); err != nil {
+			t.Fatalf("WriteAssets: %v", err)
+		}
+		if n := most.Load(); n < 2 {
+			t.Errorf("at most %d asset fetch in flight, want several", n)
+		}
+		for i := 1; i <= 4; i++ {
+			got, err := os.ReadFile(filepath.Join(dir, "p", fmt.Sprintf("%d.txt", i)))
+			if err != nil || string(got) != fmt.Sprintf("asset %d", i) {
+				t.Errorf("asset %d = %q, %v", i, got, err)
+			}
 		}
 	})
 

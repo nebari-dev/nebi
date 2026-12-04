@@ -158,6 +158,11 @@ func (b *ociRegistry) mapError(ctx context.Context, err error) error {
 		}
 		return fmt.Errorf("%w: %w", ErrAuthFailed, err)
 	case isResp && (resp.StatusCode == http.StatusForbidden || hasCode(resp, errcode.ErrorCodeDenied)):
+		if b.anonymous {
+			// No credentials were sent, so the store needs some: some
+			// registries refuse an anonymous client with 403, not 401.
+			return fmt.Errorf("%w: %w", ErrAuthFailed, err)
+		}
 		return fmt.Errorf("%w: %w", ErrDenied, err)
 	case isResp && resp.StatusCode == http.StatusUnauthorized:
 		if b.tokenLacksScope(ctx, resp) {
@@ -526,7 +531,14 @@ func (b *ociRegistry) ListRepositories(ctx context.Context, namespace string, p 
 	var names []string
 	prev := last
 	byteOrder, pathOrder := true, true
+	pages := 0
 	err = reg.Repositories(ctx, last, func(page []string) error {
+		// A next page with nothing on it ends the listing, as in ListTags:
+		// a registry that kept linking empty pages would be followed
+		// forever.
+		if pages++; len(page) == 0 && pages > 1 {
+			return errStop
+		}
 		// Paging by name needs the catalog in one lexical order, checked
 		// over the whole page before any of it is used. Quay's catalog, for
 		// one, pages by its own token.

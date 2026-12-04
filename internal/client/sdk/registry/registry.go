@@ -183,7 +183,12 @@ func NewRegistry(cfg RegistryConfig) (Registry, error) {
 	case KindOCI:
 		// oras' retrying client: a request a registry fails for a moment
 		// (a 5xx or 429) is tried again with a backoff.
-		return newOCIRegistry(cfg, retry.DefaultClient)
+		r, err := newOCIRegistry(cfg, retry.DefaultClient)
+		if err != nil {
+			// Not r: a nil *ociRegistry is a non-nil Registry.
+			return nil, err
+		}
+		return r, nil
 	default:
 		return nil, fmt.Errorf("%w: %q", ErrUnknownKind, cfg.Kind)
 	}

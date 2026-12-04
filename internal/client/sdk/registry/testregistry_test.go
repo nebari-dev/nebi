@@ -56,6 +56,9 @@ type testRegistry struct {
 	bearer bool
 	// readOnly refuses writes with 403 DENIED to authenticated clients.
 	readOnly bool
+	// denyAnonymous answers every /v2/ request without credentials with
+	// 403 DENIED and no challenge, as some registries do.
+	denyAnonymous bool
 	// tokenStatus, when set, is the status /token answers every request
 	// with.
 	tokenStatus     int
@@ -294,11 +297,15 @@ func (r *testRegistry) serveToken(w http.ResponseWriter, req *http.Request) {
 func (r *testRegistry) authorize(w http.ResponseWriter, req *http.Request) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	header := req.Header.Get("Authorization")
+	if r.denyAnonymous && header == "" {
+		writeRegError(w, http.StatusForbidden, "DENIED", "requested access to the resource is denied")
+		return false
+	}
 	if r.user == "" {
 		return true
 	}
 	ok := false
-	header := req.Header.Get("Authorization")
 	if r.bearer {
 		ok = r.tokens[strings.TrimPrefix(header, "Bearer ")]
 		w.Header().Set("Www-Authenticate", fmt.Sprintf(`Bearer realm="%s/token",service="test"`, r.srv.URL))

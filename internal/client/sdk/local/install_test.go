@@ -53,7 +53,7 @@ func (h *harness) uninstall(id uuid.UUID) jobs.Job {
 func (h *harness) wantInstalled(p *Project, v ProjectVersion) {
 	h.t.Helper()
 	if saw, ok := h.pixi.lastInstallSaw(); !ok || saw.Manifest != v.Manifest || saw.Lock != v.Lock {
-		h.t.Fatalf("pixi install must run on version %d's pixi.toml and pixi.lock", v.Number)
+		h.t.Fatalf("pixi install must run on version %s's pixi.toml and pixi.lock", ShortID(v.ID))
 	}
 	h.wantInstallState(p, v)
 }
@@ -64,28 +64,28 @@ func (h *harness) wantInstalled(p *Project, v ProjectVersion) {
 func (h *harness) wantInstallState(p *Project, v ProjectVersion) {
 	h.t.Helper()
 	if got := readFile(h.t, filepath.Join(p.Path, artifact.ManifestFile)); got != v.Manifest {
-		h.t.Fatalf("pixi.toml is not version %d's", v.Number)
+		h.t.Fatalf("pixi.toml is not version %s's", ShortID(v.ID))
 	}
 	if got := readFile(h.t, filepath.Join(p.Path, artifact.LockFile)); got != v.Lock {
-		h.t.Fatalf("pixi.lock is not version %d's", v.Number)
+		h.t.Fatalf("pixi.lock is not version %s's", ShortID(v.ID))
 	}
 	d := h.detail(p.ID)
 	if d.State != StateInstalled || d.JobID != nil {
 		h.t.Fatalf("state = %s (job %v), want installed", d.State, d.JobID)
 	}
-	if d.InstalledVersionID == nil || *d.InstalledVersionID != v.ID || d.InstalledVersion == nil || *d.InstalledVersion != v.Number {
-		h.t.Fatalf("installed = %v (%v), want version %d", d.InstalledVersionID, deref(d.InstalledVersion), v.Number)
+	if d.InstalledVersion == nil || *d.InstalledVersion != v.ID {
+		h.t.Fatalf("installed = %v, want version %s", deref(d.InstalledVersion), ShortID(v.ID))
 	}
-	if d.LastInstalledVersionID == nil || *d.LastInstalledVersionID != v.ID || d.LastInstalledVersion == nil || *d.LastInstalledVersion != v.Number {
-		h.t.Fatalf("last installed = %v (%v), want version %d", d.LastInstalledVersionID, deref(d.LastInstalledVersion), v.Number)
+	if d.LastInstalledVersion == nil || *d.LastInstalledVersion != v.ID {
+		h.t.Fatalf("last installed = %v, want version %s", deref(d.LastInstalledVersion), ShortID(v.ID))
 	}
 	if id := h.installingVersionID(p.ID); id != nil {
-		h.t.Fatalf("installing version = %s after a successful install, want none", id)
+		h.t.Fatalf("installing version = %s after a successful install, want none", *id)
 	}
 }
 
 // installingVersionID reads the project's InstallingVersionID from its row.
-func (h *harness) installingVersionID(id uuid.UUID) *uuid.UUID {
+func (h *harness) installingVersionID(id uuid.UUID) *string {
 	h.t.Helper()
 	var p Project
 	if err := h.db.First(&p, "id = ?", id).Error; err != nil {
@@ -176,13 +176,14 @@ func TestInstallSpecificLastAndLatest(t *testing.T) {
 	}
 	h.wantInstalled(p, v1)
 
-	// The read model reports both numbers in the list too.
+	// The read model reports both versions in the list too.
 	list, err := h.svc.ListProjects(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 1 || deref(list[0].InstalledVersion) != 1 || deref(list[0].LastInstalledVersion) != 1 || deref(list[0].LatestVersion) != 3 {
-		t.Fatalf("ListProjects = %+v; want installed 1, last installed 1, latest 3", list)
+	all := h.versions.versionsOf(t, p.ID)
+	if len(list) != 1 || deref(list[0].InstalledVersion) != v1.ID || deref(list[0].LastInstalledVersion) != v1.ID || deref(list[0].LatestVersion) != all[2].ID {
+		t.Fatalf("ListProjects = %+v; want installed version 1, last installed version 1, latest version 3", list)
 	}
 
 	if lock, install := h.pixi.calls(); len(lock) != 2 || len(install) != 4 {
@@ -351,7 +352,7 @@ func TestInstallRechecksTheWorkingCopyInTheJob(t *testing.T) {
 				if got := readFile(t, manifestPath); got != edited {
 					t.Fatal("the edit must be kept")
 				}
-				if d := h.detail(p.ID); d.State != StateInstalled || d.InstalledVersionID == nil || *d.InstalledVersionID != v1.ID {
+				if d := h.detail(p.ID); d.State != StateInstalled || d.InstalledVersion == nil || *d.InstalledVersion != v1.ID {
 					t.Fatalf("version 1 must stay installed and be reported so: %+v", d)
 				}
 				return
@@ -370,6 +371,7 @@ func TestInstallErrors(t *testing.T) {
 	p, _ := h.newProject("errors", false)
 	other, otherV1 := h.newProject("other", false)
 	missing := uuid.New()
+	missingVersion := strings.Repeat("0", 64)
 
 	for _, c := range []struct {
 		name string
@@ -377,7 +379,7 @@ func TestInstallErrors(t *testing.T) {
 		want error
 	}{
 		{"unknown project", InstallRequest{ProjectID: missing}, ErrNotFound},
-		{"unknown version", InstallRequest{ProjectID: p.ID, VersionID: &missing}, ErrNotFound},
+		{"unknown version", InstallRequest{ProjectID: p.ID, VersionID: &missingVersion}, ErrNotFound},
 		{"another project's version", InstallRequest{ProjectID: p.ID, VersionID: &otherV1.ID}, ErrNotFound},
 	} {
 		if _, err := h.svc.InstallVersion(ctx, c.req); !errors.Is(err, c.want) {
@@ -466,10 +468,10 @@ func TestInstallAndUninstallWhileBusy(t *testing.T) {
 	if d.State != StateInstallFailed || d.JobID == nil || *d.JobID != running.ID {
 		t.Fatalf("want install_failed linked to the cancelled job, got %+v", d.ProjectSummary)
 	}
-	if d.InstalledVersionID != nil || d.InstalledVersion != nil {
-		t.Fatalf("a cancelled install leaves nothing installed, got %v", d.InstalledVersionID)
+	if d.InstalledVersion != nil {
+		t.Fatalf("a cancelled install leaves nothing installed, got %v", d.InstalledVersion)
 	}
-	if d.LastInstalledVersionID == nil || *d.LastInstalledVersionID != v1.ID || deref(d.LastInstalledVersion) != 1 {
+	if d.LastInstalledVersion == nil || *d.LastInstalledVersion != v1.ID || deref(d.LastInstalledVersion) != v1.ID {
 		t.Fatalf("the last installed version must stay version 1, got %v", deref(d.LastInstalledVersion))
 	}
 	if got := readFile(t, filepath.Join(p.Path, artifact.LockFile)); got != v2.Lock {
@@ -549,10 +551,10 @@ func TestInstallFailureKeepsLastInstalled(t *testing.T) {
 	if d.State != StateInstallFailed || d.JobID == nil || *d.JobID != done.ID {
 		t.Fatalf("want install_failed linked to the job, got %+v", d.ProjectSummary)
 	}
-	if d.InstalledVersionID != nil {
+	if d.InstalledVersion != nil {
 		t.Fatal("a failed install leaves nothing installed")
 	}
-	if d.LastInstalledVersionID == nil || *d.LastInstalledVersionID != v1.ID || deref(d.LastInstalledVersion) != 1 {
+	if d.LastInstalledVersion == nil || *d.LastInstalledVersion != v1.ID || deref(d.LastInstalledVersion) != v1.ID {
 		t.Fatalf("the last installed version must stay version 1, got %v", deref(d.LastInstalledVersion))
 	}
 	if got := readFile(t, filepath.Join(p.Path, artifact.ManifestFile)); got != v2.Manifest {
@@ -634,14 +636,14 @@ func TestInstallInterruptedByRestart(t *testing.T) {
 
 	r := h.restarted()
 	d := r.detail(p.ID)
-	if d.State != StateInstallFailed || d.JobID != nil || d.InstalledVersionID != nil {
+	if d.State != StateInstallFailed || d.JobID != nil || d.InstalledVersion != nil {
 		t.Fatalf("after the restart want install_failed with no job and nothing installed, got %+v", d)
 	}
-	if d.LastInstalledVersionID == nil || *d.LastInstalledVersionID != v1.ID || deref(d.LastInstalledVersion) != 1 {
+	if d.LastInstalledVersion == nil || *d.LastInstalledVersion != v1.ID || deref(d.LastInstalledVersion) != v1.ID {
 		t.Fatalf("the last installed version must stay version 1, got %v", deref(d.LastInstalledVersion))
 	}
 	if id := r.installingVersionID(p.ID); id == nil || *id != v2.ID {
-		t.Fatalf("installing version = %v, want version 2", id)
+		t.Fatalf("installing version = %v, want version 2", deref(id))
 	}
 
 	r.setPixi(func(f *fakePixi) { f.installGate, f.installStarted = nil, nil })
@@ -677,7 +679,7 @@ func TestInstallFailureSurvivesRestart(t *testing.T) {
 		t.Fatalf("after uninstall want not_installed, got %+v", d.ProjectSummary)
 	}
 	if id := r.installingVersionID(p.ID); id != nil {
-		t.Fatalf("installing version = %s after uninstall, want none", id)
+		t.Fatalf("installing version = %s after uninstall, want none", *id)
 	}
 	if _, err := r.svc.Uninstall(context.Background(), p.ID); !errors.Is(err, ErrNotInstalled) {
 		t.Fatalf("a second uninstall: got %v, want ErrNotInstalled", err)
@@ -705,14 +707,14 @@ func TestCreateVersionInstallFailureSurvivesRestart(t *testing.T) {
 		t.Fatalf("precondition: the restarted runner must know no jobs of the project, got %v, %v", js, err)
 	}
 	d := r.detail(p.ID)
-	if d.State != StateInstallFailed || d.JobID != nil || d.InstalledVersionID != nil {
+	if d.State != StateInstallFailed || d.JobID != nil || d.InstalledVersion != nil {
 		t.Fatalf("after the restart want install_failed with no job and nothing installed, got %+v", d)
 	}
-	if deref(d.LatestVersion) != 2 || d.LastInstalledVersionID == nil || *d.LastInstalledVersionID != v1.ID {
-		t.Fatalf("latest = %v, last installed = %v, want 2 and version 1", deref(d.LatestVersion), deref(d.LastInstalledVersion))
+	if deref(d.LatestVersion) != v2.ID || d.LastInstalledVersion == nil || *d.LastInstalledVersion != v1.ID {
+		t.Fatalf("latest = %v, last installed = %v, want version 2 and version 1", deref(d.LatestVersion), deref(d.LastInstalledVersion))
 	}
 	if id := r.installingVersionID(p.ID); id == nil || *id != v2.ID {
-		t.Fatalf("installing version = %v, want version 2", id)
+		t.Fatalf("installing version = %v, want version 2", deref(id))
 	}
 }
 
@@ -738,10 +740,10 @@ func TestUninstall(t *testing.T) {
 		t.Fatal("pixi.toml and pixi.lock must be kept")
 	}
 	d := h.detail(p.ID)
-	if d.State != StateNotInstalled || d.InstalledVersionID != nil || d.InstalledVersion != nil {
+	if d.State != StateNotInstalled || d.InstalledVersion != nil {
 		t.Fatalf("want not_installed with nothing installed, got %+v", d)
 	}
-	if d.LastInstalledVersionID == nil || *d.LastInstalledVersionID != v1.ID || deref(d.LastInstalledVersion) != 1 {
+	if d.LastInstalledVersion == nil || *d.LastInstalledVersion != v1.ID || deref(d.LastInstalledVersion) != v1.ID {
 		t.Fatalf("the last installed version must be kept, got %v", deref(d.LastInstalledVersion))
 	}
 	if out, _ := h.runner.Logs(done.ID); !strings.Contains(string(out), envsDir(p.Path)) {
@@ -767,7 +769,7 @@ func TestUninstallLeftoverEnvironment(t *testing.T) {
 	if done := h.install(InstallRequest{ProjectID: p.ID}); done.Status != jobs.StatusFailed {
 		t.Fatalf("precondition: want a failed install, got %+v", done)
 	}
-	if !exists(envsDir(p.Path)) || h.detail(p.ID).InstalledVersionID != nil {
+	if !exists(envsDir(p.Path)) || h.detail(p.ID).InstalledVersion != nil {
 		t.Fatal("precondition: a partial environment and no installed version")
 	}
 	if done := h.uninstall(p.ID); done.Status != jobs.StatusCompleted {
@@ -776,7 +778,7 @@ func TestUninstallLeftoverEnvironment(t *testing.T) {
 	if exists(envsDir(p.Path)) {
 		t.Fatal("the leftover environment must be removed")
 	}
-	if d := h.detail(p.ID); d.State != StateNotInstalled || d.LastInstalledVersionID != nil {
+	if d := h.detail(p.ID); d.State != StateNotInstalled || d.LastInstalledVersion != nil {
 		t.Fatalf("want not_installed and no last installed version, got %+v", d)
 	}
 
@@ -863,7 +865,7 @@ func TestUninstallFailureLeavesNotInstalled(t *testing.T) {
 	if done.Status != jobs.StatusFailed {
 		t.Skipf("the file system allowed the removal: %+v", done)
 	}
-	if d := h.detail(p.ID); d.State != StateNotInstalled || d.InstalledVersionID != nil {
+	if d := h.detail(p.ID); d.State != StateNotInstalled || d.InstalledVersion != nil {
 		t.Fatalf("a failed uninstall must not look installed, got %+v", d)
 	}
 	if err := os.Chmod(locked, 0o755); err != nil {

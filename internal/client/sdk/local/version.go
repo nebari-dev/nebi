@@ -49,19 +49,18 @@ func (e EnvironmentSpecification) Hash() string {
 // version, so reading, installing, pushing or publishing a version reads
 // that one row.
 type ProjectVersion struct {
-	ID        uuid.UUID `gorm:"type:text;primaryKey" json:"id"`
-	ProjectID uuid.UUID `gorm:"type:text;not null;uniqueIndex:idx_client_version_number" json:"project_id"`
-
-	// Number is a per-machine display number, assigned in the insert
-	// transaction as MAX(number)+1. It is never reused. It is not an
-	// identity across machines: use ContentHash for that.
-	Number int `gorm:"not null;uniqueIndex:idx_client_version_number" json:"number"`
+	// ID is the version's identity on every machine: the hash of its
+	// specification, base, author and creation time (see versionID),
+	// computed once when the version is recorded. The key is (ID,
+	// ProjectID): the hash does not cover the project, so the same version
+	// can be in two local projects linked to one server project.
+	ID        string    `gorm:"type:text;primaryKey" json:"id"`
+	ProjectID uuid.UUID `gorm:"type:text;primaryKey;index:idx_client_version_created" json:"project_id"`
 
 	// BaseVersionID is the version this one was created from. Lineage
-	// only: the specification is complete without it. Nil for the first
-	// version, resolved versions without an installed version, and
-	// imports.
-	BaseVersionID *uuid.UUID `gorm:"type:text;index" json:"base_version_id,omitempty"`
+	// only: the specification is complete without it. Nil only for the
+	// first version of a project.
+	BaseVersionID *string `gorm:"type:text;index" json:"base_version_id,omitempty"`
 
 	// EnvironmentSpecification is the version's pixi.toml and pixi.lock,
 	// served by GetVersionFile. Its columns are manifest and lock.
@@ -76,7 +75,11 @@ type ProjectVersion struct {
 	Author      string        `gorm:"not null" json:"author"`
 	Description string        `gorm:"type:text" json:"description,omitempty"`
 
-	CreatedAt time.Time `json:"created_at"`
+	// CreatedAt orders the versions of a project: the newest is the
+	// latest. SQLite stores it as text, so the order holds only while every
+	// row is UTC. Write versions only through recordVersion, which stores
+	// UTC and keeps CreatedAt strictly increasing per project.
+	CreatedAt time.Time `gorm:"index:idx_client_version_created" json:"created_at"`
 
 	// Project gives the table its foreign key to client_projects. It is
 	// never loaded or written.
@@ -86,43 +89,34 @@ type ProjectVersion struct {
 // TableName keeps the client table apart from the server's versions table.
 func (ProjectVersion) TableName() string { return "client_project_versions" }
 
-// BeforeCreate assigns an ID when none is set.
-func (v *ProjectVersion) BeforeCreate(tx *gorm.DB) error {
-	if v.ID == uuid.Nil {
-		v.ID = uuid.New()
-	}
-	return nil
-}
-
 // ProjectTag is a movable name pointing at one version of a project.
-// "latest" is reserved and never stored: it resolves to the highest
-// Number, so it cannot drift. Names starting with "sha-" are reserved for
+// "latest" is reserved and never stored: it resolves to the newest
+// version, so it cannot drift. Names starting with "sha-" are reserved for
 // content-hash tags created by push and publish.
 type ProjectTag struct {
 	ProjectID uuid.UUID `gorm:"type:text;primaryKey" json:"project_id"`
 	Name      string    `gorm:"primaryKey" json:"name"`
-	VersionID uuid.UUID `gorm:"type:text;not null;index" json:"version_id"`
+	VersionID string    `gorm:"type:text;not null;index" json:"version_id"`
 	UpdatedAt time.Time `json:"updated_at"`
 
 	// Project and Version give the table its foreign keys. They are never
 	// loaded or written.
 	Project *Project        `gorm:"foreignKey:ProjectID" json:"-"`
-	Version *ProjectVersion `gorm:"foreignKey:VersionID" json:"-"`
+	Version *ProjectVersion `gorm:"foreignKey:VersionID,ProjectID;references:ID,ProjectID" json:"-"`
 }
 
 // TableName keeps the client table apart from the server's tags table.
 func (ProjectTag) TableName() string { return "client_project_tags" }
 
-// LatestTag is the reserved tag that always names the highest Number.
+// LatestTag is the reserved tag that always names the newest version.
 const LatestTag = "latest"
 
 // ProjectVersionSummary is a version as the version list and GetVersion
 // return it. Manifest and Lock are not loaded; GetVersionFile serves them.
 type ProjectVersionSummary struct {
 	ProjectVersion
-	BaseNumber *int     `json:"base_number,omitempty"`
-	Tags       []string `json:"tags"` // includes "latest" on the highest Number
-	Installed  bool     `json:"installed"`
+	Tags      []string `json:"tags"` // includes "latest" on the newest version
+	Installed bool     `json:"installed"`
 }
 
 // WorkingCopyStatus compares pixi.toml and pixi.lock in the project
@@ -146,7 +140,7 @@ const (
 
 // summaryColumns are the version columns read for summaries: everything
 // but the file contents, which can be several MB per version.
-var summaryColumns = []string{"id", "project_id", "number", "base_version_id", "content_hash", "origin", "author", "description", "created_at"}
+var summaryColumns = []string{"id", "project_id", "base_version_id", "content_hash", "origin", "author", "description", "created_at"}
 
 // tagPattern is the OCI distribution spec's tag grammar. Server publish
 // sends project tags as OCI tags, so a tag that is not a valid OCI tag
@@ -167,6 +161,9 @@ func validateTagName(name string) error {
 	if strings.HasPrefix(lower, "sha-") {
 		return fmt.Errorf("%w: %q: the \"sha-\" prefix is reserved for content-hash tags", ErrInvalidTag, name)
 	}
+	if len(lower) == 64 && idPrefixPattern.MatchString(lower) {
+		return fmt.Errorf("%w: %q looks like a version ID", ErrInvalidTag, name)
+	}
 	return nil
 }
 
@@ -186,10 +183,9 @@ func checkTags(tags []string) ([]string, error) {
 // version.
 type recordVersionRequest struct {
 	ProjectID uuid.UUID
-	// BaseVersionID is the version this one was created from; nil for
-	// version 1, resolved versions without an installed version, and
-	// imports.
-	BaseVersionID *uuid.UUID
+	// BaseVersionID is the version this one was created from; nil only
+	// for the project's first version.
+	BaseVersionID *string
 	// EnvironmentSpecification is the complete pixi.toml and pixi.lock;
 	// both are required.
 	EnvironmentSpecification
@@ -201,20 +197,19 @@ type recordVersionRequest struct {
 }
 
 // versionTx runs fn in a transaction while holding the lock that
-// serializes every version write in this process. Number is MAX(number)+1
-// read in the insert transaction, so two writers must not interleave
-// between that read and the commit; callers of recordVersion go through
-// here. Other processes write through the job runner of the one process
-// that owns the data directory (see jobs.Owner), and the unique index on
-// (project_id, number) refuses a duplicate number from any writer.
+// serializes every version write in this process. CreatedAt is set after
+// the newest CreatedAt read in the insert transaction, so two writers must
+// not interleave between that read and the commit; callers of
+// recordVersion go through here. Other processes write through the job
+// runner of the one process that owns the data directory (see jobs.Owner).
 func (s *Service) versionTx(ctx context.Context, fn func(tx *gorm.DB) error) error {
 	s.versionMu.Lock()
 	defer s.versionMu.Unlock()
 	return s.db.WithContext(ctx).Transaction(fn)
 }
 
-// recordVersion validates the tags, computes ContentHash, assigns Number
-// as MAX(number)+1, and inserts the version and its tags in tx. It is the
+// recordVersion validates the tags, sets CreatedAt, computes ContentHash
+// and the ID, and inserts the version and its tags in tx. It is the
 // only code that writes client_project_versions. Call it inside versionTx.
 //
 // Every call records a new version, even when another version of the
@@ -245,48 +240,57 @@ func (s *Service) recordVersion(tx *gorm.DB, req recordVersionRequest) (*Project
 	if projects == 0 {
 		return nil, fmt.Errorf("%w: project %s", ErrNotFound, req.ProjectID)
 	}
+	if req.BaseVersionID == nil {
+		first, err := latestVersion(tx, req.ProjectID, "id")
+		if err != nil {
+			return nil, err
+		}
+		if first != nil {
+			return nil, fmt.Errorf("%w: only the first version of project %s can have no base", ErrInvalidRequest, req.ProjectID)
+		}
+	}
 	if req.BaseVersionID != nil {
 		var bases int64
 		if err := tx.Model(&ProjectVersion{}).Where("id = ? AND project_id = ?", *req.BaseVersionID, req.ProjectID).Count(&bases).Error; err != nil {
 			return nil, fmt.Errorf("checking base version: %w", err)
 		}
 		if bases == 0 {
-			return nil, fmt.Errorf("%w: base version %s of project %s", ErrNotFound, *req.BaseVersionID, req.ProjectID)
+			return nil, fmt.Errorf("%w: base version %s of project %s", ErrNotFound, ShortID(*req.BaseVersionID), req.ProjectID)
 		}
 	}
-	if err := tagsFree(tx, req.ProjectID, uuid.Nil, tags); err != nil {
+	if err := tagsFree(tx, req.ProjectID, "", tags); err != nil {
 		return nil, err
 	}
 
-	var maxNumber int
-	if err := tx.Model(&ProjectVersion{}).Where("project_id = ?", req.ProjectID).
-		Select("COALESCE(MAX(number), 0)").Scan(&maxNumber).Error; err != nil {
-		return nil, fmt.Errorf("numbering the version: %w", err)
+	createdAt, err := nextCreatedAt(tx, req.ProjectID, s.now())
+	if err != nil {
+		return nil, err
 	}
 	v := &ProjectVersion{
+		ID:                       versionID(req.BaseVersionID, req.EnvironmentSpecification, req.Author, createdAt),
 		ProjectID:                req.ProjectID,
-		Number:                   maxNumber + 1,
 		BaseVersionID:            req.BaseVersionID,
 		EnvironmentSpecification: req.EnvironmentSpecification,
 		ContentHash:              req.Hash(),
 		Origin:                   req.Origin,
 		Author:                   req.Author,
 		Description:              req.Description,
+		CreatedAt:                createdAt,
 	}
 	if err := tx.Create(v).Error; err != nil {
-		return nil, fmt.Errorf("inserting version %d: %w", v.Number, err)
+		return nil, fmt.Errorf("inserting version %s: %w", ShortID(v.ID), err)
 	}
 	for _, name := range tags {
 		if err := tx.Create(&ProjectTag{ProjectID: req.ProjectID, Name: name, VersionID: v.ID}).Error; err != nil {
-			return nil, fmt.Errorf("tagging version %d %q: %w", v.Number, name, err)
+			return nil, fmt.Errorf("tagging version %s %q: %w", ShortID(v.ID), name, err)
 		}
 	}
 	return v, nil
 }
 
 // tagsFree returns ErrTagExists when one of names already points at a
-// version of the project other than versionID (uuid.Nil: any version).
-func tagsFree(tx *gorm.DB, projectID, versionID uuid.UUID, names []string) error {
+// version of the project other than versionID ("": any version).
+func tagsFree(tx *gorm.DB, projectID uuid.UUID, versionID string, names []string) error {
 	if len(names) == 0 {
 		return nil
 	}
@@ -302,11 +306,11 @@ func tagsFree(tx *gorm.DB, projectID, versionID uuid.UUID, names []string) error
 	return nil
 }
 
-// latestVersion returns the project's version with the highest Number,
+// latestVersion returns the project's newest version,
 // reading only cols (all when none are given), or nil when there is none.
 func latestVersion(tx *gorm.DB, projectID uuid.UUID, cols ...string) (*ProjectVersion, error) {
 	var list []ProjectVersion
-	q := tx.Where("project_id = ?", projectID).Order("number DESC").Limit(1)
+	q := tx.Where("project_id = ?", projectID).Order(newestFirst).Limit(1)
 	if len(cols) > 0 {
 		q = q.Select(cols)
 	}
@@ -320,20 +324,20 @@ func latestVersion(tx *gorm.DB, projectID uuid.UUID, cols ...string) (*ProjectVe
 }
 
 // versionByID returns a whole version of the project, or ErrNotFound.
-func versionByID(tx *gorm.DB, projectID, id uuid.UUID) (*ProjectVersion, error) {
+func versionByID(tx *gorm.DB, projectID uuid.UUID, id string) (*ProjectVersion, error) {
 	var v ProjectVersion
 	err := tx.Where("id = ? AND project_id = ?", id, projectID).First(&v).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, fmt.Errorf("%w: version %s of project %s", ErrNotFound, id, projectID)
+		return nil, fmt.Errorf("%w: version %s of project %s", ErrNotFound, ShortID(id), projectID)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("reading version %s: %w", id, err)
+		return nil, fmt.Errorf("reading version %s: %w", ShortID(id), err)
 	}
 	return &v, nil
 }
 
 // ListVersions returns the project's versions, newest first, with their
-// tags ("latest" on the highest number), base number, origin and whether
+// tags ("latest" on the newest), origin and whether
 // each is the installed one. File contents are left out; GetVersionFile
 // serves them.
 func (s *Service) ListVersions(ctx context.Context, projectID uuid.UUID) ([]ProjectVersionSummary, error) {
@@ -344,7 +348,7 @@ func (s *Service) ListVersions(ctx context.Context, projectID uuid.UUID) ([]Proj
 			return err
 		}
 		var list []ProjectVersion
-		if err := tx.Select(summaryColumns).Where("project_id = ?", projectID).Order("number DESC").Find(&list).Error; err != nil {
+		if err := tx.Select(summaryColumns).Where("project_id = ?", projectID).Order(newestFirst).Find(&list).Error; err != nil {
 			return fmt.Errorf("listing versions: %w", err)
 		}
 		out, err = summarize(tx, p, list)
@@ -356,23 +360,25 @@ func (s *Service) ListVersions(ctx context.Context, projectID uuid.UUID) ([]Proj
 	return out, nil
 }
 
-// GetVersion returns one version of the project by number, like an entry
-// of ListVersions.
-func (s *Service) GetVersion(ctx context.Context, projectID uuid.UUID, number int) (*ProjectVersionSummary, error) {
+// GetVersion returns one version of the project, like an entry of
+// ListVersions. ref is a tag, "latest", a version ID or a prefix of one
+// (see resolveRef).
+func (s *Service) GetVersion(ctx context.Context, projectID uuid.UUID, ref string) (*ProjectVersionSummary, error) {
 	var out *ProjectVersionSummary
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		p, err := projectIn(tx, projectID)
 		if err != nil {
 			return err
 		}
-		var list []ProjectVersion
-		if err := tx.Select(summaryColumns).Where("project_id = ? AND number = ?", projectID, number).Find(&list).Error; err != nil {
-			return fmt.Errorf("reading version %d: %w", number, err)
+		id, err := resolveRef(tx, p, ref)
+		if err != nil {
+			return err
 		}
-		if len(list) == 0 {
-			return fmt.Errorf("%w: version %d of project %s", ErrNotFound, number, p.Name)
+		v, err := versionByIDCols(tx, p.ID, id)
+		if err != nil {
+			return err
 		}
-		sums, err := summarize(tx, p, list)
+		sums, err := summarize(tx, p, []ProjectVersion{*v})
 		if err != nil {
 			return err
 		}
@@ -385,8 +391,9 @@ func (s *Service) GetVersion(ctx context.Context, projectID uuid.UUID, number in
 	return out, nil
 }
 
-// GetVersionFile returns the raw pixi.toml or pixi.lock of a version.
-func (s *Service) GetVersionFile(ctx context.Context, projectID uuid.UUID, number int, file VersionFile) (string, error) {
+// GetVersionFile returns the raw pixi.toml or pixi.lock of a version. ref
+// names the version as for GetVersion.
+func (s *Service) GetVersionFile(ctx context.Context, projectID uuid.UUID, ref string, file VersionFile) (string, error) {
 	var col string
 	switch file {
 	case FileManifest:
@@ -396,52 +403,44 @@ func (s *Service) GetVersionFile(ctx context.Context, projectID uuid.UUID, numbe
 	default:
 		return "", fmt.Errorf("unknown version file %q: use %q or %q", file, FileManifest, FileLock)
 	}
-	p, err := s.loadProject(ctx, projectID)
+	var v ProjectVersion
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		p, err := projectIn(tx, projectID)
+		if err != nil {
+			return err
+		}
+		id, err := resolveRef(tx, p, ref)
+		if err != nil {
+			return err
+		}
+		if err := tx.Select("id", col).Where("project_id = ? AND id = ?", projectID, id).First(&v).Error; err != nil {
+			return fmt.Errorf("reading version %s: %w", ShortID(id), err)
+		}
+		return nil
+	})
 	if err != nil {
 		return "", err
 	}
-	var list []ProjectVersion
-	if err := s.db.WithContext(ctx).Select("id", col).Where("project_id = ? AND number = ?", projectID, number).Find(&list).Error; err != nil {
-		return "", fmt.Errorf("reading version %d: %w", number, err)
-	}
-	if len(list) == 0 {
-		return "", fmt.Errorf("%w: version %d of project %s", ErrNotFound, number, p.Name)
-	}
 	if file == FileManifest {
-		return list[0].Manifest, nil
+		return v.Manifest, nil
 	}
-	return list[0].Lock, nil
+	return v.Lock, nil
 }
 
-// ResolveTag returns the whole version a tag points at. "latest" resolves
-// to the version with the highest number.
-func (s *Service) ResolveTag(ctx context.Context, projectID uuid.UUID, tag string) (*ProjectVersion, error) {
+// ResolveVersion returns the whole version ref names: a tag, "latest", a
+// version ID or a prefix of one (see resolveRef).
+func (s *Service) ResolveVersion(ctx context.Context, projectID uuid.UUID, ref string) (*ProjectVersion, error) {
 	var out *ProjectVersion
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		p, err := projectIn(tx, projectID)
 		if err != nil {
 			return err
 		}
-		if tag == LatestTag {
-			v, err := latestVersion(tx, projectID)
-			if err != nil {
-				return err
-			}
-			if v == nil {
-				return fmt.Errorf("%w: project %s has no versions", ErrNotFound, p.Name)
-			}
-			out = v
-			return nil
-		}
-		var t ProjectTag
-		err = tx.Where("project_id = ? AND name = ?", projectID, tag).First(&t).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return fmt.Errorf("%w: tag %q of project %s", ErrNotFound, tag, p.Name)
-		}
+		id, err := resolveRef(tx, p, ref)
 		if err != nil {
-			return fmt.Errorf("reading tag %q: %w", tag, err)
+			return err
 		}
-		out, err = versionByID(tx, projectID, t.VersionID)
+		out, err = versionByID(tx, projectID, id)
 		return err
 	})
 	if err != nil {
@@ -454,7 +453,7 @@ func (s *Service) ResolveTag(ctx context.Context, projectID uuid.UUID, tag strin
 type SetTagRequest struct {
 	ProjectID uuid.UUID
 	Name      string
-	VersionID uuid.UUID
+	VersionID string
 	// Move must be true to re-point a tag that already exists on another
 	// version. Without it, SetTag returns ErrTagExists.
 	Move bool
@@ -560,13 +559,13 @@ func (s *Service) WorkingCopyStatus(ctx context.Context, projectID uuid.UUID) (W
 }
 
 // versionByIDCols is versionByID without the file contents.
-func versionByIDCols(tx *gorm.DB, projectID, id uuid.UUID) (*ProjectVersion, error) {
+func versionByIDCols(tx *gorm.DB, projectID uuid.UUID, id string) (*ProjectVersion, error) {
 	var list []ProjectVersion
 	if err := tx.Select(summaryColumns).Where("id = ? AND project_id = ?", id, projectID).Find(&list).Error; err != nil {
-		return nil, fmt.Errorf("reading version %s: %w", id, err)
+		return nil, fmt.Errorf("reading version %s: %w", ShortID(id), err)
 	}
 	if len(list) == 0 {
-		return nil, fmt.Errorf("%w: version %s of project %s", ErrNotFound, id, projectID)
+		return nil, fmt.Errorf("%w: version %s of project %s", ErrNotFound, ShortID(id), projectID)
 	}
 	return &list[0], nil
 }
@@ -589,39 +588,16 @@ func summarize(tx *gorm.DB, p *Project, list []ProjectVersion) ([]ProjectVersion
 	if len(list) == 0 {
 		return []ProjectVersionSummary{}, nil
 	}
-	var maxNumber int
-	if err := tx.Model(&ProjectVersion{}).Where("project_id = ?", p.ID).
-		Select("COALESCE(MAX(number), 0)").Scan(&maxNumber).Error; err != nil {
-		return nil, fmt.Errorf("reading the latest version: %w", err)
-	}
-
-	numbers := make(map[uuid.UUID]int, len(list))
-	for _, v := range list {
-		numbers[v.ID] = v.Number
-	}
-	var missing []uuid.UUID
-	for _, v := range list {
-		if v.BaseVersionID != nil {
-			if _, ok := numbers[*v.BaseVersionID]; !ok {
-				missing = append(missing, *v.BaseVersionID)
-			}
-		}
-	}
-	if len(missing) > 0 {
-		var bases []ProjectVersion
-		if err := tx.Select("id", "number").Where("project_id = ? AND id IN ?", p.ID, missing).Find(&bases).Error; err != nil {
-			return nil, fmt.Errorf("reading base versions: %w", err)
-		}
-		for _, b := range bases {
-			numbers[b.ID] = b.Number
-		}
+	latest, err := latestVersion(tx, p.ID, "id")
+	if err != nil {
+		return nil, err
 	}
 
 	var tags []ProjectTag
 	if err := tx.Where("project_id = ?", p.ID).Order("name").Find(&tags).Error; err != nil {
 		return nil, fmt.Errorf("reading tags: %w", err)
 	}
-	byVersion := make(map[uuid.UUID][]string)
+	byVersion := make(map[string][]string)
 	for _, t := range tags {
 		byVersion[t.VersionID] = append(byVersion[t.VersionID], t.Name)
 	}
@@ -629,21 +605,15 @@ func summarize(tx *gorm.DB, p *Project, list []ProjectVersion) ([]ProjectVersion
 	out := make([]ProjectVersionSummary, len(list))
 	for i, v := range list {
 		names := []string{}
-		if v.Number == maxNumber {
+		if latest != nil && v.ID == latest.ID {
 			names = append(names, LatestTag)
 		}
 		names = append(names, byVersion[v.ID]...) // ordered by name
-		sum := ProjectVersionSummary{
+		out[i] = ProjectVersionSummary{
 			ProjectVersion: v,
 			Tags:           names,
 			Installed:      p.InstalledVersionID != nil && *p.InstalledVersionID == v.ID,
 		}
-		if v.BaseVersionID != nil {
-			if n, ok := numbers[*v.BaseVersionID]; ok {
-				sum.BaseNumber = &n
-			}
-		}
-		out[i] = sum
 	}
 	return out, nil
 }
@@ -652,50 +622,20 @@ func summarize(tx *gorm.DB, p *Project, list []ProjectVersion) ([]ProjectVersion
 type versionCounts struct {
 	// Count is the number of versions of the project.
 	Count int
-	// Latest is the newest version number; nil when there are no versions.
-	Latest *int
-	// Installed is the number of the version whose ID was passed as
-	// installedID; nil when that is nil or not a version of the project.
-	Installed *int
-	// LastInstalled is the same for lastInstalledID.
-	LastInstalled *int
+	// Latest is the newest version's ID; nil when there are no versions.
+	Latest *string
 }
 
-// versionCounts reports the project's version count, its latest version
-// number and the numbers of the versions whose IDs are installedID and
-// lastInstalledID.
-func (s *Service) versionCounts(ctx context.Context, projectID uuid.UUID, installedID, lastInstalledID *uuid.UUID) (versionCounts, error) {
-	var row struct {
-		Count  int
-		Latest *int
-	}
-	db := s.db.WithContext(ctx)
-	if err := db.Model(&ProjectVersion{}).Where("project_id = ?", projectID).
-		Select("COUNT(*) AS count, MAX(number) AS latest").Scan(&row).Error; err != nil {
+// versionCounts reports the project's version count and its latest version
+// in one query.
+func (s *Service) versionCounts(ctx context.Context, projectID uuid.UUID) (versionCounts, error) {
+	var out versionCounts
+	if err := s.db.WithContext(ctx).Raw(`SELECT
+	(SELECT COUNT(*) FROM client_project_versions WHERE project_id = ?) AS count,
+	(SELECT id FROM client_project_versions WHERE project_id = ?
+		ORDER BY `+newestFirst+` LIMIT 1) AS latest`,
+		projectID, projectID).Scan(&out).Error; err != nil {
 		return versionCounts{}, fmt.Errorf("counting versions: %w", err)
-	}
-	out := versionCounts{Count: row.Count, Latest: row.Latest}
-	var ids []uuid.UUID
-	for _, id := range []*uuid.UUID{installedID, lastInstalledID} {
-		if id != nil {
-			ids = append(ids, *id)
-		}
-	}
-	if len(ids) == 0 {
-		return out, nil
-	}
-	var rows []ProjectVersion
-	if err := db.Select("id", "number").Where("project_id = ? AND id IN ?", projectID, ids).
-		Find(&rows).Error; err != nil {
-		return versionCounts{}, fmt.Errorf("reading the installed versions: %w", err)
-	}
-	for i := range rows {
-		if installedID != nil && rows[i].ID == *installedID {
-			out.Installed = &rows[i].Number
-		}
-		if lastInstalledID != nil && rows[i].ID == *lastInstalledID {
-			out.LastInstalled = &rows[i].Number
-		}
 	}
 	return out, nil
 }

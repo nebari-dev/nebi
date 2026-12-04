@@ -18,7 +18,7 @@ type InstallRequest struct {
 	ProjectID uuid.UUID
 	// VersionID is the version to install. Nil means the last installed
 	// version, or the latest version when nothing was installed before.
-	VersionID *uuid.UUID
+	VersionID *string
 	// Force installs even when the working copy has changes that are not
 	// in any recorded version. Those changes are overwritten.
 	Force bool
@@ -89,7 +89,7 @@ func (s *Service) InstallVersion(ctx context.Context, req InstallRequest) (*jobs
 // versionToInstall returns the whole version InstallVersion installs: the
 // one with ID id, or when id is nil the last installed version, or the
 // latest one when none was installed.
-func (s *Service) versionToInstall(ctx context.Context, p *Project, id *uuid.UUID) (*ProjectVersion, error) {
+func (s *Service) versionToInstall(ctx context.Context, p *Project, id *string) (*ProjectVersion, error) {
 	db := s.db.WithContext(ctx)
 	if id != nil {
 		return versionByID(db, p.ID, *id)

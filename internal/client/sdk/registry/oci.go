@@ -283,6 +283,11 @@ func classify(m ocispec.Manifest) (*bundleManifest, error) {
 		case mediaTypePixiLock:
 			have, name, out.lock = &haveLock, "pixi.lock", layer
 		case mediaTypeNebiAsset:
+			// Checked as the pixi layers are, so a malformed digest is
+			// never put in a blob URL.
+			if layer.Digest.Validate() != nil || layer.Size < 0 {
+				return nil, fmt.Errorf("%w: asset %q has an invalid digest or size", ErrNotNebiBundle, layer.Annotations[ocispec.AnnotationTitle])
+			}
 			out.assets = append(out.assets, layer)
 			continue
 		default:

@@ -1196,7 +1196,9 @@ func TestOCIWriteAssets(t *testing.T) {
 	t.Run("refuses unsafe paths", func(t *testing.T) {
 		toml := testLayer{oci.MediaTypePixiToml, "pixi.toml", a.Manifest}
 		lock := testLayer{oci.MediaTypePixiLock, "pixi.lock", a.Lock}
-		for i, title := range []string{"../escape.txt", "/abs.txt", "data/../../escape.txt", `dir\file.txt`, "Pixi.toml", "ok.txt"} {
+		deep := strings.Repeat("a/", maxAssetPathDepth) + "f.txt"
+		long := strings.Repeat(strings.Repeat("b", 31)+"/", maxAssetPathBytes/32) + "f.txt"
+		for i, title := range []string{"../escape.txt", "/abs.txt", "data/../../escape.txt", `dir\file.txt`, "Pixi.toml", "ok.txt", deep, long} {
 			tag := fmt.Sprintf("unsafe%d", i)
 			// The safe title is paired with an unsafe one, so nothing at
 			// all may be written.
@@ -1215,6 +1217,68 @@ func TestOCIWriteAssets(t *testing.T) {
 			}
 			if entries, _ := os.ReadDir(parent); len(entries) != 1 {
 				t.Errorf("title %q: wrote next to the project", title)
+			}
+		}
+	})
+
+	t.Run("the deepest path allowed", func(t *testing.T) {
+		toml := testLayer{oci.MediaTypePixiToml, "pixi.toml", a.Manifest}
+		lock := testLayer{oci.MediaTypePixiLock, "pixi.lock", a.Lock}
+		title := strings.Repeat("a/", maxAssetPathDepth-1) + "f.txt"
+		reg.pushManifest("deepest", oci.MediaTypePixiConfig, toml, lock,
+			testLayer{oci.MediaTypeNebiAsset, title, []byte("deep")},
+			testLayer{oci.MediaTypeNebiAsset, strings.Repeat("a/", maxAssetPathDepth/2) + "g.txt", nil})
+		dir := t.TempDir()
+		if err := fetcher.WriteAssets(ctx, Ref{Repository: "env", Tag: "deepest"}, dir); err != nil {
+			t.Fatalf("WriteAssets: %v", err)
+		}
+		if got, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(title))); err != nil || string(got) != "deep" {
+			t.Errorf("asset = %q, %v", got, err)
+		}
+	})
+
+	t.Run("invalid asset descriptor", func(t *testing.T) {
+		for i, d := range []struct {
+			digest string
+			size   int64
+		}{
+			{"md5:d41d8cd98f00b204e9800998ecf8427e", 3},
+			{"nocolon", 3},
+			{"sha512:abc", 3},
+			{digest.FromString("x").String(), -1},
+		} {
+			body, _ := json.Marshal(ocispec.Manifest{
+				Versioned: specs.Versioned{SchemaVersion: 2},
+				MediaType: ocispec.MediaTypeImageManifest,
+				Config:    descriptor(oci.MediaTypePixiConfig, []byte("{}"), ""),
+				Layers: []ocispec.Descriptor{
+					descriptor(oci.MediaTypePixiToml, a.Manifest, "pixi.toml"),
+					descriptor(oci.MediaTypePixiLock, a.Lock, "pixi.lock"),
+					{
+						MediaType:   oci.MediaTypeNebiAsset,
+						Digest:      digest.Digest(d.digest),
+						Size:        d.size,
+						Annotations: map[string]string{ocispec.AnnotationTitle: "x.txt"},
+					},
+				},
+			})
+			tag := fmt.Sprintf("baddesc%d", i)
+			reg.set(func(r *testRegistry) {
+				r.manifests[tag] = fakeManifest{ocispec.MediaTypeImageManifest, body, digest.FromBytes(body).String()}
+			})
+			reg.resetLog()
+			dir := t.TempDir()
+			err := fetcher.WriteAssets(ctx, Ref{Repository: "env", Tag: tag}, dir)
+			wantErr(t, "WriteAssets with digest "+d.digest, err, ErrNotNebiBundle)
+			_, err = b.Stat(ctx, Ref{Repository: "env", Tag: tag})
+			wantErr(t, "Stat with digest "+d.digest, err, ErrNotNebiBundle)
+			for _, req := range reg.requestLog() {
+				if strings.Contains(req, "/blobs/") {
+					t.Errorf("digest %s: fetched a blob: %s", d.digest, req)
+				}
+			}
+			if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+				t.Errorf("digest %s: wrote %d entries", d.digest, len(entries))
 			}
 		}
 	})
@@ -1360,5 +1424,109 @@ func TestOCIWriteAssets(t *testing.T) {
 		cancelled, cancel := context.WithCancel(ctx)
 		cancel()
 		wantErr(t, "WriteAssets", fetcher.WriteAssets(cancelled, ref, t.TempDir()), context.Canceled)
+	})
+
+	// Empty assets make no request, so only WriteAssets itself can notice
+	// a cancellation that comes after the manifest is read.
+	t.Run("cancelled after the manifest is read", func(t *testing.T) {
+		toml := testLayer{oci.MediaTypePixiToml, "pixi.toml", a.Manifest}
+		lock := testLayer{oci.MediaTypePixiLock, "pixi.lock", a.Lock}
+		for _, title := range []string{"d/e/empty.txt", "empty.txt"} {
+			reg.pushManifest("empty", oci.MediaTypePixiConfig, toml, lock,
+				testLayer{oci.MediaTypeNebiAsset, title, nil})
+			late := &lateCancel{Context: ctx}
+			reg.set(func(r *testRegistry) {
+				r.onRequest = func(req *http.Request) {
+					if strings.Contains(req.URL.Path, "/manifests/") {
+						late.cancelled.Store(true)
+					}
+				}
+			})
+			dir := t.TempDir()
+			err := fetcher.WriteAssets(late, Ref{Repository: "env", Tag: "empty"}, dir)
+			reg.set(func(r *testRegistry) { r.onRequest = nil })
+			wantErr(t, "WriteAssets of "+title, err, context.Canceled)
+			if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+				t.Errorf("%s: left %d entries", title, len(entries))
+			}
+		}
+	})
+}
+
+// lateCancel reports itself cancelled once cancelled is set. Its Done
+// channel never closes, so a request in flight is not cut short.
+type lateCancel struct {
+	context.Context
+	cancelled atomic.Bool
+}
+
+func (c *lateCancel) Err() error {
+	if c.cancelled.Load() {
+		return context.Canceled
+	}
+	return c.Context.Err()
+}
+
+func TestMakeDirs(t *testing.T) {
+	newRoot := func(t *testing.T) *os.Root {
+		root, err := os.OpenRoot(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { root.Close() })
+		return root
+	}
+
+	t.Run("cancelled", func(t *testing.T) {
+		root := newRoot(t)
+		cancelled, cancel := context.WithCancel(context.Background())
+		cancel()
+		var made []string
+		err := makeDirs(cancelled, root, []string{"a/b/f.txt"}, &made)
+		wantErr(t, "makeDirs", err, context.Canceled)
+		if entries, _ := os.ReadDir(root.Name()); len(made) != 0 || len(entries) != 0 {
+			t.Errorf("made %q", made)
+		}
+	})
+
+	// The walk does not rely on validateAssetPaths to end.
+	t.Run("an unchecked absolute path", func(t *testing.T) {
+		root := newRoot(t)
+		var made []string
+		_ = makeDirs(context.Background(), root, []string{"/abs.txt", "//x/y.txt"}, &made)
+		if entries, _ := os.ReadDir(root.Name()); len(made) != 0 || len(entries) != 0 {
+			t.Errorf("made %q", made)
+		}
+	})
+
+	t.Run("makes each directory once, parents first", func(t *testing.T) {
+		root := newRoot(t)
+		if err := os.Mkdir(filepath.Join(root.Name(), "s"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		var made []string
+		paths := []string{"s/x/f", "s/y/g", "s/x/h", "s-t/f", "s/x/z/k", "top.txt", "s/x/z/k2"}
+		if err := makeDirs(context.Background(), root, paths, &made); err != nil {
+			t.Fatal(err)
+		}
+		// "s" was there already.
+		want := []string{"s-t", filepath.Join("s", "x"), filepath.Join("s", "x", "z"), filepath.Join("s", "y")}
+		if !slices.Equal(made, want) {
+			t.Errorf("made %q, want %q", made, want)
+		}
+		for _, d := range want {
+			if fi, err := os.Stat(filepath.Join(root.Name(), d)); err != nil || !fi.IsDir() {
+				t.Errorf("%s: %v", d, err)
+			}
+		}
+	})
+
+	t.Run("a file in the way", func(t *testing.T) {
+		root := newRoot(t)
+		writeFile(t, filepath.Join(root.Name(), "f"), nil)
+		var made []string
+		if err := makeDirs(context.Background(), root, []string{"f/g.txt"}, &made); err == nil {
+			t.Error("makeDirs through a file returned no error")
+		}
 	})
 }

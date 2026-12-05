@@ -169,7 +169,9 @@ var (
 	// ErrBundleCorrupt: the bytes read do not match the hashes recorded
 	// for them.
 	ErrBundleCorrupt = errors.New("bundle content does not match its recorded hash")
-	// ErrBundleTooLarge: a file is over the size limits in internal/limits.
+	// ErrBundleTooLarge: a file is over the size limits in internal/limits,
+	// or the manifest or the assets are over the caps an implementation
+	// sets itself (the OCI one: maxManifestBytes and maxAssetBytes).
 	ErrBundleTooLarge = errors.New("bundle file is over the size limit")
 	// ErrDeleteUnsupported: the store does not delete objects.
 	ErrDeleteUnsupported = errors.New("the store does not delete objects")

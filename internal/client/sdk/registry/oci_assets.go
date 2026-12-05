@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -37,8 +38,9 @@ const assetConcurrency = 8
 // pixi.toml and pixi.lock are not written. Every path is checked, and the
 // sizes the manifest declares are added up against maxAssetBytes, before
 // anything is written. Writes cannot leave dir, and no existing file is
-// overwritten. When it fails, the files and directories it made are
-// removed again, so dir is as it was.
+// overwritten. When it fails or ctx is cancelled, the files and
+// directories it made, and anything in a directory it made, are removed
+// again, so dir is as it was.
 func (b *ociRegistry) WriteAssets(ctx context.Context, ref Ref, dir string) (err error) {
 	repo, bm, _, err := b.resolve(ctx, ref)
 	if err != nil {
@@ -48,10 +50,8 @@ func (b *ociRegistry) WriteAssets(ctx context.Context, ref Ref, dir string) (err
 	var total int64
 	for i, a := range bm.assets {
 		paths[i] = a.Annotations[ocispec.AnnotationTitle]
-		if a.Size < 0 {
-			return fmt.Errorf("%w: asset %s has a negative size", ErrNotNebiBundle, paths[i])
-		}
-		// Compared with what is left, so a huge declared size can't wrap.
+		// classify refused negative sizes. Compared with what is left, so
+		// a huge declared size can't wrap.
 		if a.Size > maxAssetBytes-total {
 			return fmt.Errorf("%w: the assets are over %d bytes", ErrBundleTooLarge, int64(maxAssetBytes))
 		}
@@ -68,24 +68,20 @@ func (b *ociRegistry) WriteAssets(ctx context.Context, ref Ref, dir string) (err
 		return err
 	}
 	defer root.Close()
-	// What this call made, in the order it made it, removed newest first
-	// when it fails. The directories come first, so every file is removed
-	// before the directory that holds it.
-	var made []string
+	// What this call made, removed again when it fails.
+	var dirs, files []string
 	var mu sync.Mutex
 	defer func() {
 		if err != nil {
-			for i := len(made) - 1; i >= 0; i-- {
-				_ = root.Remove(made[i]) // the write's error is the one to report
-			}
+			removeMade(root, dirs, files)
 		}
 	}()
+	if err := makeDirs(ctx, root, paths, &dirs); err != nil {
+		return err
+	}
 	names := make([]string, len(bm.assets))
-	for i := range bm.assets {
+	for i := range paths {
 		names[i] = filepath.FromSlash(paths[i])
-		if err := mkdirs(root, filepath.Dir(names[i]), &made); err != nil {
-			return fmt.Errorf("asset %s: %w", paths[i], err)
-		}
 	}
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(assetConcurrency)
@@ -96,7 +92,7 @@ func (b *ociRegistry) WriteAssets(ctx context.Context, ref Ref, dir string) (err
 				return fmt.Errorf("asset %s: %w", paths[i], err)
 			}
 			mu.Lock()
-			made = append(made, names[i])
+			files = append(files, names[i])
 			mu.Unlock()
 			err = b.writeAsset(gctx, repo, f, a)
 			// Closed before the cleanup runs, which can't remove an open
@@ -110,26 +106,98 @@ func (b *ociRegistry) WriteAssets(ctx context.Context, ref Ref, dir string) (err
 			return nil
 		})
 	}
-	return g.Wait()
+	if err := g.Wait(); err != nil {
+		return err
+	}
+	// An empty asset makes no request that would notice a cancelled ctx.
+	return ctx.Err()
 }
 
-// mkdirs makes rel and its missing parents under root, adding each
-// directory it makes to made.
-func mkdirs(root *os.Root, rel string, made *[]string) error {
-	if rel == "." {
-		return nil
+// makeDirs makes the directories the files at paths go in, under root,
+// and adds each one it makes to made, parents first. A call under root
+// re-opens every parent of the path it is given, so making each directory
+// that way would cost time quadratic in its depth. makeDirs keeps an
+// os.Root open for each directory on the way to the one it is in, and
+// visits the directories in order, so each one costs a few calls.
+func makeDirs(ctx context.Context, root *os.Root, paths []string, made *[]string) (err error) {
+	var dirs []string
+	for _, p := range paths {
+		if d := path.Dir(p); d != "." {
+			dirs = append(dirs, d)
+		}
 	}
-	if err := mkdirs(root, filepath.Dir(rel), made); err != nil {
-		return err
+	slices.Sort(dirs)
+	dirs = slices.Compact(dirs)
+	// roots[i] holds open the directory that names[:i+1] makes up.
+	var names []string
+	var roots []*os.Root
+	defer func() {
+		for _, r := range roots {
+			if closeErr := r.Close(); err == nil {
+				err = closeErr
+			}
+		}
+	}()
+	for _, d := range dirs {
+		segs := strings.Split(d, "/")
+		n := 0
+		for n < len(names) && n < len(segs) && names[n] == segs[n] {
+			n++
+		}
+		for len(roots) > n {
+			last := len(roots) - 1
+			if err := roots[last].Close(); err != nil {
+				return err
+			}
+			roots, names = roots[:last], names[:last]
+		}
+		for _, seg := range segs[n:] {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			parent := root
+			if len(roots) > 0 {
+				parent = roots[len(roots)-1]
+			}
+			rel := filepath.Join(filepath.Join(names...), seg)
+			if _, err := parent.Lstat(seg); errors.Is(err, fs.ErrNotExist) {
+				if err := parent.Mkdir(seg, 0o755); err != nil {
+					return fmt.Errorf("asset directory %s: %w", rel, err)
+				}
+				*made = append(*made, rel)
+			} else if err != nil {
+				return fmt.Errorf("asset directory %s: %w", rel, err)
+			}
+			r, err := parent.OpenRoot(seg)
+			if err != nil {
+				return fmt.Errorf("asset directory %s: %w", rel, err)
+			}
+			roots, names = append(roots, r), append(names, seg)
+		}
 	}
-	if _, err := root.Lstat(rel); !errors.Is(err, fs.ErrNotExist) {
-		return err // nil when it exists
-	}
-	if err := root.Mkdir(rel, 0o755); err != nil {
-		return err
-	}
-	*made = append(*made, rel)
 	return nil
+}
+
+// removeMade removes the directories and files WriteAssets made. A
+// directory is removed with everything in it, and what is in a directory
+// it made is not removed on its own: removing each entry by its path would
+// re-open every parent again.
+func removeMade(root *os.Root, dirs, files []string) {
+	madeDir := make(map[string]bool, len(dirs))
+	for _, d := range dirs {
+		madeDir[d] = true
+	}
+	// The errors are dropped: the write's error is the one to report.
+	for _, f := range files {
+		if !madeDir[filepath.Dir(f)] {
+			_ = root.Remove(f)
+		}
+	}
+	for _, d := range dirs {
+		if !madeDir[filepath.Dir(d)] {
+			_ = root.RemoveAll(d)
+		}
+	}
 }
 
 // writeAsset streams one asset into f, checking it against its digest.
@@ -157,7 +225,17 @@ func (b *ociRegistry) writeAsset(ctx context.Context, repo *remote.Repository, f
 }
 
 // The path checks below are those today's import applies
-// (internal/oci/pathsafety.go).
+// (internal/oci/pathsafety.go), with caps on a path's length and depth.
+
+// maxAssetPathBytes and maxAssetPathDepth cap an asset's path. Without
+// them a manifest can name a path millions of directories deep, and
+// makeDirs holds an os.Root open for each level of the path it is in.
+// Today's import fails on such a path once it passes PATH_MAX, which is
+// 1024 bytes on macOS.
+const (
+	maxAssetPathBytes = 1024
+	maxAssetPathDepth = 64
+)
 
 // windowsReserved are base names rejected on Windows filesystems regardless
 // of extension. Matching is case-insensitive.
@@ -179,10 +257,17 @@ const windowsInvalidSegmentChars = `<>:"|?*`
 // validateAssetPath checks a bundle asset's relative path for safety:
 // no absolute paths, no . or .. segments, no null or control characters,
 // not a core file name (pixi.toml / pixi.lock at the root), no
-// Windows-hostile names, no trailing dot or space on any segment.
+// Windows-hostile names, no trailing dot or space on any segment, and no
+// more than maxAssetPathBytes long or maxAssetPathDepth segments deep.
 func validateAssetPath(p string) error {
 	if p == "" {
 		return fmt.Errorf("empty path")
+	}
+	if len(p) > maxAssetPathBytes {
+		return fmt.Errorf("longer than %d bytes", maxAssetPathBytes)
+	}
+	if strings.Count(p, "/") >= maxAssetPathDepth {
+		return fmt.Errorf("more than %d segments", maxAssetPathDepth)
 	}
 	if controlCharRE.MatchString(p) {
 		return fmt.Errorf("contains null or control character")

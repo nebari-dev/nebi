@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -284,5 +285,52 @@ func TestProjectErrorsNameTheCommandOnce(t *testing.T) {
 				t.Errorf("not a usage error, but cobra printed:\n%s", printed)
 			}
 		})
+	}
+}
+
+// TestProjectCreateUsageErrors: a wrong combination of flags prints the
+// usage text; a manifest file that cannot be read does not, because the
+// flags were right.
+func TestProjectCreateUsageErrors(t *testing.T) {
+	dataDir := setupCLI(t)
+
+	manifest := filepath.Join(t.TempDir(), "pixi.toml")
+	if err := os.WriteFile(manifest, []byte("[workspace]\nname = \"x\"\nchannels = [\"conda-forge\"]\nplatforms = [\"linux-64\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	testcases := []struct {
+		name      string
+		args      []string
+		wantUsage bool
+		wantErrIs error
+	}{
+		{name: "no manifest input", args: []string{"project", "create", "demo"}, wantUsage: true},
+		{name: "from-file with platform", args: []string{"project", "create", "demo", "--from-file", manifest, "--platform", "linux-64"}, wantUsage: true},
+		{name: "bad package", args: []string{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge", "--package", "numpy>="}, wantUsage: true, wantErrIs: artifact.ErrInvalid},
+		{name: "missing manifest file", args: []string{"project", "create", "demo", "--from-file", filepath.Join(t.TempDir(), "missing.toml")}, wantErrIs: fs.ErrNotExist},
+		{name: "manifest file is a directory", args: []string{"project", "create", "demo", "--from-file", t.TempDir()}},
+	}
+
+	for _, tc := range testcases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, printed, err := runCLI(t, tc.args...)
+			if err == nil {
+				t.Fatal("want an error")
+			}
+
+			if tc.wantErrIs != nil && !errors.Is(err, tc.wantErrIs) {
+				t.Errorf("error %q does not match %v", err, tc.wantErrIs)
+			}
+
+			if got := strings.Contains(printed, "Usage:"); got != tc.wantUsage {
+				t.Errorf("usage printed = %v, want %v; cobra printed:\n%s", got, tc.wantUsage, printed)
+			}
+		})
+	}
+
+	// None of these got as far as taking the lock and opening the database.
+	if _, err := os.Stat(filepath.Join(dataDir, boot.DatabaseFile)); !os.IsNotExist(err) {
+		t.Errorf("a create with bad input opened the database: %v", err)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strconv"
 	"strings"
@@ -81,6 +82,11 @@ Examples:
 			cfg.Name = args[0]
 
 			if err := parseCreateProjectFlags(&cfg, packages, manifestFname); err != nil {
+				// A manifest file that cannot be read is not a usage error:
+				// the flags were right. os.ReadFile returns a *fs.PathError.
+				var pathErr *fs.PathError
+				cmd.SilenceUsage = errors.As(err, &pathErr)
+
 				// parseCreateProjectFlags returns formatted error, use as is
 				return err
 			}

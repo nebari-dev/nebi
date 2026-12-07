@@ -130,11 +130,28 @@ type pingTrace struct {
 // tracing returns a copy of client whose requests are recorded in the
 // pingTrace of their context, when they have one. The client's own
 // redirect handling can't tell it: on success oras returns no response.
+//
+// It also keeps net/http's limit of 10 redirects. oras' auth.Client wraps
+// the client's CheckRedirect in one of its own, and when the client has
+// none that one never refuses, so the limit a nil CheckRedirect stands
+// for is lost: a host that redirects in a loop would be followed until
+// the context ends.
 func tracing(client *http.Client) *http.Client {
 	c := *client
 	c.Transport = traceTransport{client.Transport}
+	if c.CheckRedirect == nil {
+		c.CheckRedirect = func(_ *http.Request, via []*http.Request) error {
+			if len(via) >= maxRedirects {
+				return fmt.Errorf("stopped after %d redirects", maxRedirects)
+			}
+			return nil
+		}
+	}
 	return &c
 }
+
+// maxRedirects is the number of redirects net/http follows by default.
+const maxRedirects = 10
 
 type traceTransport struct{ base http.RoundTripper }
 

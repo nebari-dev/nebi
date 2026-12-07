@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -700,4 +701,40 @@ func TestFailedCommitLeavesTheSecretAsItWas(t *testing.T) {
 			t.Fatalf("after a failed remove: HasSecret %v, secret %q", got.HasSecret, s)
 		}
 	})
+}
+
+// A store that has no place for a secret, or was opened with the wrong key,
+// reports that as its own error, not as ErrSecretStore, and no row is kept.
+func TestStoreErrorsKeepTheirOwnKind(t *testing.T) {
+	for _, storeErr := range []error{ErrNoSecretStore, ErrSecretKey} {
+		svc, secrets, db := newTestService(t)
+		ctx := context.Background()
+		r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "kept", URL: "ghcr.io"})
+		if err != nil {
+			t.Fatalf("AddRegistry without a secret: %v", err)
+		}
+
+		secrets.setErr = fmt.Errorf("%w: detail", storeErr)
+		_, err = svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: "ghcr.io", Secret: "s3cret"})
+		if !errors.Is(err, storeErr) || errors.Is(err, ErrSecretStore) {
+			t.Fatalf("AddRegistry: got %v, want %v and not ErrSecretStore", err, storeErr)
+		}
+		var rows int64
+		if err := db.Model(&RegistryRecord{}).Count(&rows).Error; err != nil {
+			t.Fatalf("count: %v", err)
+		}
+		if rows != 1 {
+			t.Fatalf("a refused add left %d rows, want the 1 that was there", rows)
+		}
+		_, err = svc.UpdateRegistry(ctx, UpdateRegistryRequest{ID: r.ID, Secret: ptr("s3cret")})
+		if !errors.Is(err, storeErr) || errors.Is(err, ErrSecretStore) {
+			t.Fatalf("UpdateRegistry: got %v, want %v and not ErrSecretStore", err, storeErr)
+		}
+
+		secrets.getErr = fmt.Errorf("%w: detail", storeErr)
+		_, err = svc.GetRegistry(ctx, r.ID)
+		if !errors.Is(err, storeErr) || errors.Is(err, ErrSecretStore) {
+			t.Fatalf("GetRegistry: got %v, want %v and not ErrSecretStore", err, storeErr)
+		}
+	}
 }

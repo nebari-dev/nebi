@@ -226,8 +226,13 @@ func writeError(action, name string, err error) error {
 }
 
 // secretStoreError wraps an error from the secret store. It names the
-// registry, never the secret.
+// registry, never the secret. ErrNoSecretStore and ErrSecretKey are not
+// failures of a store to read or write, so they are not also made
+// ErrSecretStore.
 func secretStoreError(action string, registryID uuid.UUID, err error) error {
+	if errors.Is(err, ErrNoSecretStore) || errors.Is(err, ErrSecretKey) {
+		return fmt.Errorf("%s the secret of registry %s: %w", action, registryID, err)
+	}
 	return fmt.Errorf("%w: %s the secret of registry %s: %w", ErrSecretStore, action, registryID, err)
 }
 
@@ -258,7 +263,8 @@ func (s *Service) restoreSecret(err error, registryID uuid.UUID, prev string) er
 }
 
 // AddRegistry adds a registry and stores its secret. If the secret cannot
-// be stored, the registry is not kept and ErrSecretStore is returned.
+// be stored, the registry is not kept and the store's error is returned:
+// ErrSecretStore, ErrNoSecretStore or ErrSecretKey.
 func (s *Service) AddRegistry(ctx context.Context, req AddRegistryRequest) (*RegistrySummary, error) {
 	name := strings.TrimSpace(req.Name)
 	if err := validateName(name); err != nil {
@@ -337,7 +343,7 @@ func (s *Service) GetRegistry(ctx context.Context, id uuid.UUID) (*RegistrySumma
 // UpdateRegistry changes a registry's name, namespace, username or
 // secret. A changed namespace only changes the default for later
 // publishes. If the secret store cannot be read or written, nothing is
-// changed and ErrSecretStore is returned.
+// changed and the store's error is returned, as in AddRegistry.
 func (s *Service) UpdateRegistry(ctx context.Context, req UpdateRegistryRequest) (*RegistrySummary, error) {
 	var name string
 	if req.Name != nil {
@@ -411,7 +417,8 @@ func (s *Service) UpdateRegistry(ctx context.Context, req UpdateRegistryRequest)
 }
 
 // RemoveRegistry deletes a registry and its secret. If the secret cannot
-// be deleted, the registry is kept and ErrSecretStore is returned.
+// be deleted, the registry is kept and the store's error is returned, as in
+// AddRegistry.
 func (s *Service) RemoveRegistry(ctx context.Context, id uuid.UUID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

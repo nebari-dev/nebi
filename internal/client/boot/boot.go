@@ -48,20 +48,19 @@ import (
 	"sync"
 	"time"
 
-	"github.com/glebarez/sqlite"
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/exec"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/server"
+	"github.com/nebari-dev/nebi/internal/client/setup"
 	"github.com/nebari-dev/nebi/internal/client/ui"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 // DatabaseFile is the client database, in the data directory (#678). The
 // old nebi.db next to it is never opened.
-const DatabaseFile = "nebi-client.db"
+const DatabaseFile = setup.DatabaseFile
 
 // Defaults for the zero values of Options.
 const (
@@ -369,13 +368,7 @@ func listen(port int) (net.Listener, error) {
 // openDatabase opens the client database, creating the file if it is
 // missing.
 func openDatabase(path string) (*gorm.DB, error) {
-	db, err := gorm.Open(sqlite.Open(path+"?_pragma=busy_timeout(10000)&_pragma=foreign_keys(ON)"), &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Silent),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("opening %s: %w", path, err)
-	}
-	return db, nil
+	return setup.OpenDatabase(path)
 }
 
 // Addr is the loopback address the client API listens on, as

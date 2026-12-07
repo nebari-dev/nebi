@@ -136,21 +136,6 @@ func newAuthClient(username, password string) *auth.Client {
 	}
 }
 
-// Ping makes a request to the registry's /v2/ endpoint with the given
-// credentials, or anonymously when both are empty. It returns nil when the
-// registry answers and accepts them.
-func Ping(ctx context.Context, host string, plainHTTP bool, username, password string) error {
-	reg, err := remote.NewRegistry(host)
-	if err != nil {
-		return err
-	}
-	reg.PlainHTTP = plainHTTP
-	if c := newAuthClient(username, password); c != nil {
-		reg.Client = c
-	}
-	return reg.Ping(ctx)
-}
-
 // ListRepositories queries the /v2/_catalog endpoint for a registry
 func ListRepositories(ctx context.Context, opts BrowseOptions) ([]RepositoryInfo, error) {
 	reg, err := remote.NewRegistry(opts.RegistryHost)

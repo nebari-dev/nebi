@@ -635,10 +635,12 @@ func TestShutdownWaitsForJobsDespiteOpenRequest(t *testing.T) {
 func TestShutdownEndsLogStreamWithJob(t *testing.T) {
 	inst := start(t, testOptions(t, jobs.OwnerWeb, t.TempDir()))
 	started := make(chan struct{})
-	job, err := inst.runner.Submit(context.Background(), uuid.New(), jobs.TypeInstall, func(ctx context.Context, _ io.Writer) error {
+	// The job writes and returns as soon as it is cancelled, so its last
+	// output, its end and the cancelling of the requests arrive together.
+	job, err := inst.runner.Submit(context.Background(), uuid.New(), jobs.TypeInstall, func(ctx context.Context, w io.Writer) error {
 		close(started)
 		<-ctx.Done()
-		time.Sleep(100 * time.Millisecond)
+		_, _ = io.WriteString(w, "stopping\n")
 		return ctx.Err()
 	})
 	if err != nil {
@@ -661,6 +663,9 @@ func TestShutdownEndsLogStreamWithJob(t *testing.T) {
 		t.Fatalf("Shutdown: %v", err)
 	}
 	body, _ := io.ReadAll(resp.Body)
+	if !strings.Contains(string(body), `data: "stopping\n"`) {
+		t.Fatalf("stream after shutdown = %q, want the job's last output", body)
+	}
 	if !strings.Contains(string(body), "event: done") || !strings.Contains(string(body), `"status":"cancelled"`) {
 		t.Fatalf("stream after shutdown = %q, want done with the cancelled job", body)
 	}

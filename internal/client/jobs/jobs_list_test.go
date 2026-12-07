@@ -252,6 +252,56 @@ func TestFollowLogsFromStopsWithContext(t *testing.T) {
 	}
 }
 
+// A follower whose context ends as the job ends still gets the rest of the
+// output and the final job. That is the order at shutdown: the owner
+// cancels its requests once its jobs have ended.
+func TestFollowLogsFromFinishedJobWinsOverContext(t *testing.T) {
+	m := newRunner(t, Options{})
+	type result struct {
+		job Job
+		err error
+	}
+	// The job's end and the context's end are both ready when the follower
+	// next waits, and a select picks between them at random: repeat, so
+	// that a follower that can pick the context is caught.
+	for range 20 {
+		steps := make(chan string)
+		j := mustSubmit(t, m, uuid.New(), TypeInstall, stepBody(steps))
+		ctx, cancel := context.WithCancel(context.Background())
+		var got bytes.Buffer
+		first := true
+		done := make(chan result, 1)
+		go func() {
+			final, err := m.FollowLogsFrom(ctx, j.ID, -1, func(c LogChunk) error {
+				got.Write(c.Data)
+				if !first {
+					return nil
+				}
+				first = false
+				// While the follower is in its callback, the job writes its
+				// last output and ends, and then the context ends.
+				steps <- "two\n"
+				close(steps)
+				if _, err := m.Wait(context.Background(), j.ID); err != nil {
+					return err
+				}
+				cancel()
+				return nil
+			})
+			done <- result{final, err}
+		}()
+		steps <- "one\n"
+		r := recv(t, done)
+		cancel()
+		if r.err != nil {
+			t.Fatalf("FollowLogsFrom = %v, want the final job", r.err)
+		}
+		if got.String() != "one\ntwo\n" || r.job.ID != j.ID || r.job.Status != StatusCompleted {
+			t.Fatalf("output %q, final job %+v", got.String(), r.job)
+		}
+	}
+}
+
 func TestFollowLogsFromUnknownJob(t *testing.T) {
 	m := newRunner(t, Options{})
 	_, err := m.FollowLogsFrom(waitCtx(t), uuid.New(), -1, (&collector{}).chunk)

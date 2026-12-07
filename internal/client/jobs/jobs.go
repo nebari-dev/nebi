@@ -688,8 +688,9 @@ func (m *Memory) Logs(id uuid.UUID) ([]byte, error) {
 
 // FollowLogs writes the job's kept output to w, then its new output as the
 // job writes it, and returns nil once the job has finished and all of it is
-// written. It returns early with ctx's error when ctx is done, or with w's
-// error when a write fails. Several readers can follow one job.
+// written. It returns early with ctx's error when ctx is done before the
+// job has finished, or with w's error when a write fails. Several readers
+// can follow one job.
 //
 // Each reader reads the job's kept output at its own pace, so a slow reader
 // never blocks the job. A reader holds at most Options.LogLimit bytes of
@@ -743,8 +744,10 @@ type LogChunk struct {
 // Once the job has finished and fn has had all of its output,
 // FollowLogsFrom returns the job's final snapshot, even when the runner has
 // dropped the job since. It returns early with ctx's error when ctx is
-// done, with fn's error when fn fails, and with ErrUnknownJob for an
-// unknown ID.
+// done before the job has finished, with fn's error when fn fails, and
+// with ErrUnknownJob for an unknown ID. A job that has finished is always
+// followed to its end, also when ctx is done: fn gets the rest of the
+// output and FollowLogsFrom returns the final snapshot.
 func (m *Memory) FollowLogsFrom(ctx context.Context, id uuid.UUID, off int64, fn func(LogChunk) error) (Job, error) {
 	m.mu.Lock()
 	e, ok := m.jobs[id]
@@ -770,7 +773,13 @@ func (m *Memory) FollowLogsFrom(ctx context.Context, id uuid.UUID, off int64, fn
 		select {
 		case <-changed:
 		case <-ctx.Done():
-			return Job{}, ctx.Err()
+			// ctx can end at the same moment as the job, as when the owner
+			// cancels its requests once its jobs have ended. The select
+			// picks between the two at random, so a job that has ended is
+			// read to its end here too.
+			if !e.log.ended() {
+				return Job{}, ctx.Err()
+			}
 		}
 	}
 }
@@ -847,6 +856,13 @@ func (l *jobLog) readFrom(off int64) (data []byte, skipped, next int64, done boo
 		off = oldest
 	}
 	return l.buf.bytesFrom(int(off - oldest)), skipped, l.total, l.done, l.changed
+}
+
+// ended reports whether the log has ended.
+func (l *jobLog) ended() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.done
 }
 
 // finish ends the log: later writes are discarded and followers return.

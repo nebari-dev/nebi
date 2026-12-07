@@ -112,20 +112,25 @@ func (e retryableError) Unwrap() error { return e.err }
 
 // Reconnect limits of FollowJobLogs.
 const (
-	// maxIdleReconnects is how many reconnects in a row may deliver
-	// nothing before FollowJobLogs gives up.
+	// maxIdleReconnects is how many connections in a row may deliver
+	// nothing and still be followed by a reconnect: FollowJobLogs gives up
+	// when maxIdleReconnects+1 connections in a row have delivered nothing.
 	maxIdleReconnects = 3
-	reconnectDelay    = 250 * time.Millisecond
+	// reconnectDelay is the wait before a reconnect, multiplied by the
+	// number of connections in a row that have delivered nothing. The
+	// reconnect after a connection that delivered output is immediate, and
+	// the ones after it wait 250, 500 and 750 ms.
+	reconnectDelay = 250 * time.Millisecond
 )
 
 // FollowJobLogs follows the job's log stream from byte offset off (negative
 // for the oldest kept output) and calls fn with each chunk, like
 // jobs.Memory.FollowLogsFrom. When the connection fails or the stream
 // closes before the job finishes, it reconnects from the last offset it
-// received, so fn gets no byte twice. After maxIdleReconnects reconnects
-// in a row that deliver nothing, or when a reconnect is refused its token,
-// as when another owner has started in its place, it returns
-// ErrOwnerUnreachable. It returns the final job.
+// received, so fn gets no byte twice. After maxIdleReconnects+1 connections
+// in a row that deliver nothing, which is 1.5 s of waiting, or when a
+// reconnect is refused its token, as when another owner has started in its
+// place, it returns ErrOwnerUnreachable. It returns the final job.
 func (c *Client) FollowJobLogs(ctx context.Context, id uuid.UUID, off int64, fn func(jobs.LogChunk) error) (api.Job, error) {
 	idle := 0
 	for reconnect := false; ; reconnect = true {

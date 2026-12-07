@@ -72,6 +72,11 @@ type UpdateRegistryRequest struct {
 // String masks Secret, so a request can be printed or logged. A pointer to
 // a request uses it too. URL is masked when it has an '@' or a '?', the
 // places a pasted URL carries a token (https://user:token@host, ?token=).
+//
+// Only the request itself and a pointer to it are masked, by fmt and by
+// log/slog. Encoding a request as JSON is not, and that is also what
+// slog's JSON handler does to a request inside a slice, a map or another
+// struct.
 func (r AddRegistryRequest) String() string {
 	if r.Secret != "" {
 		r.Secret = "***"
@@ -91,7 +96,8 @@ func (r AddRegistryRequest) LogValue() slog.Value { return slog.StringValue(r.St
 
 // String masks Secret, so a request can be printed or logged. A pointer to
 // a request uses it too. It shows the fields that are set, and whether
-// Secret is left alone (<nil>), deleted ("") or set ("***").
+// Secret is left alone (<nil>), deleted ("") or set ("***"). The limits are
+// those of AddRegistryRequest.String.
 func (r UpdateRegistryRequest) String() string {
 	show := func(p *string) string {
 		if p == nil {

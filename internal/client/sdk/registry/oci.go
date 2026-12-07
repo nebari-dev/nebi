@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -53,6 +54,21 @@ const maxListPageSize = 1000
 // manifests it is not told the size of. A nebi bundle's manifest is a few
 // hundred bytes per layer.
 const maxManifestBytes = 4 << 20
+
+// maxQuotedBytes is the most of a name from a manifest that an error
+// message quotes.
+const maxQuotedBytes = 128
+
+// quoted returns s, a name the registry sent, as it goes in an error
+// message: quoted, so that a control character in it does not reach a
+// terminal or a log as it is, and cut short, as a manifest can hold a name
+// that is megabytes long.
+func quoted(s string) string {
+	if len(s) > maxQuotedBytes {
+		return strconv.Quote(s[:maxQuotedBytes]) + "..."
+	}
+	return strconv.Quote(s)
+}
 
 // errStop ends a paged listing early.
 var errStop = errors.New("stop listing")
@@ -323,7 +339,7 @@ type bundleManifest struct {
 // negative size.
 func classify(m ocispec.Manifest) (*bundleManifest, error) {
 	if m.Config.MediaType != mediaTypePixiConfig {
-		return nil, fmt.Errorf("%w: config media type %q", ErrNotNebiBundle, m.Config.MediaType)
+		return nil, fmt.Errorf("%w: config media type %s", ErrNotNebiBundle, quoted(m.Config.MediaType))
 	}
 	var out bundleManifest
 	var haveToml, haveLock bool
@@ -339,18 +355,18 @@ func classify(m ocispec.Manifest) (*bundleManifest, error) {
 			// Checked as the pixi layers are, so a malformed digest is
 			// never put in a blob URL.
 			if layer.Digest.Validate() != nil || layer.Size < 0 {
-				return nil, fmt.Errorf("%w: asset %q has an invalid digest or size", ErrNotNebiBundle, layer.Annotations[ocispec.AnnotationTitle])
+				return nil, fmt.Errorf("%w: asset %s has an invalid digest or size", ErrNotNebiBundle, quoted(layer.Annotations[ocispec.AnnotationTitle]))
 			}
 			out.assets = append(out.assets, layer)
 			continue
 		default:
-			return nil, fmt.Errorf("%w: layer of unknown media type %q", ErrNotNebiBundle, layer.MediaType)
+			return nil, fmt.Errorf("%w: layer of unknown media type %s", ErrNotNebiBundle, quoted(layer.MediaType))
 		}
 		if *have {
 			return nil, fmt.Errorf("%w: two %s layers", ErrNotNebiBundle, name)
 		}
 		if title := layer.Annotations[ocispec.AnnotationTitle]; title != name {
-			return nil, fmt.Errorf("%w: %s layer has title %q", ErrNotNebiBundle, name, title)
+			return nil, fmt.Errorf("%w: %s layer has title %s", ErrNotNebiBundle, name, quoted(title))
 		}
 		if layer.Digest.Validate() != nil || layer.Digest.Algorithm() != digest.SHA256 {
 			return nil, fmt.Errorf("%w: %s layer is not addressed by SHA-256", ErrNotNebiBundle, name)
@@ -390,7 +406,7 @@ func (b *ociRegistry) resolve(ctx context.Context, ref Ref) (*remote.Repository,
 	// Every nebi bundle is an OCI image manifest. Other kinds are not read:
 	// a Docker schema 1 manifest's digest is not that of its body.
 	if desc.MediaType != ocispec.MediaTypeImageManifest {
-		return nil, nil, nil, fmt.Errorf("%w: %s: manifest media type %q", ErrNotNebiBundle, refString(ref), desc.MediaType)
+		return nil, nil, nil, fmt.Errorf("%w: %s: manifest media type %s", ErrNotNebiBundle, refString(ref), quoted(desc.MediaType))
 	}
 	if desc.Size > maxManifestBytes {
 		return nil, nil, nil, fmt.Errorf("%w: %s: the manifest is %d bytes, over %d", ErrBundleTooLarge, refString(ref), desc.Size, maxManifestBytes)

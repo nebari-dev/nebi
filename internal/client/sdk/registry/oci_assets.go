@@ -343,11 +343,11 @@ func validateAssetPaths(paths []string) error {
 	seen := make(map[string]string, len(paths))
 	for _, p := range paths {
 		if err := validateAssetPath(p); err != nil {
-			return fmt.Errorf("%s: %w", p, err)
+			return fmt.Errorf("%s: %w", quoted(p), err)
 		}
 		key := normalizeForCollision(p)
 		if prev, dup := seen[key]; dup {
-			return fmt.Errorf("%s: case-insensitive collision with %s", p, prev)
+			return fmt.Errorf("%s: case-insensitive collision with %s", quoted(p), quoted(prev))
 		}
 		seen[key] = p
 	}
@@ -355,7 +355,7 @@ func validateAssetPaths(paths []string) error {
 		key := normalizeForCollision(p)
 		for i := strings.LastIndexByte(key, '/'); i > 0; i = strings.LastIndexByte(key[:i], '/') {
 			if prev, ok := seen[key[:i]]; ok {
-				return fmt.Errorf("%s: in a directory that collides with the file %s", p, prev)
+				return fmt.Errorf("%s: in a directory that collides with the file %s", quoted(p), quoted(prev))
 			}
 		}
 	}

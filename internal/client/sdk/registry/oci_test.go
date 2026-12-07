@@ -1533,6 +1533,45 @@ func TestOCIWriteAssets(t *testing.T) {
 	})
 }
 
+// A name from a manifest is quoted and cut short in an error: it can hold
+// control characters, and be megabytes long.
+func TestOCIErrorsQuoteManifestNames(t *testing.T) {
+	hostile := "\x1b[2J" + strings.Repeat("x", 1<<20)
+	a := bundle("a")
+	toml := descriptor(mediaTypePixiToml, a.Manifest, "pixi.toml")
+	lock := descriptor(mediaTypePixiLock, a.Lock, "pixi.lock")
+	config := descriptor(mediaTypePixiConfig, []byte("{}"), "")
+	manifest := func(config ocispec.Descriptor, layers ...ocispec.Descriptor) error {
+		_, err := classify(ocispec.Manifest{Config: config, Layers: layers})
+		return err
+	}
+	for what, err := range map[string]error{
+		"config media type": manifest(ocispec.Descriptor{MediaType: hostile}),
+		"layer media type":  manifest(config, toml, lock, ocispec.Descriptor{MediaType: hostile}),
+		"pixi layer title":  manifest(config, descriptor(mediaTypePixiToml, a.Manifest, hostile), lock),
+		"asset title": manifest(config, toml, lock, ocispec.Descriptor{
+			MediaType: mediaTypeNebiAsset, Digest: "nocolon", Annotations: map[string]string{ocispec.AnnotationTitle: hostile},
+		}),
+		"unsafe path":     validateAssetPaths([]string{hostile}),
+		"colliding paths": validateAssetPaths([]string{"data/" + strings.Repeat("x", 900), "DATA/" + strings.Repeat("x", 900)}),
+		"file and directory": validateAssetPaths([]string{
+			"data/" + strings.Repeat("x", 900), "data/" + strings.Repeat("x", 900) + "/f",
+		}),
+	} {
+		if err == nil {
+			t.Errorf("%s: no error", what)
+			continue
+		}
+		msg := err.Error()
+		if strings.ContainsRune(msg, '\x1b') {
+			t.Errorf("%s: the error holds a raw control character", what)
+		}
+		if len(msg) > 4*maxQuotedBytes {
+			t.Errorf("%s: the error is %d bytes long", what, len(msg))
+		}
+	}
+}
+
 // lateCancel reports itself cancelled once cancelled is set. Its Done
 // channel never closes, so a request in flight is not cut short.
 type lateCancel struct {

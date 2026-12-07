@@ -504,18 +504,12 @@ func TestWaitUnknownJob(t *testing.T) {
 }
 
 func TestAPIErrorMatchesRunnerError(t *testing.T) {
-	jobID := uuid.New()
-	notCancellable := &APIError{Status: http.StatusConflict, Code: api.CodeNotCancellable, Message: "job cannot be cancelled",
-		Details: map[string]any{"job_id": jobID.String(), "type": string(jobs.TypeDeleteFiles)}}
-	var nc *jobs.NotCancellableError
-	if !errors.As(notCancellable, &nc) || nc.JobID != jobID || nc.Type != jobs.TypeDeleteFiles {
-		t.Errorf("errors.As(not_cancellable) = %+v, want the job and its type", nc)
+	unknown := &APIError{Status: http.StatusNotFound, Code: api.CodeUnknownJob, Message: "unknown job"}
+	if !errors.Is(unknown, jobs.ErrUnknownJob) {
+		t.Error("unknown_job does not match jobs.ErrUnknownJob")
 	}
-	if !errors.Is(notCancellable, jobs.ErrNotCancellable) {
-		t.Error("not_cancellable does not match jobs.ErrNotCancellable")
-	}
-	if errors.Is(notCancellable, jobs.ErrUnknownJob) {
-		t.Error("not_cancellable matches jobs.ErrUnknownJob")
+	if errors.Is(unknown, jobs.ErrNotCancellable) {
+		t.Error("unknown_job matches jobs.ErrNotCancellable")
 	}
 	if errors.Is(&APIError{Status: http.StatusUnauthorized, Code: api.CodeUnauthorized}, jobs.ErrUnknownJob) {
 		t.Error("a code with no runner error matches one")

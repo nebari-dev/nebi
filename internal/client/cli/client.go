@@ -60,33 +60,16 @@ type APIError struct {
 func (e *APIError) Error() string { return e.Message }
 
 // codeErrors maps the codes of the job errors to the runner errors the
-// server's error table maps to them.
+// server's error table maps to them. It holds the codes of the routes
+// Client calls: a route added to Client adds its codes here.
 var codeErrors = map[string]error{
-	api.CodeUnknownJob:     jobs.ErrUnknownJob,
-	api.CodeNotCancellable: jobs.ErrNotCancellable,
+	api.CodeUnknownJob: jobs.ErrUnknownJob,
 }
 
 // Is reports whether target is the runner error for e's code.
 func (e *APIError) Is(target error) bool {
 	err, ok := codeErrors[e.Code]
 	return ok && err == target
-}
-
-// As sets a **jobs.NotCancellableError target from a not_cancellable
-// error's details, as errors.As does with the runner's error.
-func (e *APIError) As(target any) bool {
-	nc, ok := target.(**jobs.NotCancellableError)
-	if !ok || e.Code != api.CodeNotCancellable {
-		return false
-	}
-	raw, _ := e.Details["job_id"].(string)
-	id, err := uuid.Parse(raw)
-	if err != nil {
-		return false
-	}
-	typ, _ := e.Details["type"].(string)
-	*nc = &jobs.NotCancellableError{JobID: id, Type: jobs.Type(typ)}
-	return true
 }
 
 func (c *Client) do(ctx context.Context, method, path string, header http.Header) (*http.Response, error) {

@@ -27,7 +27,11 @@ definitions:
         description: |-
           Path is the project directory. It must be absolute: a relative path,
           or one that starts with ~, is refused with invalid_path. Empty means
-          the default path, which GET /projects/default-path returns.
+          the default path, which GET /projects/default-path returns. It may be
+          an existing directory with no pixi.toml; a delete with delete_files
+          then removes that directory with everything in it. A filesystem root,
+          or a directory that is or contains the home directory or the projects
+          directory, is refused with protected_path.
         example: /home/me/nebi-projects/data-science
         type: string
       spec:
@@ -191,11 +195,6 @@ definitions:
           success. An uninstall keeps it. Null when none was.
         format: uuid
         type: string
-      managed_dir:
-        description: |-
-          ManagedDir is true when nebi created the directory; only then can a
-          delete remove it.
-        type: boolean
       name:
         example: data-science
         type: string
@@ -247,11 +246,6 @@ definitions:
         description: LatestVersion is the newest version number; null with no versions.
         example: 4
         type: integer
-      managed_dir:
-        description: |-
-          ManagedDir is true when nebi created the directory; only then can a
-          delete remove it.
-        type: boolean
       name:
         example: data-science
         type: string
@@ -798,7 +792,7 @@ paths:
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "409":
-          description: name_taken, path_taken or path_not_empty
+          description: name_taken, path_taken, path_not_empty or protected_path
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "413":
@@ -819,10 +813,15 @@ paths:
   /projects/{id}:
     delete:
       description: Deletes the project's records and answers 204; its files stay on
-        disk. With delete_files=true it also removes the project directory, which
-        only a directory nebi created allows, and answers 202 with the job that removes
-        it. A project with a pending or running job is refused with 409 project_busy,
-        whose details carry project_id and the job_ids to cancel first.
+        disk. With delete_files=true it also removes the whole project directory,
+        including files nebi did not write, whether nebi created the directory or
+        the project was created on an existing one, and answers 202 with the job that
+        removes it. The API does not ask for confirmation. A directory that is a filesystem
+        root, or that is or contains the home directory or the projects directory,
+        is refused with 409 protected_path; the same request without delete_files
+        deletes the records and leaves the files. A project with a pending or running
+        job is refused with 409 project_busy, whose details carry project_id and the
+        job_ids to cancel first.
       parameters:
       - description: Project ID
         format: uuid
@@ -857,7 +856,7 @@ paths:
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "409":
-          description: project_busy, with details project_id and job_ids; files_not_managed;
+          description: project_busy, with details project_id and job_ids; protected_path;
             or path_taken when the directory holds another project
           schema:
             $ref: '#/definitions/api.ErrorResponse'
@@ -871,8 +870,8 @@ paths:
       tags:
       - projects
     get:
-      description: Returns one project with everything the list shows, and its managed_dir,
-        installed version IDs and version count.
+      description: Returns one project with everything the list shows, and its installed
+        version IDs and version count.
       parameters:
       - description: Project ID
         format: uuid

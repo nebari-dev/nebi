@@ -47,6 +47,6 @@ var errorTable = []errorMapping{
 	{Err: local.ErrNameTaken, Status: http.StatusConflict, Code: api.CodeNameTaken},
 	{Err: local.ErrPathTaken, Status: http.StatusConflict, Code: api.CodePathTaken},
 	{Err: local.ErrPathNotEmpty, Status: http.StatusConflict, Code: api.CodePathNotEmpty},
+	{Err: local.ErrProtectedPath, Status: http.StatusConflict, Code: api.CodeProtectedPath},
 	{Err: local.ErrProjectBusy, Status: http.StatusConflict, Code: api.CodeProjectBusy, Details: busyDetails},
-	{Err: local.ErrFilesNotManaged, Status: http.StatusConflict, Code: api.CodeFilesNotManaged},
 }

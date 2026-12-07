@@ -29,12 +29,15 @@ const (
 	// CodePathNotEmpty: the directory of a new project already has a
 	// pixi.toml.
 	CodePathNotEmpty = "path_not_empty"
+	// CodeProtectedPath: the project directory is a filesystem root, or is
+	// or contains the home directory or the projects directory. A create
+	// returns it, and so does a delete with delete_files, which can be sent
+	// again without delete_files to delete the records and leave the files.
+	// The message names the directory and why it is protected.
+	CodeProtectedPath = "protected_path"
 	// CodeProjectBusy: the project has a pending or running job. Details
 	// carry project_id and job_ids, the jobs to cancel first.
 	CodeProjectBusy = "project_busy"
-	// CodeFilesNotManaged: delete_files was asked for a directory nebi did
-	// not create.
-	CodeFilesNotManaged = "files_not_managed"
 )
 
 // PackageSpec is one dependency of a ProjectSpec.
@@ -61,7 +64,11 @@ type CreateProjectRequest struct {
 	Name string `json:"name" example:"data-science"`
 	// Path is the project directory. It must be absolute: a relative path,
 	// or one that starts with ~, is refused with invalid_path. Empty means
-	// the default path, which GET /projects/default-path returns.
+	// the default path, which GET /projects/default-path returns. It may be
+	// an existing directory with no pixi.toml; a delete with delete_files
+	// then removes that directory with everything in it. A filesystem root,
+	// or a directory that is or contains the home directory or the projects
+	// directory, is refused with protected_path.
 	Path string       `json:"path,omitempty" example:"/home/me/nebi-projects/data-science"`
 	Spec *ProjectSpec `json:"spec,omitempty"`
 	// Manifest is a raw pixi.toml.
@@ -84,9 +91,6 @@ type Project struct {
 	Name string `json:"name" example:"data-science"`
 	// Path is the absolute project directory.
 	Path string `json:"path" example:"/home/me/nebi-projects/data-science"`
-	// ManagedDir is true when nebi created the directory; only then can a
-	// delete remove it.
-	ManagedDir bool `json:"managed_dir"`
 	// InstalledVersionID is the version installed in the directory.
 	// Null when nothing is installed.
 	InstalledVersionID *string `json:"installed_version_id" swaggertype:"string" format:"uuid"`
@@ -129,9 +133,6 @@ type ProjectSummary struct {
 // ProjectDetail is one project with everything the list shows and more.
 type ProjectDetail struct {
 	ProjectSummary
-	// ManagedDir is true when nebi created the directory; only then can a
-	// delete remove it.
-	ManagedDir bool `json:"managed_dir"`
 	// InstalledVersionID is the version installed in the directory. Null
 	// when nothing is installed.
 	InstalledVersionID *string `json:"installed_version_id" swaggertype:"string" format:"uuid"`

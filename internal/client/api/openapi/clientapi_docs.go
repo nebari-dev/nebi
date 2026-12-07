@@ -538,7 +538,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "409": {
-                        "description": "name_taken, path_taken or path_not_empty",
+                        "description": "name_taken, path_taken, path_not_empty or protected_path",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -682,7 +682,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Returns one project with everything the list shows, and its managed_dir, installed version IDs and version count.",
+                "description": "Returns one project with everything the list shows, and its installed version IDs and version count.",
                 "produces": [
                     "application/json"
                 ],
@@ -733,7 +733,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Deletes the project's records and answers 204; its files stay on disk. With delete_files=true it also removes the project directory, which only a directory nebi created allows, and answers 202 with the job that removes it. A project with a pending or running job is refused with 409 project_busy, whose details carry project_id and the job_ids to cancel first.",
+                "description": "Deletes the project's records and answers 204; its files stay on disk. With delete_files=true it also removes the whole project directory, including files nebi did not write, whether nebi created the directory or the project was created on an existing one, and answers 202 with the job that removes it. The API does not ask for confirmation. A directory that is a filesystem root, or that is or contains the home directory or the projects directory, is refused with 409 protected_path; the same request without delete_files deletes the records and leaves the files. A project with a pending or running job is refused with 409 project_busy, whose details carry project_id and the job_ids to cancel first.",
                 "produces": [
                     "application/json"
                 ],
@@ -786,7 +786,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "409": {
-                        "description": "project_busy, with details project_id and job_ids; files_not_managed; or path_taken when the directory holds another project",
+                        "description": "project_busy, with details project_id and job_ids; protected_path; or path_taken when the directory holds another project",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -945,7 +945,7 @@ const docTemplateclientapi = `{
                     "example": "data-science"
                 },
                 "path": {
-                    "description": "Path is the project directory. It must be absolute: a relative path,\nor one that starts with ~, is refused with invalid_path. Empty means\nthe default path, which GET /projects/default-path returns.",
+                    "description": "Path is the project directory. It must be absolute: a relative path,\nor one that starts with ~, is refused with invalid_path. Empty means\nthe default path, which GET /projects/default-path returns. It may be\nan existing directory with no pixi.toml; a delete with delete_files\nthen removes that directory with everything in it. A filesystem root,\nor a directory that is or contains the home directory or the projects\ndirectory, is refused with protected_path.",
                     "type": "string",
                     "example": "/home/me/nebi-projects/data-science"
                 },
@@ -1152,10 +1152,6 @@ const docTemplateclientapi = `{
                     "type": "string",
                     "format": "uuid"
                 },
-                "managed_dir": {
-                    "description": "ManagedDir is true when nebi created the directory; only then can a\ndelete remove it.",
-                    "type": "boolean"
-                },
                 "name": {
                     "type": "string",
                     "example": "data-science"
@@ -1208,10 +1204,6 @@ const docTemplateclientapi = `{
                     "description": "LatestVersion is the newest version number; null with no versions.",
                     "type": "integer",
                     "example": 4
-                },
-                "managed_dir": {
-                    "description": "ManagedDir is true when nebi created the directory; only then can a\ndelete remove it.",
-                    "type": "boolean"
                 },
                 "name": {
                     "type": "string",

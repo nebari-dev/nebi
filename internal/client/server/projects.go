@@ -68,7 +68,7 @@ func apiToLocalCreateProjectRequest(req api.CreateProjectRequest) local.CreatePr
 //	@Failure		400		{object}	api.ErrorResponse	"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse
 //	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
-//	@Failure		409		{object}	api.ErrorResponse	"name_taken, path_taken or path_not_empty"
+//	@Failure		409		{object}	api.ErrorResponse	"name_taken, path_taken, path_not_empty or protected_path"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
 //	@Failure		422		{object}	api.ErrorResponse	"invalid_name, no_platform, invalid_manifest or invalid_tag; or invalid_path when path is not absolute, is a file, or the directory or its pixi.toml cannot be created there"
 //	@Router			/projects [post]
@@ -118,7 +118,7 @@ func (s *server) projectList(w http.ResponseWriter, r *http.Request) error {
 // projectGet godoc
 //
 //	@Summary		Get a project
-//	@Description	Returns one project with everything the list shows, and its managed_dir, installed version IDs and version count.
+//	@Description	Returns one project with everything the list shows, and its installed version IDs and version count.
 //	@Tags			projects
 //	@Produce		json
 //	@Security		SessionToken
@@ -180,7 +180,7 @@ func (s *server) projectRename(w http.ResponseWriter, r *http.Request) error {
 // projectDelete godoc
 //
 //	@Summary		Delete a project
-//	@Description	Deletes the project's records and answers 204; its files stay on disk. With delete_files=true it also removes the project directory, which only a directory nebi created allows, and answers 202 with the job that removes it. A project with a pending or running job is refused with 409 project_busy, whose details carry project_id and the job_ids to cancel first.
+//	@Description	Deletes the project's records and answers 204; its files stay on disk. With delete_files=true it also removes the whole project directory, including files nebi did not write, whether nebi created the directory or the project was created on an existing one, and answers 202 with the job that removes it. The API does not ask for confirmation. A directory that is a filesystem root, or that is or contains the home directory or the projects directory, is refused with 409 protected_path; the same request without delete_files deletes the records and leaves the files. A project with a pending or running job is refused with 409 project_busy, whose details carry project_id and the job_ids to cancel first.
 //	@Tags			projects
 //	@Produce		json
 //	@Security		SessionToken
@@ -191,7 +191,7 @@ func (s *server) projectRename(w http.ResponseWriter, r *http.Request) error {
 //	@Failure		401	{object}	api.ErrorResponse
 //	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found"
-//	@Failure		409	{object}	api.ErrorResponse	"project_busy, with details project_id and job_ids; files_not_managed; or path_taken when the directory holds another project"
+//	@Failure		409	{object}	api.ErrorResponse	"project_busy, with details project_id and job_ids; protected_path; or path_taken when the directory holds another project"
 //	@Failure		422	{object}	api.ErrorResponse	"invalid_parameter"
 //	@Router			/projects/{id} [delete]
 func (s *server) projectDelete(w http.ResponseWriter, r *http.Request) error {

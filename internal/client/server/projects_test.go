@@ -71,10 +71,6 @@ func TestCreateProject_Spec(t *testing.T) {
 		t.Fatalf("project %+v", out.Project)
 	}
 
-	if !out.Project.ManagedDir {
-		t.Error("a project at the default path is not managed")
-	}
-
 	if out.Job.Type != string(jobs.TypeCreate) || out.Job.ProjectID != out.Project.ID || out.Job.ProjectName != "data-science" {
 		t.Fatalf("job %+v", out.Job)
 	}
@@ -144,10 +140,6 @@ func TestCreateProject_ManifestAtPath(t *testing.T) {
 
 	if want := filepath.Join(parent, "elsewhere"); out.Project.Path != want {
 		t.Fatalf("path %s, want %s", out.Project.Path, want)
-	}
-
-	if out.Project.ManagedDir {
-		t.Error("a project at a given path is managed")
 	}
 
 	if _, err := os.Stat(filepath.Join(dir, artifact.ManifestFile)); err != nil {
@@ -494,11 +486,14 @@ func TestDeleteProject_BusyCreate(t *testing.T) {
 	}
 }
 
-func TestDeleteProject_Errors(t *testing.T) {
-	e := newJobEnv(t)
-	unmanaged, job, err := e.opts.Service.CreateProject(context.Background(), local.CreateProjectRequest{
-		Name: "unmanaged",
-		Path: t.TempDir(),
+// createProjectAt creates a project in dir through the SDK and waits for
+// its create job.
+func (e jobEnv) createProjectAt(t *testing.T, name, dir string) *local.Project {
+	t.Helper()
+
+	p, job, err := e.opts.Service.CreateProject(context.Background(), local.CreateProjectRequest{
+		Name: name,
+		Path: dir,
 		Spec: &artifact.Spec{Platforms: []string{"linux-64"}, Channels: []string{"conda-forge"}},
 	})
 	if err != nil {
@@ -509,9 +504,98 @@ func TestDeleteProject_Errors(t *testing.T) {
 		t.Fatalf("create job %+v", j)
 	}
 
-	path := api.Prefix + "/projects/" + unmanaged.ID.String()
+	return p
+}
 
-	wantError(t, do(e.h, http.MethodDelete, path+"?delete_files=true"), http.StatusConflict, "files_not_managed")
+// A delete with delete_files removes a directory that existed before the
+// project, with the files in it that nebi did not write.
+func TestDeleteProject_WithFilesInExistingDirectory(t *testing.T) {
+	e := newJobEnv(t)
+	dir := filepath.Join(t.TempDir(), "mine")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("not written by nebi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	p := e.createProjectAt(t, "existing-dir", dir)
+
+	out := decodeResponse[api.JobResponse](t, do(e.h, http.MethodDelete, api.Prefix+"/projects/"+p.ID.String()+"?delete_files=true"), http.StatusAccepted)
+	if j := e.wait(t, parseTestID(t, out.Job.ID)); j.Status != jobs.StatusCompleted {
+		t.Fatalf("delete job %+v", j)
+	}
+
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("project directory still there: %v", err)
+	}
+}
+
+// A create on a protected directory is refused and changes nothing.
+func TestCreateProject_ProtectedPath(t *testing.T) {
+	e := newJobEnv(t)
+	inProjectsDir, err := e.opts.Service.DefaultProjectPath("any")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	projectsDir := filepath.Dir(inProjectsDir)
+
+	body := wantError(t, do(e.h, http.MethodPost, api.Prefix+"/projects", withBody(createFakeProjectAtPathBody(t, "protected", projectsDir))),
+		http.StatusConflict, "protected_path")
+	if len(body.Details) != 0 {
+		t.Errorf("details %v, want none", body.Details)
+	}
+
+	if _, err := os.Stat(filepath.Join(projectsDir, artifact.ManifestFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a refused create wrote a pixi.toml: %v", err)
+	}
+
+	list := decodeResponse[api.ProjectList](t, do(e.h, http.MethodGet, api.Prefix+"/projects"), http.StatusOK)
+	if len(list.Projects) != 0 {
+		t.Fatalf("a refused create left a project: %+v", list.Projects)
+	}
+}
+
+// A delete with delete_files of a project on a protected directory is
+// refused and changes nothing; the same delete without delete_files
+// deletes the records and leaves the files.
+func TestDeleteProject_ProtectedPath(t *testing.T) {
+	e := newJobEnv(t)
+	dir := t.TempDir()
+	p := e.createProjectAt(t, "around-home", dir)
+	path := api.Prefix + "/projects/" + p.ID.String()
+
+	// The directory becomes protected once the home directory is inside it.
+	home := filepath.Join(dir, "home")
+	if err := os.Mkdir(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	body := wantError(t, do(e.h, http.MethodDelete, path+"?delete_files=true"), http.StatusConflict, "protected_path")
+	if len(body.Details) != 0 {
+		t.Errorf("details %v, want none", body.Details)
+	}
+
+	decodeResponse[api.ProjectDetail](t, do(e.h, http.MethodGet, path), http.StatusOK)
+
+	if rec := do(e.h, http.MethodDelete, path); rec.Code != http.StatusNoContent {
+		t.Fatalf("DELETE without delete_files = %d %s, want 204", rec.Code, rec.Body)
+	}
+
+	if _, err := os.Stat(filepath.Join(p.Path, artifact.ManifestFile)); err != nil {
+		t.Fatalf("files removed without delete_files: %v", err)
+	}
+}
+
+func TestDeleteProject_Errors(t *testing.T) {
+	e := newJobEnv(t)
+	p := e.createProjectAt(t, "kept", t.TempDir())
+	path := api.Prefix + "/projects/" + p.ID.String()
 
 	body := wantError(t, do(e.h, http.MethodDelete, path+"?delete_files=yes"), http.StatusUnprocessableEntity, api.CodeInvalidParameter)
 	if body.Details["parameter"] != "delete_files" || body.Details["value"] != "yes" {

@@ -334,3 +334,100 @@ func TestProjectCreateUsageErrors(t *testing.T) {
 		t.Errorf("a create with bad input opened the database: %v", err)
 	}
 }
+
+// failingPixi is fakePixi with a lock or an install that fails.
+type failingPixi struct {
+	fakePixi
+	lockErr    error
+	installErr error
+}
+
+func (f failingPixi) Lock(ctx context.Context, dir string, out io.Writer) error {
+	if f.lockErr != nil {
+		return f.lockErr
+	}
+
+	return f.fakePixi.Lock(ctx, dir, out)
+}
+
+func (f failingPixi) Install(ctx context.Context, dir string, out io.Writer) error {
+	if f.installErr != nil {
+		return f.installErr
+	}
+
+	return f.fakePixi.Install(ctx, dir, out)
+}
+
+// TestProjectCreateJobFails: when the create job fails, the error gives
+// the job's reason, and what it says about the project is true. A job that
+// failed in the lock left a project with no versions, which can only be
+// removed. One that failed in the install recorded version 1 first, so the
+// project is usable and the error must not say to remove it.
+func TestProjectCreateJobFails(t *testing.T) {
+	testcases := []struct {
+		name        string
+		pixi        failingPixi
+		wantInError []string
+		notInError  string
+		wantState   local.State
+		wantCount   int
+	}{
+		{
+			name:        "lock",
+			pixi:        failingPixi{lockErr: errors.New("no candidates for nosuchpkg")},
+			wantInError: []string{"project create failed: ", "no candidates for nosuchpkg", "remove it with 'nebi project delete demo'"},
+			wantState:   local.StateLockFailed,
+		},
+		{
+			name:        "install",
+			pixi:        failingPixi{installErr: errors.New("disk is full")},
+			wantInError: []string{"project create failed: ", "disk is full", "version 1", "not installed"},
+			notInError:  "nebi project delete",
+			wantState:   local.StateInstallFailed,
+			wantCount:   1,
+		},
+	}
+
+	for _, tc := range testcases {
+		t.Run(tc.name, func(t *testing.T) {
+			setupCLI(t)
+			newPixiRunner = func(context.Context, string) (local.PixiRunner, error) { return tc.pixi, nil }
+
+			_, printed, err := runCLI(t, "project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge", "--install")
+			if err == nil {
+				t.Fatal("want an error")
+			}
+
+			for _, want := range tc.wantInError {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q, want it to contain %q", err, want)
+				}
+			}
+
+			if tc.notInError != "" && strings.Contains(err.Error(), tc.notInError) {
+				t.Errorf("error %q, want it without %q", err, tc.notInError)
+			}
+
+			if strings.Contains(printed, "Usage:") {
+				t.Errorf("not a usage error, but cobra printed:\n%s", printed)
+			}
+
+			stdout, printed, err := runCLI(t, "project", "show", "demo", "--json")
+			if err != nil {
+				t.Fatalf("show --json: %v\n%s", err, printed)
+			}
+
+			var shown struct {
+				State        local.State `json:"state"`
+				VersionCount int         `json:"version_count"`
+			}
+			if err := json.Unmarshal([]byte(stdout), &shown); err != nil {
+				t.Fatalf("show --json wrote %q: %v", stdout, err)
+			}
+
+			if shown.State != tc.wantState || shown.VersionCount != tc.wantCount {
+				t.Errorf("project is %s with %d versions, want %s with %d", shown.State, shown.VersionCount, tc.wantState, tc.wantCount)
+			}
+		})
+	}
+}

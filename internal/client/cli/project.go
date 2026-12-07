@@ -304,16 +304,43 @@ func runProjectCreate(ctx context.Context, s *service, cfg local.CreateProjectRe
 		return fmt.Errorf("unable to follow the create job: %w", err)
 	}
 
-	switch res.Job.Status {
-	case jobs.StatusCompleted:
+	if res.Job.Status == jobs.StatusCompleted {
 		fmt.Fprintf(os.Stderr, "Created project %q\n", p.Name)
 
 		return nil
-	case jobs.StatusCancelled:
-		return fmt.Errorf("the create job was cancelled; project %q is kept, remove it with 'nebi project delete %s'", p.Name, p.Name)
-	default:
-		return fmt.Errorf("the create job failed; project %q is kept, remove it with 'nebi project delete %s'", p.Name, p.Name)
 	}
+
+	return createJobError(p.Name, res.Job)
+}
+
+// createJobError is the error for a create job that failed or was
+// cancelled. It gives the job's own error as the reason; pixi's output is
+// already in the log.
+//
+// What is left depends on how far the job got. Before version 1 is
+// recorded, the project has no versions and can only be removed. Once it
+// is recorded (the job carries its ID), only the install asked for with
+// --install did not finish: the project is usable, so the error does not
+// say to remove it.
+func createJobError(name string, job jobs.Job) error {
+	what, outcome := "create job", "failed"
+	if job.VersionID != nil {
+		what = "install"
+	}
+
+	if job.Status == jobs.StatusCancelled {
+		outcome = "was cancelled"
+	}
+
+	if job.Error != "" {
+		outcome += ": " + job.Error
+	}
+
+	if job.VersionID != nil {
+		return fmt.Errorf("the %s %s; project %q is created with version 1 and is not installed", what, outcome, name)
+	}
+
+	return fmt.Errorf("the %s %s; project %q is kept, remove it with 'nebi project delete %s'", what, outcome, name, name)
 }
 
 func runProjectList(ctx context.Context, s *service, outputJson bool) error {

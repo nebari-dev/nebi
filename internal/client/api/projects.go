@@ -4,6 +4,35 @@ import (
 	"time"
 )
 
+// Codes of the project errors.
+const (
+	// CodeInvalidName: the project name fails the name rule.
+	CodeInvalidName = "invalid_name"
+	// CodeNoPlatform: the spec or manifest of a new project names no
+	// platform.
+	CodeNoPlatform = "no_platform"
+	// CodeInvalidManifest: the pixi.toml of a new project does not parse or
+	// validate, or the request sets both or neither of spec and manifest.
+	CodeInvalidManifest = "invalid_manifest"
+	// CodeInvalidTag: a tag fails the tag rule or is reserved.
+	CodeInvalidTag = "invalid_tag"
+	// CodeNameTaken: another project has the name, ignoring case.
+	CodeNameTaken = "name_taken"
+	// CodePathTaken: the directory is, is inside or contains another
+	// project's directory. A delete with delete_files returns it when the
+	// project's directory holds another project.
+	CodePathTaken = "path_taken"
+	// CodePathNotEmpty: the directory of a new project already has a
+	// pixi.toml.
+	CodePathNotEmpty = "path_not_empty"
+	// CodeProjectBusy: the project has a pending or running job. Details
+	// carry project_id and job_ids, the jobs to cancel first.
+	CodeProjectBusy = "project_busy"
+	// CodeFilesNotManaged: delete_files was asked for a directory nebi did
+	// not create.
+	CodeFilesNotManaged = "files_not_managed"
+)
+
 // PackageSpec is one dependency of a ProjectSpec.
 type PackageSpec struct {
 	Name string `json:"name" example:"numpy"`

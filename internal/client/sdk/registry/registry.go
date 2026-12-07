@@ -7,6 +7,13 @@
 // tests. An implementation holds no policy and no state: it does not use the
 // database, jobs, projects or versions, and it does not decide whether an
 // existing name may be replaced.
+//
+// The Service keeps the list of saved registries (RegistryRecord) and
+// their credentials (issue #717). Credentials stay on this machine: a
+// registry's password or token is kept in a SecretStore, never in the
+// database, and no read returns it. The Service owns its table in the
+// client database (nebi-client.db) and shares none with the server models
+// in internal/models.
 package registry
 
 import (

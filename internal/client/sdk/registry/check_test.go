@@ -3,437 +3,165 @@ package registry
 import (
 	"context"
 	"errors"
-	"net/http"
-	"net/http/httptest"
-	"sync"
+	"fmt"
+	"reflect"
 	"testing"
+
+	"github.com/google/uuid"
 )
 
-// testRegistry is an OCI registry's /v2/ endpoint. It accepts the basic
-// credentials it was given, or anyone when it has none.
-type testRegistry struct {
-	*httptest.Server
-	username, password string
-
-	mu        sync.Mutex
-	usernames []string // basic auth usernames it received
-}
-
-func newTestRegistry(t *testing.T, username, password string) *testRegistry {
+// newCheckService returns a Service whose registries are built by
+// newRegistry, and its secret store.
+func newCheckService(t *testing.T, newRegistry func(RegistryConfig) (Registry, error)) (*Service, *memSecrets) {
 	t.Helper()
-	r := &testRegistry{username: username, password: password}
-	r.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if req.URL.Path != "/v2/" {
-			http.NotFound(w, req)
-			return
-		}
-		user, pass, ok := req.BasicAuth()
-		if ok {
-			r.mu.Lock()
-			r.usernames = append(r.usernames, user)
-			r.mu.Unlock()
-		}
-		if r.username != "" && (!ok || user != r.username || pass != r.password) {
-			w.Header().Set("WWW-Authenticate", `Basic realm="test"`)
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		w.Header().Set("Docker-Distribution-API-Version", "registry/2.0")
-		w.WriteHeader(http.StatusOK)
-	}))
-	t.Cleanup(r.Close)
-	return r
+	secrets := newMemSecrets()
+	svc, err := New(Options{DB: openTestDB(t), Secrets: secrets, NewRegistry: newRegistry})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return svc, secrets
 }
 
-func (r *testRegistry) sawUsername(name string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, u := range r.usernames {
-		if u == name {
-			return true
+// TestCheckRegistryGoesThroughTheRegistry checks that CheckRegistry builds
+// a Registry from the record and its secret, makes one call to it, Check,
+// and returns what that returns.
+func TestCheckRegistryGoesThroughTheRegistry(t *testing.T) {
+	ctx := context.Background()
+	mem := NewMemoryRegistry()
+	var built []RegistryConfig
+	svc, _ := newCheckService(t, func(cfg RegistryConfig) (Registry, error) {
+		built = append(built, cfg)
+		return mem, nil
+	})
+
+	withSecret, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "private", URL: "http://localhost:5000/team", Username: "bot", Secret: "tok"})
+	if err != nil {
+		t.Fatalf("AddRegistry: %v", err)
+	}
+	anonymous, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "public", URL: "ghcr.io"})
+	if err != nil {
+		t.Fatalf("AddRegistry: %v", err)
+	}
+	if len(built) != 0 || len(mem.Calls()) != 0 {
+		t.Fatalf("adding a registry built %d registries and made %d calls", len(built), len(mem.Calls()))
+	}
+
+	for _, id := range []uuid.UUID{withSecret.ID, anonymous.ID} {
+		if err := svc.CheckRegistry(ctx, id); err != nil {
+			t.Fatalf("CheckRegistry: %v", err)
 		}
 	}
-	return false
-}
-
-// newTokenRegistry is an OCI registry that sends every /v2/ request to its
-// token server, which answers with tokenStatus.
-func newTokenRegistry(t *testing.T, tokenStatus int) *httptest.Server {
-	t.Helper()
-	var srv *httptest.Server
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		switch req.URL.Path {
-		case "/v2/":
-			w.Header().Set("WWW-Authenticate", `Bearer realm="`+srv.URL+`/token",service="test"`)
-			w.WriteHeader(http.StatusUnauthorized)
-		case "/token":
-			w.WriteHeader(tokenStatus)
-		default:
-			http.NotFound(w, req)
+	want := []RegistryConfig{
+		{Kind: KindOCI, Host: "localhost:5000", PlainHTTP: true, Username: "bot", Secret: "tok"},
+		{Kind: KindOCI, Host: "ghcr.io"},
+	}
+	for i := range built {
+		if len(built[i].Settings) == 0 {
+			built[i].Settings = nil // an empty map and no map are both no settings
 		}
-	}))
-	t.Cleanup(srv.Close)
-	return srv
+	}
+	if !reflect.DeepEqual(built, want) {
+		t.Fatalf("the registries were built from %#v, want %#v", built, want)
+	}
+	if calls := mem.Calls(); !reflect.DeepEqual(calls, []Call{{Method: "Check"}, {Method: "Check"}}) {
+		t.Fatalf("the registry received %+v, want one Check for each CheckRegistry", calls)
+	}
+
+	// What Check returns is what CheckRegistry returns.
+	errOther := errors.New("something else")
+	for _, checkErr := range []error{ErrAuthFailed, ErrUnreachable, context.Canceled, errOther} {
+		mem.Fail("Check", fmt.Errorf("%w: detail", checkErr))
+		err := svc.CheckRegistry(ctx, withSecret.ID)
+		if !errors.Is(err, checkErr) {
+			t.Errorf("Check failed with %v: CheckRegistry gave %v", checkErr, err)
+		}
+		for _, other := range []error{ErrAuthFailed, ErrUnreachable, ErrNotFound, ErrSecretStore} {
+			if other != checkErr && errors.Is(err, other) {
+				t.Errorf("Check failed with %v: CheckRegistry also reports %v", checkErr, other)
+			}
+		}
+	}
 }
 
-func TestCheckRegistry(t *testing.T) {
+// The registry is not built, and nothing is asked of a store, when the
+// record or its secret cannot be read, or when no Registry can be built.
+func TestCheckRegistryWithoutARegistry(t *testing.T) {
 	ctx := context.Background()
+	mem := NewMemoryRegistry()
+	built := 0
+	var buildErr error
+	svc, secrets := newCheckService(t, func(RegistryConfig) (Registry, error) {
+		built++
+		if buildErr != nil {
+			return nil, buildErr
+		}
+		return mem, nil
+	})
+	r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: "ghcr.io", Username: "bot", Secret: "tok"})
+	if err != nil {
+		t.Fatalf("AddRegistry: %v", err)
+	}
 
-	t.Run("accepted credentials", func(t *testing.T) {
-		svc, _, _ := newTestService(t)
-		reg := newTestRegistry(t, "bot", "tok")
-		r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: reg.URL, Username: "bot", Secret: "tok"})
+	if err := svc.CheckRegistry(ctx, uuid.New()); !errors.Is(err, ErrNotFound) {
+		t.Errorf("CheckRegistry of an unknown registry: got %v, want ErrNotFound", err)
+	}
+	secrets.getErr = errBroken
+	if err := svc.CheckRegistry(ctx, r.ID); !errors.Is(err, ErrSecretStore) {
+		t.Errorf("CheckRegistry with a failing secret store: got %v, want ErrSecretStore", err)
+	}
+	secrets.getErr = fmt.Errorf("%w: damaged (%w)", ErrSecretStore, errSecretUnreadable)
+	if err := svc.CheckRegistry(ctx, r.ID); !errors.Is(err, ErrSecretStore) {
+		t.Errorf("CheckRegistry with a secret that cannot be read: got %v, want ErrSecretStore", err)
+	}
+	secrets.getErr = nil
+	if built != 0 {
+		t.Fatalf("a registry was built %d times without its record and secret", built)
+	}
+
+	buildErr = fmt.Errorf("%w: detail", ErrUnknownKind)
+	if err := svc.CheckRegistry(ctx, r.ID); !errors.Is(err, ErrUnknownKind) {
+		t.Errorf("CheckRegistry when no registry can be built: got %v, want ErrUnknownKind", err)
+	}
+	if calls := mem.Calls(); len(calls) != 0 {
+		t.Fatalf("the registry received %+v", calls)
+	}
+}
+
+// TestCheckRegistryAgainstARegistry uses the package's NewRegistry, which
+// Options.NewRegistry defaults to, against a test OCI registry.
+func TestCheckRegistryAgainstARegistry(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _ := newTestService(t)
+	reg := newTestRegistry(t)
+	reg.set(func(r *testRegistry) { r.user, r.pass = "bot", "tok" })
+
+	add := func(name, username, secret string) uuid.UUID {
+		t.Helper()
+		r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: name, URL: "http://" + reg.host, Username: username, Secret: secret})
 		if err != nil {
 			t.Fatalf("AddRegistry: %v", err)
 		}
-		if err := svc.CheckRegistry(ctx, r.ID); err != nil {
-			t.Fatalf("CheckRegistry: %v", err)
-		}
-		if !reg.sawUsername("bot") {
-			t.Fatal("the stored credentials were not sent")
-		}
-	})
+		return r.ID
+	}
+	accepted := add("accepted", "bot", "tok")
+	refused := add("refused", "bot", "wrong")
+	anonymous := add("anonymous", "", "")
 
-	t.Run("refused credentials", func(t *testing.T) {
-		svc, _, _ := newTestService(t)
-		reg := newTestRegistry(t, "bot", "tok")
-		r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: reg.URL, Username: "bot", Secret: "wrong"})
-		if err != nil {
-			t.Fatalf("AddRegistry: %v", err)
-		}
-		if err := svc.CheckRegistry(ctx, r.ID); !errors.Is(err, ErrAuthFailed) {
-			t.Fatalf("CheckRegistry: got %v, want ErrAuthFailed", err)
-		}
-	})
+	if err := svc.CheckRegistry(ctx, accepted); err != nil {
+		t.Errorf("accepted credentials: CheckRegistry: %v", err)
+	}
+	if err := svc.CheckRegistry(ctx, refused); !errors.Is(err, ErrAuthFailed) {
+		t.Errorf("refused credentials: CheckRegistry: got %v, want ErrAuthFailed", err)
+	}
+	// With no stored credentials it only tells that the registry answers.
+	if err := svc.CheckRegistry(ctx, anonymous); err != nil {
+		t.Errorf("no credentials: CheckRegistry: %v", err)
+	}
 
-	t.Run("username without a secret for basic auth", func(t *testing.T) {
-		svc, _, _ := newTestService(t)
-		reg := newTestRegistry(t, "bot", "tok")
-		r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: reg.URL, Username: "bot"})
-		if err != nil {
-			t.Fatalf("AddRegistry: %v", err)
+	reg.srv.Close()
+	for name, id := range map[string]uuid.UUID{"accepted": accepted, "anonymous": anonymous} {
+		if err := svc.CheckRegistry(ctx, id); !errors.Is(err, ErrUnreachable) {
+			t.Errorf("stopped registry, %s: CheckRegistry: got %v, want ErrUnreachable", name, err)
 		}
-		if err := svc.CheckRegistry(ctx, r.ID); !errors.Is(err, ErrAuthFailed) {
-			t.Fatalf("CheckRegistry: got %v, want ErrAuthFailed", err)
-		}
-	})
-
-	// With no credentials only reachability is checked: public registries
-	// refuse an anonymous /v2/ request, with a basic challenge or by
-	// refusing the anonymous token.
-	t.Run("no credentials, basic challenge", func(t *testing.T) {
-		svc, _, _ := newTestService(t)
-		reg := newTestRegistry(t, "bot", "tok")
-		r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: reg.URL})
-		if err != nil {
-			t.Fatalf("AddRegistry: %v", err)
-		}
-		if err := svc.CheckRegistry(ctx, r.ID); err != nil {
-			t.Fatalf("CheckRegistry: %v", err)
-		}
-	})
-
-	t.Run("no credentials, anonymous token refused", func(t *testing.T) {
-		svc, _, _ := newTestService(t)
-		for _, status := range []int{http.StatusForbidden, http.StatusBadRequest} {
-			srv := newTokenRegistry(t, status)
-			r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: srv.URL, URL: srv.URL})
-			if err != nil {
-				t.Fatalf("AddRegistry: %v", err)
-			}
-			if err := svc.CheckRegistry(ctx, r.ID); err != nil {
-				t.Fatalf("token status %d: CheckRegistry: %v", status, err)
-			}
-		}
-	})
-
-	// The registry answered /v2/ and sent the client to its token server,
-	// so a 4xx from the token server is a refusal of the credentials, and
-	// a 5xx is the registry failing to answer.
-	t.Run("token server refuses the credentials", func(t *testing.T) {
-		svc, _, _ := newTestService(t)
-		for _, status := range []int{http.StatusUnauthorized, http.StatusBadRequest} {
-			srv := newTokenRegistry(t, status)
-			r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: srv.URL, URL: srv.URL, Username: "bot", Secret: "tok"})
-			if err != nil {
-				t.Fatalf("AddRegistry: %v", err)
-			}
-			if err := svc.CheckRegistry(ctx, r.ID); !errors.Is(err, ErrAuthFailed) {
-				t.Fatalf("token status %d: CheckRegistry: got %v, want ErrAuthFailed", status, err)
-			}
-		}
-	})
-
-	t.Run("token server fails", func(t *testing.T) {
-		svc, _, _ := newTestService(t)
-		srv := newTokenRegistry(t, http.StatusNotImplemented)
-		r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: srv.URL, Username: "bot", Secret: "tok"})
-		if err != nil {
-			t.Fatalf("AddRegistry: %v", err)
-		}
-		if err := svc.CheckRegistry(ctx, r.ID); !errors.Is(err, ErrUnreachable) {
-			t.Fatalf("CheckRegistry: got %v, want ErrUnreachable", err)
-		}
-	})
-
-	t.Run("no credentials, open registry", func(t *testing.T) {
-		svc, _, _ := newTestService(t)
-		reg := newTestRegistry(t, "", "")
-		r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: reg.URL})
-		if err != nil {
-			t.Fatalf("AddRegistry: %v", err)
-		}
-		if err := svc.CheckRegistry(ctx, r.ID); err != nil {
-			t.Fatalf("CheckRegistry: %v", err)
-		}
-	})
-
-	t.Run("unreachable", func(t *testing.T) {
-		svc, _, _ := newTestService(t)
-		reg := newTestRegistry(t, "", "")
-		reg.Close()
-		r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: reg.URL, Username: "bot", Secret: "tok"})
-		if err != nil {
-			t.Fatalf("AddRegistry: %v", err)
-		}
-		if err := svc.CheckRegistry(ctx, r.ID); !errors.Is(err, ErrUnreachable) {
-			t.Fatalf("CheckRegistry: got %v, want ErrUnreachable", err)
-		}
-	})
-
-	t.Run("unreachable without credentials", func(t *testing.T) {
-		svc, _, _ := newTestService(t)
-		reg := newTestRegistry(t, "", "")
-		reg.Close()
-		r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: reg.URL})
-		if err != nil {
-			t.Fatalf("AddRegistry: %v", err)
-		}
-		if err := svc.CheckRegistry(ctx, r.ID); !errors.Is(err, ErrUnreachable) {
-			t.Fatalf("CheckRegistry: got %v, want ErrUnreachable", err)
-		}
-	})
-
-	t.Run("not an OCI registry", func(t *testing.T) {
-		svc, _, _ := newTestService(t)
-		for _, status := range []int{http.StatusNotFound, http.StatusBadRequest} {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(status)
-			}))
-			t.Cleanup(srv.Close)
-			r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: srv.URL, URL: srv.URL, Username: "bot", Secret: "tok"})
-			if err != nil {
-				t.Fatalf("AddRegistry: %v", err)
-			}
-			if err := svc.CheckRegistry(ctx, r.ID); !errors.Is(err, ErrUnreachable) {
-				t.Fatalf("/v2/ status %d: CheckRegistry: got %v, want ErrUnreachable", status, err)
-			}
-		}
-	})
-
-	// After redirects, the answer has to come from /v2/ itself. One that
-	// comes from another path is not an OCI registry's, whatever its
-	// status and whether or not credentials are stored.
-	t.Run("redirected away from /v2/", func(t *testing.T) {
-		other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusOK)
-		}))
-		t.Cleanup(other.Close)
-		cases := []struct {
-			name   string
-			to     string
-			status int
-			header string // WWW-Authenticate of the final answer
-			// credentialsOnly leaves out the run without credentials, which
-			// tries a 5xx again for several seconds.
-			credentialsOnly bool
-		}{
-			{name: "to a page that answers 200", to: "/login", status: http.StatusOK},
-			{name: "to a page that answers 400", to: "/maintenance", status: http.StatusBadRequest},
-			{name: "to a page that answers 401", to: "/login", status: http.StatusUnauthorized, header: `Basic realm="test"`},
-			{name: "to a page that answers 403", to: "/denied", status: http.StatusForbidden},
-			{name: "to a page that answers 404", to: "/gone", status: http.StatusNotFound},
-			{name: "to a page that answers 500", to: "/error", status: http.StatusInternalServerError, credentialsOnly: true},
-			{name: "to a path that only starts with /v2/", to: "/v2/login", status: http.StatusOK},
-			{name: "to a path that only starts with /v2", to: "/v2x", status: http.StatusOK},
-			{name: "to another host's page", to: other.URL + "/welcome", status: http.StatusOK},
-		}
-		for _, tc := range cases {
-			for _, withCredentials := range []bool{true, false} {
-				if tc.credentialsOnly && !withCredentials {
-					continue
-				}
-				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-					if req.URL.Path == "/v2/" {
-						http.Redirect(w, req, tc.to, http.StatusFound)
-						return
-					}
-					if tc.header != "" {
-						w.Header().Set("WWW-Authenticate", tc.header)
-					}
-					w.WriteHeader(tc.status)
-				}))
-				t.Cleanup(srv.Close)
-				svc, _, _ := newTestService(t)
-				req := AddRegistryRequest{Name: "r", URL: srv.URL}
-				if withCredentials {
-					req.Username, req.Secret = "bot", "tok"
-				}
-				r, err := svc.AddRegistry(ctx, req)
-				if err != nil {
-					t.Fatalf("AddRegistry: %v", err)
-				}
-				err = svc.CheckRegistry(ctx, r.ID)
-				if !errors.Is(err, ErrUnreachable) || errors.Is(err, ErrAuthFailed) {
-					t.Errorf("%s, credentials %v: CheckRegistry: got %v, want ErrUnreachable", tc.name, withCredentials, err)
-				}
-			}
-		}
-	})
-
-	t.Run("redirected in a loop", func(t *testing.T) {
-		svc, _, _ := newTestService(t)
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			http.Redirect(w, req, "/v2/?again", http.StatusFound)
-		}))
-		t.Cleanup(srv.Close)
-		r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: srv.URL})
-		if err != nil {
-			t.Fatalf("AddRegistry: %v", err)
-		}
-		if err := svc.CheckRegistry(ctx, r.ID); !errors.Is(err, ErrUnreachable) {
-			t.Fatalf("CheckRegistry: got %v, want ErrUnreachable", err)
-		}
-	})
-
-	// A redirect that ends at /v2/ or /v2, on this host or another, is
-	// still a registry's own answer.
-	t.Run("redirected to /v2 without the slash", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			switch req.URL.Path {
-			case "/v2/":
-				http.Redirect(w, req, "/v2", http.StatusMovedPermanently)
-			case "/v2":
-				user, pass, _ := req.BasicAuth()
-				if user != "bot" || pass != "tok" {
-					w.Header().Set("WWW-Authenticate", `Basic realm="test"`)
-					w.WriteHeader(http.StatusUnauthorized)
-					return
-				}
-				w.WriteHeader(http.StatusOK)
-			default:
-				http.NotFound(w, req)
-			}
-		}))
-		t.Cleanup(srv.Close)
-		svc, _, _ := newTestService(t)
-		for name, tc := range map[string]struct {
-			username, secret string
-			want             error
-		}{
-			"accepted credentials": {username: "bot", secret: "tok"},
-			"refused credentials":  {username: "bot", secret: "wrong", want: ErrAuthFailed},
-			"no credentials":       {},
-		} {
-			r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: name, URL: srv.URL, Username: tc.username, Secret: tc.secret})
-			if err != nil {
-				t.Fatalf("AddRegistry: %v", err)
-			}
-			if err := svc.CheckRegistry(ctx, r.ID); !errors.Is(err, tc.want) {
-				t.Errorf("%s: CheckRegistry: got %v, want %v", name, err, tc.want)
-			}
-		}
-	})
-
-	t.Run("redirected to /v2/ on another host", func(t *testing.T) {
-		svc, _, _ := newTestService(t)
-		redirectTo := func(target string) string {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-				http.Redirect(w, req, target+"/v2/", http.StatusTemporaryRedirect)
-			}))
-			t.Cleanup(srv.Close)
-			return srv.URL
-		}
-
-		// A registry that asks for nothing answers, so the check passes.
-		open := newTestRegistry(t, "", "")
-		for name, username := range map[string]string{"open, with credentials": "bot", "open, without": ""} {
-			req := AddRegistryRequest{Name: name, URL: redirectTo(open.URL), Username: username}
-			if username != "" {
-				req.Secret = "tok"
-			}
-			r, err := svc.AddRegistry(ctx, req)
-			if err != nil {
-				t.Fatalf("AddRegistry: %v", err)
-			}
-			if err := svc.CheckRegistry(ctx, r.ID); err != nil {
-				t.Errorf("%s: CheckRegistry: %v", name, err)
-			}
-		}
-
-		// One that asks for credentials is not given them: they were stored
-		// for the host that redirected, not for the host it redirected to.
-		private := newTestRegistry(t, "bot", "tok")
-		r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "private", URL: redirectTo(private.URL), Username: "bot", Secret: "tok"})
-		if err != nil {
-			t.Fatalf("AddRegistry: %v", err)
-		}
-		if err := svc.CheckRegistry(ctx, r.ID); !errors.Is(err, ErrAuthFailed) {
-			t.Errorf("private, with credentials: CheckRegistry: got %v, want ErrAuthFailed", err)
-		}
-		if private.sawUsername("bot") {
-			t.Error("the credentials were sent to the host /v2/ was redirected to")
-		}
-		anonymous, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "anonymous", URL: redirectTo(private.URL)})
-		if err != nil {
-			t.Fatalf("AddRegistry: %v", err)
-		}
-		if err := svc.CheckRegistry(ctx, anonymous.ID); err != nil {
-			t.Errorf("private, without credentials: CheckRegistry: %v", err)
-		}
-	})
-
-	// /v2 without the slash is the registry's own path too: a 400 from it
-	// is not a token server's refusal.
-	t.Run("not an OCI registry at /v2 without the slash", func(t *testing.T) {
-		svc, _, _ := newTestService(t)
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			if req.URL.Path == "/v2/" {
-				http.Redirect(w, req, "/v2", http.StatusMovedPermanently)
-				return
-			}
-			w.WriteHeader(http.StatusBadRequest)
-		}))
-		t.Cleanup(srv.Close)
-		r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: srv.URL, Username: "bot", Secret: "tok"})
-		if err != nil {
-			t.Fatalf("AddRegistry: %v", err)
-		}
-		if err := svc.CheckRegistry(ctx, r.ID); !errors.Is(err, ErrUnreachable) {
-			t.Fatalf("CheckRegistry: got %v, want ErrUnreachable", err)
-		}
-	})
-
-	t.Run("cancelled while waiting for the registry", func(t *testing.T) {
-		svc, _, _ := newTestService(t)
-		arrived := make(chan struct{}, 1)
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			arrived <- struct{}{}
-			<-req.Context().Done()
-		}))
-		t.Cleanup(srv.Close)
-		r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: srv.URL, Username: "bot", Secret: "tok"})
-		if err != nil {
-			t.Fatalf("AddRegistry: %v", err)
-		}
-		cctx, cancel := context.WithCancel(ctx)
-		go func() {
-			<-arrived
-			cancel()
-		}()
-		err = svc.CheckRegistry(cctx, r.ID)
-		if !errors.Is(err, ErrUnreachable) || !errors.Is(err, context.Canceled) {
-			t.Fatalf("CheckRegistry: got %v, want ErrUnreachable wrapping context.Canceled", err)
-		}
-	})
+	}
 }

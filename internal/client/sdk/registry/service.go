@@ -14,19 +14,24 @@ import (
 	"gorm.io/gorm"
 )
 
-// Options configures a Service. Both fields are required.
+// Options configures a Service. DB and Secrets are required.
 type Options struct {
 	DB *gorm.DB
 	// Secrets keeps registry passwords and tokens. The composition roots
 	// read NEBI_SECRETS_KEY and pass OpenSecretStore's result; tests pass
 	// an in-memory one.
 	Secrets SecretStore
+	// NewRegistry builds the Registry for a saved registry. Nil means the
+	// package's NewRegistry. Tests pass one that returns the in-memory
+	// registry.
+	NewRegistry func(RegistryConfig) (Registry, error)
 }
 
 // Service is the registry SDK.
 type Service struct {
-	db      *gorm.DB
-	secrets SecretStore
+	db          *gorm.DB
+	secrets     SecretStore
+	newRegistry func(RegistryConfig) (Registry, error)
 
 	// mu serializes the operations that write registries, so the checks
 	// they make and the writes those checks guard cannot interleave.
@@ -42,7 +47,11 @@ func New(opts Options) (*Service, error) {
 	case opts.Secrets == nil:
 		return nil, errors.New("registry: Options.Secrets is required")
 	}
-	return &Service{db: opts.DB, secrets: opts.Secrets}, nil
+	newRegistry := opts.NewRegistry
+	if newRegistry == nil {
+		newRegistry = NewRegistry
+	}
+	return &Service{db: opts.DB, secrets: opts.Secrets, newRegistry: newRegistry}, nil
 }
 
 // AddRegistryRequest describes a registry to add.
@@ -252,6 +261,7 @@ func (s *Service) AddRegistry(ctx context.Context, req AddRegistryRequest) (*Reg
 	reg := RegistryRecord{
 		ID:        uuid.New(),
 		Name:      name,
+		Kind:      KindOCI,
 		Host:      host,
 		PlainHTTP: plainHTTP,
 		Namespace: namespace,
@@ -435,6 +445,47 @@ func (s *Service) RemoveRegistry(ctx context.Context, id uuid.UUID) error {
 		return err
 	}
 	return nil
+}
+
+// CheckRegistry tells whether the registry is reachable and accepts the
+// stored credentials. It builds a Registry from the record and its secret
+// and calls Check, the only call it makes to the store. For OCI that is an
+// authenticated request to the /v2/ endpoint.
+//
+// It returns what Check returns: nil, ErrAuthFailed when the registry
+// refused the credentials, or ErrUnreachable when it could not be reached
+// or did not answer as a registry. With no stored credentials a nil result
+// only tells that the registry answers. A nil result does not prove that
+// the credentials may push to the namespace.
+//
+// The secret itself is needed, so a stored secret that cannot be read is
+// an error here, as is a wrong NEBI_SECRETS_KEY.
+func (s *Service) CheckRegistry(ctx context.Context, id uuid.UUID) error {
+	rec, err := getRegistry(s.db.WithContext(ctx), id)
+	if err != nil {
+		return err
+	}
+	secret, err := s.secret(id)
+	if err != nil {
+		return err
+	}
+	reg, err := s.newRegistry(registryConfig(rec, secret))
+	if err != nil {
+		return err
+	}
+	return reg.Check(ctx)
+}
+
+// registryConfig is what a Registry needs to connect to a saved registry.
+func registryConfig(rec *RegistryRecord, secret string) RegistryConfig {
+	return RegistryConfig{
+		Kind:      rec.Kind,
+		Host:      rec.Host,
+		PlainHTTP: rec.PlainHTTP,
+		Username:  rec.Username,
+		Secret:    secret,
+		Settings:  rec.Settings,
+	}
 }
 
 func getRegistry(db *gorm.DB, id uuid.UUID) (*RegistryRecord, error) {

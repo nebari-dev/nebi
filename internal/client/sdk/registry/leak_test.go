@@ -74,8 +74,9 @@ func TestSecretNeverLeaks(t *testing.T) {
 	keep(updated, err)
 
 	// Failures whose messages must not carry the secret.
-	reg := newTestRegistry(t, "bot", "something-else")
-	other, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "check", URL: reg.URL, Username: "bot", Secret: secret})
+	reg := newTestRegistry(t)
+	reg.set(func(r *testRegistry) { r.user, r.pass = "bot", "something-else" })
+	other, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "check", URL: "http://" + reg.host, Username: "bot", Secret: secret})
 	keep(other, err)
 	errs = append(errs, svc.CheckRegistry(ctx, other.ID))
 	_, err = svc.AddRegistry(ctx, AddRegistryRequest{Name: "renamed", URL: "ghcr.io", Secret: secret})

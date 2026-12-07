@@ -1,12 +1,3 @@
-// Package registry is the client SDK for the OCI registries this machine
-// publishes to and pulls from: the list of registries and the storage of
-// their credentials (issue #717).
-//
-// Registry credentials stay on this machine. A registry's password or token
-// is kept in a SecretStore, never in the database, and no read returns it.
-//
-// The SDK owns its table in the client database (nebi-client.db) and
-// shares none with the server models in internal/models.
 package registry
 
 import (
@@ -25,6 +16,8 @@ type RegistryRecord struct {
 	ID uuid.UUID `gorm:"type:text;primaryKey" json:"id"`
 	// Name is what the user calls it, for example "GitHub Container Registry".
 	Name string `gorm:"not null;uniqueIndex" json:"name"`
+	// Kind picks the Registry implementation. It is always "oci" for now.
+	Kind Kind `gorm:"not null;default:oci" json:"kind"`
 	// Host is host[:port] with no scheme, for example "ghcr.io".
 	Host string `gorm:"not null" json:"host"`
 	// PlainHTTP is true for a registry added with an http:// URL.
@@ -33,9 +26,12 @@ type RegistryRecord struct {
 	// under, for example "nebari-dev". It may be empty.
 	Namespace string `json:"namespace"`
 	// Username is empty for anonymous access.
-	Username  string    `json:"username"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	Username string `json:"username"`
+	// Settings holds what only one kind needs, and no secrets. It is empty
+	// for OCI.
+	Settings  map[string]string `gorm:"serializer:json" json:"settings,omitempty"`
+	CreatedAt time.Time         `json:"created_at"`
+	UpdatedAt time.Time         `json:"updated_at"`
 }
 
 // TableName keeps the client table apart from the server's registry tables.

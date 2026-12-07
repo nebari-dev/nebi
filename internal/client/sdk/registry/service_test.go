@@ -2,8 +2,10 @@ package registry
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -736,5 +738,58 @@ func TestStoreErrorsKeepTheirOwnKind(t *testing.T) {
 		if !errors.Is(err, storeErr) || errors.Is(err, ErrSecretStore) {
 			t.Fatalf("GetRegistry: got %v, want %v and not ErrSecretStore", err, storeErr)
 		}
+	}
+}
+
+// A new registry has kind "oci" and no settings, in what AddRegistry
+// returns, in what is stored and in what reads return. No request sets
+// either, and an update leaves them alone.
+func TestNewRegistryIsOCIWithNoSettings(t *testing.T) {
+	svc, _, db := newTestService(t)
+	ctx := context.Background()
+	added, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: "ghcr.io/nebari-dev"})
+	if err != nil {
+		t.Fatalf("AddRegistry: %v", err)
+	}
+	updated, err := svc.UpdateRegistry(ctx, UpdateRegistryRequest{ID: added.ID, Name: ptr("renamed")})
+	if err != nil {
+		t.Fatalf("UpdateRegistry: %v", err)
+	}
+	read, err := svc.GetRegistry(ctx, added.ID)
+	if err != nil {
+		t.Fatalf("GetRegistry: %v", err)
+	}
+	list, err := svc.ListRegistries(ctx)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("ListRegistries: %d registries, %v", len(list), err)
+	}
+	for what, r := range map[string]*RegistrySummary{"added": added, "updated": updated, "read": read, "listed": &list[0]} {
+		if r.Kind != KindOCI || KindOCI != "oci" || len(r.Settings) != 0 {
+			t.Errorf("%s: kind %q and settings %v, want oci and none", what, r.Kind, r.Settings)
+		}
+		js, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(js), `"kind":"oci"`) || strings.Contains(string(js), "settings") {
+			t.Errorf("%s: JSON is %s, want kind oci and no settings", what, js)
+		}
+	}
+	var kind string
+	if err := db.Raw("SELECT kind FROM client_registries WHERE id = ?", added.ID).Scan(&kind).Error; err != nil || kind != "oci" {
+		t.Fatalf("the stored kind is %q (%v), want oci", kind, err)
+	}
+
+	// Settings of a later kind are stored and read back, and reach the
+	// Registry that is built for the record.
+	if err := db.Exec(`UPDATE client_registries SET settings = '{"region":"eu"}' WHERE id = ?`, added.ID).Error; err != nil {
+		t.Fatalf("storing settings: %v", err)
+	}
+	read, err = svc.GetRegistry(ctx, added.ID)
+	if err != nil || read.Settings["region"] != "eu" {
+		t.Fatalf("settings read back: %+v, %v", read, err)
+	}
+	if cfg := registryConfig(&read.RegistryRecord, "tok"); cfg.Settings["region"] != "eu" || cfg.Secret != "tok" {
+		t.Fatalf("the registry would be built from %v", cfg)
 	}
 }

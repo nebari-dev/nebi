@@ -2,9 +2,9 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/nebari-dev/nebi/internal/client/api"
@@ -41,19 +41,23 @@ func (s *eventStream) chunk(c jobs.LogChunk) error {
 			return err
 		}
 		start := c.Next - int64(len(c.Data))
-		if err := s.event("skipped", strconv.FormatInt(start, 10), strconv.FormatInt(c.Skipped, 10)); err != nil {
+		if err := s.event("skipped", strconv.FormatInt(start, 10), strconv.AppendInt(nil, c.Skipped, 10)); err != nil {
 			return err
 		}
 	}
-	s.held = append(s.held, c.Data...)
+	// Bytes are held only after a chunk that ended inside a character, so
+	// most chunks are used as they are, without a copy.
+	data := c.Data
+	if len(s.held) > 0 {
+		data = append(s.held, c.Data...)
+	}
 	s.next = c.Next
-	n := wholeRunes(s.held)
+	n := wholeRunes(data)
+	s.held = append([]byte(nil), data[n:]...)
 	if n == 0 {
 		return nil
 	}
-	text := s.held[:n]
-	s.held = append([]byte(nil), s.held[n:]...)
-	return s.logText(text, s.next-int64(len(s.held)))
+	return s.logText(data[:n], s.next-int64(len(s.held)))
 }
 
 // log sends the held bytes, if any.
@@ -74,22 +78,23 @@ func (s *eventStream) done(j api.Job) {
 		return
 	}
 	data, _ := json.Marshal(j)
-	_ = s.event("done", "", string(data))
+	_ = s.event("done", "", data)
 }
 
 func (s *eventStream) logText(text []byte, next int64) error {
 	data, _ := json.Marshal(string(text))
-	return s.event("log", strconv.FormatInt(next, 10), string(data))
+	return s.event("log", strconv.FormatInt(next, 10), data)
 }
 
-// event writes one event and flushes it. data must hold no newline.
-func (s *eventStream) event(name, id, data string) error {
-	var b strings.Builder
+// event writes one event, in one write, and flushes it. data must hold no
+// newline. A log event can be several MiB, so data is copied only once on
+// the way out.
+func (s *eventStream) event(name, id string, data []byte) error {
+	idLine := ""
 	if id != "" {
-		b.WriteString("id: " + id + "\n")
+		idLine = "id: " + id + "\n"
 	}
-	b.WriteString("event: " + name + "\ndata: " + data + "\n\n")
-	if _, err := s.w.Write([]byte(b.String())); err != nil {
+	if _, err := fmt.Fprintf(s.w, "%sevent: %s\ndata: %s\n\n", idLine, name, data); err != nil {
 		return err
 	}
 	s.flush()

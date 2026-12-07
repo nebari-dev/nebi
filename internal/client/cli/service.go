@@ -22,6 +22,12 @@ import (
 var Version = "dev"
 var Commit = ""
 
+// newPixiRunner builds the PixiRunner. Tests replace it so they need no
+// pixi binary.
+var newPixiRunner = func(ctx context.Context, path string) (local.PixiRunner, error) {
+	return exec.New(ctx, exec.Options{PixiPath: path})
+}
+
 // service is what the commands use to reach the projects. Today it runs the
 // SDK in this process, while this process holds the owner lock.
 type service struct {
@@ -90,7 +96,7 @@ func createService(ctx context.Context) (_ *service, err error) {
 	}
 
 	s.runner = jobs.NewMemory(jobs.Options{})
-	pixi, err := exec.New(ctx, exec.Options{PixiPath: pixiPath})
+	pixi, err := newPixiRunner(ctx, pixiPath)
 	if err != nil {
 		return nil, err
 	}

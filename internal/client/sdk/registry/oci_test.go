@@ -149,6 +149,41 @@ func TestNewRegistry(t *testing.T) {
 			t.Errorf("%s: NewRegistry returned %#v with its error", name, r)
 		}
 	}
+	// A host outside ASCII is dialled under another name than the one it
+	// reads as, with the credentials, and oras takes it.
+	for name, host := range map[string]string{
+		"lookalike letter":           "qu\u0430y.io",
+		"no-break space":             "ghcr.io\u00a0",
+		"zero-width space":           "gh\u200bcr.io",
+		"text direction override":    "ghcr.io\u202e",
+		"fullwidth slash":            "ghcr.io\uff0fevil.com",
+		"port without a host":        ":5000",
+		"empty port":                 "ghcr.io:",
+		"port out of range":          "ghcr.io:99999",
+		"two ports":                  "ghcr.io:443:443",
+		"host of dots":               "..",
+		"ending in a dot and a dash": "ghcr.io.-",
+		"stray bracket":              "ghcr.io]",
+		"name in brackets":           "[ghcr.io]:443",
+		"IPv6 without brackets":      "::1",
+		"IPv6 and port, no brackets": "::1:5000",
+		"credentials":                "bot:tok@ghcr.io",
+		"path":                       "ghcr.io/nebari-dev",
+	} {
+		r, err := NewRegistry(RegistryConfig{Kind: KindOCI, Host: host, Username: "u", Secret: "s"})
+		wantErr(t, name, err, ErrInvalidConfig)
+		if r != nil {
+			t.Errorf("%s: NewRegistry returned a registry with its error", name)
+		}
+	}
+	for _, host := range []string{
+		"ghcr.io", "GHCR.IO", "localhost", "my-registry_1.internal:5000", "xn--bcher-kva.example",
+		"127.0.0.1:65535", "[::1]", "[::1]:5000",
+	} {
+		if _, err := NewRegistry(RegistryConfig{Kind: KindOCI, Host: host}); err != nil {
+			t.Errorf("host %s: %v", host, err)
+		}
+	}
 	b, err := NewRegistry(RegistryConfig{Kind: KindOCI, Host: "localhost:5000", Settings: map[string]string{}})
 	if err != nil {
 		t.Fatalf("NewRegistry: %v", err)

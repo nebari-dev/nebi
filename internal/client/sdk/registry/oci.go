@@ -96,7 +96,7 @@ func newOCIRegistry(cfg RegistryConfig, client *http.Client) (*ociRegistry, erro
 		return nil, fmt.Errorf("%w: the OCI implementation takes no settings", ErrInvalidConfig)
 	}
 	// The host is not quoted: a pasted URL can carry a token.
-	if _, err := remote.NewRegistry(cfg.Host); err != nil {
+	if !validHost(cfg.Host) {
 		return nil, fmt.Errorf("%w: the host is not a valid registry host", ErrInvalidConfig)
 	}
 	b := &ociRegistry{

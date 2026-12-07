@@ -17,6 +17,8 @@ func TestParseReference(t *testing.T) {
 		{"localhost:5000/env@sha256:" + sum, "localhost:5000", Ref{Repository: "env", ID: "sha256:" + sum}},
 		{"localhost/env:v1", "localhost", Ref{Repository: "env", Tag: "v1"}},
 		{"127.0.0.1:5000/a/b:v1", "127.0.0.1:5000", Ref{Repository: "a/b", Tag: "v1"}},
+		{"[::1]:5000/env:v1", "[::1]:5000", Ref{Repository: "env", Tag: "v1"}},
+		{"xn--bcher-kva.example/env:v1", "xn--bcher-kva.example", Ref{Repository: "env", Tag: "v1"}},
 		// With a tag and a digest, the digest is used.
 		{"ghcr.io/org/env:v1@sha256:" + sum, "ghcr.io", Ref{Repository: "org/env", ID: "sha256:" + sum}},
 		// No host: the first component has no "." or ":" and is not
@@ -49,6 +51,15 @@ func TestParseReference(t *testing.T) {
 		"ghcr.io/:v1",
 		"ghcr.io//env:v1",
 		"user:s3cr3t@ghcr.io/org/env:v1",
+		// Hosts NewRegistry refuses.
+		"qu\u0430y.io/org/env:v1", // Cyrillic a
+		"gh\u200bcr.io/org/env:v1",
+		"ghcr.io\uff0fevil.com/org/env:v1",
+		":5000/env:v1",
+		"ghcr.io:99999/env:v1",
+		"ghcr.io:443:443/env:v1",
+		"../env:v1",
+		"::1/env:v1",
 	} {
 		host, ref, err := ParseReference(in)
 		wantErr(t, "ParseReference "+in, err, ErrInvalidReference)

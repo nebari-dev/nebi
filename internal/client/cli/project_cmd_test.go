@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/nebari-dev/nebi/internal/artifact"
+	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/setup"
@@ -504,4 +505,93 @@ func TestProjectCreateRelativePath(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(cwd, "work", "demo", artifact.ManifestFile)); err != nil {
 		t.Errorf("no pixi.toml under the working directory: %v", err)
 	}
+}
+
+// jsonKeys returns the keys of the JSON object in data, with their raw
+// values.
+func jsonKeys(t *testing.T, data []byte) map[string]json.RawMessage {
+	t.Helper()
+
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(data, &m); err != nil {
+		t.Fatalf("%q is not a JSON object: %v", data, err)
+	}
+
+	return m
+}
+
+// wantAPIKeys checks that got, an object a command printed, has exactly the
+// keys the client API sends for apiType, so --json is the same whichever
+// process ran the command. The client API sends an ID that is not set as
+// null and never leaves its key out; nullKeys are the ones not set here.
+func wantAPIKeys(t *testing.T, got []byte, apiType any, nullKeys ...string) {
+	t.Helper()
+
+	encoded, err := json.Marshal(apiType)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want, have := jsonKeys(t, encoded), jsonKeys(t, got)
+	for key := range want {
+		if _, ok := have[key]; !ok {
+			t.Errorf("--json has no %q key; the client API sends it", key)
+		}
+	}
+
+	for key := range have {
+		if _, ok := want[key]; !ok {
+			t.Errorf("--json has a %q key the client API does not send", key)
+		}
+	}
+
+	for _, key := range nullKeys {
+		if value, ok := have[key]; ok && string(value) != "null" {
+			t.Errorf("--json has %q: %s, want null", key, value)
+		}
+	}
+}
+
+// TestProjectJSONIsTheClientAPIs: list --json and show --json print the
+// client API's types, null fields included.
+func TestProjectJSONIsTheClientAPIs(t *testing.T) {
+	setupCLI(t)
+
+	if _, printed, err := runCLI(t, "project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"); err != nil {
+		t.Fatalf("create: %v\n%s", err, printed)
+	}
+
+	// The project has no job the runner keeps and nothing installed.
+	stdout, printed, err := runCLI(t, "project", "show", "demo", "--json")
+	if err != nil {
+		t.Fatalf("show --json: %v\n%s", err, printed)
+	}
+
+	wantAPIKeys(t, []byte(stdout), api.ProjectDetail{}, "job_id", "installed_version_id", "last_installed_version_id")
+
+	var detail api.ProjectDetail
+
+	dec := json.NewDecoder(strings.NewReader(stdout))
+	dec.DisallowUnknownFields()
+
+	if err := dec.Decode(&detail); err != nil {
+		t.Fatalf("show --json is not an api.ProjectDetail: %v\n%s", err, stdout)
+	}
+
+	if detail.Name != "demo" || detail.State != string(local.StateNotInstalled) || detail.VersionCount != 1 ||
+		detail.LatestVersion == nil || *detail.LatestVersion != 1 || detail.Remotes == nil {
+		t.Errorf("show --json = %+v, want demo, not_installed, version 1, remotes []", detail)
+	}
+
+	stdout, printed, err = runCLI(t, "project", "list", "--json")
+	if err != nil {
+		t.Fatalf("list --json: %v\n%s", err, printed)
+	}
+
+	var listed []json.RawMessage
+	if err := json.Unmarshal([]byte(stdout), &listed); err != nil || len(listed) != 1 {
+		t.Fatalf("list --json wrote %q (%v), want an array of one project", stdout, err)
+	}
+
+	wantAPIKeys(t, listed[0], api.ProjectSummary{}, "job_id")
 }

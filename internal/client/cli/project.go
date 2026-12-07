@@ -17,6 +17,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nebari-dev/nebi/internal/artifact"
+	"github.com/nebari-dev/nebi/internal/client/api"
+	"github.com/nebari-dev/nebi/internal/client/apiconv"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 )
@@ -350,18 +352,23 @@ func runProjectList(ctx context.Context, s *service, outputJson bool) error {
 		return err
 	}
 
-	if len(projects) == 0 {
-		if outputJson {
-			return writeJSON([]local.ProjectSummary{})
+	// --json prints the client API's types, so the output is the same
+	// when an owner's client API answers the command: an ID that is not
+	// set is null, not left out. The list is the array itself, without the
+	// envelope of GET /projects.
+	if outputJson {
+		out := make([]api.ProjectSummary, len(projects))
+		for i, p := range projects {
+			out[i] = apiconv.ProjectSummary(p)
 		}
 
+		return writeJSON(out)
+	}
+
+	if len(projects) == 0 {
 		fmt.Fprintln(os.Stderr, "No tracked projects. Run 'nebi project create' to create one.")
 
 		return nil
-	}
-
-	if outputJson {
-		return writeJSON(projects)
 	}
 
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
@@ -398,8 +405,9 @@ func runProjectShow(ctx context.Context, s *service, name string, outputJson boo
 		return err
 	}
 
+	// As in list, --json prints the client API's type.
 	if outputJson {
-		return writeJSON(p)
+		return writeJSON(apiconv.ProjectDetail(p))
 	}
 
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)

@@ -233,6 +233,14 @@ func TestOCICheck(t *testing.T) {
 		{"no credentials, registry asks for a token", bearer, "", "", nil},
 		{"no credentials, registry refuses with 403", func(r *testRegistry) { r.denyAnonymous = true }, "", "", nil},
 		{"server error", func(r *testRegistry) { r.status = http.StatusServiceUnavailable }, "", "", ErrUnreachable},
+		// A token server's 4xx is its refusal of the credentials, and with
+		// no credentials there is nothing for it to refuse.
+		{"bearer, token server refuses with 400", func(r *testRegistry) { bearer(r); r.tokenStatus = http.StatusBadRequest }, "u", "right", ErrAuthFailed},
+		{"no credentials, token server refuses with 403", func(r *testRegistry) { bearer(r); r.tokenStatus = http.StatusForbidden }, "", "", nil},
+		{"no credentials, token server refuses with 400", func(r *testRegistry) { bearer(r); r.tokenStatus = http.StatusBadRequest }, "", "", nil},
+		// A 400 from /v2/ itself is not a registry's answer.
+		{"credentials, /v2/ answers 400", func(r *testRegistry) { r.status = http.StatusBadRequest }, "u", "right", ErrUnreachable},
+		{"no credentials, /v2/ answers 400", func(r *testRegistry) { r.status = http.StatusBadRequest }, "", "", ErrUnreachable},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -1629,6 +1637,96 @@ func TestOCICheckRedirect(t *testing.T) {
 			both(t, base, ErrUnreachable)
 		})
 	}
+
+	// Where the page is and what it answers makes no difference, as long
+	// as it is not /v2/: a path that only starts like it, a page on another
+	// host, an error page.
+	for _, page := range []struct {
+		name   string
+		to     string
+		status int
+	}{
+		{"a page answering 400", "/maintenance", http.StatusBadRequest},
+		{"a page answering 404", "/gone", http.StatusNotFound},
+		{"a page answering 500", "/error", http.StatusInternalServerError},
+		{"a path under /v2/", "/v2/login", http.StatusOK},
+		{"a path that starts with /v2", "/v2x", http.StatusOK},
+	} {
+		t.Run("to "+page.name, func(t *testing.T) {
+			base := serve(func(w http.ResponseWriter, req *http.Request) {
+				if req.URL.Path == "/v2/" {
+					http.Redirect(w, req, page.to, http.StatusFound)
+					return
+				}
+				w.WriteHeader(page.status)
+			})
+			both(t, base, ErrUnreachable)
+		})
+	}
+	t.Run("to a page on another host", func(t *testing.T) {
+		other := serve(func(w http.ResponseWriter, req *http.Request) {})
+		base := serve(func(w http.ResponseWriter, req *http.Request) {
+			http.Redirect(w, req, other+"/welcome", http.StatusFound)
+		})
+		both(t, base, ErrUnreachable)
+	})
+	// /v2 without the slash is the registry's own path too: what it
+	// answers counts as /v2/ answering it would.
+	t.Run("to /v2 without the slash, which asks for credentials", func(t *testing.T) {
+		base := serve(func(w http.ResponseWriter, req *http.Request) {
+			switch user, pass, _ := req.BasicAuth(); {
+			case req.URL.Path == "/v2/":
+				http.Redirect(w, req, "/v2", http.StatusMovedPermanently)
+			case user != "u" || pass != "s3cr3t":
+				w.Header().Set("WWW-Authenticate", `Basic realm="registry"`)
+				w.WriteHeader(http.StatusUnauthorized)
+			}
+		})
+		both(t, base, nil)
+		cfg := RegistryConfig{Kind: KindOCI, Host: strings.TrimPrefix(base, "http://"), PlainHTTP: true, Username: "u", Secret: "wrong"}
+		b, err := newOCIRegistry(cfg, &http.Client{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantErr(t, "Check with refused credentials", b.Check(ctx), ErrAuthFailed)
+	})
+	t.Run("to /v2 without the slash, which answers 400", func(t *testing.T) {
+		base := serve(func(w http.ResponseWriter, req *http.Request) {
+			if req.URL.Path == "/v2/" {
+				http.Redirect(w, req, "/v2", http.StatusMovedPermanently)
+				return
+			}
+			w.WriteHeader(http.StatusBadRequest)
+		})
+		both(t, base, ErrUnreachable)
+	})
+	// The credentials are for the host that was saved. A host that /v2/ is
+	// redirected to is not sent them, so one that asks for them refuses.
+	t.Run("to /v2/ on another host, which asks for credentials", func(t *testing.T) {
+		var mu sync.Mutex
+		sawCredentials := false
+		other := serve(func(w http.ResponseWriter, req *http.Request) {
+			if _, _, ok := req.BasicAuth(); ok {
+				mu.Lock()
+				sawCredentials = true
+				mu.Unlock()
+			}
+			w.Header().Set("WWW-Authenticate", `Basic realm="registry"`)
+			w.WriteHeader(http.StatusUnauthorized)
+		})
+		base := serve(func(w http.ResponseWriter, req *http.Request) {
+			http.Redirect(w, req, other+req.URL.Path, http.StatusTemporaryRedirect)
+		})
+		wantErr(t, "Check with credentials", check(t, base, true), ErrAuthFailed)
+		if err := check(t, base, false); err != nil {
+			t.Errorf("Check without credentials: %v", err)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if sawCredentials {
+			t.Error("the credentials were sent to the host /v2/ was redirected to")
+		}
+	})
 
 	// The registry may be served from another host, as long as it is
 	// still /v2/ there.

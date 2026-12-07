@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -539,6 +540,123 @@ func TestFollowJobLogsReconnects(t *testing.T) {
 	defer mu.Unlock()
 	if len(lastEventIDs) != 2 || lastEventIDs[0] != "" || lastEventIDs[1] != "4" {
 		t.Fatalf("Last-Event-ID per request %q", lastEventIDs)
+	}
+}
+
+// Reconnects that deliver output do not count towards giving up, however
+// many there are.
+func TestFollowJobLogsReconnectsWhileOutputArrives(t *testing.T) {
+	const connections = 2 * (maxIdleReconnects + 1)
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := requests.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		if n <= connections {
+			// One byte of output, then the connection closes without done.
+			fmt.Fprintf(w, "id: %d\nevent: log\ndata: \"x\"\n\n", n)
+			return
+		}
+		fmt.Fprintf(w, "event: done\ndata: {\"id\":%q,\"project_id\":%q,\"status\":\"completed\"}\n\n", uuid.NewString(), uuid.NewString())
+	}))
+	t.Cleanup(srv.Close)
+
+	var out bytes.Buffer
+	final, err := NewClient(srv.URL, testToken, srv.Client()).FollowJobLogs(waitCtx(t), uuid.New(), -1, jobs.LogWriter(&out))
+	if err != nil || final.Status != string(jobs.StatusCompleted) {
+		t.Fatalf("FollowJobLogs = %+v, %v after %d requests", final, err, requests.Load())
+	}
+	if want := strings.Repeat("x", connections); out.String() != want {
+		t.Fatalf("output %q, want %q", out.String(), want)
+	}
+}
+
+// The kept output of a job arrives as one event, and each of its bytes can
+// take six as JSON: the follower reads an event of that size.
+func TestFollowJobLogsLargestEvent(t *testing.T) {
+	o := newOwner(t)
+	payload := bytes.Repeat([]byte{0x01}, jobs.DefaultLogLimit)
+	id := submit(t, o.runner, func(_ context.Context, log io.Writer) error {
+		_, _ = log.Write(payload)
+		return nil
+	})
+	if _, err := o.runner.Wait(waitCtx(t), id); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	final, err := o.client().FollowJobLogs(waitCtx(t), id, -1, jobs.LogWriter(&out))
+	if err != nil || final.Status != string(jobs.StatusCompleted) {
+		t.Fatalf("FollowJobLogs = %+v, %v", final, err)
+	}
+	if !bytes.Equal(out.Bytes(), payload) {
+		t.Fatalf("%d bytes arrived, want the %d the job wrote", out.Len(), len(payload))
+	}
+}
+
+// The version a job recorded reaches Wait's result from both sources.
+func TestWaitReturnsVersionID(t *testing.T) {
+	sources(t, func(t *testing.T, m *jobs.Memory, src JobSource) {
+		version := uuid.New()
+		id := submit(t, m, func(ctx context.Context, _ io.Writer) error {
+			jobs.ReportVersion(ctx, version)
+			return nil
+		})
+		res, err := Wait(waitCtx(t), src, id, io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Job.VersionID == nil || *res.Job.VersionID != version {
+			t.Fatalf("version %v, want %s", res.Job.VersionID, version)
+		}
+	})
+}
+
+// Ctrl-C on a file removal in this process does not stop it: Wait says so
+// and follows the job to its end.
+func TestWaitInterruptLeavesFileRemovalRunning(t *testing.T) {
+	m := jobs.NewMemory(jobs.Options{})
+	t.Cleanup(m.Close)
+	release := make(chan struct{})
+	j, err := m.Submit(context.Background(), uuid.New(), jobs.TypeDeleteFiles, func(_ context.Context, log io.Writer) error {
+		io.WriteString(log, "removing\n")
+		<-release
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	finish := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(finish)
+
+	ctx, interrupt := context.WithCancel(context.Background())
+	defer interrupt()
+	out := newSyncBuffer()
+	type result struct {
+		res Result
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		res, err := Wait(ctx, Runner(m), j.ID, out)
+		done <- result{res, err}
+	}()
+	out.waitFor(t, "removing\n")
+	interrupt()
+	out.waitFor(t, "cannot be stopped part way")
+	select {
+	case r := <-done:
+		t.Fatalf("Wait returned %+v, %v while the job was running", r.res, r.err)
+	default:
+	}
+	finish()
+
+	select {
+	case r := <-done:
+		if r.err != nil || r.res.Detached || r.res.Job.Status != jobs.StatusCompleted || r.res.ExitCode() != ExitCompleted {
+			t.Fatalf("result %+v, %v", r.res, r.err)
+		}
+	case <-time.After(timeout):
+		t.Fatal("Wait did not return")
 	}
 }
 

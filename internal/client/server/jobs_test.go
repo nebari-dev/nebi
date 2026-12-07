@@ -594,6 +594,33 @@ func TestStreamKeepsCharactersWhole(t *testing.T) {
 	f.readDone(t)
 }
 
+// Bytes held back as the start of a character still go out when the rest
+// never arrives: before a skipped event, because the gap follows them, and
+// before done. Their event ids stay the byte offsets after them.
+func TestEventStreamSendsHeldBytes(t *testing.T) {
+	rec := httptest.NewRecorder()
+	es := startEventStream(rec)
+	// 0xc3 starts a two-byte character.
+	if err := es.chunk(jobs.LogChunk{Data: []byte("a\xc3"), Next: 2}); err != nil {
+		t.Fatal(err)
+	}
+	// The reader fell 5 bytes behind: bytes 2 to 6 are gone.
+	if err := es.chunk(jobs.LogChunk{Skipped: 5, Data: []byte("b\xc3"), Next: 9}); err != nil {
+		t.Fatal(err)
+	}
+	es.done(api.Job{ID: "job"})
+
+	want := "id: 1\nevent: log\ndata: \"a\"\n\n" +
+		"id: 2\nevent: log\ndata: \"\\ufffd\"\n\n" +
+		"id: 7\nevent: skipped\ndata: 5\n\n" +
+		"id: 8\nevent: log\ndata: \"b\"\n\n" +
+		"id: 9\nevent: log\ndata: \"\\ufffd\"\n\n" +
+		"event: done\ndata: {\"id\":\"job\""
+	if got := rec.Body.String(); !strings.HasPrefix(got, want) {
+		t.Fatalf("stream\n%q\nwant it to start with\n%q", got, want)
+	}
+}
+
 func TestStreamReportsSkippedOutput(t *testing.T) {
 	e := newJobEnvWith(t, jobs.Options{LogLimit: 10})
 	srv := httptest.NewServer(e.h)

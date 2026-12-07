@@ -420,6 +420,10 @@ func (s *Service) UpdateRegistry(ctx context.Context, req UpdateRegistryRequest)
 // RemoveRegistry deletes a registry and its secret. If the secret cannot
 // be deleted, the registry is kept and the store's error is returned, as in
 // AddRegistry.
+//
+// The secret is deleted from the store in use. One saved while
+// NEBI_SECRETS_KEY was set differently is in the other store and stays
+// there; see OpenSecretStore.
 func (s *Service) RemoveRegistry(ctx context.Context, id uuid.UUID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

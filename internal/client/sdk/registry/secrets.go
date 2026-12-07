@@ -54,6 +54,13 @@ const (
 // ever stored in plaintext: with no key and no keyring, registries without
 // credentials work and storing a secret returns ErrNoSecretStore.
 //
+// Setting or unsetting NEBI_SECRETS_KEY changes which store is used, and
+// nothing is moved between them. Secrets saved before the change stay in
+// the store that is no longer used: their registries show no secret until
+// the key is set back or the secret is entered again, and removing a
+// registry deletes its secret from the store in use only, not from the
+// other one.
+//
 // A store's Kind tells the API and the CLI which one is in use.
 func OpenSecretStore(dataDir, key string) (SecretStore, error) {
 	if key != "" {

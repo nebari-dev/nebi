@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/nebari-dev/nebi/internal/limits"
 	"oras.land/oras-go/v2/registry/remote/retry"
 )
 
@@ -115,7 +116,8 @@ type Registry interface {
 	Stat(ctx context.Context, ref Ref) (*Object, error)
 
 	// Put stores the bundle under repository and tag. Progress lines go
-	// to log.
+	// to log. A file over the size limits is refused with
+	// ErrBundleTooLarge before anything is stored.
 	Put(ctx context.Context, repository, tag string, b Bundle, log io.Writer) (*Object, error)
 
 	// Get fetches the two files ref names.
@@ -166,9 +168,10 @@ var (
 	ErrReferenceNotFound = errors.New("reference not found in the store")
 	// ErrNotNebiBundle: what the reference names is not a nebi bundle.
 	ErrNotNebiBundle = errors.New("not a nebi bundle")
-	// ErrBundleCorrupt: the bytes read do not match the hashes recorded
-	// for them.
-	ErrBundleCorrupt = errors.New("bundle content does not match its recorded hash")
+	// ErrBundleCorrupt: the stored bundle is damaged: the bytes read do
+	// not match the hashes recorded for them, or a file the bundle lists is
+	// missing from the store.
+	ErrBundleCorrupt = errors.New("the stored bundle is damaged")
 	// ErrBundleTooLarge: a file is over the size limits in internal/limits,
 	// or the manifest or the assets are over the caps an implementation
 	// sets itself (the OCI one: maxManifestBytes and maxAssetBytes).
@@ -205,6 +208,22 @@ func pageLimit(p Page) int {
 		return defaultPageLimit
 	}
 	return p.Limit
+}
+
+// checkBundleSize refuses a bundle with a file over the size limits in
+// internal/limits, which every Get would refuse to read.
+func checkBundleSize(b Bundle) error {
+	lim := limits.Defaults()
+	for _, f := range []struct {
+		name  string
+		data  []byte
+		limit int
+	}{{"pixi.toml", b.Manifest, lim.ManifestBytes}, {"pixi.lock", b.Lock, lim.LockBytes}} {
+		if len(f.data) > f.limit {
+			return fmt.Errorf("%w: %s is %d bytes, over %d", ErrBundleTooLarge, f.name, len(f.data), f.limit)
+		}
+	}
+	return nil
 }
 
 // cut returns the first limit names, and the cursor for the next page

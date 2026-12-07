@@ -36,6 +36,13 @@ func newMemoryEnv(t *testing.T) contractEnv {
 			m.repos[repository].tags[tag] = id
 		},
 		requests: func() int { return len(m.Calls()) },
+		store: func(repository, tag string, b Bundle) {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			if _, err := m.store(repository, tag, b, nil); err != nil {
+				t.Fatalf("storing %s:%s: %v", repository, tag, err)
+			}
+		},
 	}
 }
 

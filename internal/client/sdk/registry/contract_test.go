@@ -31,6 +31,9 @@ type contractEnv struct {
 	// requests counts what the implementation has asked of its store so
 	// far: requests to the registry, or calls the in-memory one recorded.
 	requests func() int
+	// store keeps a bundle under repository and tag without Put's checks,
+	// as another publisher might.
+	store func(repository, tag string, b Bundle)
 }
 
 func bundle(name string) Bundle {
@@ -230,17 +233,28 @@ func runContract(t *testing.T, newEnv func(t *testing.T) contractEnv) {
 	})
 
 	t.Run("SizeLimits", func(t *testing.T) {
-		b := newEnv(t).registry
+		env := newEnv(t)
+		b := env.registry
 		lim := limits.Defaults()
 		bigManifest := Bundle{Manifest: bytes.Repeat([]byte("#"), lim.ManifestBytes+1), Lock: bundle("a").Lock}
-		mustPut(t, b, "env", "big-manifest", bigManifest)
-		_, _, err := b.Get(ctx, Ref{Repository: "env", Tag: "big-manifest"})
+		bigLock := Bundle{Manifest: bundle("a").Manifest, Lock: bytes.Repeat([]byte("#"), lim.LockBytes+1)}
+
+		// Put refuses what every Get would refuse, and stores nothing.
+		for name, bun := range map[string]Bundle{"manifest": bigManifest, "lock": bigLock} {
+			_, err := b.Put(ctx, "env", "v1", bun, io.Discard)
+			wantErr(t, "Put of a "+name+" over the limit", err, ErrBundleTooLarge)
+		}
+		_, err := b.Stat(ctx, Ref{Repository: "env", Tag: "v1"})
+		wantErr(t, "Stat after refused Puts", err, ErrReferenceNotFound)
+
+		// Stored by another publisher, they are refused while reading.
+		env.store("env", "big-manifest", bigManifest)
+		_, _, err = b.Get(ctx, Ref{Repository: "env", Tag: "big-manifest"})
 		wantErr(t, "Get of a manifest over the limit", err, ErrBundleTooLarge)
 		_, _, err = b.GetManifest(ctx, Ref{Repository: "env", Tag: "big-manifest"})
 		wantErr(t, "GetManifest of a manifest over the limit", err, ErrBundleTooLarge)
 
-		bigLock := Bundle{Manifest: bundle("a").Manifest, Lock: bytes.Repeat([]byte("#"), lim.LockBytes+1)}
-		mustPut(t, b, "env", "big-lock", bigLock)
+		env.store("env", "big-lock", bigLock)
 		_, _, err = b.Get(ctx, Ref{Repository: "env", Tag: "big-lock"})
 		wantErr(t, "Get of a lock over the limit", err, ErrBundleTooLarge)
 		if _, _, err := b.GetManifest(ctx, Ref{Repository: "env", Tag: "big-lock"}); err != nil {

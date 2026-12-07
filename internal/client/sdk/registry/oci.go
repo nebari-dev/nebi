@@ -166,7 +166,13 @@ func (b *ociRegistry) mapError(ctx context.Context, err error) error {
 		return fmt.Errorf("%w: %w", ErrDenied, err)
 	case isResp && resp.StatusCode == http.StatusUnauthorized:
 		if b.tokenLacksScope(ctx, resp) {
-			return fmt.Errorf("%w: %w", ErrDenied, err)
+			refused := b.credentialsRefused(ctx)
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return fmt.Errorf("%w: %w", ctxErr, err)
+			}
+			if !refused {
+				return fmt.Errorf("%w: %w", ErrDenied, err)
+			}
 		}
 		return fmt.Errorf("%w: %w", ErrAuthFailed, err)
 	case isResp && resp.StatusCode == http.StatusNotFound, errors.Is(err, errdef.ErrNotFound):
@@ -178,16 +184,42 @@ func (b *ociRegistry) mapError(ctx context.Context, err error) error {
 }
 
 // tokenLacksScope reports whether a registry's 401 refused a token that was
-// fetched with credentials. A token server checks the credentials before
-// it hands out a token, so such a refusal means the token lacks the scope:
+// fetched with credentials. Most token servers check the credentials before
+// they hand out a token, so such a refusal means the token lacks the scope:
 // distribution's token auth answers that with 401 and insufficient_scope,
-// not 403.
+// not 403. credentialsRefused tells it from wrong credentials.
 func (b *ociRegistry) tokenLacksScope(ctx context.Context, resp *errcode.ErrorResponse) bool {
 	if b.anonymous || resp.URL == nil {
 		return false
 	}
 	scheme, err := b.client.Cache.GetScheme(ctx, resp.URL.Host)
 	return err == nil && scheme == auth.SchemeBearer
+}
+
+// credentialsRefused reports whether the registry refuses the credentials
+// for a request that needs no scope, GET /v2/. Some token servers (Harbor's)
+// hand out an anonymous token for wrong credentials when a scope is asked
+// for, and the registry then refuses that token with 401, as it refuses a
+// token without the scope. Asked for no scope, the token server refuses the
+// credentials itself, or the registry refuses the token. Any other answer,
+// such as an unreachable store, is not taken as a refusal.
+func (b *ociRegistry) credentialsRefused(ctx context.Context) bool {
+	reg, err := b.registry()
+	if err != nil {
+		return false
+	}
+	err = reg.Ping(ctx)
+	var resp *errcode.ErrorResponse
+	if !errors.As(err, &resp) {
+		return false
+	}
+	var authErr *authError
+	if errors.As(err, &authErr) {
+		// The token server answered: ghcr.io refuses wrong credentials
+		// with 403, the others with 401.
+		return resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden
+	}
+	return resp.StatusCode == http.StatusUnauthorized
 }
 
 func hasCode(resp *errcode.ErrorResponse, code string) bool {
@@ -215,6 +247,22 @@ func refused(err error, statuses ...int) bool {
 		}
 	}
 	return false
+}
+
+// blobMissing reports whether a blob fetch was answered with 404.
+func blobMissing(err error) bool {
+	var resp *errcode.ErrorResponse
+	return errors.Is(err, errdef.ErrNotFound) || (errors.As(err, &resp) && resp.StatusCode == http.StatusNotFound)
+}
+
+// blobError maps an error from fetching a blob the manifest lists. The
+// manifest was found, so a blob the registry does not have means the
+// stored bundle is damaged, not that the reference is missing.
+func (b *ociRegistry) blobError(ctx context.Context, desc ocispec.Descriptor, err error) error {
+	if ctx.Err() == nil && blobMissing(err) {
+		return fmt.Errorf("%w: the registry has no blob %s", ErrBundleCorrupt, desc.Digest)
+	}
+	return b.mapError(ctx, err)
 }
 
 // fetchError maps an error from reading content that is verified against
@@ -376,7 +424,7 @@ func (b *ociRegistry) fetchFile(ctx context.Context, repo *remote.Repository, de
 	}
 	rc, err := repo.Blobs().Fetch(ctx, desc)
 	if err != nil {
-		return nil, fmt.Errorf("fetching %s: %w", name, b.mapError(ctx, err))
+		return nil, fmt.Errorf("fetching %s: %w", name, b.blobError(ctx, desc, err))
 	}
 	defer rc.Close()
 	data, err := content.ReadAll(rc, desc)
@@ -430,6 +478,9 @@ func (b *ociRegistry) Put(ctx context.Context, repository, tag string, bun Bundl
 		return nil, err
 	}
 	if err := checkTag(tag); err != nil {
+		return nil, err
+	}
+	if err := checkBundleSize(bun); err != nil {
 		return nil, err
 	}
 	if log == nil {

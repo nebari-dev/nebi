@@ -188,6 +188,15 @@ func (m *MemoryRegistry) Put(ctx context.Context, repository, tag string, b Bund
 	if err := checkTag(tag); err != nil {
 		return nil, err
 	}
+	if err := checkBundleSize(b); err != nil {
+		return nil, err
+	}
+	return m.store(repository, tag, b, log)
+}
+
+// store keeps b under repository and tag, as Put does once its checks
+// pass. The caller holds m.mu.
+func (m *MemoryRegistry) store(repository, tag string, b Bundle, log io.Writer) (*Object, error) {
 	if log == nil {
 		log = io.Discard
 	}

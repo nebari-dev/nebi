@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nebari-dev/nebi/internal/limits"
 	"github.com/nebari-dev/nebi/internal/oci"
 	"github.com/opencontainers/go-digest"
 	specs "github.com/opencontainers/image-spec/specs-go"
@@ -52,6 +53,11 @@ func ociEnv(t *testing.T, reg *testRegistry) contractEnv {
 			}
 		},
 		requests: func() int { return len(reg.requestLog()) },
+		store: func(repository, tag string, b Bundle) {
+			reg.pushManifestTo(repository, tag, oci.MediaTypePixiConfig,
+				testLayer{oci.MediaTypePixiToml, "pixi.toml", b.Manifest},
+				testLayer{oci.MediaTypePixiLock, "pixi.lock", b.Lock})
+		},
 	}
 }
 
@@ -76,8 +82,14 @@ type testLayer struct {
 // for bundles the OCI implementation would not write itself.
 func (r *testRegistry) pushManifest(tag, configMediaType string, layers ...testLayer) {
 	r.t.Helper()
+	r.pushManifestTo("env", tag, configMediaType, layers...)
+}
+
+// pushManifestTo is pushManifest into the given repository.
+func (r *testRegistry) pushManifestTo(repository, tag, configMediaType string, layers ...testLayer) {
+	r.t.Helper()
 	ctx := context.Background()
-	repo := r.repository("env")
+	repo := r.repository(repository)
 	push := func(mediaType string, data []byte, annotations map[string]string) ocispec.Descriptor {
 		desc := ocispec.Descriptor{MediaType: mediaType, Digest: digest.FromBytes(data), Size: int64(len(data)), Annotations: annotations}
 		if err := repo.Push(ctx, desc, bytes.NewReader(data)); err != nil {
@@ -173,6 +185,7 @@ func TestOCICheck(t *testing.T) {
 		{"basic, username without secret", basic, "u", "", ErrAuthFailed},
 		{"bearer, accepted", bearer, "u", "right", nil},
 		{"bearer, refused by the token server", bearer, "u", "wrong", ErrAuthFailed},
+		{"bearer, token server lenient with a scope", func(r *testRegistry) { bearer(r); r.lenientToken = true }, "u", "wrong", ErrAuthFailed},
 		{"bearer, token server fails", func(r *testRegistry) { bearer(r); r.tokenStatus = http.StatusBadGateway }, "u", "right", ErrUnreachable},
 		// With no credentials there is nothing to accept: a registry that
 		// answers is reachable, as public registries that refuse an
@@ -234,6 +247,26 @@ func TestOCITypedErrors(t *testing.T) {
 			wantErr(t, fmt.Sprintf("Stat (bearer %v)", bearer), err, ErrAuthFailed)
 		}
 	})
+	// A token server that hands wrong credentials an anonymous token
+	// (Harbor's, when a scope is asked for): the registry refuses that token
+	// with 401, as it refuses one without the scope, and /v2/ tells them
+	// apart.
+	t.Run("wrong credentials, lenient token server", func(t *testing.T) {
+		reg := newTestRegistry(t)
+		obj := mustPut(t, reg.open("", ""), "env", "v1", bundle("a"))
+		reg.set(func(r *testRegistry) { r.user, r.pass, r.bearer, r.lenientToken = "u", "right", true, true })
+		b := reg.open("u", "wrong")
+		_, err := b.Put(ctx, "env", "v2", bundle("b"), io.Discard)
+		wantErr(t, "Put", err, ErrAuthFailed)
+		_, err = b.Stat(ctx, ref)
+		wantErr(t, "Stat", err, ErrAuthFailed)
+		wantErr(t, "Delete", b.Delete(ctx, "env", obj.ID), ErrAuthFailed)
+		_, _, err = b.ListTags(ctx, "env", Page{})
+		wantErr(t, "ListTags", err, ErrAuthFailed)
+		if errors.Is(err, ErrDenied) {
+			t.Errorf("wrong credentials are reported as denied: %v", err)
+		}
+	})
 	t.Run("needs credentials and got none", func(t *testing.T) {
 		for _, bearer := range []bool{false, true} {
 			reg := newTestRegistry(t)
@@ -272,7 +305,11 @@ func TestOCITypedErrors(t *testing.T) {
 		for _, bearer := range []bool{false, true} {
 			reg := newTestRegistry(t)
 			obj := mustPut(t, reg.open("", ""), "env", "v1", bundle("a"))
-			reg.set(func(r *testRegistry) { r.user, r.pass, r.bearer, r.readOnly = "u", "right", bearer, true })
+			// The lenient token server only changes what wrong
+			// credentials get.
+			reg.set(func(r *testRegistry) {
+				r.user, r.pass, r.bearer, r.readOnly, r.lenientToken = "u", "right", bearer, true, bearer
+			})
 			b := reg.open("u", "right")
 			_, err := b.Put(ctx, "env", "v2", bundle("b"), io.Discard)
 			wantErr(t, fmt.Sprintf("Put (bearer %v)", bearer), err, ErrDenied)
@@ -863,6 +900,7 @@ func TestOCIInvalidNamesMakeNoRequest(t *testing.T) {
 	b.Delete(ctx, "env name", "sha256:"+sha256Hex(nil))
 	b.ListTags(ctx, "Env", Page{})
 	b.ListRepositories(ctx, "Ns", Page{})
+	b.Put(ctx, "env", "v1", Bundle{Lock: make([]byte, limits.Defaults().LockBytes+1)}, io.Discard)
 	if got := reg.requestLog(); len(got) != 0 {
 		t.Errorf("requests made: %q", got)
 	}
@@ -1198,7 +1236,8 @@ func TestOCIWriteAssets(t *testing.T) {
 		lock := testLayer{oci.MediaTypePixiLock, "pixi.lock", a.Lock}
 		deep := strings.Repeat("a/", maxAssetPathDepth) + "f.txt"
 		long := strings.Repeat(strings.Repeat("b", 31)+"/", maxAssetPathBytes/32) + "f.txt"
-		for i, title := range []string{"../escape.txt", "/abs.txt", "data/../../escape.txt", `dir\file.txt`, "Pixi.toml", "ok.txt", deep, long} {
+		// ok.txt/inner and OK.TXT/inner need ok.txt to be a directory.
+		for i, title := range []string{"../escape.txt", "/abs.txt", "data/../../escape.txt", `dir\file.txt`, "Pixi.toml", "ok.txt", deep, long, "ok.txt/inner", "OK.TXT/inner"} {
 			tag := fmt.Sprintf("unsafe%d", i)
 			// The safe title is paired with an unsafe one, so nothing at
 			// all may be written.
@@ -1527,6 +1566,60 @@ func TestMakeDirs(t *testing.T) {
 		var made []string
 		if err := makeDirs(context.Background(), root, []string{"f/g.txt"}, &made); err == nil {
 			t.Error("makeDirs through a file returned no error")
+		}
+	})
+}
+
+// A blob the manifest lists but the registry does not have is a damaged
+// bundle, not a missing reference: the tag was found.
+func TestOCIMissingBlob(t *testing.T) {
+	ctx := context.Background()
+	reg := newTestRegistry(t)
+	b := reg.open("", "")
+	a := bundle("a")
+	ref := Ref{Repository: "env", Tag: "v1"}
+	mustPut(t, b, "env", "v1", a)
+	missing := func(data []byte) func() {
+		d := digest.FromBytes(data).String()
+		reg.set(func(r *testRegistry) { r.missingBlobs[d] = true })
+		return func() { reg.set(func(r *testRegistry) { delete(r.missingBlobs, d) }) }
+	}
+	wantCorrupt := func(what string, err error) {
+		t.Helper()
+		wantErr(t, what, err, ErrBundleCorrupt)
+		if errors.Is(err, ErrReferenceNotFound) {
+			t.Errorf("%s: a missing blob is reported as a missing reference: %v", what, err)
+		}
+	}
+
+	t.Run("Get without the lock", func(t *testing.T) {
+		defer missing(a.Lock)()
+		got, _, err := b.Get(ctx, ref)
+		wantCorrupt("Get", err)
+		if got != nil {
+			t.Error("Get returned a bundle with its error")
+		}
+		if _, err := b.Stat(ctx, ref); err != nil {
+			t.Errorf("Stat: %v", err)
+		}
+	})
+	t.Run("GetManifest without the manifest", func(t *testing.T) {
+		defer missing(a.Manifest)()
+		_, _, err := b.GetManifest(ctx, ref)
+		wantCorrupt("GetManifest", err)
+	})
+	t.Run("WriteAssets without an asset", func(t *testing.T) {
+		asset := []byte("asset")
+		reg.pushManifest("assets", oci.MediaTypePixiConfig,
+			testLayer{oci.MediaTypePixiToml, "pixi.toml", a.Manifest},
+			testLayer{oci.MediaTypePixiLock, "pixi.lock", a.Lock},
+			testLayer{oci.MediaTypeNebiAsset, "data/f.txt", asset})
+		defer missing(asset)()
+		dir := t.TempDir()
+		err := b.(AssetFetcher).WriteAssets(ctx, Ref{Repository: "env", Tag: "assets"}, dir)
+		wantCorrupt("WriteAssets", err)
+		if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+			t.Errorf("WriteAssets left %d entries", len(entries))
 		}
 	})
 }

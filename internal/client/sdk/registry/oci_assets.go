@@ -211,7 +211,7 @@ func (b *ociRegistry) writeAsset(ctx context.Context, repo *remote.Repository, f
 	}
 	rc, err := repo.Blobs().Fetch(ctx, desc)
 	if err != nil {
-		return b.mapError(ctx, err)
+		return b.blobError(ctx, desc, err)
 	}
 	defer rc.Close()
 	vr := content.NewVerifyReader(rc, desc)
@@ -326,7 +326,9 @@ func normalizeForCollision(p string) string {
 	return strings.ToLower(norm.NFC.String(p))
 }
 
-// validateAssetPaths checks each path and that no two collide.
+// validateAssetPaths checks each path, that no two collide, and that no
+// path is also a directory another path is in (a and a/b): makeDirs would
+// make the directory, and the file could not be written.
 func validateAssetPaths(paths []string) error {
 	seen := make(map[string]string, len(paths))
 	for _, p := range paths {
@@ -338,6 +340,14 @@ func validateAssetPaths(paths []string) error {
 			return fmt.Errorf("%s: case-insensitive collision with %s", p, prev)
 		}
 		seen[key] = p
+	}
+	for _, p := range paths {
+		key := normalizeForCollision(p)
+		for i := strings.LastIndexByte(key, '/'); i > 0; i = strings.LastIndexByte(key[:i], '/') {
+			if prev, ok := seen[key[:i]]; ok {
+				return fmt.Errorf("%s: in a directory that collides with the file %s", p, prev)
+			}
+		}
 	}
 	return nil
 }

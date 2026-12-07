@@ -61,11 +61,18 @@ type testRegistry struct {
 	denyAnonymous bool
 	// tokenStatus, when set, is the status /token answers every request
 	// with.
-	tokenStatus     int
+	tokenStatus int
+	// lenientToken hands wrong credentials an anonymous token when a scope
+	// is asked for, and refuses them only without one, as Harbor's token
+	// server does.
+	lenientToken    bool
 	deletesDisabled bool
 	noCatalog       bool
 	// refuseEmptyBlob answers 404 to a GET of the empty blob, as Quay does.
 	refuseEmptyBlob bool
+	// missingBlobs answers 404 to a GET of these blobs, by digest, as a
+	// registry that lost a blob its manifest lists does.
+	missingBlobs map[string]bool
 	// ignoreTagPaging answers every tag listing with all tags, ignoring n
 	// and last, as registry:2 (distribution 2.8) does, and in no
 	// particular order (here reversed).
@@ -173,6 +180,7 @@ func (r *testRegistry) start(t *testing.T) {
 	r.tokens = map[string]bool{}
 	r.failUpload = map[string]bool{}
 	r.corrupt = map[string]bool{}
+	r.missingBlobs = map[string]bool{}
 	r.manifests = map[string]fakeManifest{}
 	r.truncate = map[string]bool{}
 	r.maxCatalogEntries = 1000
@@ -281,7 +289,7 @@ func (r *testRegistry) serveToken(w http.ResponseWriter, req *http.Request) {
 	}
 	user, pass, hasBasic := req.BasicAuth()
 	grants := hasBasic && user == r.user && pass == r.pass
-	if hasBasic && !grants {
+	if hasBasic && !grants && !(r.lenientToken && req.URL.Query().Get("scope") != "") {
 		writeRegError(w, http.StatusUnauthorized, "UNAUTHORIZED", "bad credentials")
 		return
 	}
@@ -385,7 +393,7 @@ func (r *testRegistry) serveV2(w http.ResponseWriter, req *http.Request) {
 		blob := path[strings.LastIndex(path, "/")+1:]
 		r.mu.Lock()
 		corrupt := r.corrupt[blob]
-		refuse := r.refuseEmptyBlob && blob == emptyDigest
+		refuse := r.refuseEmptyBlob && blob == emptyDigest || r.missingBlobs[blob]
 		truncate := r.truncate[blob]
 		r.mu.Unlock()
 		if refuse {

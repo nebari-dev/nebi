@@ -121,14 +121,12 @@ func TestProjectCommandsInProcess(t *testing.T) {
 		t.Fatalf("list --json: %v\n%s", err, printed)
 	}
 
-	var listed []struct {
-		Name string `json:"name"`
-	}
+	var listed api.ProjectList
 	if err := json.Unmarshal([]byte(stdout), &listed); err != nil {
 		t.Fatalf("list --json wrote %q: %v", stdout, err)
 	}
 
-	if len(listed) != 1 || listed[0].Name != "demo2" {
+	if len(listed.Projects) != 1 || listed.Projects[0].Name != "demo2" {
 		t.Errorf("list --json = %+v, want the one project demo2", listed)
 	}
 
@@ -464,8 +462,15 @@ func TestProjectCreatePackageCommaIsNotAList(t *testing.T) {
 		t.Fatalf("list --json: %v\n%s", err, printed)
 	}
 
-	if strings.TrimSpace(stdout) != "[]" {
-		t.Errorf("list --json wrote %q, want no project", stdout)
+	// No project is an empty list in the envelope, as GET /projects
+	// answers it: never null, never a bare array.
+	var empty map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(stdout), &empty); err != nil {
+		t.Fatalf("list --json wrote %q: %v", stdout, err)
+	}
+
+	if len(empty) != 1 || strings.TrimSpace(string(empty["projects"])) != "[]" {
+		t.Errorf("list --json wrote %q, want {\"projects\": []}", stdout)
 	}
 }
 
@@ -556,8 +561,8 @@ func wantAPIKeys(t *testing.T, got []byte, apiType any, nullKeys ...string) {
 	}
 }
 
-// TestProjectJSONIsTheClientAPIs: list --json and show --json print the
-// client API's types, null fields included.
+// TestProjectJSONIsTheClientAPIs: list --json and show --json print what
+// GET /projects and GET /projects/{name} answer, null fields included.
 func TestProjectJSONIsTheClientAPIs(t *testing.T) {
 	setupCLI(t)
 
@@ -592,10 +597,16 @@ func TestProjectJSONIsTheClientAPIs(t *testing.T) {
 		t.Fatalf("list --json: %v\n%s", err, printed)
 	}
 
-	var listed []json.RawMessage
-	if err := json.Unmarshal([]byte(stdout), &listed); err != nil || len(listed) != 1 {
-		t.Fatalf("list --json wrote %q (%v), want an array of one project", stdout, err)
+	// The list is the body of GET /projects: the same envelope with the
+	// same keys, holding the same summaries.
+	wantAPIKeys(t, []byte(stdout), api.ProjectList{})
+
+	var listed struct {
+		Projects []json.RawMessage `json:"projects"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &listed); err != nil || len(listed.Projects) != 1 {
+		t.Fatalf("list --json wrote %q (%v), want an api.ProjectList of one project", stdout, err)
 	}
 
-	wantAPIKeys(t, listed[0], api.ProjectSummary{}, "job_id")
+	wantAPIKeys(t, listed.Projects[0], api.ProjectSummary{}, "job_id")
 }

@@ -354,12 +354,12 @@ func runProjectList(ctx context.Context, s *service, outputJson bool) error {
 
 	// --json prints the client API's types, so the output is the same
 	// when an owner's client API answers the command: an ID that is not
-	// set is null, not left out. The list is the array itself, without the
-	// envelope of GET /projects.
+	// set is null, not left out. The list is the body of GET /projects,
+	// envelope included.
 	if outputJson {
-		out := make([]api.ProjectSummary, len(projects))
+		out := api.ProjectList{Projects: make([]api.ProjectSummary, len(projects))}
 		for i, p := range projects {
-			out[i] = apiconv.ProjectSummary(p)
+			out.Projects[i] = apiconv.ProjectSummary(p)
 		}
 
 		return writeJSON(out)

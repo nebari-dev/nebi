@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"strconv"
 
 	"github.com/google/uuid"
@@ -57,7 +58,7 @@ func apiToLocalCreateProjectRequest(req api.CreateProjectRequest) local.CreatePr
 // projectCreate godoc
 //
 //	@Summary		Create a project
-//	@Description	Writes the project directory and pixi.toml, records the project and starts its create job, which solves the lock file and records version 1 (and installs it with install). Set exactly one of spec and manifest. The project is listed at once, in state creating; when the create job fails it stays, in state lock_failed.
+//	@Description	Writes the project directory and pixi.toml, records the project and starts its create job, which solves the lock file and records version 1 (and installs it with install). Set exactly one of spec and manifest. path, when given, must be absolute. The project is listed at once, in state creating; when the create job fails it stays, in state lock_failed.
 //	@Tags			projects
 //	@Accept			json
 //	@Produce		json
@@ -69,12 +70,18 @@ func apiToLocalCreateProjectRequest(req api.CreateProjectRequest) local.CreatePr
 //	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
 //	@Failure		409		{object}	api.ErrorResponse	"name_taken, path_taken or path_not_empty"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
-//	@Failure		422		{object}	api.ErrorResponse	"invalid_name, no_platform, invalid_manifest or invalid_tag; or invalid_path when path is a file, or the directory or its pixi.toml cannot be created there"
+//	@Failure		422		{object}	api.ErrorResponse	"invalid_name, no_platform, invalid_manifest or invalid_tag; or invalid_path when path is not absolute, is a file, or the directory or its pixi.toml cannot be created there"
 //	@Router			/projects [post]
 func (s *server) projectCreate(w http.ResponseWriter, r *http.Request) error {
 	var req api.CreateProjectRequest
 	if err := decodeBody(w, r, &req); err != nil {
 		return err
+	}
+	// The SDK resolves a relative path against the working directory, and
+	// a leading ~ against the home directory, of this process, which is
+	// not where the client that sent the request means.
+	if req.Path != "" && !filepath.IsAbs(req.Path) {
+		return fmt.Errorf("%w: path %q must be absolute", local.ErrInvalidPath, req.Path)
 	}
 	p, j, err := s.opts.Service.CreateProject(r.Context(), apiToLocalCreateProjectRequest(req))
 	if err != nil {

@@ -17,8 +17,8 @@ const (
 	// CodeInvalidTag: a tag fails the tag rule or is reserved.
 	CodeInvalidTag = "invalid_tag"
 	// CodeInvalidPath: the path of a new project cannot be a project
-	// directory: it is a file, or the directory or its pixi.toml cannot be
-	// created there. The message says which.
+	// directory: it is not absolute, it is a file, or the directory or its
+	// pixi.toml cannot be created there. The message says which.
 	CodeInvalidPath = "invalid_path"
 	// CodeNameTaken: another project has the name, ignoring case.
 	CodeNameTaken = "name_taken"
@@ -59,8 +59,9 @@ type ProjectSpec struct {
 // spec and manifest.
 type CreateProjectRequest struct {
 	Name string `json:"name" example:"data-science"`
-	// Path is the project directory. Empty means the default path, which
-	// GET /projects/default-path returns.
+	// Path is the project directory. It must be absolute: a relative path,
+	// or one that starts with ~, is refused with invalid_path. Empty means
+	// the default path, which GET /projects/default-path returns.
 	Path string       `json:"path,omitempty" example:"/home/me/nebi-projects/data-science"`
 	Spec *ProjectSpec `json:"spec,omitempty"`
 	// Manifest is a raw pixi.toml.

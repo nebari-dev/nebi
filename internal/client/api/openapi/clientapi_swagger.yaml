@@ -25,8 +25,9 @@ definitions:
         type: string
       path:
         description: |-
-          Path is the project directory. Empty means the default path, which
-          GET /projects/default-path returns.
+          Path is the project directory. It must be absolute: a relative path,
+          or one that starts with ~, is refused with invalid_path. Empty means
+          the default path, which GET /projects/default-path returns.
         example: /home/me/nebi-projects/data-science
         type: string
       spec:
@@ -766,9 +767,9 @@ paths:
       - application/json
       description: Writes the project directory and pixi.toml, records the project
         and starts its create job, which solves the lock file and records version
-        1 (and installs it with install). Set exactly one of spec and manifest. The
-        project is listed at once, in state creating; when the create job fails it
-        stays, in state lock_failed.
+        1 (and installs it with install). Set exactly one of spec and manifest. path,
+        when given, must be absolute. The project is listed at once, in state creating;
+        when the create job fails it stays, in state lock_failed.
       parameters:
       - description: The new project
         in: body
@@ -806,8 +807,8 @@ paths:
             $ref: '#/definitions/api.ErrorResponse'
         "422":
           description: invalid_name, no_platform, invalid_manifest or invalid_tag;
-            or invalid_path when path is a file, or the directory or its pixi.toml
-            cannot be created there
+            or invalid_path when path is not absolute, is a file, or the directory
+            or its pixi.toml cannot be created there
           schema:
             $ref: '#/definitions/api.ErrorResponse'
       security:

@@ -205,6 +205,34 @@ func TestCreateProject_Errors(t *testing.T) {
 	}
 }
 
+// The API refuses a path that is not absolute: it would be resolved
+// against the working directory, or the home directory, of the serving
+// process, not of the client that sent it.
+func TestCreateProject_PathMustBeAbsolute(t *testing.T) {
+	e := newJobEnv(t)
+	wd := t.TempDir()
+	t.Chdir(wd)
+
+	for _, path := range []string{"rel/dir", "./rel", "rel", "~/rel", "~"} {
+		t.Run(path, func(t *testing.T) {
+			body := wantError(t, do(e.h, http.MethodPost, api.Prefix+"/projects", withBody(createFakeProjectAtPathBody(t, "relative", path))),
+				http.StatusUnprocessableEntity, "invalid_path")
+			if !strings.Contains(body.Message, "must be absolute") {
+				t.Errorf("message %q does not say the path must be absolute", body.Message)
+			}
+		})
+	}
+
+	if entries, err := os.ReadDir(wd); err != nil || len(entries) != 0 {
+		t.Fatalf("a refused create wrote to the working directory: %v, %v", entries, err)
+	}
+
+	list := decodeResponse[api.ProjectList](t, do(e.h, http.MethodGet, api.Prefix+"/projects"), http.StatusOK)
+	if len(list.Projects) != 0 {
+		t.Fatalf("a refused create left a project: %+v", list.Projects)
+	}
+}
+
 func TestListProjects_Empty(t *testing.T) {
 	e := newJobEnv(t)
 	rec := do(e.h, http.MethodGet, api.Prefix+"/projects")

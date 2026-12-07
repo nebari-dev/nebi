@@ -540,6 +540,9 @@ func parsePackages(in []string) ([]artifact.Package, error) {
 	return pkgs, nil
 }
 
+// errEmptyManifest: the --from-file file has no content.
+var errEmptyManifest = errors.New("file is empty")
+
 func parseCreateProjectFlags(
 	cfg *local.CreateProjectRequest,
 	packages []string,
@@ -553,6 +556,12 @@ func parseCreateProjectFlags(
 
 	if manifestFname != "" {
 		data, err := os.ReadFile(manifestFname)
+		if err == nil && strings.TrimSpace(string(data)) == "" {
+			// The SDK takes an empty manifest for a missing one, and its
+			// error then names the request's fields, not the file.
+			err = &fs.PathError{Op: "read", Path: manifestFname, Err: errEmptyManifest}
+		}
+
 		if err != nil {
 			return fmt.Errorf("unable to read manifest file: %w", err)
 		}

@@ -259,6 +259,10 @@ func TestParseCreateProjectFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if err := os.WriteFile(filepath.Join(dir, "empty.toml"), []byte(" \n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	t.Chdir(dir)
 
 	const (
@@ -282,6 +286,7 @@ func TestParseCreateProjectFlags(t *testing.T) {
 		{name: "from-file", fromFile: "pixi.toml", wantManifest: manifest},
 		{name: "from-file missing", fromFile: "missing.toml", wantErr: errReadFile, wantErrIs: fs.ErrNotExist},
 		{name: "from-file is a directory", fromFile: "sub", wantErr: errReadFile},
+		{name: "from-file is empty", fromFile: "empty.toml", wantErr: errReadFile + "read empty.toml: file is empty"},
 
 		// --from-file with any spec flag; reported before the file is read.
 		{name: "from-file and platform", fromFile: "pixi.toml", platforms: []string{"linux-64"}, wantErr: errCombined},

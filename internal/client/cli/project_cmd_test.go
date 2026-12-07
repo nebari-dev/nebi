@@ -299,6 +299,11 @@ func TestProjectCreateUsageErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	empty := filepath.Join(t.TempDir(), "empty.toml")
+	if err := os.WriteFile(empty, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	testcases := []struct {
 		name      string
 		args      []string
@@ -310,6 +315,7 @@ func TestProjectCreateUsageErrors(t *testing.T) {
 		{name: "bad package", args: []string{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge", "--package", "numpy>="}, wantUsage: true, wantErrIs: artifact.ErrInvalid},
 		{name: "missing manifest file", args: []string{"project", "create", "demo", "--from-file", filepath.Join(t.TempDir(), "missing.toml")}, wantErrIs: fs.ErrNotExist},
 		{name: "manifest file is a directory", args: []string{"project", "create", "demo", "--from-file", t.TempDir()}},
+		{name: "manifest file is empty", args: []string{"project", "create", "demo", "--from-file", empty}, wantErrIs: errEmptyManifest},
 	}
 
 	for _, tc := range testcases {

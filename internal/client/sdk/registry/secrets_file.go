@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -30,6 +31,11 @@ const (
 	// secretsFileVersion is the layout of the secrets file. A file with
 	// another version is refused, never guessed at.
 	secretsFileVersion = 1
+
+	// maxSecretsFileBytes is the largest secrets file that is read. It is
+	// far more than any number of registries needs, and keeps a file that
+	// is not this store's from being read into memory without end.
+	maxSecretsFileBytes = 16 << 20
 
 	// minSecretKeyChars is the shortest NEBI_SECRETS_KEY accepted. HKDF is
 	// not a password hash, so a short key could be guessed offline from a
@@ -54,9 +60,8 @@ const (
 )
 
 // secretAAD is the additional data a registry's secret is sealed with. It
-// ties the sealed value to this store, this layout and this registry, so a
-// value moved to another registry's entry, or to the check value, does not
-// open.
+// ties the sealed value to this store and this registry, so a value moved
+// to another registry's entry, or to the check value, does not open.
 func secretAAD(registryID uuid.UUID) string {
 	return secretKeyInfo + "/registry/" + registryID.String()
 }
@@ -189,16 +194,60 @@ func (f *encryptedFileStore) damaged(what string) error {
 	return fmt.Errorf("%w: %s is damaged: %s", ErrSecretStore, f.path, what)
 }
 
+// lockWait is how long a writer waits for the lock before it gives up. A
+// writer holds the lock for one read and one write of a small file, so
+// this is only reached when a process is stuck while holding it.
+var lockWait = 10 * time.Second
+
+// readBytes returns the bytes of the secrets file, and false when there is
+// none. Only a regular file of a sane size is read: not a link, a
+// directory, a named pipe or a device, which could be waited on or read
+// without end.
+func (f *encryptedFileStore) readBytes() ([]byte, bool, error) {
+	info, err := os.Lstat(f.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("%w: %w", ErrSecretStore, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, false, f.damaged("it is not a regular file")
+	}
+	file, err := openSecretsFile(f.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("%w: %w", ErrSecretStore, err)
+	}
+	defer file.Close()
+	// Again, on what was opened: the path could have been given to
+	// something else since the first look.
+	info, err = file.Stat()
+	if err != nil {
+		return nil, false, fmt.Errorf("%w: %w", ErrSecretStore, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, false, f.damaged("it is not a regular file")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxSecretsFileBytes+1))
+	if err != nil {
+		return nil, false, fmt.Errorf("%w: %w", ErrSecretStore, err)
+	}
+	if len(data) > maxSecretsFileBytes {
+		return nil, false, f.damaged(fmt.Sprintf("it is larger than %d bytes", maxSecretsFileBytes))
+	}
+	return data, true, nil
+}
+
 // read returns the secrets file, or nil when there is none. It checks the
 // layout, the version and, with the check value, the key, so nothing is
 // read from or written over a file that was written with another key.
 func (f *encryptedFileStore) read() (*secretsFile, error) {
-	data, err := readFile(f.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrSecretStore, err)
+	data, ok, err := f.readBytes()
+	if err != nil || !ok {
+		return nil, err
 	}
 	var file secretsFile
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -231,13 +280,22 @@ func (f *encryptedFileStore) read() (*secretsFile, error) {
 
 // write replaces the secrets file. It writes a new file created with mode
 // 0600 and renames it over the old one, so a crash never leaves a partial
-// file and a reader sees the old file or the new one.
+// file and a reader sees the old file or the new one. The caller holds the
+// lock.
 func (f *encryptedFileStore) write(file *secretsFile) error {
 	data, err := json.MarshalIndent(file, "", "  ")
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrSecretStore, err)
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(f.path), "."+filepath.Base(f.path)+"-*")
+	// A writer that was killed left its temporary file. The lock is held,
+	// so no writer that takes it has one in use now.
+	tmpPattern := filepath.Join(filepath.Dir(f.path), "."+filepath.Base(f.path)+"-*")
+	if leftovers, err := filepath.Glob(tmpPattern); err == nil {
+		for _, leftover := range leftovers {
+			_ = os.Remove(leftover)
+		}
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(tmpPattern), filepath.Base(tmpPattern))
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrSecretStore, err)
 	}
@@ -258,22 +316,52 @@ func (f *encryptedFileStore) write(file *secretsFile) error {
 	return nil
 }
 
-// update changes the secrets file under the lock that every writer takes,
-// in this process and in others: the CLI and the app share the data
-// directory. The file is read again once the lock is held, so a change
-// another writer made in the meantime is kept. change reports whether it
-// changed anything; when it did not, nothing is written.
+// lock takes the lock that every writer takes, in this process and in
+// others: the CLI and the app share the data directory. It waits up to
+// lockWait for another writer to let go, then gives up, so a process that
+// is stuck while holding the lock does not make every other writer wait
+// for ever. The file is opened again for every try.
+func (f *encryptedFileStore) lock() (release func(), err error) {
+	deadline := time.Now().Add(lockWait)
+	for {
+		file, err := openLockFile(f.lockPath)
+		if err != nil {
+			return nil, fmt.Errorf("%w: opening the lock file: %w", ErrSecretStore, err)
+		}
+		if err := checkLockFile(file); err != nil {
+			file.Close()
+			return nil, fmt.Errorf("%w: the lock file %s cannot be used: %w", ErrSecretStore, f.lockPath, err)
+		}
+		err = tryLockFile(file)
+		if err == nil {
+			return func() {
+				_ = unlockFile(file)
+				file.Close()
+			}, nil
+		}
+		file.Close()
+		if !errors.Is(err, errLockHeld) {
+			return nil, fmt.Errorf("%w: locking %s: %w", ErrSecretStore, f.lockPath, err)
+		}
+		if !time.Now().Before(deadline) {
+			return nil, fmt.Errorf("%w: another process has held the lock %s for more than %s", ErrSecretStore, f.lockPath, lockWait)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// update changes the secrets file under the lock. The file is read again
+// once the lock is held, so a change another writer made in the meantime
+// is kept. change reports whether it changed anything; when it did not,
+// nothing is written.
 func (f *encryptedFileStore) update(change func(*secretsFile) bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	lock, err := os.OpenFile(f.lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	release, err := f.lock()
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrSecretStore, err)
+		return err
 	}
-	defer lock.Close() // closing the file lets go of the lock
-	if err := lockFile(lock); err != nil {
-		return fmt.Errorf("%w: locking %s: %w", ErrSecretStore, f.lockPath, err)
-	}
+	defer release()
 	file, err := f.read()
 	if err != nil {
 		return err

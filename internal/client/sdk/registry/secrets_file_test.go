@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/nebari-dev/nebi/internal/crypto"
@@ -734,5 +735,91 @@ func TestStoreDoesNotPrintKeyMaterial(t *testing.T) {
 	}
 	if got := fmt.Sprint(store); got != "encrypted secret file "+filepath.Join(dir, secretsFileName) {
 		t.Errorf("a store prints as %q", got)
+	}
+}
+
+// TestLockWaitIsBounded holds the lock the way a stuck process would. A
+// writer gives up with ErrSecretStore instead of waiting for ever, and
+// writes once the lock is let go.
+func TestLockWaitIsBounded(t *testing.T) {
+	dir := t.TempDir()
+	store := newTestFileStore(t, dir, testSecretsKey)
+	id := uuid.New()
+	if err := store.Set(id, "old"); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := readSecretsFile(t, dir)
+
+	prev := lockWait
+	lockWait = 300 * time.Millisecond
+	t.Cleanup(func() { lockWait = prev })
+
+	release, err := store.lock()
+	if err != nil {
+		t.Fatalf("lock: %v", err)
+	}
+	other := newTestFileStore(t, dir, testSecretsKey)
+	start := time.Now()
+	err = other.Set(id, "new")
+	if !errors.Is(err, ErrSecretStore) || time.Since(start) < lockWait || time.Since(start) > 10*lockWait {
+		t.Fatalf("Set while the lock is held: got %v after %v, want ErrSecretStore after about %v", err, time.Since(start), lockWait)
+	}
+	if err := other.Delete(id); !errors.Is(err, ErrSecretStore) {
+		t.Fatalf("Delete while the lock is held: got %v, want ErrSecretStore", err)
+	}
+	if after, _ := readSecretsFile(t, dir); !bytes.Equal(before, after) {
+		t.Fatal("a writer without the lock changed the file")
+	}
+	// Readers do not need the lock.
+	if got, err := other.Get(id); err != nil || got != "old" {
+		t.Fatalf("Get while the lock is held: got %q, %v", got, err)
+	}
+
+	// A lock let go within the wait is taken.
+	released := make(chan struct{})
+	go func(after time.Duration) {
+		defer close(released)
+		time.Sleep(after)
+		release()
+	}(lockWait / 3)
+	if err := other.Set(id, "new"); err != nil {
+		t.Fatalf("Set once the lock is let go: %v", err)
+	}
+	<-released
+	if got, err := store.Get(id); err != nil || got != "new" {
+		t.Fatalf("Get: got %q, %v", got, err)
+	}
+}
+
+// A writer that was killed leaves its temporary file. The next writer
+// removes it.
+func TestLeftoverTemporaryFilesAreRemoved(t *testing.T) {
+	dir := t.TempDir()
+	store := newTestFileStore(t, dir, testSecretsKey)
+	if err := store.Set(uuid.New(), "x"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"." + secretsFileName + "-123", "." + secretsFileName + "-456"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("half a file"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unrelated := filepath.Join(dir, "nebi-client.db")
+	if err := os.WriteFile(unrelated, []byte("db"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Set(uuid.New(), "y"); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	if len(names) != 3 {
+		t.Fatalf("the data directory holds %v, want the database, the secrets file and its lock", names)
 	}
 }

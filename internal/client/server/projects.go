@@ -10,6 +10,7 @@ import (
 
 	"github.com/nebari-dev/nebi/internal/artifact"
 	"github.com/nebari-dev/nebi/internal/client/api"
+	"github.com/nebari-dev/nebi/internal/client/apiconv"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 )
 
@@ -25,49 +26,6 @@ func busyDetails(err error) map[string]any {
 		ids[i] = id.String()
 	}
 	return map[string]any{"project_id": busy.ProjectID.String(), "job_ids": ids}
-}
-
-func newProject(p *local.Project) api.Project {
-	return api.Project{
-		ID:                     p.ID.String(),
-		Name:                   p.Name,
-		Path:                   p.Path,
-		ManagedDir:             p.ManagedDir,
-		InstalledVersionID:     nullableID(p.InstalledVersionID),
-		LastInstalledVersionID: nullableID(p.LastInstalledVersionID),
-		CreatedAt:              p.CreatedAt,
-	}
-}
-
-func newProjectSummary(p local.ProjectSummary) api.ProjectSummary {
-	remotes := make([]api.RemoteRef, len(p.Remotes))
-	for i, r := range p.Remotes {
-		remotes[i] = api.RemoteRef{ServerURL: r.ServerURL, RemoteProjectID: r.RemoteProjectID}
-	}
-
-	return api.ProjectSummary{
-		ID:                   p.ID.String(),
-		Name:                 p.Name,
-		Path:                 p.Path,
-		State:                string(p.State),
-		JobID:                nullableID(p.JobID),
-		InstalledVersion:     p.InstalledVersion,
-		LastInstalledVersion: p.LastInstalledVersion,
-		LatestVersion:        p.LatestVersion,
-		SizeBytes:            p.SizeBytes,
-		Remotes:              remotes,
-		CreatedAt:            p.CreatedAt,
-	}
-}
-
-func newProjectDetail(p *local.ProjectDetail) api.ProjectDetail {
-	return api.ProjectDetail{
-		ProjectSummary:         newProjectSummary(p.ProjectSummary),
-		ManagedDir:             p.ManagedDir,
-		InstalledVersionID:     nullableID(p.InstalledVersionID),
-		LastInstalledVersionID: nullableID(p.LastInstalledVersionID),
-		VersionCount:           p.VersionCount,
-	}
 }
 
 // projectID returns the project ID in the path. An ID that is not a UUID
@@ -122,7 +80,7 @@ func (s *server) projectCreate(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusAccepted, api.CreatedProject{Project: newProject(p), Job: newJob(*j, p.Name)})
+	writeJSON(w, http.StatusAccepted, api.CreatedProject{Project: apiconv.Project(p), Job: apiconv.Job(*j, p.Name)})
 	return nil
 }
 
@@ -144,7 +102,7 @@ func (s *server) projectList(w http.ResponseWriter, r *http.Request) error {
 	}
 	out := api.ProjectList{Projects: make([]api.ProjectSummary, len(projects))}
 	for i, p := range projects {
-		out.Projects[i] = newProjectSummary(p)
+		out.Projects[i] = apiconv.ProjectSummary(p)
 	}
 	writeJSON(w, http.StatusOK, out)
 	return nil
@@ -172,7 +130,7 @@ func (s *server) projectGet(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, newProjectDetail(p))
+	writeJSON(w, http.StatusOK, apiconv.ProjectDetail(p))
 	return nil
 }
 
@@ -208,7 +166,7 @@ func (s *server) projectRename(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, newProject(p))
+	writeJSON(w, http.StatusOK, apiconv.Project(p))
 	return nil
 }
 
@@ -248,7 +206,7 @@ func (s *server) projectDelete(w http.ResponseWriter, r *http.Request) error {
 		w.WriteHeader(http.StatusNoContent)
 		return nil
 	}
-	writeJSON(w, http.StatusAccepted, api.JobResponse{Job: newJob(*j, "")})
+	writeJSON(w, http.StatusAccepted, api.JobResponse{Job: apiconv.Job(*j, "")})
 	return nil
 }
 
@@ -305,15 +263,4 @@ func (s *server) projectDefaultPath(w http.ResponseWriter, r *http.Request) erro
 	}
 	writeJSON(w, http.StatusOK, api.ProjectPath{Path: path})
 	return nil
-}
-
-func nullableID(uid *uuid.UUID) *string {
-	if uid == nil {
-		return nil
-	}
-
-	s := uid.String()
-
-	return &s
-
 }

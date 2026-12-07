@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nebari-dev/nebi/internal/client/api"
+	"github.com/nebari-dev/nebi/internal/client/apiconv"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 )
 
@@ -21,18 +22,6 @@ func notCancellableDetails(err error) map[string]any {
 		return nil
 	}
 	return map[string]any{"job_id": nc.JobID.String(), "type": string(nc.Type)}
-}
-
-func newJob(j jobs.Job, projectName string) api.Job {
-	out := api.Job{
-		ID: j.ID.String(), ProjectID: j.ProjectID.String(), ProjectName: projectName,
-		Type: string(j.Type), Status: string(j.Status), Stage: j.Stage, Error: j.Error,
-		CreatedAt: j.CreatedAt, StartedAt: j.StartedAt, FinishedAt: j.FinishedAt,
-	}
-	if j.VersionID != nil {
-		out.VersionID = j.VersionID.String()
-	}
-	return out
 }
 
 // withNames returns the jobs with the names of their projects. The name is
@@ -49,7 +38,7 @@ func (s *server) withNames(r *http.Request, list ...jobs.Job) []api.Job {
 	}
 	out := make([]api.Job, len(list))
 	for i, j := range list {
-		out[i] = newJob(j, names[j.ProjectID])
+		out[i] = apiconv.Job(j, names[j.ProjectID])
 	}
 	return out
 }

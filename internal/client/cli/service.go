@@ -50,8 +50,11 @@ type service struct {
 //
 // TODO: the database, runner and service setup here, and close, copy
 // boot.Start and boot's closeRunner and closeStore. Move them into one
-// package that both use and that does not import server or ui, so the CLI
-// does not embed the web apps.
+// package that both use and that does not import server or ui. Today this
+// package imports boot, and through it server, ui and internal/frontend,
+// so it does not compile without the built web apps in
+// internal/frontend/dist. The linker drops them from a binary that only
+// runs these commands.
 func createService(ctx context.Context) (_ *service, err error) {
 	dataDir, err := boot.DataDir()
 	if err != nil {

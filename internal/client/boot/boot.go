@@ -20,8 +20,9 @@
 //  5. It opens nebi-client.db in the data directory, creating it if
 //     missing, and runs local.Migrate.
 //  6. It builds the job runner, the PixiRunner and the local.Service.
-//  7. It runs RecoverDeletes and RecoverInPlaceSolves, here and nowhere
-//     else.
+//  7. It runs RecoverDeletes and RecoverInPlaceSolves. A CLI command that
+//     takes the owner lock runs them too (internal/client/cli); nothing
+//     runs them without the lock.
 //  8. It publishes owner.json again, with the address and the session
 //     token.
 //  9. It serves the client API, behind the token, and the client UI.

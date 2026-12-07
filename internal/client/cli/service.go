@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/glebarez/sqlite"
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -37,6 +38,10 @@ type service struct {
 	owner  *jobs.Owner
 	db     *gorm.DB
 	runner *jobs.Memory
+
+	// recovering are the file removal jobs recovery started. close waits
+	// for them before it closes the runner.
+	recovering []uuid.UUID
 }
 
 // createService takes the owner lock for the data directory and builds the
@@ -131,6 +136,7 @@ func (s *service) recover(ctx context.Context) {
 	}
 
 	for _, j := range started {
+		s.recovering = append(s.recovering, j.ID)
 		fmt.Fprintf(os.Stderr, "Removing the files of a project whose delete was interrupted (job %s)\n", j.ID)
 	}
 
@@ -139,13 +145,23 @@ func (s *service) recover(ctx context.Context) {
 	}
 }
 
-// close closes the job runner, the SDK service and the database, then
-// releases the owner lock, in that order (see jobs.Owner). It skips what was
-// not opened.
+// close waits for the removals recovery started, closes the job runner, the
+// SDK service and the database, then releases the owner lock, in that order
+// (see jobs.Owner). It skips what was not opened.
 func (s *service) close() error {
 	var errs []error
 
 	if s.runner != nil {
+		// Closing the runner cancels the jobs still pending, and it runs
+		// only a few at a time. The removals recovery started were
+		// announced, and nothing runs them once this process exits, so
+		// they finish first. A removal cannot be cancelled, so there is
+		// no context to end the wait. A job the runner no longer keeps
+		// has finished.
+		for _, id := range s.recovering {
+			_, _ = s.runner.Wait(context.Background(), id)
+		}
+
 		s.runner.Close()
 	}
 

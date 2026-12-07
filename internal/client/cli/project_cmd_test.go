@@ -13,9 +13,9 @@ import (
 	"testing"
 
 	"github.com/nebari-dev/nebi/internal/artifact"
-	"github.com/nebari-dev/nebi/internal/client/boot"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
+	"github.com/nebari-dev/nebi/internal/client/setup"
 )
 
 // setupCLI points the commands at a data directory and a projects
@@ -27,9 +27,9 @@ func setupCLI(t *testing.T) string {
 
 	dataDir := t.TempDir()
 	t.Setenv("NEBI_DATA_DIR", dataDir)
-	t.Setenv(boot.EnvProjectsDir, t.TempDir())
-	// boot.FindPixi returns the variable as it is, so no pixi is looked up.
-	t.Setenv(boot.EnvPixiPath, "fake-pixi")
+	t.Setenv(setup.EnvProjectsDir, t.TempDir())
+	// setup.FindPixi returns the variable as it is, so no pixi is looked up.
+	t.Setenv(setup.EnvPixiPath, "fake-pixi")
 
 	orig := newPixiRunner
 	newPixiRunner = func(context.Context, string) (local.PixiRunner, error) { return fakePixi{}, nil }
@@ -180,7 +180,7 @@ func TestProjectCommandsLockHeld(t *testing.T) {
 		}
 	}
 
-	if _, err := os.Stat(filepath.Join(dataDir, boot.DatabaseFile)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(dataDir, setup.DatabaseFile)); !os.IsNotExist(err) {
 		t.Errorf("a command opened the database without the lock: %v", err)
 	}
 }
@@ -336,7 +336,7 @@ func TestProjectCreateUsageErrors(t *testing.T) {
 	}
 
 	// None of these got as far as taking the lock and opening the database.
-	if _, err := os.Stat(filepath.Join(dataDir, boot.DatabaseFile)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(dataDir, setup.DatabaseFile)); !os.IsNotExist(err) {
 		t.Errorf("a create with bad input opened the database: %v", err)
 	}
 }

@@ -7,16 +7,14 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/glebarez/sqlite"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 
 	"github.com/nebari-dev/nebi/internal/client/api"
-	"github.com/nebari-dev/nebi/internal/client/boot"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/exec"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
+	"github.com/nebari-dev/nebi/internal/client/setup"
 )
 
 // TODO: shared version package that set this value via ldflags at build time
@@ -48,15 +46,16 @@ type service struct {
 // SDK service, as boot.Start does before it serves. On error, it closes what
 // it already opened.
 //
-// TODO: the database, runner and service setup here, and close, copy
-// boot.Start and boot's closeRunner and closeStore. Move them into one
-// package that both use and that does not import server or ui. Today this
-// package imports boot, and through it server, ui and internal/frontend,
-// so it does not compile without the built web apps in
-// internal/frontend/dist. The linker drops them from a binary that only
-// runs these commands.
+// The directories, pixi and the database come from internal/client/setup,
+// which boot uses too. This package must not import boot: boot imports the
+// client API's server, the UI and with it the embedded web apps (see
+// imports_test.go).
+//
+// TODO: the order of the steps here and in close still mirrors boot.Start
+// and boot's closeRunner and closeStore by hand. If they drift apart, move
+// the runner and service setup into setup as well.
 func createService(ctx context.Context) (_ *service, err error) {
-	dataDir, err := boot.DataDir()
+	dataDir, err := setup.DataDir()
 	if err != nil {
 		return nil, err
 	}
@@ -90,18 +89,15 @@ func createService(ctx context.Context) (_ *service, err error) {
 		return nil, fmt.Errorf("publishing owner info: %w", err)
 	}
 
-	pixiPath, err := boot.FindPixi()
+	pixiPath, err := setup.FindPixi()
 	if err != nil {
 		return nil, err
 	}
 
-	// Same settings as boot's openDatabase.
-	dbPath := filepath.Join(owner.Dir(), boot.DatabaseFile)
-	s.db, err = gorm.Open(sqlite.Open(dbPath+"?_pragma=busy_timeout(10000)&_pragma=foreign_keys(ON)"), &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Silent),
-	})
+	dbPath := filepath.Join(owner.Dir(), setup.DatabaseFile)
+	s.db, err = setup.OpenDatabase(dbPath)
 	if err != nil {
-		return nil, fmt.Errorf("opening %s: %w", dbPath, err)
+		return nil, err
 	}
 
 	if err := local.Migrate(s.db); err != nil {
@@ -118,7 +114,7 @@ func createService(ctx context.Context) (_ *service, err error) {
 		DB:          s.db,
 		Jobs:        s.runner,
 		Pixi:        pixi,
-		ProjectsDir: boot.ProjectsDir(),
+		ProjectsDir: setup.ProjectsDir(),
 	})
 	if err != nil {
 		return nil, err

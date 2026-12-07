@@ -15,8 +15,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"github.com/nebari-dev/nebi/internal/client/boot"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
+	"github.com/nebari-dev/nebi/internal/client/setup"
 )
 
 // TestServiceCloseWaitsForRecoveryJobs: close lets every removal that
@@ -90,7 +90,7 @@ func TestProjectCommandFinishesInterruptedDeletes(t *testing.T) {
 	// What a delete leaves when its process stops before the files are
 	// gone: no project row, a record of the removal, and the project
 	// directory moved aside.
-	db, err := gorm.Open(sqlite.Open(filepath.Join(dataDir, boot.DatabaseFile)), &gorm.Config{
+	db, err := gorm.Open(sqlite.Open(filepath.Join(dataDir, setup.DatabaseFile)), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
 	})
 	if err != nil {

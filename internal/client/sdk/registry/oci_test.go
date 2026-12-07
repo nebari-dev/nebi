@@ -1568,6 +1568,118 @@ func TestOCIWriteAssets(t *testing.T) {
 	})
 }
 
+// A host that redirects GET /v2/ to another path is not answering as an OCI
+// registry, whatever that path answers and whether or not credentials were
+// given: a login page's 401 or 403 is not a registry refusing them, and its
+// 200 is not a registry accepting them.
+func TestOCICheckRedirect(t *testing.T) {
+	ctx := context.Background()
+	serve := func(handler http.HandlerFunc) string {
+		srv := httptest.NewServer(handler)
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}
+	check := func(t *testing.T, base string, creds bool) error {
+		t.Helper()
+		cfg := RegistryConfig{Kind: KindOCI, Host: strings.TrimPrefix(base, "http://"), PlainHTTP: true}
+		if creds {
+			cfg.Username, cfg.Secret = "u", "s3cr3t"
+		}
+		b, err := newOCIRegistry(cfg, &http.Client{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b.Check(ctx)
+	}
+	both := func(t *testing.T, base string, want error) {
+		t.Helper()
+		for _, creds := range []bool{false, true} {
+			err := check(t, base, creds)
+			if want == nil && err != nil {
+				t.Errorf("credentials %v: Check: %v", creds, err)
+			}
+			if want != nil {
+				wantErr(t, fmt.Sprintf("Check (credentials %v)", creds), err, want)
+			}
+		}
+	}
+
+	for _, page := range []struct {
+		name      string
+		status    int
+		challenge string
+	}{
+		{"401", http.StatusUnauthorized, ""},
+		{"401 asking for basic auth", http.StatusUnauthorized, `Basic realm="login"`},
+		{"403", http.StatusForbidden, ""},
+		{"200", http.StatusOK, ""},
+	} {
+		t.Run("to a login page answering "+page.name, func(t *testing.T) {
+			base := serve(func(w http.ResponseWriter, req *http.Request) {
+				if req.URL.Path == "/v2/" {
+					http.Redirect(w, req, "/login", http.StatusFound)
+					return
+				}
+				if page.challenge != "" {
+					w.Header().Set("WWW-Authenticate", page.challenge)
+				}
+				w.WriteHeader(page.status)
+				fmt.Fprint(w, "<html>sign in</html>")
+			})
+			both(t, base, ErrUnreachable)
+		})
+	}
+
+	// The registry may be served from another host, as long as it is
+	// still /v2/ there.
+	t.Run("to /v2/ on another host", func(t *testing.T) {
+		other := serve(func(w http.ResponseWriter, req *http.Request) {
+			if req.URL.Path != "/v2/" {
+				http.NotFound(w, req)
+			}
+		})
+		base := serve(func(w http.ResponseWriter, req *http.Request) {
+			http.Redirect(w, req, other+req.URL.Path, http.StatusTemporaryRedirect)
+		})
+		both(t, base, nil)
+	})
+	t.Run("to /v2 without the slash", func(t *testing.T) {
+		base := serve(func(w http.ResponseWriter, req *http.Request) {
+			if req.URL.Path == "/v2/" {
+				http.Redirect(w, req, "/v2", http.StatusMovedPermanently)
+			}
+		})
+		both(t, base, nil)
+	})
+	// The path rule is about where /v2/ ends up, not about the token
+	// server, whose path is its own.
+	t.Run("token server on another path", func(t *testing.T) {
+		reg := newTestRegistry(t)
+		reg.set(func(r *testRegistry) { r.user, r.pass, r.bearer = "u", "right", true })
+		if err := reg.open("u", "right").Check(ctx); err != nil {
+			t.Errorf("Check with accepted credentials: %v", err)
+		}
+		wantErr(t, "Check with refused credentials", reg.open("u", "wrong").Check(ctx), ErrAuthFailed)
+	})
+	// A login page that asks for registry credentials, and a registry that
+	// then answers at /v2/ itself: the answer that counts is the last one.
+	t.Run("redirected only without credentials", func(t *testing.T) {
+		base := serve(func(w http.ResponseWriter, req *http.Request) {
+			_, _, authed := req.BasicAuth()
+			switch {
+			case req.URL.Path == "/v2/" && !authed:
+				http.Redirect(w, req, "/login", http.StatusFound)
+			case req.URL.Path == "/login":
+				w.Header().Set("WWW-Authenticate", `Basic realm="login"`)
+				w.WriteHeader(http.StatusUnauthorized)
+			}
+		})
+		if err := check(t, base, true); err != nil {
+			t.Errorf("Check: %v", err)
+		}
+	})
+}
+
 // A name from a manifest is quoted and cut short in an error: it can hold
 // control characters, and be megabytes long.
 func TestOCIErrorsQuoteManifestNames(t *testing.T) {

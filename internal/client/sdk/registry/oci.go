@@ -103,13 +103,62 @@ func newOCIRegistry(cfg RegistryConfig, client *http.Client) (*ociRegistry, erro
 		host:        cfg.Host,
 		plainHTTP:   cfg.PlainHTTP,
 		anonymous:   cfg.Username == "" && cfg.Secret == "",
-		client:      &auth.Client{Client: client, Cache: authCache{auth.NewCache()}},
+		client:      &auth.Client{Client: tracing(client), Cache: authCache{auth.NewCache()}},
 		maxPageSize: maxListPageSize,
 	}
 	if !b.anonymous {
 		b.client.Credential = auth.StaticCredential(cfg.Host, auth.Credential{Username: cfg.Username, Password: cfg.Secret})
 	}
 	return b, nil
+}
+
+// pingKey is the context key under which Check passes its pingTrace.
+type pingKey struct{}
+
+// pingTrace records where Check's GET /v2/ ended up.
+type pingTrace struct {
+	// ping is the URL Check asked for.
+	ping string
+	// inPing is set while the requests seen are that GET and the redirects
+	// it is sent on, not a request to a token server.
+	inPing bool
+	// final is the URL of the last request made for the GET, after
+	// redirects.
+	final *url.URL
+}
+
+// tracing returns a copy of client whose requests are recorded in the
+// pingTrace of their context, when they have one. The client's own
+// redirect handling can't tell it: on success oras returns no response.
+func tracing(client *http.Client) *http.Client {
+	c := *client
+	c.Transport = traceTransport{client.Transport}
+	return &c
+}
+
+type traceTransport struct{ base http.RoundTripper }
+
+func (t traceTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if trace, ok := req.Context().Value(pingKey{}).(*pingTrace); ok {
+		// A request that follows a redirect carries the response that
+		// redirected it. Any other is a new one: the first is the GET
+		// itself, and later ones are that GET again, with credentials, or
+		// a request to a token server.
+		if req.Response == nil {
+			if trace.ping == "" {
+				trace.ping = req.URL.String()
+			}
+			trace.inPing = req.URL.String() == trace.ping
+		}
+		if trace.inPing {
+			trace.final = req.URL
+		}
+	}
+	base := t.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	return base.RoundTrip(req)
 }
 
 // authCache marks the errors of the authentication step (a token server's
@@ -307,12 +356,27 @@ func (b *ociRegistry) Capabilities() Capabilities {
 // /v2/ request but serve public repositories. /v2/ needs no rights in any
 // repository, so a refusal of credentials there is ErrAuthFailed, never
 // ErrDenied.
+//
+// The answer has to come from /v2/. A host that redirects the request to
+// another path, such as a login page, is not answering as an OCI registry,
+// and is ErrUnreachable whatever that page answers, with or without
+// credentials: its 401 is not a registry refusing them, and its 200 is not
+// one accepting them. A redirect to /v2/ on another host is followed.
 func (b *ociRegistry) Check(ctx context.Context) error {
 	reg, err := b.registry()
 	if err != nil {
 		return err
 	}
-	pingErr := reg.Ping(ctx)
+	trace := &pingTrace{}
+	pingErr := reg.Ping(context.WithValue(ctx, pingKey{}, trace))
+	if final := trace.final; ctx.Err() == nil && final != nil && final.Path != "/v2/" && final.Path != "/v2" {
+		// The URL is not quoted: a redirect can carry a token.
+		err := fmt.Errorf("%w: the host did not answer as an OCI registry: it redirects /v2/ to another path", ErrUnreachable)
+		if pingErr != nil {
+			err = fmt.Errorf("%w: %w", err, pingErr)
+		}
+		return err
+	}
 	err = b.mapError(ctx, pingErr)
 	switch {
 	case err == nil, b.anonymous && errors.Is(err, ErrAuthFailed):

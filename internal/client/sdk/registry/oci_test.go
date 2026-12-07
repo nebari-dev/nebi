@@ -1670,6 +1670,40 @@ func TestOCICheckRedirect(t *testing.T) {
 		})
 		both(t, base, ErrUnreachable)
 	})
+	// A loop is given up on after 10 redirects, by Check and by every
+	// other call, with the client NewRegistry uses too.
+	t.Run("in a loop", func(t *testing.T) {
+		var requests atomic.Int64
+		base := serve(func(w http.ResponseWriter, req *http.Request) {
+			requests.Add(1)
+			http.Redirect(w, req, req.URL.Path+"?again", http.StatusFound)
+		})
+		// A deadline, so that a loop that is followed for ever fails the
+		// test instead of hanging it.
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		cfg := RegistryConfig{Kind: KindOCI, Host: strings.TrimPrefix(base, "http://"), PlainHTTP: true}
+		plain, err := newOCIRegistry(cfg, &http.Client{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Username, cfg.Secret = "u", "s3cr3t"
+		withCredentials, err := NewRegistry(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantErr(t, "Check", plain.Check(ctx), ErrUnreachable)
+		wantErr(t, "Check with credentials", withCredentials.Check(ctx), ErrUnreachable)
+		_, err = plain.Stat(ctx, Ref{Repository: "env", Tag: "v1"})
+		wantErr(t, "Stat", err, ErrUnreachable)
+		if ctx.Err() != nil {
+			t.Fatal("the loop was followed until the deadline")
+		}
+		// 11 requests for each call: the first and 10 redirects.
+		if n := requests.Load(); n > 3*(maxRedirects+1) {
+			t.Fatalf("the loop was followed for %d requests", n)
+		}
+	})
 	// /v2 without the slash is the registry's own path too: what it
 	// answers counts as /v2/ answering it would.
 	t.Run("to /v2 without the slash, which asks for credentials", func(t *testing.T) {

@@ -470,9 +470,10 @@ func runProjectRename(ctx context.Context, s *service, name, newName string) err
 var errDeleteNotImplemented = errors.New("not implemented yet")
 
 func runProjectDelete(ctx context.Context, s *service, cfg local.DeleteProjectOptions) error {
-	// TODO(#664): write delete after this branch is rebased onto
-	// origin/ux-rework-dev. That brings in #694, which removes ErrFilesNotManaged
-	// and adds ErrProtectedPath, the behaviour the delete help describes.
+	// TODO(#664): write delete. The SDK this branch sits on has #694 now:
+	// DeleteFiles removes the whole project directory, and a protected one
+	// is refused with ErrProtectedPath, which is what the delete help
+	// describes.
 	return errDeleteNotImplemented
 }
 

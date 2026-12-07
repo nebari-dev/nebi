@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 
 	"github.com/nebari-dev/nebi/internal/limits"
 	"oras.land/oras-go/v2/registry/remote/retry"
@@ -42,6 +43,22 @@ type RegistryConfig struct {
 	// none. S3 would put its bucket, region and key prefix here.
 	Settings map[string]string
 }
+
+// String masks Secret, so a config can be printed or logged. A pointer
+// to a config uses it too.
+func (c RegistryConfig) String() string {
+	if c.Secret != "" {
+		c.Secret = "***"
+	}
+	type plain RegistryConfig // no String method, so no loop
+	return fmt.Sprintf("%+v", plain(c))
+}
+
+// GoString masks Secret for %#v.
+func (c RegistryConfig) GoString() string { return c.String() }
+
+// LogValue masks Secret for log/slog.
+func (c RegistryConfig) LogValue() slog.Value { return slog.StringValue(c.String()) }
 
 // Bundle is what one version publishes.
 type Bundle struct {

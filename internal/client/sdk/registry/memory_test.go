@@ -36,6 +36,15 @@ func newMemoryEnv(t *testing.T) contractEnv {
 			m.repos[repository].tags[tag] = id
 		},
 		requests: func() int { return len(m.Calls()) },
+		// As a test of the service does: say it, and make the call fail.
+		refuseDeletes: func() {
+			m.SetCapabilities(Capabilities{Delete: Unsupported, Browse: m.Capabilities().Browse})
+			m.Fail("Delete", ErrDeleteUnsupported)
+		},
+		refuseBrowse: func() {
+			m.SetCapabilities(Capabilities{Delete: m.Capabilities().Delete, Browse: Unsupported})
+			m.Fail("ListRepositories", ErrBrowseUnsupported)
+		},
 		store: func(repository, tag string, b Bundle) {
 			m.mu.Lock()
 			defer m.mu.Unlock()

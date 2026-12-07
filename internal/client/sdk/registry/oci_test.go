@@ -52,7 +52,9 @@ func ociEnv(t *testing.T, reg *testRegistry) contractEnv {
 				t.Fatalf("tagging %s: %v", id, err)
 			}
 		},
-		requests: func() int { return len(reg.requestLog()) },
+		requests:      func() int { return len(reg.requestLog()) },
+		refuseDeletes: func() { reg.set(func(r *testRegistry) { r.deletesDisabled = true }) },
+		refuseBrowse:  func() { reg.set(func(r *testRegistry) { r.noCatalog = true }) },
 		store: func(repository, tag string, b Bundle) {
 			reg.pushManifestTo(repository, tag, oci.MediaTypePixiConfig,
 				testLayer{oci.MediaTypePixiToml, "pixi.toml", b.Manifest},
@@ -186,6 +188,7 @@ func TestOCICheck(t *testing.T) {
 		{"bearer, accepted", bearer, "u", "right", nil},
 		{"bearer, refused by the token server", bearer, "u", "wrong", ErrAuthFailed},
 		{"bearer, token server lenient with a scope", func(r *testRegistry) { bearer(r); r.lenientToken = true }, "u", "wrong", ErrAuthFailed},
+		{"basic, credentials refused with 403", func(r *testRegistry) { basic(r); r.status = http.StatusForbidden }, "u", "right", ErrAuthFailed},
 		{"bearer, token server fails", func(r *testRegistry) { bearer(r); r.tokenStatus = http.StatusBadGateway }, "u", "right", ErrUnreachable},
 		// With no credentials there is nothing to accept: a registry that
 		// answers is reachable, as public registries that refuse an

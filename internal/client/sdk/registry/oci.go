@@ -288,7 +288,9 @@ func (b *ociRegistry) Capabilities() Capabilities {
 // Check makes an authenticated request to the registry's /v2/ endpoint.
 // With no credentials there is nothing to accept, so a registry that
 // answers is enough: public registries such as ghcr.io refuse an anonymous
-// /v2/ request but serve public repositories.
+// /v2/ request but serve public repositories. /v2/ needs no rights in any
+// repository, so a refusal of credentials there is ErrAuthFailed, never
+// ErrDenied.
 func (b *ociRegistry) Check(ctx context.Context) error {
 	reg, err := b.registry()
 	if err != nil {
@@ -299,8 +301,10 @@ func (b *ociRegistry) Check(ctx context.Context) error {
 	switch {
 	case err == nil, b.anonymous && errors.Is(err, ErrAuthFailed):
 		return nil
-	case ctx.Err() != nil, errors.Is(err, ErrAuthFailed), errors.Is(err, ErrDenied), errors.Is(err, ErrUnreachable):
+	case ctx.Err() != nil, errors.Is(err, ErrAuthFailed), errors.Is(err, ErrUnreachable):
 		return err
+	case errors.Is(err, ErrDenied):
+		return fmt.Errorf("%w: %w", ErrAuthFailed, pingErr)
 	default:
 		return fmt.Errorf("%w: the host did not answer as an OCI registry: %w", ErrUnreachable, pingErr)
 	}

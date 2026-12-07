@@ -34,6 +34,9 @@ type contractEnv struct {
 	// store keeps a bundle under repository and tag without Put's checks,
 	// as another publisher might.
 	store func(repository, tag string, b Bundle)
+	// refuseDeletes and refuseBrowse make the store one that does not
+	// delete objects, or does not list repositories.
+	refuseDeletes, refuseBrowse func()
 }
 
 func bundle(name string) Bundle {
@@ -457,6 +460,25 @@ func runContract(t *testing.T, newEnv func(t *testing.T) contractEnv) {
 		page, next, err := b.ListTags(ctx, "env", Page{After: "t5"})
 		if err != nil || len(page) != 0 || next != "" {
 			t.Errorf("after the last tag: %+v, %q, %v", page, next, err)
+		}
+	})
+
+	// An optional operation the store can't do returns its typed error, not
+	// an empty result, and changes nothing.
+	t.Run("UnsupportedOperations", func(t *testing.T) {
+		env := newEnv(t)
+		b := env.registry
+		obj := mustPut(t, b, "env", "v1", bundle("a"))
+		env.refuseDeletes()
+		wantErr(t, "Delete", b.Delete(ctx, "env", obj.ID), ErrDeleteUnsupported)
+		if _, err := b.Stat(ctx, Ref{Repository: "env", ID: obj.ID}); err != nil {
+			t.Errorf("the refused Delete removed the object: %v", err)
+		}
+		env.refuseBrowse()
+		names, next, err := b.ListRepositories(ctx, "", Page{})
+		wantErr(t, "ListRepositories", err, ErrBrowseUnsupported)
+		if names != nil || next != "" {
+			t.Errorf("ListRepositories returned %q, %q with its error", names, next)
 		}
 	})
 

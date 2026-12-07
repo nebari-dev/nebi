@@ -93,10 +93,9 @@ func jobFromAPI(j api.Job) (jobs.Job, error) {
 		CreatedAt: j.CreatedAt, StartedAt: j.StartedAt, FinishedAt: j.FinishedAt,
 	}
 	if j.VersionID != "" {
-		v, err := uuid.Parse(j.VersionID)
-		if err != nil {
-			return jobs.Job{}, fmt.Errorf("version id %q from the owner: %w", j.VersionID, err)
-		}
+		// A version ID is a hash, not a UUID, so it is passed on as the
+		// owner sent it.
+		v := j.VersionID
 		out.VersionID = &v
 	}
 	return out, nil

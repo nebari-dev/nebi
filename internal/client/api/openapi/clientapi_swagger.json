@@ -575,9 +575,9 @@
                     "example": "install"
                 },
                 "version_id": {
-                    "description": "VersionID is the project version the job recorded, once it has.",
+                    "description": "VersionID is the ID of the project version the job recorded, once it\nhas: the version's hash, 64 lowercase hex characters.",
                     "type": "string",
-                    "format": "uuid"
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 }
             }
         },

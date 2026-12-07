@@ -46,6 +46,9 @@ var (
 	// ErrInvalidTag: the tag fails the OCI tag grammar, or is reserved
 	// ("latest" or the "sha-" prefix).
 	ErrInvalidTag = errors.New("invalid tag")
+	// ErrAmbiguousVersion: a version ID prefix matches more than one
+	// version of the project.
+	ErrAmbiguousVersion = errors.New("version ID prefix matches more than one version")
 	// ErrOlderBase: the base version is not the latest and AllowOlderBase
 	// is false.
 	ErrOlderBase = errors.New("base version is not the latest version")

@@ -27,7 +27,7 @@ type Type string
 
 const (
 	// TypeCreate solves a new project's lock file (and installs it when
-	// requested) and records version 1.
+	// requested) and records the first version.
 	TypeCreate Type = "create"
 	// TypeCreateVersion solves the lock file of a new version of a project
 	// (and installs it when requested) and records the version.
@@ -119,8 +119,8 @@ type Job struct {
 	Error string `json:"error,omitempty"`
 	// VersionID is the version the job recorded, reported with
 	// ReportVersion. Versions do not point at jobs; the job carries it.
-	VersionID *uuid.UUID `json:"version_id,omitempty"`
-	CreatedAt time.Time  `json:"created_at"`
+	VersionID *string   `json:"version_id,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
 	// StartedAt is nil until the body starts, and stays nil for a job
 	// cancelled while pending.
 	StartedAt  *time.Time `json:"started_at,omitempty"`
@@ -185,7 +185,7 @@ type ctxKey struct{}
 type jobCtx struct {
 	id            uuid.UUID
 	report        func(stage string)
-	reportVersion func(id uuid.UUID)
+	reportVersion func(id string)
 }
 
 // IDFromContext returns the ID of the job whose body is running with ctx.
@@ -207,7 +207,7 @@ func ReportStage(ctx context.Context, stage string) {
 
 // ReportVersion records the version the running job created. It does
 // nothing when ctx does not belong to a job.
-func ReportVersion(ctx context.Context, versionID uuid.UUID) {
+func ReportVersion(ctx context.Context, versionID string) {
 	if jc, ok := ctx.Value(ctxKey{}).(*jobCtx); ok {
 		jc.reportVersion(versionID)
 	}
@@ -384,7 +384,7 @@ func (m *Memory) start(e *entry) {
 			e.job.Stage = stage
 			m.mu.Unlock()
 		},
-		reportVersion: func(versionID uuid.UUID) {
+		reportVersion: func(versionID string) {
 			m.mu.Lock()
 			e.job.VersionID = &versionID
 			m.mu.Unlock()

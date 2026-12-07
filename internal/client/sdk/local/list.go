@@ -59,19 +59,19 @@ type ProjectSummary struct {
 	// a restart has no job.
 	JobID *uuid.UUID `json:"job_id,omitempty"`
 
-	// InstalledVersion is the number of the version nebi last recorded as
+	// InstalledVersion is the ID of the version nebi last recorded as
 	// installed (InstalledVersionID); nil when none is recorded. It is
 	// kept when the environment is no longer on disk, so check State to
 	// know whether it is installed now.
-	InstalledVersion *int `json:"installed_version"`
-	// LastInstalledVersion is the number of the version most recently
+	InstalledVersion *string `json:"installed_version"`
+	// LastInstalledVersion is the ID of the version most recently
 	// installed with success (LastInstalledVersionID); nil when none was.
 	// Unlike InstalledVersion it is kept by an uninstall and a failed
 	// install, so the list can offer to install it again.
-	LastInstalledVersion *int `json:"last_installed_version"`
-	// LatestVersion is the newest version number; nil when there are no
+	LastInstalledVersion *string `json:"last_installed_version"`
+	// LatestVersion is the newest version's ID; nil when there are no
 	// versions.
-	LatestVersion *int `json:"latest_version"`
+	LatestVersion *string `json:"latest_version"`
 
 	// SizeBytes is the cached size of Path on disk. Nil until it has been
 	// computed: sizes are computed in the background, so a project's first
@@ -87,9 +87,7 @@ type ProjectSummary struct {
 // ProjectDetail is one project with everything the list shows and more.
 type ProjectDetail struct {
 	ProjectSummary
-	InstalledVersionID     *uuid.UUID `json:"installed_version_id,omitempty"`
-	LastInstalledVersionID *uuid.UUID `json:"last_installed_version_id,omitempty"`
-	VersionCount           int        `json:"version_count"`
+	VersionCount int `json:"version_count"`
 }
 
 // ListProjects returns every local project, ordered by name. It only reads:
@@ -308,7 +306,7 @@ func (s *Service) ProjectSize(ctx context.Context, id uuid.UUID) (int64, error) 
 // project's jobs. Call it through readProjects, which reads the jobs on
 // both sides of the row so the two are consistent.
 func (s *Service) describe(ctx context.Context, p *Project, projectJobs []jobs.Job) (*ProjectDetail, error) {
-	info, err := s.versionCounts(ctx, p.ID, p.InstalledVersionID, p.LastInstalledVersionID)
+	info, err := s.versionCounts(ctx, p.ID)
 	if err != nil {
 		return nil, fmt.Errorf("reading versions of %s: %w", p.Name, err)
 	}
@@ -325,16 +323,14 @@ func (s *Service) describe(ctx context.Context, p *Project, projectJobs []jobs.J
 			Path:                 p.Path,
 			State:                state,
 			JobID:                jobID,
-			InstalledVersion:     info.Installed,
-			LastInstalledVersion: info.LastInstalled,
+			InstalledVersion:     p.InstalledVersionID,
+			LastInstalledVersion: p.LastInstalledVersionID,
 			LatestVersion:        info.Latest,
 			SizeBytes:            size,
 			Remotes:              []RemoteRef{},
 			CreatedAt:            p.CreatedAt,
 		},
-		InstalledVersionID:     p.InstalledVersionID,
-		LastInstalledVersionID: p.LastInstalledVersionID,
-		VersionCount:           info.Count,
+		VersionCount: info.Count,
 	}, nil
 }
 

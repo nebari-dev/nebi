@@ -1,6 +1,12 @@
 // Package cli holds the client CLI's shared pieces. Wait follows a job to
 // its end, in this process's runner or behind an owner's client API, and
 // Client is the small client of the job endpoints it needs (issue #681).
+//
+// The package reads the client API's contract from internal/client/api. It
+// must not import the API's server (internal/client/server), the
+// composition roots and their startup (boot, web, desktop), the UI
+// (internal/client/ui) or Wails, in its non-test files: that would link
+// them into the CLI. TestImports checks it.
 package cli
 
 import (

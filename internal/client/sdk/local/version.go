@@ -461,10 +461,14 @@ type SetTagRequest struct {
 
 // SetTag creates a tag on a version of the project, or moves an existing
 // one when req.Move is set. Setting a tag on the version it already points
-// at changes nothing. Tags are local to this machine.
+// at changes nothing. Tags are local to this machine. It returns
+// ErrInvalidRequest when req.VersionID is not set.
 func (s *Service) SetTag(ctx context.Context, req SetTagRequest) (*ProjectTag, error) {
 	if err := validateTagName(req.Name); err != nil {
 		return nil, err
+	}
+	if req.VersionID == "" {
+		return nil, fmt.Errorf("%w: a version ID is required", ErrInvalidRequest)
 	}
 	var out ProjectTag
 	err := s.versionTx(ctx, func(tx *gorm.DB) error {

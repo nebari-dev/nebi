@@ -1390,6 +1390,9 @@ func TestTags(t *testing.T) {
 	if _, err := h.svc.SetTag(ctx, SetTagRequest{ProjectID: p.ID, Name: "x", VersionID: strings.Repeat("0", 64)}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown version: want ErrNotFound, got %v", err)
 	}
+	if _, err := h.svc.SetTag(ctx, SetTagRequest{ProjectID: p.ID, Name: "x"}); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("no version: want ErrInvalidRequest, got %v", err)
+	}
 	q, qv1 := h.newProject("tagged-other", false)
 	if _, err := h.svc.SetTag(ctx, SetTagRequest{ProjectID: p.ID, Name: "x", VersionID: qv1.ID}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("version of another project: want ErrNotFound, got %v", err)

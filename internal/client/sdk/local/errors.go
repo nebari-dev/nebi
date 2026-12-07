@@ -17,6 +17,11 @@ var (
 	ErrNoPlatform = errors.New("at least one platform is required")
 	// ErrInvalidManifest: pixi.toml doesn't parse or validate.
 	ErrInvalidManifest = errors.New("invalid pixi.toml")
+	// ErrInvalidPath: the path cannot be a project directory: it is a file,
+	// a directory on the way to it is a file or cannot be read, or the
+	// directory or its pixi.toml cannot be created there. The returned
+	// error also wraps the cause.
+	ErrInvalidPath = errors.New("project path cannot be used")
 	// ErrNameTaken: the name is already used.
 	ErrNameTaken = errors.New("project name is already taken")
 	// ErrPathTaken: the path is already tracked, or is inside or contains

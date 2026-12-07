@@ -94,6 +94,9 @@ func TestAddRegistryRejectsInvalidInput(t *testing.T) {
 		{name: "other scheme", req: AddRegistryRequest{Name: "r", URL: "oci://ghcr.io", Namespace: "x"}},
 		{name: "scheme without slashes", req: AddRegistryRequest{Name: "r", URL: "http:", Namespace: "x"}},
 		{name: "empty port", req: AddRegistryRequest{Name: "r", URL: "ghcr.io:"}},
+		{name: "two ports", req: AddRegistryRequest{Name: "r", URL: "ghcr.io:443:443"}},
+		{name: "IPv6 address without brackets", req: AddRegistryRequest{Name: "r", URL: "http://::1"}},
+		{name: "IPv6 address and port without brackets", req: AddRegistryRequest{Name: "r", URL: "::1:5000"}},
 		{name: "credentials in the URL", req: AddRegistryRequest{Name: "r", URL: "https://bot:tok@ghcr.io"}},
 		{name: "query in the host", req: AddRegistryRequest{Name: "r", URL: "ghcr.io?token=tok"}},
 	}

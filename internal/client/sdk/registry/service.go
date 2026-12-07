@@ -109,10 +109,15 @@ func validHost(host string) bool {
 	if (orasregistry.Reference{Registry: host}).ValidateRegistry() != nil {
 		return false
 	}
-	// ValidateRegistry accepts an empty port, which is also the host left
-	// by a scheme other than http:// or https://, such as "oci:" from
-	// oci://ghcr.io.
-	return !strings.HasSuffix(host, ":")
+	// ValidateRegistry only looks at what follows the last ':'. It accepts
+	// an empty port, which is also the host left by a scheme other than
+	// http:// or https://, such as "oci:" from oci://ghcr.io. It also
+	// accepts a second port and an IPv6 address without brackets, as in
+	// "ghcr.io:443:443" and "::1", which no request can be made to.
+	if strings.HasSuffix(host, ":") {
+		return false
+	}
+	return strings.HasPrefix(host, "[") || strings.Count(host, ":") <= 1
 }
 
 // parseURL splits a registry URL into its host, namespace and whether it

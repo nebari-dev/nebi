@@ -14,56 +14,6 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 )
 
-func TestPackageListComma(t *testing.T) {
-	testcases := []struct {
-		in   string
-		want int
-	}{
-		// No comma.
-		{in: "", want: -1},
-		{in: "numpy", want: -1},
-
-		// A comma before a package name (starts with a letter or '_').
-		{in: "a,b", want: 1},
-		{in: "a,B", want: 1},
-		{in: "a,_b", want: 1},
-		{in: ",a", want: 0},
-
-		// Spaces between the comma and the name.
-		{in: "a, b", want: 1},
-		{in: "a,   b", want: 1},
-
-		// A comma inside a version: not followed by a name.
-		{in: ">=1,<2", want: -1},
-		{in: ">=1, <2", want: -1},
-		{in: ">=1,2", want: -1},
-
-		// Nothing after the comma.
-		{in: "a,", want: -1},
-		{in: "a, ", want: -1},
-
-		// Not a letter or '_'.
-		{in: "a,-b", want: -1},
-		{in: "a,.b", want: -1},
-		{in: "a,@b", want: -1},
-		{in: "a,é", want: -1},
-
-		// The first comma that is followed by a name.
-		{in: ">=1,<2,scipy", want: 6},
-		{in: "a,1,b", want: 3},
-		{in: "a,,b", want: 2},
-		{in: "a,b,c", want: 1},
-	}
-
-	for _, tc := range testcases {
-		t.Run(fmt.Sprintf("%q", tc.in), func(t *testing.T) {
-			if got := packageListComma(tc.in); got != tc.want {
-				t.Errorf("packageListComma(%q) = %d, want %d", tc.in, got, tc.want)
-			}
-		})
-	}
-}
-
 func TestParsePackage(t *testing.T) {
 	testcases := []struct {
 		in        string
@@ -192,23 +142,20 @@ func TestParsePackages(t *testing.T) {
 			},
 		},
 
-		// Several packages in one value: split at a comma followed by a letter or '_'.
-		{in: []string{"numpy,scipy"}, want: []artifact.Package{{Name: "numpy"}, {Name: "scipy"}}},
-		{in: []string{"numpy, scipy>=1"}, want: []artifact.Package{{Name: "numpy"}, {Name: "scipy", Operator: ">=", Constraint: "1"}}},
-		{in: []string{"numpy>=1,scipy"}, want: []artifact.Package{{Name: "numpy", Operator: ">=", Constraint: "1"}, {Name: "scipy"}}},
-		{in: []string{"numpy>=1,scipy>=1"}, want: []artifact.Package{{Name: "numpy", Operator: ">=", Constraint: "1"}, {Name: "scipy", Operator: ">=", Constraint: "1"}}},
-		{in: []string{"numpy>=1,<2,scipy"}, want: []artifact.Package{{Name: "numpy", Operator: ">=", Constraint: "1,<2"}, {Name: "scipy"}}},
-		{in: []string{"a,_b,C"}, want: []artifact.Package{{Name: "a"}, {Name: "_b"}, {Name: "C"}}},
-
-		// A comma not followed by a letter or '_' is not split: passed on, the SDK rejects the name.
+		// A value is one package: a comma never splits it. Repeat --package
+		// for several packages. A comma in the name is passed on, and the
+		// SDK rejects the name; one after the operator is part of the
+		// version.
+		{in: []string{"numpy,scipy"}, want: []artifact.Package{{Name: "numpy,scipy"}}},
+		{in: []string{"numpy, scipy>=1"}, want: []artifact.Package{{Name: "numpy,", Constraint: "scipy>=1"}}},
+		{in: []string{"numpy>=1,scipy"}, want: []artifact.Package{{Name: "numpy", Operator: ">=", Constraint: "1,scipy"}}},
+		{in: []string{"numpy>=1,<2,scipy"}, want: []artifact.Package{{Name: "numpy", Operator: ">=", Constraint: "1,<2,scipy"}}},
+		{in: []string{"python>=3.12,7zip"}, want: []artifact.Package{{Name: "python", Operator: ">=", Constraint: "3.12,7zip"}}},
 		{in: []string{"numpy,"}, want: []artifact.Package{{Name: "numpy,"}}},
 		{in: []string{"numpy,7zip"}, want: []artifact.Package{{Name: "numpy,7zip"}}},
-
-		// Spaces on both sides of the comma.
-		{in: []string{"numpy , scipy"}, want: []artifact.Package{{Name: "numpy"}, {Name: "scipy"}}},
+		{in: []string{", numpy"}, want: []artifact.Package{{Name: ",", Constraint: "numpy"}}},
 
 		// No name.
-		{in: []string{", numpy"}, wantErr: `invalid --package value ", numpy": missing package name`},
 		{in: []string{""}, wantErr: `invalid --package value "": missing package name`},
 		{in: []string{">=1.0"}, wantErr: `invalid --package value ">=1.0": missing package name`},
 
@@ -220,9 +167,6 @@ func TestParsePackages(t *testing.T) {
 
 		// Several values, a later one bad: the error names that value.
 		{in: []string{"numpy", "scipy>="}, wantErr: `invalid --package value "scipy>=": invalid pixi.toml: package "scipy": operator ">=" needs a version`},
-
-		// Several packages in one value, a later one bad: the error names the whole value.
-		{in: []string{"numpy,scipy>="}, wantErr: `invalid --package value "numpy,scipy>=": invalid pixi.toml: package "scipy": operator ">=" needs a version`},
 	}
 
 	for _, tc := range testcases {
@@ -305,7 +249,7 @@ func TestParseCreateProjectFlags(t *testing.T) {
 			name:      "platforms, channels and packages",
 			platforms: []string{"linux-64", "osx-arm64"},
 			channels:  []string{"conda-forge", "bioconda"},
-			packages:  []string{"numpy>=1.26", "python 3.12.*", "scipy,pandas"},
+			packages:  []string{"numpy>=1.26", "python 3.12.*", "scipy", "pandas"},
 			wantSpec: &artifact.Spec{
 				Platforms: []string{"linux-64", "osx-arm64"},
 				Channels:  []string{"conda-forge", "bioconda"},

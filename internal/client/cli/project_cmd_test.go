@@ -437,3 +437,29 @@ func TestProjectCreateJobFails(t *testing.T) {
 		})
 	}
 }
+
+// TestProjectCreatePackageCommaIsNotAList: --package takes one package per
+// flag. A value with a comma is passed on as one package, which the SDK
+// refuses as a package name, and nothing is created.
+func TestProjectCreatePackageCommaIsNotAList(t *testing.T) {
+	setupCLI(t)
+
+	_, printed, err := runCLI(t, "project", "create", "demo",
+		"--platform", "linux-64", "--channel", "conda-forge", "--package", "numpy,scipy")
+	if err == nil {
+		t.Fatal("want an error: numpy,scipy is not a package name")
+	}
+
+	if !errors.Is(err, local.ErrInvalidManifest) || !strings.Contains(err.Error(), `invalid package name "numpy,scipy"`) {
+		t.Errorf("error %q, want ErrInvalidManifest naming the package \"numpy,scipy\"", err)
+	}
+
+	stdout, printed, err := runCLI(t, "project", "list", "--json")
+	if err != nil {
+		t.Fatalf("list --json: %v\n%s", err, printed)
+	}
+
+	if strings.TrimSpace(stdout) != "[]" {
+		t.Errorf("list --json wrote %q, want no project", stdout)
+	}
+}

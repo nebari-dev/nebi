@@ -111,7 +111,7 @@ Examples:
 	f.StringVar(&cfg.Path, "path", "", "Project directory; may be an existing directory that has no pixi.toml. 'nebi project delete --delete-files' removes it with all its contents (default: ~/nebi-projects/<name>, or $NEBI_PROJECTS_DIR/<name> when it is set)")
 	f.StringSliceVar(&cfg.Spec.Platforms, "platform", nil, "Target platform (may be repeated)")
 	f.StringSliceVar(&cfg.Spec.Channels, "channel", nil, "Conda channel (may be repeated)")
-	f.StringArrayVar(&packages, "package", nil, "Package specification (may be repeated)")
+	f.StringArrayVar(&packages, "package", nil, "Package specification, one package per flag (may be repeated)")
 	f.StringVar(&manifestFname, "from-file", "", "Path to a pixi.toml file to use as the manifest; cannot be combined with --platform, --channel or --package")
 	f.StringVar(&cfg.Description, "description", "", "Description written to [workspace].description in pixi.toml")
 	f.StringSliceVar(&cfg.Tags, "tag", nil, "Tag for the project's first version (may be repeated)")
@@ -467,23 +467,6 @@ func runProjectDelete(ctx context.Context, s *service, cfg local.DeleteProjectOp
 	return errDeleteNotImplemented
 }
 
-// packageListComma returns the index of the first comma in s that is followed,
-// after optional spaces, by a letter or '_', or -1 if there is none.
-func packageListComma(s string) int {
-	for i := 0; ; {
-		j := strings.IndexByte(s[i:], ',')
-		if j < 0 {
-			return -1
-		}
-
-		i += j + 1
-		t := strings.TrimLeft(s[i:], " ")
-		if t != "" && (t[0] == '_' || 'a' <= t[0]|0x20 && t[0]|0x20 <= 'z') {
-			return i - 1
-		}
-	}
-}
-
 func parsePackage(s string) (artifact.Package, error) {
 	v := strings.TrimSpace(s)
 	name, rest := v, ""
@@ -513,28 +496,20 @@ func parsePackage(s string) (artifact.Package, error) {
 
 const packageOperatorChar = "=<>!~"
 
+// parsePackages parses the --package values. Each value is one package: a
+// comma is never a separator, so a value such as "numpy,scipy" is passed on
+// as it is and refused as a package name by the SDK. Several packages are
+// given by repeating the flag.
 func parsePackages(in []string) ([]artifact.Package, error) {
 	pkgs := make([]artifact.Package, 0, len(in))
 
 	for _, s := range in {
-		for rest := s; ; {
-			v := rest
-			if i := packageListComma(rest); i >= 0 {
-				v, rest = rest[:i], rest[i+1:]
-			} else {
-				rest = ""
-			}
-
-			p, err := parsePackage(v)
-			if err != nil {
-				return nil, fmt.Errorf("invalid --package value %q: %w", s, err)
-			}
-
-			pkgs = append(pkgs, p)
-			if rest == "" {
-				break
-			}
+		p, err := parsePackage(s)
+		if err != nil {
+			return nil, fmt.Errorf("invalid --package value %q: %w", s, err)
 		}
+
+		pkgs = append(pkgs, p)
 	}
 
 	return pkgs, nil

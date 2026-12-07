@@ -102,8 +102,11 @@ func deriveSecretsKey(key string) ([]byte, error) {
 		problem = "is not valid UTF-8"
 	case strings.TrimSpace(key) != key:
 		problem = "starts or ends with white space, such as a trailing newline"
-	case strings.ContainsFunc(key, unicode.IsControl):
-		problem = "contains a control character"
+	case strings.ContainsFunc(key, func(r rune) bool { return !unicode.IsPrint(r) }):
+		// Not printable: control characters, and characters that are not
+		// seen, such as a zero-width space, a byte order mark, a text
+		// direction mark or a space other than the plain one.
+		problem = "contains a character that is not printable, such as a control or zero-width character"
 	case utf8.RuneCountInString(key) < minSecretKeyChars:
 		problem = fmt.Sprintf("is shorter than %d characters", minSecretKeyChars)
 	}

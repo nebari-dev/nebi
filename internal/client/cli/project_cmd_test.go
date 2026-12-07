@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -180,5 +181,43 @@ func TestProjectCommandsLockHeld(t *testing.T) {
 
 	if _, err := os.Stat(filepath.Join(dataDir, boot.DatabaseFile)); !os.IsNotExist(err) {
 		t.Errorf("a command opened the database without the lock: %v", err)
+	}
+}
+
+// TestProjectDeleteNotImplemented: until delete is written, the command
+// fails instead of exiting 0 with nothing deleted.
+func TestProjectDeleteNotImplemented(t *testing.T) {
+	setupCLI(t)
+
+	if _, printed, err := runCLI(t, "project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"); err != nil {
+		t.Fatalf("create: %v\n%s", err, printed)
+	}
+
+	for _, args := range [][]string{
+		{"project", "delete", "demo"},
+		{"project", "rm", "demo", "--delete-files", "--force"},
+	} {
+		_, printed, err := runCLI(t, args...)
+		if !errors.Is(err, errDeleteNotImplemented) {
+			t.Errorf("%v: error %v, want errDeleteNotImplemented", args, err)
+		}
+
+		if strings.Contains(printed, "Usage:") {
+			t.Errorf("%v: not a usage error, but cobra printed:\n%s", args, printed)
+		}
+	}
+
+	stdout, printed, err := runCLI(t, "project", "list", "--json")
+	if err != nil {
+		t.Fatalf("list --json: %v\n%s", err, printed)
+	}
+
+	if !strings.Contains(stdout, `"name": "demo"`) {
+		t.Errorf("list --json wrote %q, want demo still listed", stdout)
+	}
+
+	// The name is required, as the usage line says.
+	if _, printed, err := runCLI(t, "project", "delete"); err == nil || !strings.Contains(printed, "Usage:") {
+		t.Errorf("delete without a name: error %v, want a usage error; cobra printed:\n%s", err, printed)
 	}
 }

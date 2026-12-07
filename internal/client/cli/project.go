@@ -257,7 +257,7 @@ Examples:
   nebi project delete myproject                           # Delete the project and leave its files in place
   nebi project delete myproject --delete-files            # Also remove the project directory, after confirmation
   nebi project delete myproject --delete-files --force    # Remove the project directory without confirmation`,
-		Args: cobra.MaximumNArgs(1),
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) (err error) {
 			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
 
@@ -421,11 +421,15 @@ func runProjectRename(ctx context.Context, s *service, name, newName string) err
 	return nil
 }
 
+// errDeleteNotImplemented is what 'project delete' returns until it is
+// written, so the command never reports a delete it did not do.
+var errDeleteNotImplemented = errors.New("not implemented yet")
+
 func runProjectDelete(ctx context.Context, s *service, cfg local.DeleteProjectOptions) error {
 	// TODO(#664): write delete after this branch is rebased onto
 	// origin/ux-rework-dev. That brings in #694, which removes ErrFilesNotManaged
 	// and adds ErrProtectedPath, the behaviour the delete help describes.
-	return nil
+	return errDeleteNotImplemented
 }
 
 // packageListComma returns the index of the first comma in s that is followed,

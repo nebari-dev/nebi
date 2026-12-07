@@ -44,6 +44,12 @@ func testOptions(t *testing.T) Options {
 // testOptionsWith is testOptions with a runner built from runnerOpts.
 func testOptionsWith(t *testing.T, runnerOpts jobs.Options) Options {
 	t.Helper()
+	return testOptionsWithPixi(t, runnerOpts, fakePixi{})
+}
+
+// testOptionsWithPixi is testOptionsWith with pixi as the Service's runner.
+func testOptionsWithPixi(t *testing.T, runnerOpts jobs.Options, pixi local.PixiRunner) Options {
+	t.Helper()
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "nebi-client.db")), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
 	})
@@ -60,7 +66,7 @@ func testOptionsWith(t *testing.T, runnerOpts jobs.Options) Options {
 	}
 	runner := jobs.NewMemory(runnerOpts)
 	t.Cleanup(runner.Close)
-	svc, err := local.New(local.Options{DB: db, Jobs: runner, Pixi: fakePixi{}, ProjectsDir: t.TempDir()})
+	svc, err := local.New(local.Options{DB: db, Jobs: runner, Pixi: pixi, ProjectsDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,6 +105,39 @@ func decodeError(t *testing.T, rec *httptest.ResponseRecorder) api.ErrorBody {
 		t.Fatalf("error body %q lacks code, message or details", rec.Body)
 	}
 	return resp.Error
+}
+
+// withBody sets the request's JSON body.
+func withBody(body string) func(*http.Request) {
+	return func(r *http.Request) {
+		r.Body = io.NopCloser(strings.NewReader(body))
+		r.ContentLength = int64(len(body))
+		r.Header.Set("Content-Type", "application/json")
+	}
+}
+
+func decodeResponse[T any](t *testing.T, rec *httptest.ResponseRecorder, status int) T {
+	t.Helper()
+	if rec.Code != status {
+		t.Fatalf("status %d, want %d, body %s", rec.Code, status, rec.Body)
+	}
+	var v T
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatalf("body %q: %v", rec.Body, err)
+	}
+	return v
+}
+
+func wantError(t *testing.T, rec *httptest.ResponseRecorder, status int, code string) api.ErrorBody {
+	t.Helper()
+	if rec.Code != status {
+		t.Fatalf("status %d, want %d %s, body %s", rec.Code, status, code, rec.Body)
+	}
+	body := decodeError(t, rec)
+	if body.Code != code {
+		t.Fatalf("code %s, want %s: %s", body.Code, code, body.Message)
+	}
+	return body
 }
 
 func TestNewRequiresDependencies(t *testing.T) {

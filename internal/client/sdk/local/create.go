@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/google/uuid"
 	"github.com/nebari-dev/nebi/internal/artifact"
@@ -110,6 +111,11 @@ func (s *Service) CreateProject(ctx context.Context, req CreateProjectRequest) (
 		if errors.Is(err, fs.ErrExist) {
 			return nil, nil, fmt.Errorf("%w: %s", ErrPathNotEmpty, dir)
 		}
+		// A directory that exists but cannot be written to is a path the
+		// caller can change; any other failure to write is not.
+		if errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EROFS) {
+			return nil, nil, fmt.Errorf("%w: writing %s: %w", ErrInvalidPath, manifestPath, err)
+		}
 		return nil, nil, fmt.Errorf("writing %s: %w", manifestPath, err)
 	}
 
@@ -184,17 +190,23 @@ func hasPlatform(platforms []string) bool {
 	return false
 }
 
-// createPath returns the absolute, symlink-resolved project directory.
+// createPath returns the absolute, symlink-resolved project directory, or
+// ErrInvalidPath when req.Path cannot be resolved.
 func (s *Service) createPath(req CreateProjectRequest) (string, error) {
 	if req.Path == "" {
 		return s.DefaultProjectPath(req.Name)
 	}
-	return normalizePath(req.Path)
+	dir, err := normalizePath(req.Path)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrInvalidPath, err)
+	}
+	return dir, nil
 }
 
 // checkPathFree returns ErrPathTaken when a project already tracks dir, a
-// directory inside dir or a directory that contains dir, and
-// ErrPathNotEmpty when dir already has a pixi.toml.
+// directory inside dir or a directory that contains dir, ErrPathNotEmpty
+// when dir already has a pixi.toml, and ErrInvalidPath when dir is not a
+// directory or cannot be checked.
 //
 // Nested projects are refused because deleting the outer one with its
 // files would remove the inner one's files too. Directories are compared
@@ -229,27 +241,28 @@ func (s *Service) checkPathFree(ctx context.Context, dir string) error {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil
 	case err != nil:
-		return fmt.Errorf("checking %s: %w", dir, err)
+		return fmt.Errorf("%w: checking %s: %w", ErrInvalidPath, dir, err)
 	case !info.IsDir():
-		return fmt.Errorf("%s exists and is not a directory", dir)
+		return fmt.Errorf("%w: %s exists and is not a directory", ErrInvalidPath, dir)
 	}
 	if _, err := os.Stat(filepath.Join(dir, artifact.ManifestFile)); err == nil {
 		return fmt.Errorf("%w: %s", ErrPathNotEmpty, dir)
 	} else if !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("checking %s: %w", dir, err)
+		return fmt.Errorf("%w: checking %s: %w", ErrInvalidPath, dir, err)
 	}
 	return nil
 }
 
 // ensureDir creates dir when it does not exist and reports whether it did.
+// It returns ErrInvalidPath when dir cannot be checked or created.
 func ensureDir(dir string) (bool, error) {
 	if _, err := os.Stat(dir); err == nil {
 		return false, nil
 	} else if !errors.Is(err, fs.ErrNotExist) {
-		return false, fmt.Errorf("checking %s: %w", dir, err)
+		return false, fmt.Errorf("%w: checking %s: %w", ErrInvalidPath, dir, err)
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return false, fmt.Errorf("creating %s: %w", dir, err)
+		return false, fmt.Errorf("%w: creating %s: %w", ErrInvalidPath, dir, err)
 	}
 	return true, nil
 }

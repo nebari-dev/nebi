@@ -21,6 +21,14 @@ func (s *server) routes(r *router) {
 	r.handle(http.MethodPost, "/jobs/{id}/cancel", s.cancelJob)
 	r.handle(http.MethodGet, "/jobs/{id}/logs", s.jobLogs)
 	r.handle(http.MethodGet, "/jobs/{id}/logs/stream", s.streamJobLogs)
+
+	r.handle(http.MethodPost, "/projects", s.projectCreate)
+	r.handle(http.MethodGet, "/projects", s.projectList)
+	r.handle(http.MethodGet, "/projects/validate-name", s.projectValidateName)
+	r.handle(http.MethodGet, "/projects/default-path", s.projectDefaultPath)
+	r.handle(http.MethodGet, "/projects/{id}", s.projectGet)
+	r.handle(http.MethodPatch, "/projects/{id}", s.projectRename)
+	r.handle(http.MethodDelete, "/projects/{id}", s.projectDelete)
 }
 
 // errorTable maps every SDK error the handlers return to a status and a
@@ -31,4 +39,14 @@ var errorTable = []errorMapping{
 	{Err: local.ErrNotFound, Status: http.StatusNotFound, Code: api.CodeNotFound},
 	{Err: jobs.ErrUnknownJob, Status: http.StatusNotFound, Code: api.CodeUnknownJob},
 	{Err: jobs.ErrNotCancellable, Status: http.StatusConflict, Code: api.CodeNotCancellable, Details: notCancellableDetails},
+	{Err: local.ErrInvalidName, Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidName},
+	{Err: local.ErrNoPlatform, Status: http.StatusUnprocessableEntity, Code: api.CodeNoPlatform},
+	{Err: local.ErrInvalidManifest, Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidManifest},
+	{Err: local.ErrInvalidTag, Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidTag},
+	{Err: local.ErrInvalidPath, Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidPath},
+	{Err: local.ErrNameTaken, Status: http.StatusConflict, Code: api.CodeNameTaken},
+	{Err: local.ErrPathTaken, Status: http.StatusConflict, Code: api.CodePathTaken},
+	{Err: local.ErrPathNotEmpty, Status: http.StatusConflict, Code: api.CodePathNotEmpty},
+	{Err: local.ErrProtectedPath, Status: http.StatusConflict, Code: api.CodeProtectedPath},
+	{Err: local.ErrProjectBusy, Status: http.StatusConflict, Code: api.CodeProjectBusy, Details: busyDetails},
 }

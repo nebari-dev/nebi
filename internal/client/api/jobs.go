@@ -45,3 +45,9 @@ type JobList struct {
 	// Jobs are the matching jobs, newest first.
 	Jobs []Job `json:"jobs"`
 }
+
+// JobResponse is the body of a route that starts a job and returns only
+// that job.
+type JobResponse struct {
+	Job Job `json:"job"`
+}

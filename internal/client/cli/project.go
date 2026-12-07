@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -108,7 +109,7 @@ Examples:
 	}
 
 	f := cmd.Flags()
-	f.StringVar(&cfg.Path, "path", "", "Project directory; may be an existing directory that has no pixi.toml. 'nebi project delete --delete-files' removes it with all its contents (default: ~/nebi-projects/<name>, or $NEBI_PROJECTS_DIR/<name> when it is set)")
+	f.StringVar(&cfg.Path, "path", "", "Project directory, relative to the current directory unless absolute; may be an existing directory that has no pixi.toml. 'nebi project delete --delete-files' removes it with all its contents (default: ~/nebi-projects/<name>, or $NEBI_PROJECTS_DIR/<name> when it is set)")
 	f.StringSliceVar(&cfg.Spec.Platforms, "platform", nil, "Target platform (may be repeated)")
 	f.StringSliceVar(&cfg.Spec.Channels, "channel", nil, "Conda channel (may be repeated)")
 	f.StringArrayVar(&packages, "package", nil, "Package specification, one package per flag (may be repeated)")
@@ -527,6 +528,19 @@ func parseCreateProjectFlags(
 	if manifestFname != "" && buildSpec {
 		return fmt.Errorf(
 			"--from-file cannot be combined with --platform, --channel or --package")
+	}
+
+	// The request carries an absolute path. A relative --path means the
+	// working directory of this command, which the process that creates
+	// the project need not share, and the client API refuses a path that
+	// is not absolute. No --path stays empty, for the SDK's default.
+	if cfg.Path != "" {
+		abs, err := filepath.Abs(cfg.Path)
+		if err != nil {
+			return fmt.Errorf("unable to resolve --path %q: %w", cfg.Path, err)
+		}
+
+		cfg.Path = abs
 	}
 
 	if manifestFname != "" {

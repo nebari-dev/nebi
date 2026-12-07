@@ -336,3 +336,56 @@ func equalSpec(a, b *artifact.Spec) bool {
 		slices.Equal(a.Channels, b.Channels) &&
 		slices.Equal(a.Packages, b.Packages)
 }
+
+// TestParseCreateProjectFlagsAbsolutePath: the request always carries an
+// absolute path, resolved against the working directory of the command. The
+// process that creates the project may be another one, an app that owns
+// the database, with another working directory, and the client API refuses
+// a path that is not absolute. No --path stays empty: the SDK then uses
+// its default.
+func TestParseCreateProjectFlagsAbsolutePath(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile("pixi.toml", []byte("[workspace]\nname = \"x\"\nplatforms = [\"linux-64\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	absolute := filepath.Join(t.TempDir(), "elsewhere")
+
+	testcases := []struct {
+		name string
+		path string
+		want string
+	}{
+		{name: "no path", path: "", want: ""},
+		{name: "relative", path: "proj", want: filepath.Join(cwd, "proj")},
+		{name: "dot", path: ".", want: cwd},
+		{name: "relative, not clean", path: filepath.Join(".", "a", "..", "proj"), want: filepath.Join(cwd, "proj")},
+		{name: "parent", path: "..", want: filepath.Dir(cwd)},
+		{name: "absolute", path: absolute, want: absolute},
+	}
+
+	for _, tc := range testcases {
+		for _, fromFile := range []string{"", "pixi.toml"} {
+			t.Run(fmt.Sprintf("%s, from-file %q", tc.name, fromFile), func(t *testing.T) {
+				cfg := local.CreateProjectRequest{Path: tc.path, Spec: &artifact.Spec{}}
+				if fromFile == "" {
+					cfg.Spec.Platforms, cfg.Spec.Channels = []string{"linux-64"}, []string{"conda-forge"}
+				}
+
+				if err := parseCreateProjectFlags(&cfg, nil, fromFile); err != nil {
+					t.Fatal(err)
+				}
+
+				if cfg.Path != tc.want {
+					t.Errorf("Path = %q, want %q", cfg.Path, tc.want)
+				}
+			})
+		}
+	}
+}

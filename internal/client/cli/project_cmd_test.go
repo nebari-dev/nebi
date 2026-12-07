@@ -463,3 +463,45 @@ func TestProjectCreatePackageCommaIsNotAList(t *testing.T) {
 		t.Errorf("list --json wrote %q, want no project", stdout)
 	}
 }
+
+// TestProjectCreateRelativePath: a relative --path is the directory under
+// the working directory of the command.
+func TestProjectCreateRelativePath(t *testing.T) {
+	setupCLI(t)
+	t.Chdir(t.TempDir())
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The SDK stores the path with symlinks resolved.
+	if cwd, err = filepath.EvalSymlinks(cwd); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, printed, err := runCLI(t, "project", "create", "demo",
+		"--platform", "linux-64", "--channel", "conda-forge", "--path", filepath.Join("work", "demo")); err != nil {
+		t.Fatalf("create: %v\n%s", err, printed)
+	}
+
+	stdout, printed, err := runCLI(t, "project", "show", "demo", "--json")
+	if err != nil {
+		t.Fatalf("show --json: %v\n%s", err, printed)
+	}
+
+	var shown struct {
+		Path string `json:"path"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &shown); err != nil {
+		t.Fatalf("show --json wrote %q: %v", stdout, err)
+	}
+
+	if want := filepath.Join(cwd, "work", "demo"); shown.Path != want {
+		t.Errorf("project path %s, want %s", shown.Path, want)
+	}
+
+	if _, err := os.Stat(filepath.Join(cwd, "work", "demo", artifact.ManifestFile)); err != nil {
+		t.Errorf("no pixi.toml under the working directory: %v", err)
+	}
+}

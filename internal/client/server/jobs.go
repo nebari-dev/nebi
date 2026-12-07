@@ -30,7 +30,7 @@ func newJob(j jobs.Job, projectName string) api.Job {
 		CreatedAt: j.CreatedAt, StartedAt: j.StartedAt, FinishedAt: j.FinishedAt,
 	}
 	if j.VersionID != nil {
-		out.VersionID = j.VersionID.String()
+		out.VersionID = *j.VersionID
 	}
 	return out
 }

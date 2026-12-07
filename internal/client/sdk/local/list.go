@@ -117,6 +117,33 @@ func (s *Service) ListProjects(ctx context.Context) ([]ProjectSummary, error) {
 	return out, nil
 }
 
+// ProjectNames returns the names of the projects with the given IDs, in
+// one query. IDs of projects that do not exist are left out of the map.
+// It reads nothing else, so callers that only show a project's name, such
+// as a job list, need not read the project's state.
+func (s *Service) ProjectNames(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	names := make(map[uuid.UUID]string, len(ids))
+	seen := make(map[uuid.UUID]bool, len(ids))
+	unique := make([]uuid.UUID, 0, len(ids))
+	for _, id := range ids {
+		if !seen[id] {
+			seen[id] = true
+			unique = append(unique, id)
+		}
+	}
+	if len(unique) == 0 {
+		return names, nil
+	}
+	var rows []Project
+	if err := s.db.WithContext(ctx).Select("id", "name").Where("id IN ?", unique).Find(&rows).Error; err != nil {
+		return nil, fmt.Errorf("reading project names: %w", err)
+	}
+	for _, p := range rows {
+		names[p.ID] = p.Name
+	}
+	return names, nil
+}
+
 // GetProject returns one project. Like ListProjects it only reads, its
 // size comes from the cache, and it is read with readProjects.
 func (s *Service) GetProject(ctx context.Context, id uuid.UUID) (*ProjectDetail, error) {

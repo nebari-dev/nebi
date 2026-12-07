@@ -1,0 +1,640 @@
+{
+    "swagger": "2.0",
+    "info": {
+        "description": "The API of the nebi client process (nebi-web or the desktop app) that owns the client database. It listens on 127.0.0.1 only, and answers 403 forbidden_host to a request whose Host header is not its own address. Every route except GET /version needs the session token, as a bearer token or as the session cookie the sign-in URL sets.",
+        "title": "Nebi client API",
+        "contact": {},
+        "version": "1.1"
+    },
+    "basePath": "/api/v1",
+    "paths": {
+        "/capabilities": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Reports what this process can do beyond the common API, such as showing a native folder dialog, so a client knows which controls to show.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "system"
+                ],
+                "summary": "Get the capabilities of the serving process",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.CapabilitiesResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another page",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/desktop/pick-folder": {
+            "post": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Shows the desktop app's native folder dialog and returns the chosen folder. Answers 204 when the user cancels, and 404 when this process has no folder picker (nebi-web); GET /capabilities tells which.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "desktop"
+                ],
+                "summary": "Choose a folder with the native dialog",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.PickFolderResponse"
+                        }
+                    },
+                    "204": {
+                        "description": "The user cancelled the dialog"
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another page",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "folder_picker_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "window_not_ready: the window has closed",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/desktop/show-window": {
+            "post": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Shows and raises the desktop app's window. A desktop app that starts while another one owns the same database calls it before it exits. While the window is still opening, the request waits for it. Answers 404 when this process has no window (nebi-web).",
+                "tags": [
+                    "desktop"
+                ],
+                "summary": "Bring the desktop window to the front",
+                "responses": {
+                    "204": {
+                        "description": "The window was raised"
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another page",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "window_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "window_not_ready: the window has closed, or the request ended before it opened",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/jobs": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Returns the jobs the serving process keeps, across every project, newest first, without their output. The filters combine; status and type take comma-separated lists, and may be repeated. An unknown status, type or project_id value, a limit that is not a positive integer, or a project_id or limit given more than once, is 422 invalid_parameter, not an empty list.\n\nJobs live in the memory of the serving process. It keeps every pending and running job, the latest finished job of each type for each project, and the 200 most recently finished others. When the process exits, all of its jobs are gone.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "jobs"
+                ],
+                "summary": "List jobs",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Comma-separated statuses, and may be repeated: pending, running, completed, failed, cancelled",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Comma-separated types, and may be repeated: create, create_version, install, uninstall, delete_files",
+                        "name": "type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Only the jobs of this project",
+                        "name": "project_id",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "The most jobs returned",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.JobList"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_parameter",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/jobs/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Returns the job's status and times. The client computes the duration from started_at and finished_at.\n\nJobs live in the memory of the serving process. It keeps every pending and running job, the latest finished job of each type for each project, and the 200 most recently finished others. When the process exits, all of its jobs are gone. A job ID from before a restart, or of a job dropped since, returns 404 unknown_job.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "jobs"
+                ],
+                "summary": "Get a job",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Job ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.Job"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "unknown_job",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/jobs/{id}/cancel": {
+            "post": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Cancels the job and returns it as it is after the call. A pending job ends as cancelled. A running job has its work stopped and may still be running in the response; it ends as cancelled. A finished job is returned unchanged. A file removal job cannot be cancelled while it is active: 409 not_cancellable.\n\nJobs live in the memory of the serving process. It keeps every pending and running job, the latest finished job of each type for each project, and the 200 most recently finished others. When the process exits, all of its jobs are gone. A job ID from before a restart, or of a job dropped since, returns 404 unknown_job.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "jobs"
+                ],
+                "summary": "Cancel a job",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Job ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.Job"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "unknown_job",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "not_cancellable; details carry job_id and type",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/jobs/{id}/logs": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Returns the output the job has kept so far, as plain text: the last 1 MiB it wrote. Use it to download the log; GET /jobs/{id}/logs/stream follows a running job.\n\nJobs live in the memory of the serving process. It keeps every pending and running job, the latest finished job of each type for each project, and the 200 most recently finished others. When the process exits, all of its jobs are gone. A job ID from before a restart, or of a job dropped since, returns 404 unknown_job.",
+                "produces": [
+                    "text/plain"
+                ],
+                "tags": [
+                    "jobs"
+                ],
+                "summary": "Get a job's output",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Job ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The kept output",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "unknown_job",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/jobs/{id}/logs/stream": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Streams the job's output as server-sent events: the kept output first, then new output as the job writes it. Several clients can follow one job. Following a finished job sends its kept output and then done.\n\nEvents:\n- log: a chunk of output. The data is the text as a JSON string, which keeps carriage returns. A chunk never ends inside a UTF-8 character; bytes that are not UTF-8 arrive as U+FFFD. The event id is the byte offset after the chunk.\n- skipped: the reader fell behind the output the job keeps (its last 1 MiB). The data is the number of bytes dropped.\n- done: the job finished. The data is the final Job as JSON, and the server then closes the stream. A client must stop following on done (EventSource.close()); a reconnect gets done again.\n\nA request with Last-Event-ID continues after that byte offset, so a reconnecting client receives no byte twice. A request without it starts from the oldest kept output, so a client that reconnects without it must replace the output it shows, not append to it.\n\nJobs live in the memory of the serving process. It keeps every pending and running job, the latest finished job of each type for each project, and the 200 most recently finished others. When the process exits, all of its jobs are gone. A job ID from before a restart, or of a job dropped since, returns 404 unknown_job.",
+                "produces": [
+                    "text/event-stream"
+                ],
+                "tags": [
+                    "jobs"
+                ],
+                "summary": "Follow a job's output",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Job ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "The id of the last event received: the byte offset to continue after",
+                        "name": "Last-Event-ID",
+                        "in": "header"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "An event stream",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "unknown_job",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_parameter",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/version": {
+            "get": {
+                "description": "Returns the nebi version, the client API version and the runtime mode. It is the only route that needs no session token, and it returns nothing secret.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "system"
+                ],
+                "summary": "Get the version of the serving process",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.VersionResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "definitions": {
+        "api.CapabilitiesResponse": {
+            "type": "object",
+            "properties": {
+                "folder_picker": {
+                    "description": "FolderPicker reports whether POST /desktop/pick-folder can show a\nnative folder dialog. Only the desktop app has one.",
+                    "type": "boolean",
+                    "example": true
+                }
+            }
+        },
+        "api.ErrorBody": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "description": "Code names the error, such as \"name_taken\". Stable.",
+                    "type": "string",
+                    "example": "name_taken"
+                },
+                "details": {
+                    "description": "Details carries extra data for the error, such as the IDs of the jobs\nthat keep a project busy. Always present; empty when there is none.",
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "message": {
+                    "description": "Message describes the error for people.",
+                    "type": "string",
+                    "example": "project name is already taken"
+                }
+            }
+        },
+        "api.ErrorResponse": {
+            "type": "object",
+            "properties": {
+                "error": {
+                    "$ref": "#/definitions/api.ErrorBody"
+                }
+            }
+        },
+        "api.Job": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string",
+                    "example": "2026-11-30T10:00:00Z"
+                },
+                "error": {
+                    "description": "Error is why a failed job failed.",
+                    "type": "string",
+                    "example": ""
+                },
+                "finished_at": {
+                    "description": "FinishedAt is absent until the job finishes.",
+                    "type": "string",
+                    "example": "2026-11-30T10:02:30Z"
+                },
+                "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "8c4f7a52-5d0e-4c43-9a4f-0b7d0c1e6f21"
+                },
+                "project_id": {
+                    "description": "ProjectID is the project the job works on.",
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50"
+                },
+                "project_name": {
+                    "description": "ProjectName is the project's name, when the project still exists.",
+                    "type": "string",
+                    "example": "data-science"
+                },
+                "stage": {
+                    "description": "Stage is the last step the job reported, such as \"lock\" or \"install\".",
+                    "type": "string",
+                    "example": "install"
+                },
+                "started_at": {
+                    "description": "StartedAt is absent until the job starts, and for a job cancelled\nwhile pending.",
+                    "type": "string",
+                    "example": "2026-11-30T10:00:01Z"
+                },
+                "status": {
+                    "description": "Status is where the job is in its life cycle.",
+                    "type": "string",
+                    "enum": [
+                        "pending",
+                        "running",
+                        "completed",
+                        "failed",
+                        "cancelled"
+                    ],
+                    "example": "running"
+                },
+                "type": {
+                    "description": "Type is what the job does.",
+                    "type": "string",
+                    "enum": [
+                        "create",
+                        "create_version",
+                        "install",
+                        "uninstall",
+                        "delete_files"
+                    ],
+                    "example": "install"
+                },
+                "version_id": {
+                    "description": "VersionID is the project version the job recorded, once it has.",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "api.JobList": {
+            "type": "object",
+            "properties": {
+                "jobs": {
+                    "description": "Jobs are the matching jobs, newest first.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.Job"
+                    }
+                }
+            }
+        },
+        "api.PickFolderResponse": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "description": "Path is the absolute path of the chosen folder.",
+                    "type": "string",
+                    "example": "/home/me/nebi-projects/data-science"
+                }
+            }
+        },
+        "api.VersionResponse": {
+            "type": "object",
+            "properties": {
+                "client_api_version": {
+                    "description": "ClientAPIVersion is the version of this API, as major.minor.",
+                    "type": "string",
+                    "example": "1.1"
+                },
+                "commit": {
+                    "description": "Commit is the git commit it was built from, when known.",
+                    "type": "string",
+                    "example": "3f031d03"
+                },
+                "mode": {
+                    "description": "Mode is always \"local\".",
+                    "type": "string",
+                    "example": "local"
+                },
+                "nebi_version": {
+                    "description": "NebiVersion is the nebi release of the serving process.",
+                    "type": "string",
+                    "example": "0.15.0"
+                }
+            }
+        }
+    },
+    "securityDefinitions": {
+        "SessionToken": {
+            "description": "\"Bearer \" followed by the session token from owner.json. A browser sends the token instead as the session cookie nebi_session_\u003cport\u003e, which the sign-in URL sets (OpenAPI 2.0 cannot describe a cookie scheme). A request authenticated by that cookie gets 403 forbidden_origin when it comes from another page (Sec-Fetch-Site other than same-origin or none), or when it changes state without the server's own Origin.",
+            "type": "apiKey",
+            "name": "Authorization",
+            "in": "header"
+        }
+    }
+}

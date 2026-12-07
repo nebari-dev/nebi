@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -810,6 +811,27 @@ func TestGetProject(t *testing.T) {
 	}
 	if _, err := h.svc.GetProject(context.Background(), uuid.New()); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown project: want ErrNotFound, got %v", err)
+	}
+}
+
+func TestProjectNames(t *testing.T) {
+	h := newHarness(t)
+	a, _ := h.mustCreate(specRequest("alpha"))
+	b, _ := h.mustCreate(specRequest("beta"))
+	unknown := uuid.New()
+
+	names, err := h.svc.ProjectNames(context.Background(), []uuid.UUID{a.ID, b.ID, unknown, a.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[uuid.UUID]string{a.ID: "alpha", b.ID: "beta"}
+	if !maps.Equal(names, want) {
+		t.Fatalf("ProjectNames = %v, want %v", names, want)
+	}
+
+	names, err = h.svc.ProjectNames(context.Background(), nil)
+	if err != nil || len(names) != 0 {
+		t.Fatalf("ProjectNames(nil) = %v, %v; want an empty map", names, err)
 	}
 }
 

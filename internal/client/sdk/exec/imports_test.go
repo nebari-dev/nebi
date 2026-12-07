@@ -29,6 +29,7 @@ func TestImports(t *testing.T) {
 		"github.com/nebari-dev/nebi/internal/store",
 		"github.com/nebari-dev/nebi/internal/client/sdk/local",
 		"github.com/nebari-dev/nebi/internal/client/api",
+		"github.com/nebari-dev/nebi/internal/client/server",
 		"github.com/nebari-dev/nebi/internal/client/cli",
 		"github.com/nebari-dev/nebi/internal/client/web",
 		"github.com/nebari-dev/nebi/internal/client/desktop",

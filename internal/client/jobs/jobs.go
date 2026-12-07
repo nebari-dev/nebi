@@ -10,6 +10,7 @@
 package jobs
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -46,6 +47,15 @@ func (t Type) Cancellable() bool {
 	return t != TypeDeleteFiles
 }
 
+// Types returns every job type. The client API's spec lists the same
+// values for a job's type.
+func Types() []Type {
+	return []Type{TypeCreate, TypeCreateVersion, TypeInstall, TypeUninstall, TypeDeleteFiles}
+}
+
+// Valid reports whether t is one of Types.
+func (t Type) Valid() bool { return slices.Contains(Types(), t) }
+
 // Status is where a job is in its life cycle. The values match the job
 // statuses of the server (internal/models.JobStatus).
 type Status string
@@ -64,6 +74,15 @@ const (
 	// before it started, or while it ran and its body returned an error.
 	StatusCancelled Status = "cancelled"
 )
+
+// Statuses returns every job status. The client API's spec lists the same
+// values for a job's status.
+func Statuses() []Status {
+	return []Status{StatusPending, StatusRunning, StatusCompleted, StatusFailed, StatusCancelled}
+}
+
+// Valid reports whether s is one of Statuses.
+func (s Status) Valid() bool { return slices.Contains(Statuses(), s) }
 
 // Defaults for the zero values of Options.
 const (
@@ -224,6 +243,9 @@ type Memory struct {
 	mu     sync.Mutex
 	jobs   map[uuid.UUID]*entry
 	byProj map[uuid.UUID][]*entry // each project's jobs in submission order
+	// submitted counts the jobs submitted; each entry's seq is its place in
+	// that count, so List can order jobs whose CreatedAt is equal.
+	submitted uint64
 	// pending holds the jobs waiting to start, in submission order.
 	pending []*entry
 	running int
@@ -246,6 +268,7 @@ type Memory struct {
 
 type entry struct {
 	job  Job
+	seq  uint64
 	run  Func // nil once the job has started or ended
 	done chan struct{}
 	log  *jobLog
@@ -297,7 +320,9 @@ func (m *Memory) Submit(_ context.Context, projectID uuid.UUID, typ Type, run Fu
 		return nil, fmt.Errorf("%w: %s job for project %s", ErrProjectRetired, typ, projectID)
 	}
 	id := uuid.New()
+	m.submitted++
 	e := &entry{
+		seq: m.submitted,
 		job: Job{
 			ID:        id,
 			ProjectID: projectID,
@@ -587,6 +612,48 @@ func (m *Memory) ProjectJobs(_ context.Context, projectID uuid.UUID) ([]Job, err
 	return out, nil
 }
 
+// ListFilter selects the jobs List returns. Each field left at its zero
+// value matches every job; the fields that are set must all match.
+type ListFilter struct {
+	// Statuses matches a job with any of these statuses.
+	Statuses []Status
+	// Types matches a job of any of these types.
+	Types []Type
+	// ProjectID matches the jobs of one project.
+	ProjectID uuid.UUID
+	// Limit is the most jobs returned. Values below 1 mean no limit.
+	Limit int
+}
+
+func (f ListFilter) match(j Job) bool {
+	return (len(f.Statuses) == 0 || slices.Contains(f.Statuses, j.Status)) &&
+		(len(f.Types) == 0 || slices.Contains(f.Types, j.Type)) &&
+		(f.ProjectID == uuid.Nil || f.ProjectID == j.ProjectID)
+}
+
+// List returns snapshots of the kept jobs that match f, across every
+// project, newest first. Jobs the runner has dropped (see Memory) are not
+// listed.
+func (m *Memory) List(f ListFilter) []Job {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	matched := make([]*entry, 0, len(m.jobs))
+	for _, e := range m.jobs {
+		if f.match(e.job) {
+			matched = append(matched, e)
+		}
+	}
+	slices.SortFunc(matched, func(a, b *entry) int { return cmp.Compare(b.seq, a.seq) })
+	if f.Limit > 0 && len(matched) > f.Limit {
+		matched = matched[:f.Limit]
+	}
+	out := make([]Job, len(matched))
+	for i, e := range matched {
+		out[i] = e.job
+	}
+	return out
+}
+
 // Wait blocks until the job has finished or ctx is done, and returns the
 // job's final snapshot, even when the job has been dropped since.
 func (m *Memory) Wait(ctx context.Context, id uuid.UUID) (Job, error) {
@@ -621,8 +688,9 @@ func (m *Memory) Logs(id uuid.UUID) ([]byte, error) {
 
 // FollowLogs writes the job's kept output to w, then its new output as the
 // job writes it, and returns nil once the job has finished and all of it is
-// written. It returns early with ctx's error when ctx is done, or with w's
-// error when a write fails. Several readers can follow one job.
+// written. It returns early with ctx's error when ctx is done before the
+// job has finished, or with w's error when a write fails. Several readers
+// can follow one job.
 //
 // Each reader reads the job's kept output at its own pace, so a slow reader
 // never blocks the job. A reader holds at most Options.LogLimit bytes of
@@ -631,33 +699,87 @@ func (m *Memory) Logs(id uuid.UUID) ([]byte, error) {
 // behind skips the output no longer kept, and a marker line in the stream
 // says how many bytes it skipped.
 func (m *Memory) FollowLogs(ctx context.Context, id uuid.UUID, w io.Writer) error {
+	_, err := m.FollowLogsFrom(ctx, id, -1, LogWriter(w))
+	return err
+}
+
+// LogWriter returns a FollowLogsFrom callback that writes a job's output to
+// w, with one marker line where the reader skipped output. The CLI uses it
+// for a job in this process and for a job followed through the client API,
+// so both print the same.
+func LogWriter(w io.Writer) func(LogChunk) error {
+	return func(c LogChunk) error {
+		if c.Skipped > 0 {
+			if _, err := fmt.Fprintf(w, "\n[nebi] %d bytes of output skipped: this reader fell behind the output the job keeps\n", c.Skipped); err != nil {
+				return err
+			}
+		}
+		if len(c.Data) > 0 {
+			if _, err := w.Write(c.Data); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
+// LogChunk is a piece of a job's output, as FollowLogsFrom delivers it.
+type LogChunk struct {
+	// Data is the output. It may be empty when Skipped is not zero.
+	Data []byte
+	// Skipped counts the bytes before Data, from the offset the reader
+	// asked for, that the job no longer keeps.
+	Skipped int64
+	// Next is the byte offset after Data: the offset to resume from.
+	Next int64
+}
+
+// FollowLogsFrom is FollowLogs with byte offsets, for a reader that
+// reconnects and must not receive a byte twice. Offsets count every byte
+// the job has written, including the bytes no longer kept. It calls fn
+// with the output from byte offset off on, then with new output as the job
+// writes it; a negative off starts at the oldest kept byte, and an off past
+// the end starts at the end. fn is not called for an empty read.
+//
+// Once the job has finished and fn has had all of its output,
+// FollowLogsFrom returns the job's final snapshot, even when the runner has
+// dropped the job since. It returns early with ctx's error when ctx is
+// done before the job has finished, with fn's error when fn fails, and
+// with ErrUnknownJob for an unknown ID. A job that has finished is always
+// followed to its end, also when ctx is done: fn gets the rest of the
+// output and FollowLogsFrom returns the final snapshot.
+func (m *Memory) FollowLogsFrom(ctx context.Context, id uuid.UUID, off int64, fn func(LogChunk) error) (Job, error) {
 	m.mu.Lock()
 	e, ok := m.jobs[id]
 	m.mu.Unlock()
 	if !ok {
-		return fmt.Errorf("%w: %s", ErrUnknownJob, id)
+		return Job{}, fmt.Errorf("%w: %s", ErrUnknownJob, id)
 	}
-	off := int64(-1) // start at the oldest kept byte
 	for {
 		data, skipped, next, done, changed := e.log.readFrom(off)
-		if skipped > 0 {
-			if _, err := fmt.Fprintf(w, "\n[nebi] %d bytes of output skipped: this reader fell behind, and a job keeps only its last %d bytes\n", skipped, m.logLimit); err != nil {
-				return err
-			}
-		}
-		if len(data) > 0 {
-			if _, err := w.Write(data); err != nil {
-				return err
+		if len(data) > 0 || skipped > 0 {
+			if err := fn(LogChunk{Data: data, Skipped: skipped, Next: next}); err != nil {
+				return Job{}, err
 			}
 		}
 		if done {
-			return nil
+			// The log ends in finish, under mu, after the final status is
+			// set.
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			return e.job, nil
 		}
 		off = next
 		select {
 		case <-changed:
 		case <-ctx.Done():
-			return ctx.Err()
+			// ctx can end at the same moment as the job, as when the owner
+			// cancels its requests once its jobs have ended. The select
+			// picks between the two at random, so a job that has ended is
+			// read to its end here too.
+			if !e.log.ended() {
+				return Job{}, ctx.Err()
+			}
 		}
 	}
 }
@@ -734,6 +856,13 @@ func (l *jobLog) readFrom(off int64) (data []byte, skipped, next int64, done boo
 		off = oldest
 	}
 	return l.buf.bytesFrom(int(off - oldest)), skipped, l.total, l.done, l.changed
+}
+
+// ended reports whether the log has ended.
+func (l *jobLog) ended() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.done
 }
 
 // finish ends the log: later writes are discarded and followers return.

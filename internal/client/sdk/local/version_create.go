@@ -628,10 +628,10 @@ func writeFileAtomic(path, content string) error {
 // version is recorded.
 //
 // The version's origin is resolved and its base is the version whose
-// files nebi last put in the project directory (WorkingCopyVersionID),
-// which becomes the new version.
-// InstalledVersionID is not changed: the environment on disk may not match
-// until the version is installed.
+// files nebi last put in the project directory (WorkingCopyVersionID).
+// WorkingCopyVersionID is then set to the new version, whose files the
+// directory now holds. InstalledVersionID is not changed: the environment
+// on disk may not match until the version is installed.
 func (s *Service) CreateResolvedVersion(ctx context.Context, projectID uuid.UUID, description string, tags []string) (*CreateVersionResult, error) {
 	// Held until the version is recorded, so no job that writes these files
 	// can be submitted between the idle check and the write.

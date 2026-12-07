@@ -248,8 +248,7 @@ func (s *Service) recordVersion(tx *gorm.DB, req recordVersionRequest) (*Project
 		if first != nil {
 			return nil, fmt.Errorf("%w: only the first version of project %s can have no base", ErrInvalidRequest, req.ProjectID)
 		}
-	}
-	if req.BaseVersionID != nil {
+	} else {
 		var bases int64
 		if err := tx.Model(&ProjectVersion{}).Where("id = ? AND project_id = ?", *req.BaseVersionID, req.ProjectID).Count(&bases).Error; err != nil {
 			return nil, fmt.Errorf("checking base version: %w", err)

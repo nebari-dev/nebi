@@ -84,8 +84,8 @@ func TestCreateProject_Spec(t *testing.T) {
 	}
 
 	manifest, err := os.ReadFile(filepath.Join(out.Project.Path, artifact.ManifestFile))
-	if err != nil || !strings.Contains(string(manifest), "numpy") || !strings.Contains(string(manifest), "Analysis") {
-		t.Fatalf("pixi.toml %q, %v", manifest, err)
+	if err != nil || !strings.Contains(string(manifest), "numpy") || !strings.Contains(string(manifest), ">=1.26") || !strings.Contains(string(manifest), "Analysis") {
+		t.Fatalf("pixi.toml %q, %v, want numpy >=1.26 and the description", manifest, err)
 	}
 
 	rec = do(e.h, http.MethodGet, api.Prefix+"/projects/"+out.Project.ID)
@@ -100,6 +100,24 @@ func TestCreateProject_Spec(t *testing.T) {
 
 	if detail.State != string(local.StateNotInstalled) || detail.VersionCount != 1 || detail.LatestVersion == nil || *detail.LatestVersion != 1 {
 		t.Fatalf("project after create %+v", detail)
+	}
+}
+
+// With install, the create job also installs version 1.
+func TestCreateProject_Install(t *testing.T) {
+	e := newJobEnv(t)
+	out := decodeResponse[api.CreatedProject](t, do(e.h, http.MethodPost, api.Prefix+"/projects",
+		withBody(`{"name": "with-install", "install": true, "spec": `+fakeSpecBody+`}`)), http.StatusAccepted)
+
+	if j := e.wait(t, parseTestID(t, out.Job.ID)); j.Status != jobs.StatusCompleted {
+		t.Fatalf("create job %+v", j)
+	}
+
+	detail := decodeResponse[api.ProjectDetail](t, do(e.h, http.MethodGet, api.Prefix+"/projects/"+out.Project.ID), http.StatusOK)
+	if detail.InstalledVersionID == nil || detail.LastInstalledVersionID == nil ||
+		detail.InstalledVersion == nil || *detail.InstalledVersion != 1 ||
+		detail.LastInstalledVersion == nil || *detail.LastInstalledVersion != 1 {
+		t.Fatalf("project after a create with install %+v, want version 1 installed", detail)
 	}
 }
 
@@ -287,6 +305,12 @@ func TestGetProject_AfterUninstall(t *testing.T) {
 
 	if v := string(ids["last_installed_version_id"]); v != `"`+*before.InstalledVersionID+`"` {
 		t.Errorf("last_installed_version_id = %s, want the version installed before, %s", v, *before.InstalledVersionID)
+	}
+
+	// The project record that rename returns carries the same two IDs.
+	renamed := decodeResponse[api.Project](t, do(e.h, http.MethodPatch, path, withBody(`{"name": "renamed"}`)), http.StatusOK)
+	if renamed.InstalledVersionID != nil || renamed.LastInstalledVersionID == nil || *renamed.LastInstalledVersionID != *before.InstalledVersionID {
+		t.Errorf("renamed project %+v, want no installed version and last installed %s", renamed, *before.InstalledVersionID)
 	}
 }
 

@@ -34,8 +34,8 @@ func Project(p *local.Project) api.Project {
 		ID:                     p.ID.String(),
 		Name:                   p.Name,
 		Path:                   p.Path,
-		InstalledVersionID:     nullableID(p.InstalledVersionID),
-		LastInstalledVersionID: nullableID(p.LastInstalledVersionID),
+		InstalledVersionID:     p.InstalledVersionID,
+		LastInstalledVersionID: p.LastInstalledVersionID,
 		CreatedAt:              p.CreatedAt,
 	}
 }
@@ -65,10 +65,8 @@ func ProjectSummary(p local.ProjectSummary) api.ProjectSummary {
 // ProjectDetail returns p as the API's project detail.
 func ProjectDetail(p *local.ProjectDetail) api.ProjectDetail {
 	return api.ProjectDetail{
-		ProjectSummary:         ProjectSummary(p.ProjectSummary),
-		InstalledVersionID:     nullableID(p.InstalledVersionID),
-		LastInstalledVersionID: nullableID(p.LastInstalledVersionID),
-		VersionCount:           p.VersionCount,
+		ProjectSummary: ProjectSummary(p.ProjectSummary),
+		VersionCount:   p.VersionCount,
 	}
 }
 

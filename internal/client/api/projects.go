@@ -74,9 +74,10 @@ type CreateProjectRequest struct {
 	// Manifest is a raw pixi.toml.
 	Manifest    string `json:"manifest,omitempty"`
 	Description string `json:"description,omitempty" example:"Analysis notebooks"`
-	// Tags are applied to version 1 when the create job records it.
+	// Tags are applied to the first version when the create job records it.
 	Tags []string `json:"tags,omitempty" example:"first"`
-	// Install also installs the environment once version 1 is recorded.
+	// Install also installs the environment once the first version is
+	// recorded.
 	Install bool `json:"install,omitempty"`
 }
 
@@ -91,12 +92,13 @@ type Project struct {
 	Name string `json:"name" example:"data-science"`
 	// Path is the absolute project directory.
 	Path string `json:"path" example:"/home/me/nebi-projects/data-science"`
-	// InstalledVersionID is the version installed in the directory.
-	// Null when nothing is installed.
-	InstalledVersionID *string `json:"installed_version_id" swaggertype:"string" format:"uuid"`
-	// LastInstalledVersionID is the version most recently installed with
-	// success. An uninstall keeps it. Null when none was.
-	LastInstalledVersionID *string   `json:"last_installed_version_id" swaggertype:"string" format:"uuid"`
+	// InstalledVersionID is the ID of the version installed in the
+	// directory: the version's hash, 64 lowercase hex characters. Null when
+	// nothing is installed.
+	InstalledVersionID *string `json:"installed_version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
+	// LastInstalledVersionID is the ID of the version most recently
+	// installed with success. An uninstall keeps it. Null when none was.
+	LastInstalledVersionID *string   `json:"last_installed_version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
 	CreatedAt              time.Time `json:"created_at" example:"2026-11-30T10:00:00Z"`
 }
 
@@ -116,14 +118,16 @@ type ProjectSummary struct {
 	// JobID is the job behind State: the active job, or the failed one
 	// while the serving process keeps it. Null when there is none.
 	JobID *string `json:"job_id" swaggertype:"string" format:"uuid"`
-	// InstalledVersion is the number of the version nebi last installed.
-	// Check State to know whether it is on disk now.
-	InstalledVersion *int `json:"installed_version" example:"3"`
-	// LastInstalledVersion is the version most recently installed with
-	// success, kept by an uninstall and a failed install.
-	LastInstalledVersion *int `json:"last_installed_version" example:"3"`
-	// LatestVersion is the newest version number; null with no versions.
-	LatestVersion *int `json:"latest_version" example:"4"`
+	// InstalledVersion is the ID of the version nebi last installed: the
+	// version's hash, 64 lowercase hex characters. Null when none is
+	// recorded. Check State to know whether it is on disk now.
+	InstalledVersion *string `json:"installed_version" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
+	// LastInstalledVersion is the ID of the version most recently
+	// installed with success, kept by an uninstall and a failed install.
+	// Null when none was.
+	LastInstalledVersion *string `json:"last_installed_version" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
+	// LatestVersion is the ID of the newest version; null with no versions.
+	LatestVersion *string `json:"latest_version" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
 	// SizeBytes is the cached size on disk; null until it is computed.
 	SizeBytes *int64      `json:"size_bytes" example:"734003200"`
 	Remotes   []RemoteRef `json:"remotes"`
@@ -133,13 +137,7 @@ type ProjectSummary struct {
 // ProjectDetail is one project with everything the list shows and more.
 type ProjectDetail struct {
 	ProjectSummary
-	// InstalledVersionID is the version installed in the directory. Null
-	// when nothing is installed.
-	InstalledVersionID *string `json:"installed_version_id" swaggertype:"string" format:"uuid"`
-	// LastInstalledVersionID is the version most recently installed with
-	// success. An uninstall keeps it. Null when none was.
-	LastInstalledVersionID *string `json:"last_installed_version_id" swaggertype:"string" format:"uuid"`
-	VersionCount           int     `json:"version_count" example:"4"`
+	VersionCount int `json:"version_count" example:"4"`
 }
 
 // ProjectList is the body of GET /projects.
@@ -151,8 +149,8 @@ type ProjectList struct {
 // CreatedProject is the body of POST /projects.
 type CreatedProject struct {
 	Project Project `json:"project"`
-	// Job is the create job, which solves the lock file and records
-	// version 1. Follow it through the job routes.
+	// Job is the create job, which solves the lock file and records the
+	// first version. Follow it through the job routes.
 	Job Job `json:"job"`
 }
 

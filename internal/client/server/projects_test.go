@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -54,6 +55,58 @@ func parseTestID(t *testing.T, s string) uuid.UUID {
 	return id
 }
 
+// versionIDPattern is a version ID on the wire: the version's hash.
+var versionIDPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// recordedVersion waits for the job and returns the ID of the version it
+// recorded, which must be a hash.
+func (e jobEnv) recordedVersion(t *testing.T, jobID string) string {
+	t.Helper()
+
+	j := e.wait(t, parseTestID(t, jobID))
+	if j.Status != jobs.StatusCompleted || j.VersionID == nil {
+		t.Fatalf("job %+v, want a completed job that recorded a version", j)
+	}
+
+	if !versionIDPattern.MatchString(*j.VersionID) {
+		t.Fatalf("version ID %q is not a hash of 64 lowercase hex characters", *j.VersionID)
+	}
+
+	return *j.VersionID
+}
+
+// listedProject returns the project with the given ID from GET /projects,
+// decoded and as raw JSON.
+func (e jobEnv) listedProject(t *testing.T, id string) (api.ProjectSummary, map[string]json.RawMessage) {
+	t.Helper()
+
+	rec := do(e.h, http.MethodGet, api.Prefix+"/projects")
+	list := decodeResponse[api.ProjectList](t, rec, http.StatusOK)
+	raw := decodeResponse[map[string][]map[string]json.RawMessage](t, rec, http.StatusOK)
+
+	for i, p := range list.Projects {
+		if p.ID == id {
+			return p, raw["projects"][i]
+		}
+	}
+
+	t.Fatalf("project %s is not in the list %+v", id, list.Projects)
+
+	return api.ProjectSummary{}, nil
+}
+
+// wantNull checks that each key is in the JSON object with the value null,
+// not left out.
+func wantNull(t *testing.T, what string, obj map[string]json.RawMessage, keys ...string) {
+	t.Helper()
+
+	for _, k := range keys {
+		if v, ok := obj[k]; !ok || string(v) != "null" {
+			t.Errorf("%s %s = %q (present %t), want null", what, k, v, ok)
+		}
+	}
+}
+
 func TestCreateProject_Spec(t *testing.T) {
 	e := newJobEnv(t)
 	rec := do(e.h, http.MethodPost, api.Prefix+"/projects",
@@ -61,11 +114,7 @@ func TestCreateProject_Spec(t *testing.T) {
 	out := decodeResponse[api.CreatedProject](t, rec, http.StatusAccepted)
 
 	created := decodeResponse[map[string]map[string]json.RawMessage](t, rec, http.StatusAccepted)
-	for _, k := range []string{"installed_version_id", "last_installed_version_id"} {
-		if v := string(created["project"][k]); v != "null" {
-			t.Errorf("created project %s = %s, want null", k, v)
-		}
-	}
+	wantNull(t, "created project", created["project"], "installed_version_id", "last_installed_version_id")
 
 	if out.Project.ID == "" || out.Project.Name != "data-science" || filepath.Base(out.Project.Path) != "data-science" {
 		t.Fatalf("project %+v", out.Project)
@@ -75,8 +124,11 @@ func TestCreateProject_Spec(t *testing.T) {
 		t.Fatalf("job %+v", out.Job)
 	}
 
-	if j := e.wait(t, parseTestID(t, out.Job.ID)); j.Status != jobs.StatusCompleted {
-		t.Fatalf("create job %+v", j)
+	first := e.recordedVersion(t, out.Job.ID)
+
+	// The job route reports the same version ID as the job did.
+	if j := decodeResponse[api.Job](t, do(e.h, http.MethodGet, api.Prefix+"/jobs/"+out.Job.ID), http.StatusOK); j.VersionID != first {
+		t.Errorf("job version_id %q, want %s", j.VersionID, first)
 	}
 
 	manifest, err := os.ReadFile(filepath.Join(out.Project.Path, artifact.ManifestFile))
@@ -88,32 +140,44 @@ func TestCreateProject_Spec(t *testing.T) {
 	detail := decodeResponse[api.ProjectDetail](t, rec, http.StatusOK)
 
 	got := decodeResponse[map[string]json.RawMessage](t, rec, http.StatusOK)
-	for _, k := range []string{"installed_version_id", "last_installed_version_id", "job_id"} {
-		if v := string(got[k]); v != "null" {
-			t.Errorf("project %s = %s, want null", k, v)
+	wantNull(t, "project", got, "installed_version", "last_installed_version", "job_id")
+
+	// The detail has the version IDs once, under the list's names.
+	for _, k := range []string{"installed_version_id", "last_installed_version_id"} {
+		if _, ok := got[k]; ok {
+			t.Errorf("project detail still has %s", k)
 		}
 	}
 
-	if detail.State != string(local.StateNotInstalled) || detail.VersionCount != 1 || detail.LatestVersion == nil || *detail.LatestVersion != 1 {
-		t.Fatalf("project after create %+v", detail)
+	if detail.State != string(local.StateNotInstalled) || detail.VersionCount != 1 || detail.LatestVersion == nil || *detail.LatestVersion != first {
+		t.Fatalf("project after create %+v, want one version, %s, as latest_version", detail, first)
+	}
+
+	listed, rawListed := e.listedProject(t, out.Project.ID)
+	wantNull(t, "listed project", rawListed, "installed_version", "last_installed_version", "job_id")
+
+	if listed.LatestVersion == nil || *listed.LatestVersion != first {
+		t.Fatalf("listed project %+v, want latest_version %s", listed, first)
 	}
 }
 
-// With install, the create job also installs version 1.
+// With install, the create job also installs the first version.
 func TestCreateProject_Install(t *testing.T) {
 	e := newJobEnv(t)
 	out := decodeResponse[api.CreatedProject](t, do(e.h, http.MethodPost, api.Prefix+"/projects",
 		withBody(`{"name": "with-install", "install": true, "spec": `+fakeSpecBody+`}`)), http.StatusAccepted)
 
-	if j := e.wait(t, parseTestID(t, out.Job.ID)); j.Status != jobs.StatusCompleted {
-		t.Fatalf("create job %+v", j)
-	}
+	first := e.recordedVersion(t, out.Job.ID)
 
 	detail := decodeResponse[api.ProjectDetail](t, do(e.h, http.MethodGet, api.Prefix+"/projects/"+out.Project.ID), http.StatusOK)
-	if detail.InstalledVersionID == nil || detail.LastInstalledVersionID == nil ||
-		detail.InstalledVersion == nil || *detail.InstalledVersion != 1 ||
-		detail.LastInstalledVersion == nil || *detail.LastInstalledVersion != 1 {
-		t.Fatalf("project after a create with install %+v, want version 1 installed", detail)
+	listed, _ := e.listedProject(t, out.Project.ID)
+
+	for what, p := range map[string]api.ProjectSummary{"project": detail.ProjectSummary, "listed project": listed} {
+		if p.InstalledVersion == nil || *p.InstalledVersion != first ||
+			p.LastInstalledVersion == nil || *p.LastInstalledVersion != first ||
+			p.LatestVersion == nil || *p.LatestVersion != first {
+			t.Errorf("%s after a create with install %+v, want version %s installed, last installed and latest", what, p, first)
+		}
 	}
 }
 
@@ -274,9 +338,11 @@ func TestGetProject_Found(t *testing.T) {
 		t.Fatalf("install job %+v", j)
 	}
 
-	ids := decodeResponse[map[string]json.RawMessage](t, do(e.h, http.MethodGet, api.Prefix+"/projects/"+p.ID.String()), http.StatusOK)
-	if installed, last := string(ids["installed_version_id"]), string(ids["last_installed_version_id"]); installed == "null" || installed != last {
-		t.Fatalf("after install installed_version_id = %s, last_installed_version_id = %s, want the same version", installed, last)
+	after := decodeResponse[api.ProjectDetail](t, do(e.h, http.MethodGet, api.Prefix+"/projects/"+p.ID.String()), http.StatusOK)
+	if after.InstalledVersion == nil || !versionIDPattern.MatchString(*after.InstalledVersion) ||
+		after.LastInstalledVersion == nil || *after.LastInstalledVersion != *after.InstalledVersion ||
+		after.LatestVersion == nil || *after.LatestVersion != *after.InstalledVersion {
+		t.Fatalf("after install %+v, want installed_version, last_installed_version and latest_version to be the one version's hash", after)
 	}
 }
 
@@ -312,7 +378,7 @@ func TestGetProject_AfterUninstall(t *testing.T) {
 	}
 
 	before := decodeResponse[api.ProjectDetail](t, do(e.h, http.MethodGet, path), http.StatusOK)
-	if before.InstalledVersionID == nil {
+	if before.InstalledVersion == nil {
 		t.Fatalf("project after install %+v, want an installed version", before)
 	}
 
@@ -326,18 +392,16 @@ func TestGetProject_AfterUninstall(t *testing.T) {
 	}
 
 	ids := decodeResponse[map[string]json.RawMessage](t, do(e.h, http.MethodGet, path), http.StatusOK)
-	if v := string(ids["installed_version_id"]); v != "null" {
-		t.Errorf("installed_version_id = %s, want null after uninstall", v)
-	}
+	wantNull(t, "project after uninstall", ids, "installed_version")
 
-	if v := string(ids["last_installed_version_id"]); v != `"`+*before.InstalledVersionID+`"` {
-		t.Errorf("last_installed_version_id = %s, want the version installed before, %s", v, *before.InstalledVersionID)
+	if v := string(ids["last_installed_version"]); v != `"`+*before.InstalledVersion+`"` {
+		t.Errorf("last_installed_version = %s, want the version installed before, %s", v, *before.InstalledVersion)
 	}
 
 	// The project record that rename returns carries the same two IDs.
 	renamed := decodeResponse[api.Project](t, do(e.h, http.MethodPatch, path, withBody(`{"name": "renamed"}`)), http.StatusOK)
-	if renamed.InstalledVersionID != nil || renamed.LastInstalledVersionID == nil || *renamed.LastInstalledVersionID != *before.InstalledVersionID {
-		t.Errorf("renamed project %+v, want no installed version and last installed %s", renamed, *before.InstalledVersionID)
+	if renamed.InstalledVersionID != nil || renamed.LastInstalledVersionID == nil || *renamed.LastInstalledVersionID != *before.InstalledVersion {
+		t.Errorf("renamed project %+v, want no installed version and last installed %s", renamed, *before.InstalledVersion)
 	}
 }
 

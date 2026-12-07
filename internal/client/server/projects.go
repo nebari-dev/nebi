@@ -58,7 +58,7 @@ func apiToLocalCreateProjectRequest(req api.CreateProjectRequest) local.CreatePr
 // projectCreate godoc
 //
 //	@Summary		Create a project
-//	@Description	Writes the project directory and pixi.toml, records the project and starts its create job, which solves the lock file and records version 1 (and installs it with install). Set exactly one of spec and manifest. path, when given, must be absolute. The project is listed at once, in state creating; when the create job fails it stays, in state lock_failed.
+//	@Description	Writes the project directory and pixi.toml, records the project and starts its create job, which solves the lock file and records the first version (and installs it with install). Set exactly one of spec and manifest. path, when given, must be absolute. The project is listed at once, in state creating; when the create job fails it stays, in state lock_failed.
 //	@Tags			projects
 //	@Accept			json
 //	@Produce		json
@@ -118,7 +118,7 @@ func (s *server) projectList(w http.ResponseWriter, r *http.Request) error {
 // projectGet godoc
 //
 //	@Summary		Get a project
-//	@Description	Returns one project with everything the list shows, and its installed version IDs and version count.
+//	@Description	Returns one project with everything the list shows, and its version count.
 //	@Tags			projects
 //	@Produce		json
 //	@Security		SessionToken

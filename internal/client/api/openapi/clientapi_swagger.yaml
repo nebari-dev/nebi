@@ -15,7 +15,9 @@ definitions:
         example: Analysis notebooks
         type: string
       install:
-        description: Install also installs the environment once version 1 is recorded.
+        description: |-
+          Install also installs the environment once the first version is
+          recorded.
         type: boolean
       manifest:
         description: Manifest is a raw pixi.toml.
@@ -37,7 +39,8 @@ definitions:
       spec:
         $ref: '#/definitions/api.ProjectSpec'
       tags:
-        description: Tags are applied to version 1 when the create job records it.
+        description: Tags are applied to the first version when the create job records
+          it.
         example:
         - first
         items:
@@ -50,8 +53,8 @@ definitions:
         allOf:
         - $ref: '#/definitions/api.Job'
         description: |-
-          Job is the create job, which solves the lock file and records
-          version 1. Follow it through the job routes.
+          Job is the create job, which solves the lock file and records the
+          first version. Follow it through the job routes.
       project:
         $ref: '#/definitions/api.Project'
     type: object
@@ -187,15 +190,16 @@ definitions:
         type: string
       installed_version_id:
         description: |-
-          InstalledVersionID is the version installed in the directory.
-          Null when nothing is installed.
-        format: uuid
+          InstalledVersionID is the ID of the version installed in the
+          directory: the version's hash, 64 lowercase hex characters. Null when
+          nothing is installed.
+        example: 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
         type: string
       last_installed_version_id:
         description: |-
-          LastInstalledVersionID is the version most recently installed with
-          success. An uninstall keeps it. Null when none was.
-        format: uuid
+          LastInstalledVersionID is the ID of the version most recently
+          installed with success. An uninstall keeps it. Null when none was.
+        example: 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
         type: string
       name:
         example: data-science
@@ -216,15 +220,10 @@ definitions:
         type: string
       installed_version:
         description: |-
-          InstalledVersion is the number of the version nebi last installed.
-          Check State to know whether it is on disk now.
-        example: 3
-        type: integer
-      installed_version_id:
-        description: |-
-          InstalledVersionID is the version installed in the directory. Null
-          when nothing is installed.
-        format: uuid
+          InstalledVersion is the ID of the version nebi last installed: the
+          version's hash, 64 lowercase hex characters. Null when none is
+          recorded. Check State to know whether it is on disk now.
+        example: 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
         type: string
       job_id:
         description: |-
@@ -234,20 +233,15 @@ definitions:
         type: string
       last_installed_version:
         description: |-
-          LastInstalledVersion is the version most recently installed with
-          success, kept by an uninstall and a failed install.
-        example: 3
-        type: integer
-      last_installed_version_id:
-        description: |-
-          LastInstalledVersionID is the version most recently installed with
-          success. An uninstall keeps it. Null when none was.
-        format: uuid
+          LastInstalledVersion is the ID of the version most recently
+          installed with success, kept by an uninstall and a failed install.
+          Null when none was.
+        example: 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
         type: string
       latest_version:
-        description: LatestVersion is the newest version number; null with no versions.
-        example: 4
-        type: integer
+        description: LatestVersion is the ID of the newest version; null with no versions.
+        example: 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
+        type: string
       name:
         example: data-science
         type: string
@@ -330,10 +324,11 @@ definitions:
         type: string
       installed_version:
         description: |-
-          InstalledVersion is the number of the version nebi last installed.
-          Check State to know whether it is on disk now.
-        example: 3
-        type: integer
+          InstalledVersion is the ID of the version nebi last installed: the
+          version's hash, 64 lowercase hex characters. Null when none is
+          recorded. Check State to know whether it is on disk now.
+        example: 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
+        type: string
       job_id:
         description: |-
           JobID is the job behind State: the active job, or the failed one
@@ -342,14 +337,15 @@ definitions:
         type: string
       last_installed_version:
         description: |-
-          LastInstalledVersion is the version most recently installed with
-          success, kept by an uninstall and a failed install.
-        example: 3
-        type: integer
+          LastInstalledVersion is the ID of the version most recently
+          installed with success, kept by an uninstall and a failed install.
+          Null when none was.
+        example: 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
+        type: string
       latest_version:
-        description: LatestVersion is the newest version number; null with no versions.
-        example: 4
-        type: integer
+        description: LatestVersion is the ID of the newest version; null with no versions.
+        example: 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
+        type: string
       name:
         example: data-science
         type: string
@@ -762,10 +758,10 @@ paths:
       consumes:
       - application/json
       description: Writes the project directory and pixi.toml, records the project
-        and starts its create job, which solves the lock file and records version
-        1 (and installs it with install). Set exactly one of spec and manifest. path,
-        when given, must be absolute. The project is listed at once, in state creating;
-        when the create job fails it stays, in state lock_failed.
+        and starts its create job, which solves the lock file and records the first
+        version (and installs it with install). Set exactly one of spec and manifest.
+        path, when given, must be absolute. The project is listed at once, in state
+        creating; when the create job fails it stays, in state lock_failed.
       parameters:
       - description: The new project
         in: body
@@ -872,8 +868,8 @@ paths:
       tags:
       - projects
     get:
-      description: Returns one project with everything the list shows, and its installed
-        version IDs and version count.
+      description: Returns one project with everything the list shows, and its version
+        count.
       parameters:
       - description: Project ID
         format: uuid

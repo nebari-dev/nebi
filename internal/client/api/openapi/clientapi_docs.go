@@ -490,7 +490,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Writes the project directory and pixi.toml, records the project and starts its create job, which solves the lock file and records version 1 (and installs it with install). Set exactly one of spec and manifest. path, when given, must be absolute. The project is listed at once, in state creating; when the create job fails it stays, in state lock_failed.",
+                "description": "Writes the project directory and pixi.toml, records the project and starts its create job, which solves the lock file and records the first version (and installs it with install). Set exactly one of spec and manifest. path, when given, must be absolute. The project is listed at once, in state creating; when the create job fails it stays, in state lock_failed.",
                 "consumes": [
                     "application/json"
                 ],
@@ -682,7 +682,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Returns one project with everything the list shows, and its installed version IDs and version count.",
+                "description": "Returns one project with everything the list shows, and its version count.",
                 "produces": [
                     "application/json"
                 ],
@@ -933,7 +933,7 @@ const docTemplateclientapi = `{
                     "example": "Analysis notebooks"
                 },
                 "install": {
-                    "description": "Install also installs the environment once version 1 is recorded.",
+                    "description": "Install also installs the environment once the first version is\nrecorded.",
                     "type": "boolean"
                 },
                 "manifest": {
@@ -953,7 +953,7 @@ const docTemplateclientapi = `{
                     "$ref": "#/definitions/api.ProjectSpec"
                 },
                 "tags": {
-                    "description": "Tags are applied to version 1 when the create job records it.",
+                    "description": "Tags are applied to the first version when the create job records it.",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -968,7 +968,7 @@ const docTemplateclientapi = `{
             "type": "object",
             "properties": {
                 "job": {
-                    "description": "Job is the create job, which solves the lock file and records\nversion 1. Follow it through the job routes.",
+                    "description": "Job is the create job, which solves the lock file and records the\nfirst version. Follow it through the job routes.",
                     "allOf": [
                         {
                             "$ref": "#/definitions/api.Job"
@@ -1143,14 +1143,14 @@ const docTemplateclientapi = `{
                     "example": "1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50"
                 },
                 "installed_version_id": {
-                    "description": "InstalledVersionID is the version installed in the directory.\nNull when nothing is installed.",
+                    "description": "InstalledVersionID is the ID of the version installed in the\ndirectory: the version's hash, 64 lowercase hex characters. Null when\nnothing is installed.",
                     "type": "string",
-                    "format": "uuid"
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
                 "last_installed_version_id": {
-                    "description": "LastInstalledVersionID is the version most recently installed with\nsuccess. An uninstall keeps it. Null when none was.",
+                    "description": "LastInstalledVersionID is the ID of the version most recently\ninstalled with success. An uninstall keeps it. Null when none was.",
                     "type": "string",
-                    "format": "uuid"
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
                 "name": {
                     "type": "string",
@@ -1176,14 +1176,9 @@ const docTemplateclientapi = `{
                     "example": "1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50"
                 },
                 "installed_version": {
-                    "description": "InstalledVersion is the number of the version nebi last installed.\nCheck State to know whether it is on disk now.",
-                    "type": "integer",
-                    "example": 3
-                },
-                "installed_version_id": {
-                    "description": "InstalledVersionID is the version installed in the directory. Null\nwhen nothing is installed.",
+                    "description": "InstalledVersion is the ID of the version nebi last installed: the\nversion's hash, 64 lowercase hex characters. Null when none is\nrecorded. Check State to know whether it is on disk now.",
                     "type": "string",
-                    "format": "uuid"
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
                 "job_id": {
                     "description": "JobID is the job behind State: the active job, or the failed one\nwhile the serving process keeps it. Null when there is none.",
@@ -1191,19 +1186,14 @@ const docTemplateclientapi = `{
                     "format": "uuid"
                 },
                 "last_installed_version": {
-                    "description": "LastInstalledVersion is the version most recently installed with\nsuccess, kept by an uninstall and a failed install.",
-                    "type": "integer",
-                    "example": 3
-                },
-                "last_installed_version_id": {
-                    "description": "LastInstalledVersionID is the version most recently installed with\nsuccess. An uninstall keeps it. Null when none was.",
+                    "description": "LastInstalledVersion is the ID of the version most recently\ninstalled with success, kept by an uninstall and a failed install.\nNull when none was.",
                     "type": "string",
-                    "format": "uuid"
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
                 "latest_version": {
-                    "description": "LatestVersion is the newest version number; null with no versions.",
-                    "type": "integer",
-                    "example": 4
+                    "description": "LatestVersion is the ID of the newest version; null with no versions.",
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
                 "name": {
                     "type": "string",
@@ -1318,9 +1308,9 @@ const docTemplateclientapi = `{
                     "example": "1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50"
                 },
                 "installed_version": {
-                    "description": "InstalledVersion is the number of the version nebi last installed.\nCheck State to know whether it is on disk now.",
-                    "type": "integer",
-                    "example": 3
+                    "description": "InstalledVersion is the ID of the version nebi last installed: the\nversion's hash, 64 lowercase hex characters. Null when none is\nrecorded. Check State to know whether it is on disk now.",
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
                 "job_id": {
                     "description": "JobID is the job behind State: the active job, or the failed one\nwhile the serving process keeps it. Null when there is none.",
@@ -1328,14 +1318,14 @@ const docTemplateclientapi = `{
                     "format": "uuid"
                 },
                 "last_installed_version": {
-                    "description": "LastInstalledVersion is the version most recently installed with\nsuccess, kept by an uninstall and a failed install.",
-                    "type": "integer",
-                    "example": 3
+                    "description": "LastInstalledVersion is the ID of the version most recently\ninstalled with success, kept by an uninstall and a failed install.\nNull when none was.",
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
                 "latest_version": {
-                    "description": "LatestVersion is the newest version number; null with no versions.",
-                    "type": "integer",
-                    "example": 4
+                    "description": "LatestVersion is the ID of the newest version; null with no versions.",
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
                 "name": {
                     "type": "string",

@@ -32,6 +32,10 @@ const (
 	KindFile    = "file"
 )
 
+// SecretStoreEncryptedFile is the Kind of the store that keeps secrets in a
+// file encrypted with NEBI_SECRETS_KEY.
+const SecretStoreEncryptedFile = "encrypted_file"
+
 // secretsFileName is the file in the data directory that holds the secrets
 // when the OS keyring is not available.
 const secretsFileName = "registry-secrets.json"

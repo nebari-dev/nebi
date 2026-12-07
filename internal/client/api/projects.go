@@ -16,6 +16,10 @@ const (
 	CodeInvalidManifest = "invalid_manifest"
 	// CodeInvalidTag: a tag fails the tag rule or is reserved.
 	CodeInvalidTag = "invalid_tag"
+	// CodeInvalidPath: the path of a new project cannot be a project
+	// directory: it is a file, or the directory or its pixi.toml cannot be
+	// created there. The message says which.
+	CodeInvalidPath = "invalid_path"
 	// CodeNameTaken: another project has the name, ignoring case.
 	CodeNameTaken = "name_taken"
 	// CodePathTaken: the directory is, is inside or contains another

@@ -550,7 +550,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "422": {
-                        "description": "invalid_name, no_platform, invalid_manifest or invalid_tag",
+                        "description": "invalid_name, no_platform, invalid_manifest or invalid_tag; or invalid_path when path is a file, or the directory or its pixi.toml cannot be created there",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }

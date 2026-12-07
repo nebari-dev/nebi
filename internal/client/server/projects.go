@@ -69,7 +69,7 @@ func apiToLocalCreateProjectRequest(req api.CreateProjectRequest) local.CreatePr
 //	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
 //	@Failure		409		{object}	api.ErrorResponse	"name_taken, path_taken or path_not_empty"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
-//	@Failure		422		{object}	api.ErrorResponse	"invalid_name, no_platform, invalid_manifest or invalid_tag"
+//	@Failure		422		{object}	api.ErrorResponse	"invalid_name, no_platform, invalid_manifest or invalid_tag; or invalid_path when path is a file, or the directory or its pixi.toml cannot be created there"
 //	@Router			/projects [post]
 func (s *server) projectCreate(w http.ResponseWriter, r *http.Request) error {
 	var req api.CreateProjectRequest

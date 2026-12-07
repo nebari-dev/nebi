@@ -43,6 +43,7 @@ var errorTable = []errorMapping{
 	{Err: local.ErrNoPlatform, Status: http.StatusUnprocessableEntity, Code: api.CodeNoPlatform},
 	{Err: local.ErrInvalidManifest, Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidManifest},
 	{Err: local.ErrInvalidTag, Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidTag},
+	{Err: local.ErrInvalidPath, Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidPath},
 	{Err: local.ErrNameTaken, Status: http.StatusConflict, Code: api.CodeNameTaken},
 	{Err: local.ErrPathTaken, Status: http.StatusConflict, Code: api.CodePathTaken},
 	{Err: local.ErrPathNotEmpty, Status: http.StatusConflict, Code: api.CodePathNotEmpty},

@@ -164,6 +164,11 @@ func TestCreateProject_Errors(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	aFile := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(aFile, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	tests := []struct {
 		name   string
 		body   string
@@ -178,6 +183,8 @@ func TestCreateProject_Errors(t *testing.T) {
 		{"name taken", createFakeProjectBody(t, "taken"), http.StatusConflict, "name_taken"},
 		{"path taken", createFakeProjectAtPathBody(t, "other", taken.Path), http.StatusConflict, "path_taken"},
 		{"path not empty", createFakeProjectAtPathBody(t, "other", withToml), http.StatusConflict, "path_not_empty"},
+		{"path is a file", createFakeProjectAtPathBody(t, "other", aFile), http.StatusUnprocessableEntity, "invalid_path"},
+		{"path under a file", createFakeProjectAtPathBody(t, "other", filepath.Join(aFile, "sub")), http.StatusUnprocessableEntity, "invalid_path"},
 		{"malformed JSON", `{"name": `, http.StatusBadRequest, api.CodeInvalidBody},
 		{"unknown field", `{"name": "p", "plaforms": ["linux-64"]}`, http.StatusBadRequest, api.CodeInvalidBody},
 		{"two values", `{"name": "p"} {}`, http.StatusBadRequest, api.CodeInvalidBody},

@@ -45,7 +45,9 @@ func (RegistryRecord) TableName() string { return "client_registries" }
 type RegistrySummary struct {
 	RegistryRecord
 	// HasSecret reports whether a password or token is stored. The secret
-	// itself is never returned.
+	// itself is never returned. It is also false when one is stored but
+	// cannot be read because its entry in the store is damaged: the
+	// registry then needs its secret entered again.
 	HasSecret bool `json:"has_secret"`
 }
 

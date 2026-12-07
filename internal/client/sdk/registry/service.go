@@ -315,7 +315,8 @@ func (s *Service) AddRegistry(ctx context.Context, req AddRegistryRequest) (*Reg
 	return &RegistrySummary{RegistryRecord: reg, HasSecret: req.Secret != ""}, nil
 }
 
-// ListRegistries returns every registry, ordered by name.
+// ListRegistries returns every registry, ordered by name. A registry whose
+// stored secret cannot be read is listed with HasSecret false.
 func (s *Service) ListRegistries(ctx context.Context) ([]RegistrySummary, error) {
 	var regs []RegistryRecord
 	if err := s.db.WithContext(ctx).Order("name").Order("id").Find(&regs).Error; err != nil {
@@ -332,7 +333,8 @@ func (s *Service) ListRegistries(ctx context.Context) ([]RegistrySummary, error)
 	return out, nil
 }
 
-// GetRegistry returns the registry with the given ID.
+// GetRegistry returns the registry with the given ID. As in
+// ListRegistries, a stored secret that cannot be read shows as none.
 func (s *Service) GetRegistry(ctx context.Context, id uuid.UUID) (*RegistrySummary, error) {
 	reg, err := getRegistry(s.db.WithContext(ctx), id)
 	if err != nil {
@@ -345,6 +347,11 @@ func (s *Service) GetRegistry(ctx context.Context, id uuid.UUID) (*RegistrySumma
 // secret. A changed namespace only changes the default for later
 // publishes. If the secret store cannot be read or written, nothing is
 // changed and the store's error is returned, as in AddRegistry.
+//
+// One case is let through: when the stored secret of this registry cannot
+// be read because its entry in the store is damaged, an update that sets a
+// new secret writes over it. Any other update of that registry still
+// fails, and so does every update when NEBI_SECRETS_KEY is the wrong key.
 func (s *Service) UpdateRegistry(ctx context.Context, req UpdateRegistryRequest) (*RegistrySummary, error) {
 	var name string
 	if req.Name != nil {
@@ -382,7 +389,14 @@ func (s *Service) UpdateRegistry(ctx context.Context, req UpdateRegistryRequest)
 	// back if the row cannot be written.
 	prevSecret, err := s.secret(reg.ID)
 	if err != nil {
-		return nil, err
+		// A stored secret that cannot be read may be written over with a
+		// new one, and only that. It cannot be put back, so if the row
+		// cannot be written the registry is left with no secret.
+		settingNew := req.Secret != nil && *req.Secret != ""
+		if !entryUnreadable(err) || !settingNew {
+			return nil, err
+		}
+		prevSecret, err = "", nil
 	}
 	hasSecret := prevSecret != ""
 	if req.Secret != nil {
@@ -421,6 +435,10 @@ func (s *Service) UpdateRegistry(ctx context.Context, req UpdateRegistryRequest)
 // be deleted, the registry is kept and the store's error is returned, as in
 // AddRegistry.
 //
+// A registry whose stored secret cannot be read, because its entry in the
+// store is damaged, is removed all the same, with that entry. With the
+// wrong NEBI_SECRETS_KEY nothing is removed.
+//
 // The secret is deleted from the store in use. One saved while
 // NEBI_SECRETS_KEY was set differently is in the other store and stays
 // there; see OpenSecretStore.
@@ -432,9 +450,10 @@ func (s *Service) RemoveRegistry(ctx context.Context, id uuid.UUID) error {
 		return err
 	}
 	// As in AddRegistry, the secret is deleted before the row, and put
-	// back if the row cannot be deleted.
+	// back if the row cannot be deleted. A stored secret that cannot be
+	// read is deleted all the same, and cannot be put back.
 	prevSecret, err := s.secret(id)
-	if err != nil {
+	if err != nil && !entryUnreadable(err) {
 		return err
 	}
 	if err := s.putSecret(id, ""); err != nil {
@@ -473,10 +492,22 @@ func (s *Service) secret(id uuid.UUID) (string, error) {
 	return secret, nil
 }
 
+// entryUnreadable reports whether err, from secret, means that the store
+// works but the one secret it holds for the registry cannot be read. A
+// wrong key is never that, so nothing can be removed or written over with
+// a key the store was not written with.
+func entryUnreadable(err error) bool {
+	return errors.Is(err, errSecretUnreadable) && !errors.Is(err, ErrSecretKey)
+}
+
+// summarize does not need the secret itself, only whether there is one. A
+// stored secret that cannot be read is shown as none, so that one damaged
+// entry does not fail every listing; the registry can then be given a new
+// secret or removed.
 func (s *Service) summarize(reg RegistryRecord) (*RegistrySummary, error) {
 	secret, err := s.secret(reg.ID)
-	if err != nil {
+	if err != nil && !entryUnreadable(err) {
 		return nil, err
 	}
-	return &RegistrySummary{RegistryRecord: reg, HasSecret: secret != ""}, nil
+	return &RegistrySummary{RegistryRecord: reg, HasSecret: err == nil && secret != ""}, nil
 }

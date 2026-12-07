@@ -405,7 +405,9 @@ func (f *encryptedFileStore) Get(registryID uuid.UUID) (string, error) {
 	}
 	secret, err := f.open(secretAAD(registryID), sealed)
 	if err != nil {
-		return "", f.damaged(fmt.Sprintf("the secret of registry %s does not open", registryID))
+		// The key is right, or read would have failed: it is this entry
+		// that is damaged, or was moved here from another registry.
+		return "", fmt.Errorf("%w (%w)", f.damaged(fmt.Sprintf("the secret of registry %s does not open", registryID)), errSecretUnreadable)
 	}
 	return secret, nil
 }

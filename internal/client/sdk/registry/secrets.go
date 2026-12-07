@@ -21,6 +21,14 @@ type SecretStore interface {
 // the registry.
 var ErrNoSecret = errors.New("no secret stored for the registry")
 
+// errSecretUnreadable is wrapped, with ErrSecretStore, by a store's Get
+// when the store itself works but what it holds for this one registry
+// cannot be read: its entry was damaged, or holds another registry's
+// sealed value. The service lets such a registry be removed, or given a
+// new secret, without reading the old one. It is never returned for a
+// wrong key or for a store that cannot be read as a whole.
+var errSecretUnreadable = errors.New("the stored secret cannot be read")
+
 // What SecretStore.Kind returns for the stores OpenSecretStore picks.
 const (
 	// SecretStoreKeyring: secrets are in the OS keyring.

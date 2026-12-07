@@ -168,3 +168,13 @@ func TestNewSecretStoreFallsBackToAFile(t *testing.T) {
 		t.Fatalf("the secrets file is not in the data directory: %v", err)
 	}
 }
+
+// A file that holds JSON null, for example after a hand edit, has no
+// secrets and can be written to.
+func TestFileStoreAcceptsANullFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "secrets.json")
+	if err := os.WriteFile(path, []byte("null"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	testSecretStore(t, &fileStore{path: path})
+}

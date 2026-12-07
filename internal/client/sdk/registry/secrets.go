@@ -102,6 +102,10 @@ func (f *fileStore) load() (map[string]string, error) {
 	if err := json.Unmarshal(data, &secrets); err != nil {
 		return nil, fmt.Errorf("parsing %s: %w", f.path, err)
 	}
+	if secrets == nil {
+		// The file held JSON null, which sets the map to nil.
+		secrets = map[string]string{}
+	}
 	return secrets, nil
 }
 

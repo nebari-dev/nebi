@@ -119,6 +119,16 @@ func sorted(names []string) []string {
 
 // runContract runs the rules in "The contract" of issue #724 against the
 // implementation newEnv returns. Every subtest gets a fresh, empty store.
+//
+// Three rules are not here, because the in-memory registry has nothing to
+// test them on. They have OCI tests of their own:
+//   - one session for every request: it does not authenticate
+//     (TestOCIPutAuthenticatesOnce, TestOCISessionSpansCalls);
+//   - no secret in an error or a progress line, and empty credentials
+//     meaning anonymous access: it takes no credentials
+//     (TestOCINoSecretLeaks, TestOCICheck);
+//   - Stat and GetManifest not fetching pixi.lock: it makes no requests to
+//     count (TestOCICheapInspect).
 func runContract(t *testing.T, newEnv func(t *testing.T) contractEnv) {
 	ctx := context.Background()
 

@@ -630,6 +630,55 @@ func TestShutdownWaitsForJobsDespiteOpenRequest(t *testing.T) {
 	requireLockFree(t, dir)
 }
 
+// A client following a job's log through shutdown gets the job's end, not
+// a stream cut before it: requests are cancelled only once the jobs end.
+func TestShutdownEndsLogStreamWithJob(t *testing.T) {
+	inst := start(t, testOptions(t, jobs.OwnerWeb, t.TempDir()))
+	// The job's project exists, so the done event names it.
+	project := local.Project{ID: uuid.New(), Name: "named", Path: t.TempDir()}
+	if err := inst.db.Create(&project).Error; err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	// The job writes and returns as soon as it is cancelled, so its last
+	// output, its end and the cancelling of the requests arrive together.
+	job, err := inst.runner.Submit(context.Background(), project.ID, jobs.TypeInstall, func(ctx context.Context, w io.Writer) error {
+		close(started)
+		<-ctx.Done()
+		_, _ = io.WriteString(w, "stopping\n")
+		return ctx.Err()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	within(t, started, "the job to start")
+
+	req, _ := http.NewRequest(http.MethodGet, "http://"+inst.Addr()+api.Prefix+"/jobs/"+job.ID.String()+"/logs/stream", nil)
+	req.Header.Set("Authorization", "Bearer "+inst.info.Token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("stream status %d", resp.StatusCode)
+	}
+
+	if err := inst.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if !strings.Contains(string(body), `data: "stopping\n"`) {
+		t.Fatalf("stream after shutdown = %q, want the job's last output", body)
+	}
+	if !strings.Contains(string(body), "event: done") || !strings.Contains(string(body), `"status":"cancelled"`) {
+		t.Fatalf("stream after shutdown = %q, want done with the cancelled job", body)
+	}
+	if !strings.Contains(string(body), `"project_name":"named"`) {
+		t.Fatalf("stream after shutdown = %q, want done with the project's name", body)
+	}
+}
+
 // blockingPicker is a folder picker whose dialog stays open until the
 // request's context is cancelled or the test ends.
 type blockingPicker struct {

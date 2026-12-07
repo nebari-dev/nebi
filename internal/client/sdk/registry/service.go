@@ -12,7 +12,6 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
-	orasregistry "oras.land/oras-go/v2/registry"
 )
 
 // Options configures a Service. Both fields are required.
@@ -155,37 +154,6 @@ func splitURL(rawURL string) (host, path string, plainHTTP bool) {
 	}
 	host, path, _ = strings.Cut(strings.TrimSuffix(rest, "/"), "/")
 	return host, path, plainHTTP
-}
-
-// hostPattern is a registry host: a name or an IPv4 address, or an IPv6
-// address in brackets, each with an optional port. A name is components of
-// ASCII letters, digits, '-' and '_' that start and end with a letter or a
-// digit, joined by '.'.
-var hostPattern = regexp.MustCompile(`^(?:[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?)*|\[[0-9A-Fa-f:.]+\])(?::([0-9]{1,5}))?$`)
-
-// validHost reports whether host is a registry host, as hostPattern
-// describes it.
-//
-// oras' ValidateRegistry alone is not enough. It takes any character above
-// ASCII, so a host could hold a lookalike letter, which is sent to a
-// different host than the one it reads as (a Cyrillic 'a' in "quay.io"), or
-// a space or text direction mark that is not seen. It also only looks at
-// what follows the last ':', so it takes a port with no host (":5000",
-// which is this machine), an empty port, which is what a scheme other than
-// http:// or https:// leaves ("oci:" from oci://ghcr.io), a second port
-// ("ghcr.io:443:443") and an IPv6 address without brackets ("::1"). A name
-// outside ASCII has to be given in its "xn--" form, which shows what it is.
-func validHost(host string) bool {
-	m := hostPattern.FindStringSubmatch(host)
-	if m == nil {
-		return false
-	}
-	if port := m[1]; port != "" {
-		if n, err := strconv.Atoi(port); err != nil || n > 65535 {
-			return false
-		}
-	}
-	return (orasregistry.Reference{Registry: host}).ValidateRegistry() == nil
 }
 
 // parseURL splits a registry URL into its host, namespace and whether it

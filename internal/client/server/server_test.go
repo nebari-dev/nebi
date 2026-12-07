@@ -9,12 +9,14 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/glebarez/sqlite"
 	"github.com/google/uuid"
+	"github.com/nebari-dev/nebi/internal/artifact"
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
@@ -23,15 +25,24 @@ import (
 )
 
 // fakePixi is a PixiRunner for a Service whose projects these tests never
-// lock or install.
+// install. Its Lock writes a placeholder lock file, so a create job
+// completes.
 type fakePixi struct{}
 
-func (fakePixi) Lock(context.Context, string, io.Writer) error      { return nil }
+func (fakePixi) Lock(_ context.Context, dir string, _ io.Writer) error {
+	return os.WriteFile(filepath.Join(dir, artifact.LockFile), []byte("version: 6\n"), 0o644)
+}
 func (fakePixi) Install(context.Context, string, io.Writer) error   { return nil }
 func (fakePixi) CheckLock(context.Context, string, io.Writer) error { return nil }
 
 // testOptions returns Options with a real Service over a fresh database.
 func testOptions(t *testing.T) Options {
+	t.Helper()
+	return testOptionsWith(t, jobs.Options{})
+}
+
+// testOptionsWith is testOptions with a runner built from runnerOpts.
+func testOptionsWith(t *testing.T, runnerOpts jobs.Options) Options {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "nebi-client.db")), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
@@ -47,7 +58,7 @@ func testOptions(t *testing.T) Options {
 	if err := local.Migrate(db); err != nil {
 		t.Fatal(err)
 	}
-	runner := jobs.NewMemory(jobs.Options{})
+	runner := jobs.NewMemory(runnerOpts)
 	t.Cleanup(runner.Close)
 	svc, err := local.New(local.Options{DB: db, Jobs: runner, Pixi: fakePixi{}, ProjectsDir: t.TempDir()})
 	if err != nil {

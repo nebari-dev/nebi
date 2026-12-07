@@ -319,7 +319,8 @@ type bundleManifest struct {
 
 // classify checks that m is a nebi bundle and sorts its layers. It rejects
 // a missing, duplicated or misnamed pixi.toml or pixi.lock layer, a layer
-// of an unknown media type, and pixi files not addressed by SHA-256.
+// of an unknown media type, pixi files not addressed by SHA-256, and a
+// negative size.
 func classify(m ocispec.Manifest) (*bundleManifest, error) {
 	if m.Config.MediaType != mediaTypePixiConfig {
 		return nil, fmt.Errorf("%w: config media type %q", ErrNotNebiBundle, m.Config.MediaType)
@@ -353,6 +354,9 @@ func classify(m ocispec.Manifest) (*bundleManifest, error) {
 		}
 		if layer.Digest.Validate() != nil || layer.Digest.Algorithm() != digest.SHA256 {
 			return nil, fmt.Errorf("%w: %s layer is not addressed by SHA-256", ErrNotNebiBundle, name)
+		}
+		if layer.Size < 0 {
+			return nil, fmt.Errorf("%w: %s layer has a negative size", ErrNotNebiBundle, name)
 		}
 		*have = true
 	}

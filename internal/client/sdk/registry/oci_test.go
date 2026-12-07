@@ -401,12 +401,21 @@ func TestOCITypedErrors(t *testing.T) {
 				descriptor(oci.MediaTypePixiLock, bundle("a").Lock, "pixi.lock"),
 			},
 		})
+		negativeLock := descriptor(oci.MediaTypePixiLock, bundle("a").Lock, "pixi.lock")
+		negativeLock.Size = -1
+		negativeManifest, _ := json.Marshal(ocispec.Manifest{
+			Versioned: specs.Versioned{SchemaVersion: 2},
+			MediaType: ocispec.MediaTypeImageManifest,
+			Config:    descriptor(oci.MediaTypePixiConfig, []byte("{}"), ""),
+			Layers:    []ocispec.Descriptor{descriptor(oci.MediaTypePixiToml, bundle("a").Manifest, "pixi.toml"), negativeLock},
+		})
 		reg.set(func(r *testRegistry) {
+			r.manifests["negative-size"] = fakeManifest{ocispec.MediaTypeImageManifest, negativeManifest, digest.FromBytes(negativeManifest).String()}
 			r.manifests["sha512"] = fakeManifest{ocispec.MediaTypeImageManifest, sha512Manifest, digest.FromBytes(sha512Manifest).String()}
 			r.manifests["schema1"] = fakeManifest{"application/vnd.docker.distribution.manifest.v1+prettyjws", []byte("{}"), digest.FromBytes([]byte("signed")).String()}
 		})
 		b := reg.open("", "")
-		for _, tag := range []string{"sha512", "schema1", "image", "wrong-config", "no-lock", "two-tomls", "unknown-layer", "wrong-title"} {
+		for _, tag := range []string{"sha512", "negative-size", "schema1", "image", "wrong-config", "no-lock", "two-tomls", "unknown-layer", "wrong-title"} {
 			r := Ref{Repository: "env", Tag: tag}
 			_, err := b.Stat(ctx, r)
 			wantErr(t, "Stat "+tag, err, ErrNotNebiBundle)

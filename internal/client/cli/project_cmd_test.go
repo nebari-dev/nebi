@@ -221,3 +221,68 @@ func TestProjectDeleteNotImplemented(t *testing.T) {
 		t.Errorf("delete without a name: error %v, want a usage error; cobra printed:\n%s", err, printed)
 	}
 }
+
+// TestProjectErrorsNameTheCommandOnce: an error names the command that
+// failed and then the cause, with no second prefix in between.
+func TestProjectErrorsNameTheCommandOnce(t *testing.T) {
+	setupCLI(t)
+
+	for _, name := range []string{"demo", "other"} {
+		if _, printed, err := runCLI(t, "project", "create", name, "--platform", "linux-64", "--channel", "conda-forge"); err != nil {
+			t.Fatalf("create %s: %v\n%s", name, err, printed)
+		}
+	}
+
+	testcases := []struct {
+		args    []string
+		want    string
+		wantErr error
+	}{
+		{
+			args:    []string{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"},
+			want:    `project create failed: project name is already taken: "demo"`,
+			wantErr: local.ErrNameTaken,
+		},
+		{
+			args:    []string{"project", "create", "noplatform", "--channel", "conda-forge"},
+			want:    "project create failed: at least one platform is required",
+			wantErr: local.ErrNoPlatform,
+		},
+		{
+			args:    []string{"project", "show", "missing"},
+			want:    `project show failed: project "missing" not found`,
+			wantErr: local.ErrNotFound,
+		},
+		{
+			args:    []string{"project", "rename", "missing", "new"},
+			want:    `project rename failed: project "missing" not found`,
+			wantErr: local.ErrNotFound,
+		},
+		{
+			args:    []string{"project", "rename", "demo", "other"},
+			want:    `project rename failed: project name is already taken: "other"`,
+			wantErr: local.ErrNameTaken,
+		},
+	}
+
+	for _, tc := range testcases {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			_, printed, err := runCLI(t, tc.args...)
+			if err == nil {
+				t.Fatal("want an error")
+			}
+
+			if err.Error() != tc.want {
+				t.Errorf("error %q, want %q", err, tc.want)
+			}
+
+			if !errors.Is(err, tc.wantErr) {
+				t.Errorf("error %q does not match %v", err, tc.wantErr)
+			}
+
+			if strings.Contains(printed, "Usage:") {
+				t.Errorf("not a usage error, but cobra printed:\n%s", printed)
+			}
+		})
+	}
+}

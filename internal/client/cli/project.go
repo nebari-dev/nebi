@@ -283,9 +283,11 @@ Examples:
 }
 
 func runProjectCreate(ctx context.Context, s *service, cfg local.CreateProjectRequest) error {
+	// The SDK's errors are returned as they are: the command adds the one
+	// prefix that names it (see RunE).
 	p, job, err := s.sdk.CreateProject(ctx, cfg)
 	if err != nil {
-		return fmt.Errorf("create project request failed: %w", err)
+		return err
 	}
 
 	fmt.Fprintf(os.Stderr, "Creating project %q at %s\n", p.Name, p.Path)
@@ -311,7 +313,7 @@ func runProjectCreate(ctx context.Context, s *service, cfg local.CreateProjectRe
 func runProjectList(ctx context.Context, s *service, outputJson bool) error {
 	projects, err := s.sdk.ListProjects(ctx)
 	if err != nil {
-		return fmt.Errorf("list projects request failed: %w", err)
+		return err
 	}
 
 	if len(projects) == 0 {
@@ -359,7 +361,7 @@ func runProjectShow(ctx context.Context, s *service, name string, outputJson boo
 
 	p, err := s.sdk.GetProject(ctx, id)
 	if err != nil {
-		return fmt.Errorf("get project request failed: %w", err)
+		return err
 	}
 
 	if outputJson {
@@ -413,7 +415,7 @@ func runProjectRename(ctx context.Context, s *service, name, newName string) err
 
 	p, err := s.sdk.RenameProject(ctx, id, newName)
 	if err != nil {
-		return fmt.Errorf("rename project request failed: %w", err)
+		return err
 	}
 
 	fmt.Fprintf(os.Stderr, "Renamed project %q to %q\n", name, p.Name)
@@ -558,7 +560,7 @@ func writeJSON(v any) error {
 func findProjectID(ctx context.Context, s *service, name string) (uuid.UUID, error) {
 	projects, err := s.sdk.ListProjects(ctx)
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("list projects request failed: %w", err)
+		return uuid.Nil, err
 	}
 
 	for _, p := range projects {

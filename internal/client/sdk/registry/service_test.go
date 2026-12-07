@@ -47,6 +47,8 @@ func TestAddRegistryParsesTheURL(t *testing.T) {
 		{name: "nested path and trailing slash", url: "http://localhost:5000/team/sub/", wantHost: "localhost:5000", wantNS: "team/sub", wantPlain: true},
 		{name: "namespace overrides the path", url: "https://quay.io/nebari", namespace: "other", wantHost: "quay.io", wantNS: "other"},
 		{name: "namespace without a path", url: "ghcr.io", namespace: "nebari-dev", wantHost: "ghcr.io", wantNS: "nebari-dev"},
+		{name: "IPv6 address with a port", url: "http://[::1]:5000/team", wantHost: "[::1]:5000", wantNS: "team", wantPlain: true},
+		{name: "IPv6 address without a port", url: "[::1]", wantHost: "[::1]"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -92,6 +94,8 @@ func TestAddRegistryRejectsInvalidInput(t *testing.T) {
 		{name: "other scheme", req: AddRegistryRequest{Name: "r", URL: "oci://ghcr.io", Namespace: "x"}},
 		{name: "scheme without slashes", req: AddRegistryRequest{Name: "r", URL: "http:", Namespace: "x"}},
 		{name: "empty port", req: AddRegistryRequest{Name: "r", URL: "ghcr.io:"}},
+		{name: "credentials in the URL", req: AddRegistryRequest{Name: "r", URL: "https://bot:tok@ghcr.io"}},
+		{name: "query in the host", req: AddRegistryRequest{Name: "r", URL: "ghcr.io?token=tok"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

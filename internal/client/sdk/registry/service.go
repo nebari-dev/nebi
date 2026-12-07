@@ -9,7 +9,6 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
-	"github.com/nebari-dev/nebi/internal/oci"
 	"gorm.io/gorm"
 	orasregistry "oras.land/oras-go/v2/registry"
 )
@@ -89,18 +88,43 @@ func validateNamespace(namespace string) error {
 	return nil
 }
 
+// splitURL splits a registry URL into its host, the path after the host and
+// whether it uses plain HTTP. The rules are those of the old stack's
+// oci.ParseRegistryURLFull, copied here because this package does not use
+// internal/oci: only an explicit http:// means plain HTTP, an https://
+// prefix or no scheme means HTTPS, one trailing '/' is dropped, and what
+// follows the first '/' is the path.
+func splitURL(rawURL string) (host, path string, plainHTTP bool) {
+	rest, plainHTTP := strings.CutPrefix(rawURL, "http://")
+	if !plainHTTP {
+		rest = strings.TrimPrefix(rest, "https://")
+	}
+	host, path, _ = strings.Cut(strings.TrimSuffix(rest, "/"), "/")
+	return host, path, plainHTTP
+}
+
+// validHost reports whether host is a registry host: a name or an IPv4
+// address, or an IPv6 address in brackets, each with an optional port.
+func validHost(host string) bool {
+	if (orasregistry.Reference{Registry: host}).ValidateRegistry() != nil {
+		return false
+	}
+	// ValidateRegistry accepts an empty port, which is also the host left
+	// by a scheme other than http:// or https://, such as "oci:" from
+	// oci://ghcr.io.
+	return !strings.HasSuffix(host, ":")
+}
+
 // parseURL splits a registry URL into its host, namespace and whether it
-// uses plain HTTP, as oci.ParseRegistryURLFull does, and checks the host.
+// uses plain HTTP, and checks the host.
 func parseURL(rawURL string) (host, namespace string, plainHTTP bool, err error) {
-	host, namespace, plainHTTP = oci.ParseRegistryURLFull(rawURL)
+	host, namespace, plainHTTP = splitURL(rawURL)
 	if host == "" {
 		return "", "", false, fmt.Errorf("%w: the URL has no host", ErrInvalidRegistry)
 	}
 	// The host is not quoted: a URL such as https://user:token@host would
-	// put the token in the message. ValidateRegistry accepts an empty port,
-	// which is also the host left by a scheme other than http:// or
-	// https://, such as "oci:" from oci://ghcr.io.
-	if (orasregistry.Reference{Registry: host}).ValidateRegistry() != nil || strings.HasSuffix(host, ":") {
+	// put the token in the message.
+	if !validHost(host) {
 		return "", "", false, fmt.Errorf("%w: the URL's host is not a valid registry host", ErrInvalidRegistry)
 	}
 	return host, namespace, plainHTTP, nil

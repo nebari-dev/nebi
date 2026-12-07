@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -1491,6 +1492,34 @@ func TestOCIWriteAssets(t *testing.T) {
 			if entries, _ := os.ReadDir(dir); len(entries) != 0 {
 				t.Errorf("%s: left %d entries", title, len(entries))
 			}
+		}
+	})
+
+	// A cancelled call does not go on to the next asset. The file in the
+	// way shows it: writing the asset would fail on it with another error.
+	t.Run("cancelled before an asset is written", func(t *testing.T) {
+		reg.pushManifest("empty", oci.MediaTypePixiConfig,
+			testLayer{oci.MediaTypePixiToml, "pixi.toml", a.Manifest},
+			testLayer{oci.MediaTypePixiLock, "pixi.lock", a.Lock},
+			testLayer{oci.MediaTypeNebiAsset, "empty.txt", nil})
+		late := &lateCancel{Context: ctx}
+		reg.set(func(r *testRegistry) {
+			r.onRequest = func(req *http.Request) {
+				if strings.Contains(req.URL.Path, "/manifests/") {
+					late.cancelled.Store(true)
+				}
+			}
+		})
+		defer reg.set(func(r *testRegistry) { r.onRequest = nil })
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "empty.txt"), []byte("mine"))
+		err := fetcher.WriteAssets(late, Ref{Repository: "env", Tag: "empty"}, dir)
+		wantErr(t, "WriteAssets", err, context.Canceled)
+		if errors.Is(err, fs.ErrExist) {
+			t.Errorf("WriteAssets went on to write the asset: %v", err)
+		}
+		if got, err := os.ReadFile(filepath.Join(dir, "empty.txt")); err != nil || string(got) != "mine" {
+			t.Errorf("the file that was there = %q, %v", got, err)
 		}
 	})
 }

@@ -87,6 +87,15 @@ func (b *ociRegistry) WriteAssets(ctx context.Context, ref Ref, dir string) (err
 	g.SetLimit(assetConcurrency)
 	for i, a := range bm.assets {
 		g.Go(func() error {
+			// An empty asset makes no request that would notice that ctx
+			// is cancelled, or that another asset failed, and a manifest
+			// can list thousands of them.
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := gctx.Err(); err != nil {
+				return err
+			}
 			f, err := root.OpenFile(names[i], os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 			if err != nil {
 				return fmt.Errorf("asset %s: %w", paths[i], err)
@@ -109,7 +118,8 @@ func (b *ociRegistry) WriteAssets(ctx context.Context, ref Ref, dir string) (err
 	if err := g.Wait(); err != nil {
 		return err
 	}
-	// An empty asset makes no request that would notice a cancelled ctx.
+	// The last asset may have been an empty one, written just before ctx
+	// was cancelled.
 	return ctx.Err()
 }
 

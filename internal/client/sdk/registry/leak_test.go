@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/glebarez/sqlite"
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
@@ -140,5 +141,50 @@ func TestSecretNeverLeaks(t *testing.T) {
 				t.Errorf("database file %s contains the secret", filepath.Base(f))
 			}
 		}
+	}
+}
+
+// TestRequestsDoNotPrintTheSecret prints and logs the two request types,
+// which hold the secret, the way a caller might, and checks that the
+// secret is masked and the other fields are still shown.
+func TestRequestsDoNotPrintTheSecret(t *testing.T) {
+	const secret = "pa55-leak-canary-7f3a"
+
+	add := AddRegistryRequest{Name: "my-registry", URL: "quay.io/nebari", Username: "bot", Secret: secret}
+	inURL := AddRegistryRequest{Name: "my-registry", URL: "https://bot:" + secret + "@ghcr.io"}
+	inQuery := AddRegistryRequest{Name: "my-registry", URL: "ghcr.io/org?token=" + secret}
+	update := UpdateRegistryRequest{ID: uuid.New(), Name: ptr("my-registry"), Secret: ptr(secret)}
+
+	var logs bytes.Buffer
+	text := slog.New(slog.NewTextHandler(&logs, nil))
+	js := slog.New(slog.NewJSONHandler(&logs, nil))
+	var printed []string
+	for _, v := range []any{add, &add, inURL, inQuery, update, &update} {
+		for _, verb := range []string{"%v", "%+v", "%#v", "%s"} {
+			printed = append(printed, fmt.Sprintf(verb, v))
+		}
+		text.Info("request", "req", v)
+		js.Info("request", "req", v)
+	}
+	printed = append(printed, logs.String())
+	for _, p := range printed {
+		if strings.Contains(p, secret) {
+			t.Errorf("a printed request contains the secret: %s", p)
+		}
+		if !strings.Contains(p, "my-registry") {
+			t.Errorf("a printed request does not show the name: %s", p)
+		}
+	}
+
+	// What is not a secret is still shown, and a set secret can be told
+	// from one that is left alone or deleted.
+	if got := fmt.Sprint(add); !strings.Contains(got, "quay.io/nebari") || !strings.Contains(got, "bot") {
+		t.Errorf("AddRegistryRequest prints as %s", got)
+	}
+	set := fmt.Sprint(update)
+	kept := fmt.Sprint(UpdateRegistryRequest{ID: update.ID, Name: update.Name})
+	deleted := fmt.Sprint(UpdateRegistryRequest{ID: update.ID, Name: update.Name, Secret: ptr("")})
+	if set == kept || set == deleted || kept == deleted {
+		t.Errorf("a secret that is set, kept and deleted print as %s, %s and %s", set, kept, deleted)
 	}
 }

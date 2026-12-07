@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -66,6 +68,51 @@ type UpdateRegistryRequest struct {
 	// Secret: nil leaves the stored secret alone, "" deletes it.
 	Secret *string
 }
+
+// String masks Secret, so a request can be printed or logged. A pointer to
+// a request uses it too. URL is masked when it has an '@' or a '?', the
+// places a pasted URL carries a token (https://user:token@host, ?token=).
+func (r AddRegistryRequest) String() string {
+	if r.Secret != "" {
+		r.Secret = "***"
+	}
+	if strings.ContainsAny(r.URL, "@?") {
+		r.URL = "***"
+	}
+	type plain AddRegistryRequest // no String method, so no loop
+	return fmt.Sprintf("%+v", plain(r))
+}
+
+// GoString masks Secret for %#v.
+func (r AddRegistryRequest) GoString() string { return r.String() }
+
+// LogValue masks Secret for log/slog.
+func (r AddRegistryRequest) LogValue() slog.Value { return slog.StringValue(r.String()) }
+
+// String masks Secret, so a request can be printed or logged. A pointer to
+// a request uses it too. It shows the fields that are set, and whether
+// Secret is left alone (<nil>), deleted ("") or set ("***").
+func (r UpdateRegistryRequest) String() string {
+	show := func(p *string) string {
+		if p == nil {
+			return "<nil>"
+		}
+		return strconv.Quote(*p)
+	}
+	secret := r.Secret
+	if secret != nil && *secret != "" {
+		masked := "***"
+		secret = &masked
+	}
+	return fmt.Sprintf("{ID:%s Name:%s Namespace:%s Username:%s Secret:%s}",
+		r.ID, show(r.Name), show(r.Namespace), show(r.Username), show(secret))
+}
+
+// GoString masks Secret for %#v.
+func (r UpdateRegistryRequest) GoString() string { return r.String() }
+
+// LogValue masks Secret for log/slog.
+func (r UpdateRegistryRequest) LogValue() slog.Value { return slog.StringValue(r.String()) }
 
 // namespacePattern is the OCI distribution spec's rule for a repository
 // path: components of lowercase letters and digits, in runs separated by

@@ -117,8 +117,15 @@ func TestCreateProject_ManifestAtPath(t *testing.T) {
 		t.Fatalf("create job %+v", j)
 	}
 
-	if out.Project.Path != dir {
-		t.Fatalf("path %s, want %s", out.Project.Path, dir)
+	// The project's path has its symlinks resolved, and the temporary
+	// directory is behind one on macOS (/var is a link to /private/var).
+	parent, err := filepath.EvalSymlinks(filepath.Dir(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if want := filepath.Join(parent, "elsewhere"); out.Project.Path != want {
+		t.Fatalf("path %s, want %s", out.Project.Path, want)
 	}
 
 	if out.Project.ManagedDir {

@@ -165,6 +165,7 @@ func TestCreateProject_Errors(t *testing.T) {
 		{"two values", `{"name": "p"} {}`, http.StatusBadRequest, api.CodeInvalidBody},
 		{"no body", ``, http.StatusBadRequest, api.CodeInvalidBody},
 		{"too large", `{"name": "p", "manifest": "` + strings.Repeat("#", maxRequestBody) + `"}`, http.StatusRequestEntityTooLarge, api.CodeBodyTooLarge},
+		{"too large after the object", `{"name": "p"}` + strings.Repeat(" ", maxRequestBody), http.StatusRequestEntityTooLarge, api.CodeBodyTooLarge},
 	}
 
 	for _, tt := range tests {

@@ -38,7 +38,7 @@ const (
 	// CodeInvalidBody: the request body is not one JSON object of the
 	// route's request type, or it has a field the type does not have.
 	CodeInvalidBody = "invalid_body"
-	// CodeBodyTooLarge: the request body is over maxRequestBody.
+	// CodeBodyTooLarge: the request body is over the server's limit, 1 MiB.
 	CodeBodyTooLarge = "body_too_large"
 	// CodeInvalidParameter: a query parameter or header has a value the
 	// route does not accept. Details name the parameter and the value.

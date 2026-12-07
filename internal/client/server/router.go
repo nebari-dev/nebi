@@ -139,7 +139,11 @@ func decodeBody(w http.ResponseWriter, r *http.Request, v any) error {
 		if _, err = dec.Token(); errors.Is(err, io.EOF) {
 			return nil
 		}
-		err = errors.New("data after the JSON object")
+		// Reading past the object can also hit the cap, which is a body
+		// that is too large, not data after the object.
+		if tooLarge := new(http.MaxBytesError); !errors.As(err, &tooLarge) {
+			err = errors.New("data after the JSON object")
+		}
 	}
 	if tooLarge := new(http.MaxBytesError); errors.As(err, &tooLarge) {
 		return &Error{Status: http.StatusRequestEntityTooLarge, Code: api.CodeBodyTooLarge,

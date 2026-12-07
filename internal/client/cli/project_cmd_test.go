@@ -455,6 +455,10 @@ func TestProjectCreatePackageCommaIsNotAList(t *testing.T) {
 		t.Errorf("error %q, want ErrInvalidManifest naming the package \"numpy,scipy\"", err)
 	}
 
+	if strings.Contains(printed, "Usage:") {
+		t.Errorf("not a usage error, but cobra printed:\n%s", printed)
+	}
+
 	stdout, printed, err := runCLI(t, "project", "list", "--json")
 	if err != nil {
 		t.Fatalf("list --json: %v\n%s", err, printed)

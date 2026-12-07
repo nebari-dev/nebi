@@ -150,21 +150,35 @@ func splitURL(rawURL string) (host, path string, plainHTTP bool) {
 	return host, path, plainHTTP
 }
 
-// validHost reports whether host is a registry host: a name or an IPv4
-// address, or an IPv6 address in brackets, each with an optional port.
+// hostPattern is a registry host: a name or an IPv4 address, or an IPv6
+// address in brackets, each with an optional port. A name is components of
+// ASCII letters, digits, '-' and '_' that start and end with a letter or a
+// digit, joined by '.'.
+var hostPattern = regexp.MustCompile(`^(?:[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?)*|\[[0-9A-Fa-f:.]+\])(?::([0-9]{1,5}))?$`)
+
+// validHost reports whether host is a registry host, as hostPattern
+// describes it.
+//
+// oras' ValidateRegistry alone is not enough. It takes any character above
+// ASCII, so a host could hold a lookalike letter, which is sent to a
+// different host than the one it reads as (a Cyrillic 'a' in "quay.io"), or
+// a space or text direction mark that is not seen. It also only looks at
+// what follows the last ':', so it takes a port with no host (":5000",
+// which is this machine), an empty port, which is what a scheme other than
+// http:// or https:// leaves ("oci:" from oci://ghcr.io), a second port
+// ("ghcr.io:443:443") and an IPv6 address without brackets ("::1"). A name
+// outside ASCII has to be given in its "xn--" form, which shows what it is.
 func validHost(host string) bool {
-	if (orasregistry.Reference{Registry: host}).ValidateRegistry() != nil {
+	m := hostPattern.FindStringSubmatch(host)
+	if m == nil {
 		return false
 	}
-	// ValidateRegistry only looks at what follows the last ':'. It accepts
-	// an empty port, which is also the host left by a scheme other than
-	// http:// or https://, such as "oci:" from oci://ghcr.io. It also
-	// accepts a second port and an IPv6 address without brackets, as in
-	// "ghcr.io:443:443" and "::1", which no request can be made to.
-	if strings.HasSuffix(host, ":") {
-		return false
+	if port := m[1]; port != "" {
+		if n, err := strconv.Atoi(port); err != nil || n > 65535 {
+			return false
+		}
 	}
-	return strings.HasPrefix(host, "[") || strings.Count(host, ":") <= 1
+	return (orasregistry.Reference{Registry: host}).ValidateRegistry() == nil
 }
 
 // parseURL splits a registry URL into its host, namespace and whether it

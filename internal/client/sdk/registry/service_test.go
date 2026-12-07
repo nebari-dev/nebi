@@ -49,6 +49,10 @@ func TestAddRegistryParsesTheURL(t *testing.T) {
 		{name: "namespace without a path", url: "ghcr.io", namespace: "nebari-dev", wantHost: "ghcr.io", wantNS: "nebari-dev"},
 		{name: "IPv6 address with a port", url: "http://[::1]:5000/team", wantHost: "[::1]:5000", wantNS: "team", wantPlain: true},
 		{name: "IPv6 address without a port", url: "[::1]", wantHost: "[::1]"},
+		{name: "uppercase host", url: "GHCR.IO", wantHost: "GHCR.IO"},
+		{name: "hyphens, digits and an underscore", url: "http://my-registry_1.internal:5000", wantHost: "my-registry_1.internal:5000", wantPlain: true},
+		{name: "punycode host", url: "xn--bcher-kva.example", wantHost: "xn--bcher-kva.example"},
+		{name: "IPv4 address", url: "http://127.0.0.1:65535", wantHost: "127.0.0.1:65535", wantPlain: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -98,6 +102,17 @@ func TestAddRegistryRejectsInvalidInput(t *testing.T) {
 		{name: "IPv6 address without brackets", req: AddRegistryRequest{Name: "r", URL: "http://::1"}},
 		{name: "IPv6 address and port without brackets", req: AddRegistryRequest{Name: "r", URL: "::1:5000"}},
 		{name: "credentials in the URL", req: AddRegistryRequest{Name: "r", URL: "https://bot:tok@ghcr.io"}},
+		{name: "port without a host", req: AddRegistryRequest{Name: "r", URL: "http://:5000/team"}},
+		{name: "port out of range", req: AddRegistryRequest{Name: "r", URL: "ghcr.io:99999"}},
+		{name: "lookalike letter in the host", req: AddRegistryRequest{Name: "r", URL: "qu\u0430y.io/nebari"}},
+		{name: "no-break space after the host", req: AddRegistryRequest{Name: "r", URL: "ghcr.io\u00a0"}},
+		{name: "zero-width space in the host", req: AddRegistryRequest{Name: "r", URL: "gh\u200bcr.io"}},
+		{name: "text direction override in the host", req: AddRegistryRequest{Name: "r", URL: "ghcr.io\u202e"}},
+		{name: "fullwidth slash in the host", req: AddRegistryRequest{Name: "r", URL: "ghcr.io\uff0fevil.com"}},
+		{name: "host of dots", req: AddRegistryRequest{Name: "r", URL: ".."}},
+		{name: "host ending in a dot and a hyphen", req: AddRegistryRequest{Name: "r", URL: "ghcr.io.-"}},
+		{name: "stray bracket", req: AddRegistryRequest{Name: "r", URL: "ghcr.io]"}},
+		{name: "name in brackets", req: AddRegistryRequest{Name: "r", URL: "[ghcr.io]:443"}},
 		{name: "query in the host", req: AddRegistryRequest{Name: "r", URL: "ghcr.io?token=tok"}},
 	}
 	for _, tc := range cases {

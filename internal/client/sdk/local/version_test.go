@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -924,6 +925,43 @@ func TestResolvedVersionBaseIsTheVersionOnDisk(t *testing.T) {
 		}
 		if base := baseOfResolved(t, h, p); base != v2.ID {
 			t.Fatalf("base = %q, want version 2 %s, whose files are on disk", ShortID(base), ShortID(v2.ID))
+		}
+	})
+
+	t.Run("after an install that could not write into an empty directory", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("needs a directory the test cannot write")
+		}
+		h := newHarness(t)
+		p, v1 := h.newProject("emptied", true)
+		h.createVersion(CreateVersionRequest{ProjectID: p.ID, BaseVersionID: v1.ID, Spec: newerSpec()})
+		v2 := h.versions.versionsOf(t, p.ID)[1]
+		// The user removes both files, so the install has nothing to replace.
+		for _, name := range []string{artifact.ManifestFile, artifact.LockFile} {
+			if err := os.Remove(filepath.Join(p.Path, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Chmod(p.Path, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(p.Path, 0o755) })
+		job := h.install(InstallRequest{ProjectID: p.ID, VersionID: &v2.ID})
+		if err := os.Chmod(p.Path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if job.Status != jobs.StatusFailed {
+			t.Fatalf("install: want failed, got %+v", job)
+		}
+		if _, err := os.Stat(filepath.Join(p.Path, artifact.ManifestFile)); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("the failed write must leave the directory without a pixi.toml, got %v", err)
+		}
+		// The user writes the files again, starting from version 1's.
+		if err := os.WriteFile(filepath.Join(p.Path, artifact.ManifestFile), []byte(v1.Manifest), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if base := baseOfResolved(t, h, p); base != v1.ID {
+			t.Fatalf("base = %q, want version 1 %s: nebi never wrote version 2's files", ShortID(base), ShortID(v1.ID))
 		}
 	})
 

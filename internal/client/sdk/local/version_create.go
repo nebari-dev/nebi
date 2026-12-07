@@ -485,9 +485,10 @@ func (s *Service) recordedVersionID(ctx context.Context, projectID uuid.UUID, wc
 // InstallingVersionID in one statement. A failed, cancelled or interrupted
 // install leaves InstalledVersionID nil, InstallingVersionID set,
 // LastInstalledVersionID as it was and v's files in place. When writing
-// the files fails and leaves them as they were, and they are not v's, it
-// sets WorkingCopyVersionID back, since the directory still holds the
-// version it held before.
+// the files fails and leaves them as they were, and they are not v's, or
+// leaves the directory without a pixi.toml as it was, it sets
+// WorkingCopyVersionID back, since the directory still holds what it held
+// before.
 func (s *Service) installStep(ctx context.Context, projectID uuid.UUID, dir string, v *ProjectVersion, force bool, log io.Writer) error {
 	if err := s.checkInstallable(ctx, projectID, dir, force); err != nil {
 		return err
@@ -508,7 +509,12 @@ func (s *Service) installStep(ctx context.Context, projectID uuid.UUID, dir stri
 	jobs.ReportStage(ctx, StageInstall)
 	if err := writeVersionFiles(dir, v.Manifest, v.Lock); err != nil {
 		after, afterErr := readWorkingCopy(dir)
-		if beforeErr != nil || afterErr != nil || after != before || before.EnvironmentSpecification == v.EnvironmentSpecification {
+		// The directory holds what it held before when it has no pixi.toml
+		// either time, or the same files, which are not v's, both times.
+		stillMissing := errors.Is(beforeErr, ErrWorkingCopyMissing) && errors.Is(afterErr, ErrWorkingCopyMissing)
+		stillOther := beforeErr == nil && afterErr == nil && after == before &&
+			before.EnvironmentSpecification != v.EnvironmentSpecification
+		if !stillMissing && !stillOther {
 			return err
 		}
 		if rerr := s.db.WithContext(context.WithoutCancel(ctx)).Model(&Project{}).Where("id = ?", projectID).

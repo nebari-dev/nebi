@@ -130,7 +130,9 @@ const (
 // received, so fn gets no byte twice. After maxIdleReconnects+1 connections
 // in a row that deliver nothing, which is 1.5 s of waiting, or when a
 // reconnect is refused its token, as when another owner has started in its
-// place, it returns ErrOwnerUnreachable. It returns the final job.
+// place, it returns ErrOwnerUnreachable. It returns ErrOwnerUnreachable
+// too, not ctx's error, when ctx ends while it waits to reconnect: the
+// connection was lost before ctx ended. It returns the final job.
 func (c *Client) FollowJobLogs(ctx context.Context, id uuid.UUID, off int64, fn func(jobs.LogChunk) error) (api.Job, error) {
 	idle := 0
 	for reconnect := false; ; reconnect = true {
@@ -152,7 +154,11 @@ func (c *Client) FollowJobLogs(ctx context.Context, id uuid.UUID, off int64, fn 
 		select {
 		case <-time.After(time.Duration(idle) * reconnectDelay):
 		case <-ctx.Done():
-			return api.Job{}, ctx.Err()
+			// The connection is lost and no reconnect has shown that the
+			// owner is still there. A caller that takes ctx's error for a
+			// follow that worked until it was stopped, as Wait does to
+			// report a detach, would say the job keeps running.
+			return api.Job{}, fmt.Errorf("%w: %w", ErrOwnerUnreachable, err)
 		}
 	}
 }

@@ -389,6 +389,68 @@ func TestWaitInterruptReportsFollowError(t *testing.T) {
 	}
 }
 
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// Ctrl-C while the follower waits to reconnect to an owner it has lost is
+// not a detach: nothing shows that the job is still running.
+func TestWaitInterruptWhileReconnecting(t *testing.T) {
+	// The owner sends one chunk, then every connection fails.
+	var calls atomic.Int32
+	failed := make(chan struct{})
+	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		switch calls.Add(1) {
+		case 1:
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"text/event-stream"}},
+				Body:       io.NopCloser(strings.NewReader("id: 6\nevent: log\ndata: \"start\\n\"\n\n")),
+				Request:    r,
+			}, nil
+		case 2:
+			close(failed)
+		}
+		return nil, errors.New("connection refused")
+	})
+	src := Owner(NewClient("http://owner.invalid", testToken, &http.Client{Transport: transport}))
+
+	ctx, interrupt := context.WithCancel(context.Background())
+	defer interrupt()
+	out := newSyncBuffer()
+	type result struct {
+		res Result
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		res, err := Wait(ctx, src, uuid.New(), out)
+		done <- result{res, err}
+	}()
+	select {
+	case <-failed:
+	case <-time.After(timeout):
+		t.Fatal("the follower did not reconnect")
+	}
+	// The reconnect has failed, and the follower waits reconnectDelay
+	// before the next one.
+	time.Sleep(reconnectDelay / 5)
+	interrupt()
+
+	var r result
+	select {
+	case r = <-done:
+	case <-time.After(timeout):
+		t.Fatal("Wait did not return")
+	}
+	if !errors.Is(r.err, ErrOwnerUnreachable) || r.res.Detached {
+		t.Fatalf("Wait = %+v, %v; want ErrOwnerUnreachable and no detach", r.res, r.err)
+	}
+	if got := out.String(); got != "start\n" {
+		t.Fatalf("output %q, want only the job's output", got)
+	}
+}
+
 func TestWaitOutputIsTheSameInBothSources(t *testing.T) {
 	body := func(_ context.Context, log io.Writer) error {
 		io.WriteString(log, "caf\xc3")

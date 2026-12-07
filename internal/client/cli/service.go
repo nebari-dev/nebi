@@ -59,6 +59,11 @@ func createService(ctx context.Context) (_ *service, err error) {
 	if err != nil {
 		// TODO(#664): when an app holds the lock, send the command to its
 		// client API; when a CLI command holds it, wait and name its PID.
+		// A job on the routed path runs in the owner, so Ctrl-C detaches
+		// from it instead of cancelling it: a command that waits for such
+		// a job must exit with Wait's Result.ExitCode (ExitDetached, 130).
+		// runProjectCreate maps the job status itself, which is enough
+		// only while every job runs in this process and cannot detach.
 		return nil, err
 	}
 

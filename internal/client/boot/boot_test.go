@@ -634,10 +634,15 @@ func TestShutdownWaitsForJobsDespiteOpenRequest(t *testing.T) {
 // a stream cut before it: requests are cancelled only once the jobs end.
 func TestShutdownEndsLogStreamWithJob(t *testing.T) {
 	inst := start(t, testOptions(t, jobs.OwnerWeb, t.TempDir()))
+	// The job's project exists, so the done event names it.
+	project := local.Project{ID: uuid.New(), Name: "named", Path: t.TempDir()}
+	if err := inst.db.Create(&project).Error; err != nil {
+		t.Fatal(err)
+	}
 	started := make(chan struct{})
 	// The job writes and returns as soon as it is cancelled, so its last
 	// output, its end and the cancelling of the requests arrive together.
-	job, err := inst.runner.Submit(context.Background(), uuid.New(), jobs.TypeInstall, func(ctx context.Context, w io.Writer) error {
+	job, err := inst.runner.Submit(context.Background(), project.ID, jobs.TypeInstall, func(ctx context.Context, w io.Writer) error {
 		close(started)
 		<-ctx.Done()
 		_, _ = io.WriteString(w, "stopping\n")
@@ -668,6 +673,9 @@ func TestShutdownEndsLogStreamWithJob(t *testing.T) {
 	}
 	if !strings.Contains(string(body), "event: done") || !strings.Contains(string(body), `"status":"cancelled"`) {
 		t.Fatalf("stream after shutdown = %q, want done with the cancelled job", body)
+	}
+	if !strings.Contains(string(body), `"project_name":"named"`) {
+		t.Fatalf("stream after shutdown = %q, want done with the project's name", body)
 	}
 }
 

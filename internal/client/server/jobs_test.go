@@ -534,6 +534,24 @@ func TestStreamJobLogs(t *testing.T) {
 	late.readDone(t)
 }
 
+// The done event carries the project's name also when the request's
+// context is done. It is at shutdown: the owner cancels its requests once
+// its jobs have ended, which is when their streams send done.
+func TestStreamDoneKeepsProjectNameAfterContextEnds(t *testing.T) {
+	e := newJobEnv(t)
+	p := e.createProject(t, "named")
+	j := e.submit(t, p.ID, jobs.TypeInstall, func(context.Context, io.Writer) error { return nil })
+	e.wait(t, j.ID)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	rec := do(e.h, http.MethodGet, api.Prefix+"/jobs/"+j.ID.String()+"/logs/stream", func(r *http.Request) { *r = *r.WithContext(ctx) })
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(body, "event: done") || !strings.Contains(body, `"project_name":"named"`) {
+		t.Fatalf("status %d, stream %q, want done with the project's name", rec.Code, body)
+	}
+}
+
 func TestStreamResumesWithoutDuplicates(t *testing.T) {
 	e := newJobEnv(t)
 	srv := httptest.NewServer(e.h)

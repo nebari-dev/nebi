@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -300,6 +301,9 @@ func (s *server) streamJobLogs(w http.ResponseWriter, r *http.Request) error {
 		// which the client's reconnect gets as 404 unknown_job.
 		return nil
 	}
-	es.done(s.withName(r, final))
+	// At shutdown the owner cancels its requests once its jobs have ended,
+	// so r's context is usually done by now. The name is read without that
+	// cancel, or done would go out without project_name.
+	es.done(s.withName(r.WithContext(context.WithoutCancel(r.Context())), final))
 	return nil
 }

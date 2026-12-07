@@ -170,10 +170,10 @@ func TestRegistryCRUD(t *testing.T) {
 		t.Fatalf("add zot: %v", err)
 	}
 	if quay.ID == uuid.Nil || quay.CreatedAt.IsZero() || quay.UpdatedAt.IsZero() {
-		t.Fatalf("add did not fill ID and timestamps: %+v", quay.Registry)
+		t.Fatalf("add did not fill ID and timestamps: %+v", quay.RegistryRecord)
 	}
 	if quay.Name != "Quay" || quay.Username != "bot" {
-		t.Fatalf("add returned %+v", quay.Registry)
+		t.Fatalf("add returned %+v", quay.RegistryRecord)
 	}
 
 	list, err := svc.ListRegistries(ctx)
@@ -194,17 +194,17 @@ func TestRegistryCRUD(t *testing.T) {
 		t.Fatalf("UpdateRegistry: %v", err)
 	}
 	if updated.Name != "Quay.io" || updated.Namespace != "nebari/envs" || updated.Username != "robot" {
-		t.Fatalf("update returned %+v", updated.Registry)
+		t.Fatalf("update returned %+v", updated.RegistryRecord)
 	}
 	if updated.Host != "quay.io" || updated.PlainHTTP || !updated.CreatedAt.Equal(quay.CreatedAt) {
-		t.Fatalf("update changed host, plain HTTP or creation time: %+v", updated.Registry)
+		t.Fatalf("update changed host, plain HTTP or creation time: %+v", updated.RegistryRecord)
 	}
 	got, err := svc.GetRegistry(ctx, quay.ID)
 	if err != nil {
 		t.Fatalf("GetRegistry: %v", err)
 	}
 	if got.Name != "Quay.io" || got.Namespace != "nebari/envs" || got.Username != "robot" {
-		t.Fatalf("update was not stored: %+v", got.Registry)
+		t.Fatalf("update was not stored: %+v", got.RegistryRecord)
 	}
 	if !updated.UpdatedAt.After(quay.UpdatedAt) || !got.UpdatedAt.Equal(updated.UpdatedAt) {
 		t.Fatalf("updated_at: added %v, update returned %v, stored %v", quay.UpdatedAt, updated.UpdatedAt, got.UpdatedAt)
@@ -216,7 +216,7 @@ func TestRegistryCRUD(t *testing.T) {
 		t.Fatalf("UpdateRegistry clearing: %v", err)
 	}
 	if cleared.Name != "Quay.io" || cleared.Namespace != "" || cleared.Username != "" {
-		t.Fatalf("clearing update returned %+v", cleared.Registry)
+		t.Fatalf("clearing update returned %+v", cleared.RegistryRecord)
 	}
 
 	if err := svc.RemoveRegistry(ctx, quay.ID); err != nil {
@@ -381,7 +381,7 @@ func TestAddKeepsNoRowWhenTheSecretCannotBeStored(t *testing.T) {
 		t.Fatalf("AddRegistry: got %v, want ErrSecretStore", err)
 	}
 	var rows int64
-	if err := db.Model(&Registry{}).Count(&rows).Error; err != nil {
+	if err := db.Model(&RegistryRecord{}).Count(&rows).Error; err != nil {
 		t.Fatalf("count: %v", err)
 	}
 	if rows != 0 {

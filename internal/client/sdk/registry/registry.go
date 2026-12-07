@@ -17,8 +17,11 @@ import (
 	"gorm.io/gorm"
 )
 
-// Registry is an OCI registry this machine can publish to and pull from.
-type Registry struct {
+// RegistryRecord is a saved registry: an OCI registry this machine can
+// publish to and pull from. It is the database row, not the Registry
+// interface of https://github.com/nebari-dev/nebi/issues/724 that the
+// service reaches a registry through.
+type RegistryRecord struct {
 	ID uuid.UUID `gorm:"type:text;primaryKey" json:"id"`
 	// Name is what the user calls it, for example "GitHub Container Registry".
 	Name string `gorm:"not null;uniqueIndex" json:"name"`
@@ -36,11 +39,11 @@ type Registry struct {
 }
 
 // TableName keeps the client table apart from the server's registry tables.
-func (Registry) TableName() string { return "client_registries" }
+func (RegistryRecord) TableName() string { return "client_registries" }
 
 // RegistrySummary is what reads return.
 type RegistrySummary struct {
-	Registry
+	RegistryRecord
 	// HasSecret reports whether a password or token is stored. The secret
 	// itself is never returned.
 	HasSecret bool `json:"has_secret"`
@@ -49,10 +52,10 @@ type RegistrySummary struct {
 // Migrate creates the client_registries table when it is missing. It is
 // idempotent.
 func Migrate(db *gorm.DB) error {
-	if db.Migrator().HasTable(&Registry{}) {
+	if db.Migrator().HasTable(&RegistryRecord{}) {
 		return nil
 	}
-	if err := db.Migrator().CreateTable(&Registry{}); err != nil {
+	if err := db.Migrator().CreateTable(&RegistryRecord{}); err != nil {
 		return fmt.Errorf("migrating client registry table: %w", err)
 	}
 	return nil

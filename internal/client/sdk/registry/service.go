@@ -110,7 +110,7 @@ func parseURL(rawURL string) (host, namespace string, plainHTTP bool, err error)
 // has the name.
 func checkNameFree(db *gorm.DB, name string, excludeID uuid.UUID) error {
 	var count int64
-	if err := db.Model(&Registry{}).Where("name = ? AND id <> ?", name, excludeID).Count(&count).Error; err != nil {
+	if err := db.Model(&RegistryRecord{}).Where("name = ? AND id <> ?", name, excludeID).Count(&count).Error; err != nil {
 		return fmt.Errorf("checking registry name: %w", err)
 	}
 	if count > 0 {
@@ -178,7 +178,7 @@ func (s *Service) AddRegistry(ctx context.Context, req AddRegistryRequest) (*Reg
 	if err := validateNamespace(namespace); err != nil {
 		return nil, err
 	}
-	reg := Registry{
+	reg := RegistryRecord{
 		ID:        uuid.New(),
 		Name:      name,
 		Host:      host,
@@ -209,12 +209,12 @@ func (s *Service) AddRegistry(ctx context.Context, req AddRegistryRequest) (*Reg
 		}
 		return nil, err
 	}
-	return &RegistrySummary{Registry: reg, HasSecret: req.Secret != ""}, nil
+	return &RegistrySummary{RegistryRecord: reg, HasSecret: req.Secret != ""}, nil
 }
 
 // ListRegistries returns every registry, ordered by name.
 func (s *Service) ListRegistries(ctx context.Context) ([]RegistrySummary, error) {
-	var regs []Registry
+	var regs []RegistryRecord
 	if err := s.db.WithContext(ctx).Order("name").Order("id").Find(&regs).Error; err != nil {
 		return nil, fmt.Errorf("listing registries: %w", err)
 	}
@@ -289,7 +289,7 @@ func (s *Service) UpdateRegistry(ctx context.Context, req UpdateRegistryRequest)
 		hasSecret = *req.Secret != ""
 	}
 	reg.UpdatedAt = db.NowFunc()
-	res := db.Model(&Registry{}).Where("id = ?", reg.ID).Updates(map[string]any{
+	res := db.Model(&RegistryRecord{}).Where("id = ?", reg.ID).Updates(map[string]any{
 		"name":       reg.Name,
 		"namespace":  reg.Namespace,
 		"username":   reg.Username,
@@ -311,7 +311,7 @@ func (s *Service) UpdateRegistry(ctx context.Context, req UpdateRegistryRequest)
 		}
 		return nil, err
 	}
-	return &RegistrySummary{Registry: *reg, HasSecret: hasSecret}, nil
+	return &RegistrySummary{RegistryRecord: *reg, HasSecret: hasSecret}, nil
 }
 
 // RemoveRegistry deletes a registry and its secret. If the secret cannot
@@ -332,7 +332,7 @@ func (s *Service) RemoveRegistry(ctx context.Context, id uuid.UUID) error {
 	if err := s.putSecret(id, ""); err != nil {
 		return err
 	}
-	if err := db.Delete(&Registry{}, "id = ?", id).Error; err != nil {
+	if err := db.Delete(&RegistryRecord{}, "id = ?", id).Error; err != nil {
 		err = fmt.Errorf("removing registry: %w", err)
 		if prevSecret != "" {
 			err = s.restoreSecret(err, id, prevSecret)
@@ -342,8 +342,8 @@ func (s *Service) RemoveRegistry(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
-func getRegistry(db *gorm.DB, id uuid.UUID) (*Registry, error) {
-	var reg Registry
+func getRegistry(db *gorm.DB, id uuid.UUID) (*RegistryRecord, error) {
+	var reg RegistryRecord
 	if err := db.First(&reg, "id = ?", id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, fmt.Errorf("%w: %s", ErrNotFound, id)
@@ -365,10 +365,10 @@ func (s *Service) secret(id uuid.UUID) (string, error) {
 	return secret, nil
 }
 
-func (s *Service) summarize(reg Registry) (*RegistrySummary, error) {
+func (s *Service) summarize(reg RegistryRecord) (*RegistrySummary, error) {
 	secret, err := s.secret(reg.ID)
 	if err != nil {
 		return nil, err
 	}
-	return &RegistrySummary{Registry: reg, HasSecret: secret != ""}, nil
+	return &RegistrySummary{RegistryRecord: reg, HasSecret: secret != ""}, nil
 }

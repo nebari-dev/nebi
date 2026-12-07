@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -320,9 +319,9 @@ func runProjectCreate(ctx context.Context, s *service, cfg local.CreateProjectRe
 // cancelled. It gives the job's own error as the reason; pixi's output is
 // already in the log.
 //
-// What is left depends on how far the job got. Before version 1 is
-// recorded, the project has no versions and can only be removed. Once it
-// is recorded (the job carries its ID), only the install asked for with
+// What is left depends on how far the job got. Before the first version
+// is recorded, the project has no versions and can only be removed. Once
+// it is recorded (the job carries its ID), only the install asked for with
 // --install did not finish: the project is usable, so the error does not
 // say to remove it.
 func createJobError(name string, job jobs.Job) error {
@@ -340,7 +339,8 @@ func createJobError(name string, job jobs.Job) error {
 	}
 
 	if job.VersionID != nil {
-		return fmt.Errorf("the %s %s; project %q is created with version 1 and is not installed", what, outcome, name)
+		return fmt.Errorf("the %s %s; project %q is created with version %s and is not installed",
+			what, outcome, name, local.ShortID(*job.VersionID))
 	}
 
 	return fmt.Errorf("the %s %s; project %q is kept, remove it with 'nebi project delete %s'", what, outcome, name, name)
@@ -612,11 +612,12 @@ func findProjectID(ctx context.Context, s *service, name string) (uuid.UUID, err
 	return uuid.Nil, fmt.Errorf("project %q %w", name, local.ErrNotFound)
 }
 
-// versionText returns the version number, or "-" when there is none.
-func versionText(v *int) string {
-	if v == nil {
+// versionText returns the short form of a version ID (local.ShortID), or
+// "-" when there is none. --json prints the whole ID.
+func versionText(id *string) string {
+	if id == nil {
 		return "-"
 	}
 
-	return strconv.Itoa(*v)
+	return local.ShortID(*id)
 }

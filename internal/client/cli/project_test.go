@@ -309,13 +309,17 @@ func TestParseCreateProjectFlags(t *testing.T) {
 }
 
 func TestVersionText(t *testing.T) {
+	// A version ID is a hash, 64 hex characters; the table and show print
+	// its short form.
+	const id = "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+
 	testcases := []struct {
-		in   *int
+		in   *string
 		want string
 	}{
 		{in: nil, want: "-"},
-		{in: new(1), want: "1"},
-		{in: new(42), want: "42"},
+		{in: new(id), want: "9f2c1e7"},
+		{in: new("9f2c"), want: "9f2c"},
 	}
 
 	for _, tc := range testcases {

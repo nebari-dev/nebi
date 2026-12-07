@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -18,6 +19,9 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/setup"
 )
+
+// versionIDPattern is a whole version ID: a SHA-256 in hex.
+var versionIDPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // setupCLI points the commands at a data directory and a projects
 // directory of the test's own, and replaces pixi with fakePixi (see
@@ -86,26 +90,26 @@ func TestProjectCommandsInProcess(t *testing.T) {
 		t.Fatalf("create: %v\n%s", err, printed)
 	}
 
-	// The create job has finished: version 1 is recorded.
+	// The create job has finished: the first version is recorded.
 	stdout, printed, err := runCLI(t, "project", "show", "demo", "--json")
 	if err != nil {
 		t.Fatalf("show --json: %v\n%s", err, printed)
 	}
 
 	var shown struct {
-		Name          string `json:"name"`
-		Path          string `json:"path"`
-		State         string `json:"state"`
-		LatestVersion *int   `json:"latest_version"`
-		VersionCount  int    `json:"version_count"`
+		Name          string  `json:"name"`
+		Path          string  `json:"path"`
+		State         string  `json:"state"`
+		LatestVersion *string `json:"latest_version"`
+		VersionCount  int     `json:"version_count"`
 	}
 	if err := json.Unmarshal([]byte(stdout), &shown); err != nil {
 		t.Fatalf("show --json wrote %q: %v", stdout, err)
 	}
 
 	if shown.Name != "demo" || shown.State != string(local.StateNotInstalled) ||
-		shown.LatestVersion == nil || *shown.LatestVersion != 1 || shown.VersionCount != 1 {
-		t.Errorf("show --json = %+v, want demo, not_installed, with version 1", shown)
+		shown.LatestVersion == nil || !versionIDPattern.MatchString(*shown.LatestVersion) || shown.VersionCount != 1 {
+		t.Errorf("show --json = %+v, want demo, not_installed, with one version and its whole ID", shown)
 	}
 
 	if _, err := os.Stat(filepath.Join(shown.Path, artifact.LockFile)); err != nil {
@@ -366,7 +370,7 @@ func (f failingPixi) Install(ctx context.Context, dir string, out io.Writer) err
 // TestProjectCreateJobFails: when the create job fails, the error gives
 // the job's reason, and what it says about the project is true. A job that
 // failed in the lock left a project with no versions, which can only be
-// removed. One that failed in the install recorded version 1 first, so the
+// removed. One that failed in the install recorded a version first, so the
 // project is usable and the error must not say to remove it.
 func TestProjectCreateJobFails(t *testing.T) {
 	testcases := []struct {
@@ -386,7 +390,7 @@ func TestProjectCreateJobFails(t *testing.T) {
 		{
 			name:        "install",
 			pixi:        failingPixi{installErr: errors.New("disk is full")},
-			wantInError: []string{"project create failed: ", "disk is full", "version 1", "not installed"},
+			wantInError: []string{"project create failed: ", "disk is full", "is created with version ", "not installed"},
 			notInError:  "nebi project delete",
 			wantState:   local.StateInstallFailed,
 			wantCount:   1,
@@ -555,6 +559,10 @@ func wantAPIKeys(t *testing.T, got []byte, apiType any, nullKeys ...string) {
 	}
 
 	for _, key := range nullKeys {
+		if _, ok := want[key]; !ok {
+			t.Fatalf("%q is not a key of %T; fix the test", key, apiType)
+		}
+
 		if value, ok := have[key]; ok && string(value) != "null" {
 			t.Errorf("--json has %q: %s, want null", key, value)
 		}
@@ -576,7 +584,7 @@ func TestProjectJSONIsTheClientAPIs(t *testing.T) {
 		t.Fatalf("show --json: %v\n%s", err, printed)
 	}
 
-	wantAPIKeys(t, []byte(stdout), api.ProjectDetail{}, "job_id", "installed_version_id", "last_installed_version_id")
+	wantAPIKeys(t, []byte(stdout), api.ProjectDetail{}, "job_id", "installed_version", "last_installed_version")
 
 	var detail api.ProjectDetail
 
@@ -588,8 +596,8 @@ func TestProjectJSONIsTheClientAPIs(t *testing.T) {
 	}
 
 	if detail.Name != "demo" || detail.State != string(local.StateNotInstalled) || detail.VersionCount != 1 ||
-		detail.LatestVersion == nil || *detail.LatestVersion != 1 || detail.Remotes == nil {
-		t.Errorf("show --json = %+v, want demo, not_installed, version 1, remotes []", detail)
+		detail.LatestVersion == nil || !versionIDPattern.MatchString(*detail.LatestVersion) || detail.Remotes == nil {
+		t.Errorf("show --json = %+v, want demo, not_installed, one version with its whole ID, remotes []", detail)
 	}
 
 	stdout, printed, err = runCLI(t, "project", "list", "--json")

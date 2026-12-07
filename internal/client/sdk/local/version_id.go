@@ -26,13 +26,13 @@ const newestFirst = "created_at DESC, id DESC"
 
 var idPrefixPattern = regexp.MustCompile(`^[0-9a-f]{1,64}$`)
 
-// versionID is the ID of a version: the SHA-256, in hex, of its base
-// version ID, pixi.toml, pixi.lock, author and creation time in Unix
-// microseconds. Like a git
-// commit, it covers history as well as content, so an unchanged copy of an
-// older version gets an ID of its own. It is computed once, when the
-// version is recorded, and stored; nothing recomputes it from a stored row.
-func versionID(base *string, spec EnvironmentSpecification, author string, createdAt time.Time) string {
+// newVersionID computes the ID of a version: the SHA-256, in hex, of its
+// base version ID, pixi.toml, pixi.lock, author and creation time in Unix
+// microseconds. Like a git commit, it covers history as well as content,
+// so an unchanged copy of an older version gets an ID of its own. It is
+// called once, when the version is recorded, and the ID is stored; nothing
+// recomputes it from a stored row.
+func newVersionID(base *string, spec EnvironmentSpecification, author string, createdAt time.Time) string {
 	baseID := ""
 	if base != nil {
 		baseID = *base

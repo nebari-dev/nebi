@@ -29,8 +29,9 @@ type Job struct {
 	Stage string `json:"stage,omitempty" example:"install"`
 	// Error is why a failed job failed.
 	Error string `json:"error,omitempty" example:""`
-	// VersionID is the project version the job recorded, once it has.
-	VersionID string    `json:"version_id,omitempty" format:"uuid"`
+	// VersionID is the ID of the project version the job recorded, once it
+	// has: the version's hash, 64 lowercase hex characters.
+	VersionID string    `json:"version_id,omitempty" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
 	CreatedAt time.Time `json:"created_at" example:"2026-11-30T10:00:00Z"`
 	// StartedAt is absent until the job starts, and for a job cancelled
 	// while pending.

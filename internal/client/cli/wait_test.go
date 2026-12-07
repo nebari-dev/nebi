@@ -595,7 +595,8 @@ func TestFollowJobLogsLargestEvent(t *testing.T) {
 // The version a job recorded reaches Wait's result from both sources.
 func TestWaitReturnsVersionID(t *testing.T) {
 	sources(t, func(t *testing.T, m *jobs.Memory, src JobSource) {
-		version := uuid.New()
+		// A version ID is a hash of 64 hex characters, not a UUID.
+		version := strings.Repeat("0123456789abcdef", 4)
 		id := submit(t, m, func(ctx context.Context, _ io.Writer) error {
 			jobs.ReportVersion(ctx, version)
 			return nil

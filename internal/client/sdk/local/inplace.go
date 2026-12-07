@@ -25,7 +25,7 @@ type pendingRestore struct {
 	// at most one in-place solve.
 	ProjectID uuid.UUID `gorm:"type:text;primaryKey"`
 	// VersionID is the recorded version whose files were in the directory.
-	VersionID uuid.UUID `gorm:"type:text;not null"`
+	VersionID string `gorm:"type:text;not null"`
 	// HadLock is false when the directory had no pixi.lock.
 	HadLock bool `gorm:"not null"`
 	// Written is the digest of the pixi.toml the solve wrote. The files are
@@ -54,7 +54,7 @@ func (s *Service) beginInPlace(ctx context.Context, j versionJob) (workingCopy, 
 	if err != nil {
 		return workingCopy{}, "", err
 	}
-	if versionID == uuid.Nil {
+	if versionID == "" {
 		return workingCopy{}, "", fmt.Errorf("%w: the project directory changed before it could be locked in", ErrWorkingCopyModified)
 	}
 	written := digest(j.manifest)

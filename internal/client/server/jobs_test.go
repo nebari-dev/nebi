@@ -251,6 +251,40 @@ func TestGetJob(t *testing.T) {
 	}
 }
 
+// A job reports the version it recorded by its ID, which is a hash of 64
+// hex characters, not a UUID. The API passes it on unchanged.
+func TestGetJobCarriesTheVersionID(t *testing.T) {
+	e := newJobEnv(t)
+	p, created, err := e.opts.Service.CreateProject(context.Background(), local.CreateProjectRequest{
+		Name: "versioned",
+		Spec: &artifact.Spec{Platforms: []string{"linux-64"}, Channels: []string{"conda-forge"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.wait(t, created.ID)
+	latest, err := e.opts.Service.GetVersion(context.Background(), p.ID, local.LatestTag)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(latest.ID) != 64 {
+		t.Fatalf("version ID %q, want a hash of 64 characters", latest.ID)
+	}
+
+	got := decodeJob(t, do(e.h, http.MethodGet, api.Prefix+"/jobs/"+created.ID.String()))
+	if got.Type != string(jobs.TypeCreate) || got.Status != string(jobs.StatusCompleted) || got.VersionID != latest.ID {
+		t.Fatalf("job %+v, want the completed create job with version_id %s", got, latest.ID)
+	}
+
+	// A job that recorded no version leaves version_id out.
+	plain := e.submit(t, p.ID, jobs.TypeInstall, func(context.Context, io.Writer) error { return nil })
+	e.wait(t, plain.ID)
+	rec := do(e.h, http.MethodGet, api.Prefix+"/jobs/"+plain.ID.String())
+	if strings.Contains(rec.Body.String(), "version_id") {
+		t.Fatalf("a job with no version must leave version_id out, got %s", rec.Body)
+	}
+}
+
 func TestUnknownJobOnEveryRoute(t *testing.T) {
 	e := newJobEnv(t)
 	routes := []struct{ method, suffix string }{

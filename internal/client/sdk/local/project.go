@@ -34,13 +34,13 @@ type Project struct {
 	// not leave the old version reported as installed, and must do so
 	// inside its job body, never before Submit, so a read that sees it
 	// cleared also sees the job (see readProjects).
-	InstalledVersionID *uuid.UUID `gorm:"type:text" json:"installed_version_id,omitempty"`
+	InstalledVersionID *string `gorm:"type:text" json:"installed_version_id,omitempty"`
 
 	// LastInstalledVersionID is the version most recently installed with
 	// success. It is kept when the project is uninstalled, so the projects
 	// list can offer to install it again. installStep sets it together with
 	// InstalledVersionID; nothing else writes it.
-	LastInstalledVersionID *uuid.UUID `gorm:"type:text" json:"last_installed_version_id,omitempty"`
+	LastInstalledVersionID *string `gorm:"type:text" json:"last_installed_version_id,omitempty"`
 
 	// InstallingVersionID is the version an install started and has not
 	// finished with success. installStep sets it in the statement that
@@ -49,7 +49,14 @@ type Project struct {
 	// install's job lives only in memory, so this is what reports a failed
 	// or interrupted install as install_failed after a restart, and tells
 	// it apart from a .pixi/envs created by running pixi outside nebi.
-	InstallingVersionID *uuid.UUID `gorm:"type:text" json:"installing_version_id,omitempty"`
+	InstallingVersionID *string `gorm:"type:text" json:"installing_version_id,omitempty"`
+
+	// WorkingCopyVersionID is the version whose pixi.toml and pixi.lock
+	// nebi last put in Path: the first version, the version an install
+	// wrote, or the last resolved version. CreateResolvedVersion bases the
+	// next version on it. An in-place solve puts the files back, and an
+	// uninstall keeps them, so neither changes it.
+	WorkingCopyVersionID *string `gorm:"type:text" json:"working_copy_version_id,omitempty"`
 
 	CreatedAt time.Time `json:"created_at"`
 }

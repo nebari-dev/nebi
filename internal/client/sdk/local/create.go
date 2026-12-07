@@ -41,14 +41,15 @@ type CreateProjectRequest struct {
 
 	// Description is written to [workspace].description in pixi.toml.
 	Description string
-	// Tags are applied to version 1 when it is recorded. They are checked
-	// before anything is created: an invalid or reserved tag returns
-	// ErrInvalidTag.
+	// Tags are applied to the first version when it is recorded. They are
+	// checked before anything is created: an invalid or reserved tag
+	// returns ErrInvalidTag.
 	Tags []string
 	// Install creates and installs in one step: after the lock is solved
-	// and version 1 is recorded, the create job runs `pixi install` and sets
-	// InstalledVersionID. Solving first means a failed install still leaves
-	// version 1 behind, and the state tells the two failures apart.
+	// and the first version is recorded, the create job runs `pixi install`
+	// and sets InstalledVersionID. Solving first means a failed install
+	// still leaves the first version behind, and the state tells the two
+	// failures apart.
 	Install bool
 }
 
@@ -56,9 +57,10 @@ type CreateProjectRequest struct {
 // inserts the project row and submits a create job, and returns the project
 // and that job.
 //
-// The job solves the lock file, records version 1 (origin "created", no
-// base, req.Tags) and reports its ID as the job's VersionID. With
-// req.Install it then installs the environment and sets InstalledVersionID.
+// The job solves the lock file, records the first version (origin
+// "created", no base, req.Tags) and reports its ID as the job's
+// VersionID. With req.Install it then installs the environment and sets
+// InstalledVersionID.
 // When the job fails the project is kept, with pixi.toml as written, so the
 // user can fix it or delete the project: with no versions its state is
 // StateLockFailed, linked to the job.
@@ -300,8 +302,8 @@ func cleanTags(tags []string) []string {
 }
 
 // createJob is the body of the create job. pixi's output goes to the job's
-// log. A create cancelled before version 1 is recorded leaves the project
-// with no versions, in StateLockFailed like a failed lock.
+// log. A create cancelled before the first version is recorded leaves the
+// project with no versions, in StateLockFailed like a failed lock.
 func (s *Service) createJob(projectID uuid.UUID, dir string, tags []string, install bool) jobs.Func {
 	return func(ctx context.Context, log io.Writer) error {
 		jobs.ReportStage(ctx, StageLock)
@@ -329,10 +331,13 @@ func (s *Service) createJob(projectID uuid.UUID, dir string, tags []string, inst
 				Author: s.author,
 				Tags:   tags,
 			})
-			return err
+			if err != nil {
+				return err
+			}
+			return setWorkingCopyVersion(tx, projectID, v.ID)
 		})
 		if err != nil {
-			return fmt.Errorf("recording version 1: %w", err)
+			return fmt.Errorf("recording the first version: %w", err)
 		}
 		jobs.ReportVersion(ctx, v.ID)
 		if !install {

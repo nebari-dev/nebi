@@ -1,12 +1,7 @@
 package registry
 
 import (
-	"encoding/json"
 	"errors"
-	"fmt"
-	"os"
-	"path/filepath"
-	"sync"
 
 	"github.com/google/uuid"
 	"github.com/zalando/go-keyring"
@@ -18,7 +13,7 @@ type SecretStore interface {
 	// Get returns ErrNoSecret when none is stored.
 	Get(registryID uuid.UUID) (string, error)
 	Delete(registryID uuid.UUID) error
-	// Kind is "keyring" or "file".
+	// Kind is "keyring", "encrypted_file" or "none".
 	Kind() string
 }
 
@@ -26,38 +21,76 @@ type SecretStore interface {
 // the registry.
 var ErrNoSecret = errors.New("no secret stored for the registry")
 
-// The kinds of SecretStore that NewSecretStore returns.
+// What SecretStore.Kind returns for the stores OpenSecretStore picks.
 const (
-	KindKeyring = "keyring"
-	KindFile    = "file"
+	// SecretStoreKeyring: secrets are in the OS keyring.
+	SecretStoreKeyring = "keyring"
+	// SecretStoreEncryptedFile: secrets are in registry-secrets.json in
+	// the data directory, encrypted with NEBI_SECRETS_KEY.
+	SecretStoreEncryptedFile = "encrypted_file"
+	// SecretStoreNone: there is nowhere to keep a secret.
+	SecretStoreNone = "none"
 )
 
-// SecretStoreEncryptedFile is the Kind of the store that keeps secrets in a
-// file encrypted with NEBI_SECRETS_KEY.
-const SecretStoreEncryptedFile = "encrypted_file"
-
-// secretsFileName is the file in the data directory that holds the secrets
-// when the OS keyring is not available.
+// secretsFileName is the encrypted file in the data directory.
 const secretsFileName = "registry-secrets.json"
 
 const (
 	keyringService = "nebi"
-	// keyringProbeUser is the entry NewSecretStore writes and deletes to
-	// check that the keyring works.
+	// keyringProbeUser is the entry keyringWorks writes and deletes.
 	keyringProbeUser = "client-registry/probe"
 )
 
-// NewSecretStore returns a store in the OS keyring when the keyring works,
-// and otherwise a store in a file under dataDir (registry-secrets.json),
-// which containers and JupyterLab pods without a keyring need. Kind reports
-// which one it is; the SDK prints no warning about the file.
-func NewSecretStore(dataDir string) SecretStore {
-	if err := keyring.Set(keyringService, keyringProbeUser, "probe"); err == nil {
-		_ = keyring.Delete(keyringService, keyringProbeUser)
-		return keyringStore{}
+// OpenSecretStore picks the store. key is the value of NEBI_SECRETS_KEY.
+//
+//	key      OS keyring     store
+//	set      either         encrypted file in dataDir
+//	not set  available      OS keyring
+//	not set  not available  none
+//
+// The key always wins: a set key gives the same store on every start, and
+// the keyring is not looked at. A key that cannot be used is an error that
+// wraps ErrSecretKey; no other store is tried in its place. No secret is
+// ever stored in plaintext: with no key and no keyring, registries without
+// credentials work and storing a secret returns ErrNoSecretStore.
+//
+// A store's Kind tells the API and the CLI which one is in use.
+func OpenSecretStore(dataDir, key string) (SecretStore, error) {
+	if key != "" {
+		store, err := newEncryptedFileStore(dataDir, key)
+		if err != nil {
+			// Not store: a nil *encryptedFileStore is a non-nil SecretStore.
+			return nil, err
+		}
+		return store, nil
 	}
-	return &fileStore{path: filepath.Join(dataDir, secretsFileName)}
+	if keyringWorks() {
+		return keyringStore{}, nil
+	}
+	return noStore{}, nil
 }
+
+// keyringWorks reports whether the OS keyring takes and gives up an entry.
+// Tests replace it to see when it is called.
+var keyringWorks = func() bool {
+	if err := keyring.Set(keyringService, keyringProbeUser, "probe"); err != nil {
+		return false
+	}
+	_ = keyring.Delete(keyringService, keyringProbeUser)
+	return true
+}
+
+// noStore is the store of a machine with no OS keyring and no
+// NEBI_SECRETS_KEY. It holds nothing and refuses to store.
+type noStore struct{}
+
+func (noStore) Set(uuid.UUID, string) error { return ErrNoSecretStore }
+
+func (noStore) Get(uuid.UUID) (string, error) { return "", ErrNoSecret }
+
+func (noStore) Delete(uuid.UUID) error { return nil }
+
+func (noStore) Kind() string { return SecretStoreNone }
 
 // keyringStore keeps secrets in the OS keyring, one entry per registry ID.
 type keyringStore struct{}
@@ -85,98 +118,4 @@ func (keyringStore) Delete(registryID uuid.UUID) error {
 	return nil
 }
 
-func (keyringStore) Kind() string { return KindKeyring }
-
-// fileStore keeps secrets in a JSON file, keyed by registry ID, readable
-// only by its owner (mode 0600).
-type fileStore struct {
-	path string
-	mu   sync.Mutex
-}
-
-func (f *fileStore) load() (map[string]string, error) {
-	data, err := os.ReadFile(f.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return map[string]string{}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	secrets := map[string]string{}
-	if err := json.Unmarshal(data, &secrets); err != nil {
-		return nil, fmt.Errorf("parsing %s: %w", f.path, err)
-	}
-	if secrets == nil {
-		// The file held JSON null, which sets the map to nil.
-		secrets = map[string]string{}
-	}
-	return secrets, nil
-}
-
-// save replaces the file with secrets. It writes a new file created with
-// mode 0600 and renames it over the old one, so a crash never leaves a
-// partial file and a file left with wider permissions becomes private.
-func (f *fileStore) save(secrets map[string]string) error {
-	data, err := json.MarshalIndent(secrets, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(f.path), "."+filepath.Base(f.path)+"-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name()) // fails harmlessly once renamed
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), f.path)
-}
-
-func (f *fileStore) Set(registryID uuid.UUID, secret string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	secrets, err := f.load()
-	if err != nil {
-		return err
-	}
-	secrets[registryID.String()] = secret
-	return f.save(secrets)
-}
-
-func (f *fileStore) Get(registryID uuid.UUID) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	secrets, err := f.load()
-	if err != nil {
-		return "", err
-	}
-	secret, ok := secrets[registryID.String()]
-	if !ok {
-		return "", ErrNoSecret
-	}
-	return secret, nil
-}
-
-func (f *fileStore) Delete(registryID uuid.UUID) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	secrets, err := f.load()
-	if err != nil {
-		return err
-	}
-	if _, ok := secrets[registryID.String()]; !ok {
-		return nil
-	}
-	delete(secrets, registryID.String())
-	return f.save(secrets)
-}
-
-func (f *fileStore) Kind() string { return KindFile }
+func (keyringStore) Kind() string { return SecretStoreKeyring }

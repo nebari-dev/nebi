@@ -19,7 +19,8 @@ import (
 type Options struct {
 	DB *gorm.DB
 	// Secrets keeps registry passwords and tokens. The composition roots
-	// pass NewSecretStore's result; tests pass an in-memory one.
+	// read NEBI_SECRETS_KEY and pass OpenSecretStore's result; tests pass
+	// an in-memory one.
 	Secrets SecretStore
 }
 

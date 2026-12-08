@@ -48,17 +48,17 @@ func ProjectSummary(p local.ProjectSummary) api.ProjectSummary {
 	}
 
 	return api.ProjectSummary{
-		ID:                   p.ID.String(),
-		Name:                 p.Name,
-		Path:                 p.Path,
-		State:                string(p.State),
-		JobID:                nullableID(p.JobID),
-		InstalledVersion:     p.InstalledVersion,
-		LastInstalledVersion: p.LastInstalledVersion,
-		LatestVersion:        p.LatestVersion,
-		SizeBytes:            p.SizeBytes,
-		Remotes:              remotes,
-		CreatedAt:            p.CreatedAt,
+		ID:                     p.ID.String(),
+		Name:                   p.Name,
+		Path:                   p.Path,
+		State:                  string(p.State),
+		JobID:                  nullableID(p.JobID),
+		InstalledVersionID:     p.InstalledVersion,
+		LastInstalledVersionID: p.LastInstalledVersion,
+		LatestVersionID:        p.LatestVersion,
+		SizeBytes:              p.SizeBytes,
+		Remotes:                remotes,
+		CreatedAt:              p.CreatedAt,
 	}
 }
 

@@ -218,9 +218,9 @@ definitions:
         example: 1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50
         format: uuid
         type: string
-      installed_version:
+      installed_version_id:
         description: |-
-          InstalledVersion is the ID of the version nebi last installed: the
+          InstalledVersionID is the ID of the version nebi last installed: the
           version's hash, 64 lowercase hex characters. Null when none is
           recorded. Check State to know whether it is on disk now.
         example: 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
@@ -231,15 +231,16 @@ definitions:
           while the serving process keeps it. Null when there is none.
         format: uuid
         type: string
-      last_installed_version:
+      last_installed_version_id:
         description: |-
-          LastInstalledVersion is the ID of the version most recently
+          LastInstalledVersionID is the ID of the version most recently
           installed with success, kept by an uninstall and a failed install.
           Null when none was.
         example: 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
         type: string
-      latest_version:
-        description: LatestVersion is the ID of the newest version; null with no versions.
+      latest_version_id:
+        description: LatestVersionID is the ID of the newest version; null with no
+          versions.
         example: 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
         type: string
       name:
@@ -322,9 +323,9 @@ definitions:
         example: 1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50
         format: uuid
         type: string
-      installed_version:
+      installed_version_id:
         description: |-
-          InstalledVersion is the ID of the version nebi last installed: the
+          InstalledVersionID is the ID of the version nebi last installed: the
           version's hash, 64 lowercase hex characters. Null when none is
           recorded. Check State to know whether it is on disk now.
         example: 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
@@ -335,15 +336,16 @@ definitions:
           while the serving process keeps it. Null when there is none.
         format: uuid
         type: string
-      last_installed_version:
+      last_installed_version_id:
         description: |-
-          LastInstalledVersion is the ID of the version most recently
+          LastInstalledVersionID is the ID of the version most recently
           installed with success, kept by an uninstall and a failed install.
           Null when none was.
         example: 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
         type: string
-      latest_version:
-        description: LatestVersion is the ID of the newest version; null with no versions.
+      latest_version_id:
+        description: LatestVersionID is the ID of the newest version; null with no
+          versions.
         example: 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
         type: string
       name:
@@ -391,7 +393,7 @@ definitions:
     properties:
       client_api_version:
         description: ClientAPIVersion is the version of this API, as major.minor.
-        example: "1.2"
+        example: "2.0"
         type: string
       commit:
         description: Commit is the git commit it was built from, when known.
@@ -414,7 +416,7 @@ info:
     /version needs the session token, as a bearer token or as the session cookie the
     sign-in URL sets.
   title: Nebi client API
-  version: "1.2"
+  version: "2.0"
 paths:
   /capabilities:
     get:

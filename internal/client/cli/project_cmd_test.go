@@ -97,18 +97,18 @@ func TestProjectCommandsInProcess(t *testing.T) {
 	}
 
 	var shown struct {
-		Name          string  `json:"name"`
-		Path          string  `json:"path"`
-		State         string  `json:"state"`
-		LatestVersion *string `json:"latest_version"`
-		VersionCount  int     `json:"version_count"`
+		Name            string  `json:"name"`
+		Path            string  `json:"path"`
+		State           string  `json:"state"`
+		LatestVersionID *string `json:"latest_version_id"`
+		VersionCount    int     `json:"version_count"`
 	}
 	if err := json.Unmarshal([]byte(stdout), &shown); err != nil {
 		t.Fatalf("show --json wrote %q: %v", stdout, err)
 	}
 
 	if shown.Name != "demo" || shown.State != string(local.StateNotInstalled) ||
-		shown.LatestVersion == nil || !versionIDPattern.MatchString(*shown.LatestVersion) || shown.VersionCount != 1 {
+		shown.LatestVersionID == nil || !versionIDPattern.MatchString(*shown.LatestVersionID) || shown.VersionCount != 1 {
 		t.Errorf("show --json = %+v, want demo, not_installed, with one version and its whole ID", shown)
 	}
 
@@ -584,7 +584,7 @@ func TestProjectJSONIsTheClientAPIs(t *testing.T) {
 		t.Fatalf("show --json: %v\n%s", err, printed)
 	}
 
-	wantAPIKeys(t, []byte(stdout), api.ProjectDetail{}, "job_id", "installed_version", "last_installed_version")
+	wantAPIKeys(t, []byte(stdout), api.ProjectDetail{}, "job_id", "installed_version_id", "last_installed_version_id")
 
 	var detail api.ProjectDetail
 
@@ -596,7 +596,7 @@ func TestProjectJSONIsTheClientAPIs(t *testing.T) {
 	}
 
 	if detail.Name != "demo" || detail.State != string(local.StateNotInstalled) || detail.VersionCount != 1 ||
-		detail.LatestVersion == nil || !versionIDPattern.MatchString(*detail.LatestVersion) || detail.Remotes == nil {
+		detail.LatestVersionID == nil || !versionIDPattern.MatchString(*detail.LatestVersionID) || detail.Remotes == nil {
 		t.Errorf("show --json = %+v, want demo, not_installed, one version with its whole ID, remotes []", detail)
 	}
 

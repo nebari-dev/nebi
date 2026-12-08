@@ -118,16 +118,16 @@ type ProjectSummary struct {
 	// JobID is the job behind State: the active job, or the failed one
 	// while the serving process keeps it. Null when there is none.
 	JobID *string `json:"job_id" swaggertype:"string" format:"uuid"`
-	// InstalledVersion is the ID of the version nebi last installed: the
+	// InstalledVersionID is the ID of the version nebi last installed: the
 	// version's hash, 64 lowercase hex characters. Null when none is
 	// recorded. Check State to know whether it is on disk now.
-	InstalledVersion *string `json:"installed_version" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
-	// LastInstalledVersion is the ID of the version most recently
+	InstalledVersionID *string `json:"installed_version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
+	// LastInstalledVersionID is the ID of the version most recently
 	// installed with success, kept by an uninstall and a failed install.
 	// Null when none was.
-	LastInstalledVersion *string `json:"last_installed_version" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
-	// LatestVersion is the ID of the newest version; null with no versions.
-	LatestVersion *string `json:"latest_version" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
+	LastInstalledVersionID *string `json:"last_installed_version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
+	// LatestVersionID is the ID of the newest version; null with no versions.
+	LatestVersionID *string `json:"latest_version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
 	// SizeBytes is the cached size on disk; null until it is computed.
 	SizeBytes *int64      `json:"size_bytes" example:"734003200"`
 	Remotes   []RemoteRef `json:"remotes"`

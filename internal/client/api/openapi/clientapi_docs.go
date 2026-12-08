@@ -1175,8 +1175,8 @@ const docTemplateclientapi = `{
                     "format": "uuid",
                     "example": "1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50"
                 },
-                "installed_version": {
-                    "description": "InstalledVersion is the ID of the version nebi last installed: the\nversion's hash, 64 lowercase hex characters. Null when none is\nrecorded. Check State to know whether it is on disk now.",
+                "installed_version_id": {
+                    "description": "InstalledVersionID is the ID of the version nebi last installed: the\nversion's hash, 64 lowercase hex characters. Null when none is\nrecorded. Check State to know whether it is on disk now.",
                     "type": "string",
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
@@ -1185,13 +1185,13 @@ const docTemplateclientapi = `{
                     "type": "string",
                     "format": "uuid"
                 },
-                "last_installed_version": {
-                    "description": "LastInstalledVersion is the ID of the version most recently\ninstalled with success, kept by an uninstall and a failed install.\nNull when none was.",
+                "last_installed_version_id": {
+                    "description": "LastInstalledVersionID is the ID of the version most recently\ninstalled with success, kept by an uninstall and a failed install.\nNull when none was.",
                     "type": "string",
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
-                "latest_version": {
-                    "description": "LatestVersion is the ID of the newest version; null with no versions.",
+                "latest_version_id": {
+                    "description": "LatestVersionID is the ID of the newest version; null with no versions.",
                     "type": "string",
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
@@ -1307,8 +1307,8 @@ const docTemplateclientapi = `{
                     "format": "uuid",
                     "example": "1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50"
                 },
-                "installed_version": {
-                    "description": "InstalledVersion is the ID of the version nebi last installed: the\nversion's hash, 64 lowercase hex characters. Null when none is\nrecorded. Check State to know whether it is on disk now.",
+                "installed_version_id": {
+                    "description": "InstalledVersionID is the ID of the version nebi last installed: the\nversion's hash, 64 lowercase hex characters. Null when none is\nrecorded. Check State to know whether it is on disk now.",
                     "type": "string",
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
@@ -1317,13 +1317,13 @@ const docTemplateclientapi = `{
                     "type": "string",
                     "format": "uuid"
                 },
-                "last_installed_version": {
-                    "description": "LastInstalledVersion is the ID of the version most recently\ninstalled with success, kept by an uninstall and a failed install.\nNull when none was.",
+                "last_installed_version_id": {
+                    "description": "LastInstalledVersionID is the ID of the version most recently\ninstalled with success, kept by an uninstall and a failed install.\nNull when none was.",
                     "type": "string",
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
-                "latest_version": {
-                    "description": "LatestVersion is the ID of the newest version; null with no versions.",
+                "latest_version_id": {
+                    "description": "LatestVersionID is the ID of the newest version; null with no versions.",
                     "type": "string",
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
@@ -1389,7 +1389,7 @@ const docTemplateclientapi = `{
                 "client_api_version": {
                     "description": "ClientAPIVersion is the version of this API, as major.minor.",
                     "type": "string",
-                    "example": "1.2"
+                    "example": "2.0"
                 },
                 "commit": {
                     "description": "Commit is the git commit it was built from, when known.",
@@ -1421,7 +1421,7 @@ const docTemplateclientapi = `{
 
 // SwaggerInfoclientapi holds exported Swagger Info so clients can modify it
 var SwaggerInfoclientapi = &swag.Spec{
-	Version:          "1.2",
+	Version:          "2.0",
 	Host:             "",
 	BasePath:         "/api/v1",
 	Schemes:          []string{},

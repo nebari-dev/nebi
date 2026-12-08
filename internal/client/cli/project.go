@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -12,12 +14,13 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"golang.org/x/term"
+
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 
 	"github.com/nebari-dev/nebi/internal/artifact"
 	"github.com/nebari-dev/nebi/internal/client/api"
-	"github.com/nebari-dev/nebi/internal/client/apiconv"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 )
@@ -95,7 +98,7 @@ Examples:
 
 			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
 
-			s, err := createService(cmd.Context())
+			s, err := openProjects(cmd.Context(), os.Stderr)
 			if err != nil {
 				return err
 			}
@@ -144,7 +147,7 @@ Examples:
 		RunE: func(cmd *cobra.Command, args []string) (err error) {
 			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
 
-			s, err := createService(cmd.Context())
+			s, err := openProjects(cmd.Context(), os.Stderr)
 			if err != nil {
 				return err
 			}
@@ -181,7 +184,7 @@ Examples:
 		RunE: func(cmd *cobra.Command, args []string) (err error) {
 			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
 
-			s, err := createService(cmd.Context())
+			s, err := openProjects(cmd.Context(), os.Stderr)
 			if err != nil {
 				return err
 			}
@@ -217,7 +220,7 @@ Examples:
 		RunE: func(cmd *cobra.Command, args []string) (err error) {
 			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
 
-			s, err := createService(cmd.Context())
+			s, err := openProjects(cmd.Context(), os.Stderr)
 			if err != nil {
 				return err
 			}
@@ -266,16 +269,10 @@ Examples:
   nebi project delete myproject --delete-files            # Also remove the project directory, after confirmation
   nebi project delete myproject --delete-files --force    # Remove the project directory without confirmation`,
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) (err error) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
 
-			s, err := createService(cmd.Context())
-			if err != nil {
-				return err
-			}
-			defer func() { err = errors.Join(err, s.close()) }()
-
-			if err := runProjectDelete(cmd.Context(), s, cfg); err != nil {
+			if err := runProjectDelete(cmd.Context(), cmd.InOrStdin(), args[0], cfg, force); err != nil {
 				return fmt.Errorf("project delete failed: %w", err)
 			}
 
@@ -285,15 +282,50 @@ Examples:
 
 	cmd.Flags().BoolVar(&cfg.DeleteFiles, "delete-files", false,
 		"Also remove the whole project directory, including files nebi did not write")
-	cmd.Flags().BoolVar(&force, "force", false, "Skip the confirmation prompt")
+	cmd.Flags().BoolVarP(&force, "force", "f", false, "Skip the confirmation prompt")
 
 	return cmd
 }
 
-func runProjectCreate(ctx context.Context, s *service, cfg local.CreateProjectRequest) error {
+// ExitError is a command error with the exit code the process ends with.
+// Execute returns it; its caller exits with Code.
+type ExitError struct {
+	Code int
+	Err  error
+}
+
+func (e *ExitError) Error() string { return e.Err.Error() }
+func (e *ExitError) Unwrap() error { return e.Err }
+
+// errDetached: Ctrl-C detached from a job that keeps running in the nebi
+// app; Wait has printed how to follow it.
+var errDetached = errors.New("detached from the job, which keeps running in the nebi app")
+
+// waitForJob follows job in s to its end, writing its log to stderr. On
+// Ctrl-C it detaches from a job in the owner (an *ExitError with
+// ExitDetached) and cancels a job in this process.
+func waitForJob(ctx context.Context, s projects, job api.Job) (jobs.Job, error) {
+	id, err := uuid.Parse(job.ID)
+	if err != nil {
+		return jobs.Job{}, fmt.Errorf("job id %q: %w", job.ID, err)
+	}
+
+	res, err := Wait(ctx, s.jobSource(), id, os.Stderr)
+	if err != nil {
+		return jobs.Job{}, fmt.Errorf("unable to follow the %s job: %w", job.Type, err)
+	}
+
+	if res.Detached {
+		return jobs.Job{}, &ExitError{Code: res.ExitCode(), Err: errDetached}
+	}
+
+	return res.Job, nil
+}
+
+func runProjectCreate(ctx context.Context, s projects, cfg local.CreateProjectRequest) error {
 	// The SDK's errors are returned as they are: the command adds the one
 	// prefix that names it (see RunE).
-	p, job, err := s.sdk.CreateProject(ctx, cfg)
+	p, job, err := s.CreateProject(ctx, cfg)
 	if err != nil {
 		return err
 	}
@@ -301,18 +333,18 @@ func runProjectCreate(ctx context.Context, s *service, cfg local.CreateProjectRe
 	fmt.Fprintf(os.Stderr, "Creating project %q at %s\n", p.Name, p.Path)
 
 	// Wait before s.close: closing the runner cancels running jobs.
-	res, err := Wait(ctx, Runner(s.runner), job.ID, os.Stderr)
+	final, err := waitForJob(ctx, s, job)
 	if err != nil {
-		return fmt.Errorf("unable to follow the create job: %w", err)
+		return err
 	}
 
-	if res.Job.Status == jobs.StatusCompleted {
+	if final.Status == jobs.StatusCompleted {
 		fmt.Fprintf(os.Stderr, "Created project %q\n", p.Name)
 
 		return nil
 	}
 
-	return createJobError(p.Name, res.Job)
+	return createJobError(p.Name, final)
 }
 
 // createJobError is the error for a create job that failed or was
@@ -346,23 +378,17 @@ func createJobError(name string, job jobs.Job) error {
 	return fmt.Errorf("the %s %s; project %q is kept, remove it with 'nebi project delete %s'", what, outcome, name, name)
 }
 
-func runProjectList(ctx context.Context, s *service, outputJson bool) error {
-	projects, err := s.sdk.ListProjects(ctx)
+func runProjectList(ctx context.Context, s projects, outputJson bool) error {
+	projects, err := s.ListProjects(ctx)
 	if err != nil {
 		return err
 	}
 
-	// --json prints the client API's types, so the output is the same
-	// when an owner's client API answers the command: an ID that is not
-	// set is null, not left out. The list is the body of GET /projects,
-	// envelope included.
+	// --json prints the client API's types, the same on both paths: an ID
+	// that is not set is null, not left out. The list is the body of
+	// GET /projects, envelope included.
 	if outputJson {
-		out := api.ProjectList{Projects: make([]api.ProjectSummary, len(projects))}
-		for i, p := range projects {
-			out.Projects[i] = apiconv.ProjectSummary(p)
-		}
-
-		return writeJSON(out)
+		return writeJSON(api.ProjectList{Projects: projects})
 	}
 
 	if len(projects) == 0 {
@@ -379,7 +405,7 @@ func runProjectList(ctx context.Context, s *service, outputJson bool) error {
 		// project's Remotes, which stay empty until sdk/remote lands.
 		// TODO: fill them from Remotes once sdk/remote lands.
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
-			p.Name, p.State, "-", "-", p.ID.String(), p.Path)
+			p.Name, p.State, "-", "-", p.ID, p.Path)
 	}
 
 	if err := w.Flush(); err != nil {
@@ -389,7 +415,7 @@ func runProjectList(ctx context.Context, s *service, outputJson bool) error {
 	return nil
 }
 
-func runProjectShow(ctx context.Context, s *service, name string, outputJson bool) error {
+func runProjectShow(ctx context.Context, s projects, name string, outputJson bool) error {
 	// check given name format before use
 	if err := local.CheckNameFormat(name); err != nil {
 		return err
@@ -400,14 +426,14 @@ func runProjectShow(ctx context.Context, s *service, name string, outputJson boo
 		return err
 	}
 
-	p, err := s.sdk.GetProject(ctx, id)
+	p, err := s.GetProject(ctx, id)
 	if err != nil {
 		return err
 	}
 
 	// As in list, --json prints the client API's type.
 	if outputJson {
-		return writeJSON(apiconv.ProjectDetail(p))
+		return writeJSON(p)
 	}
 
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
@@ -417,13 +443,13 @@ func runProjectShow(ctx context.Context, s *service, name string, outputJson boo
 	fmt.Fprintf(w, "State:\t%s\n", p.State)
 
 	if p.JobID != nil {
-		fmt.Fprintf(w, "Job:\t%s\n", p.JobID)
+		fmt.Fprintf(w, "Job:\t%s\n", *p.JobID)
 	}
 
 	fmt.Fprintf(w, "Versions:\t%d\n", p.VersionCount)
-	fmt.Fprintf(w, "Latest version:\t%s\n", versionText(p.LatestVersion))
-	fmt.Fprintf(w, "Installed version:\t%s\n", versionText(p.InstalledVersion))
-	fmt.Fprintf(w, "Last installed version:\t%s\n", versionText(p.LastInstalledVersion))
+	fmt.Fprintf(w, "Latest version:\t%s\n", versionText(p.LatestVersionID))
+	fmt.Fprintf(w, "Installed version:\t%s\n", versionText(p.InstalledVersionID))
+	fmt.Fprintf(w, "Last installed version:\t%s\n", versionText(p.LastInstalledVersionID))
 	// Origin is always "-" for now, as in list.
 	// TODO: fill it from Remotes once sdk/remote lands.
 	fmt.Fprintf(w, "Origin:\t%s\n", "-")
@@ -436,7 +462,7 @@ func runProjectShow(ctx context.Context, s *service, name string, outputJson boo
 	return nil
 }
 
-func runProjectRename(ctx context.Context, s *service, name, newName string) error {
+func runProjectRename(ctx context.Context, s projects, name, newName string) error {
 	// check name and new name format before use
 	if err := local.CheckNameFormat(name); err != nil {
 		return err
@@ -455,7 +481,7 @@ func runProjectRename(ctx context.Context, s *service, name, newName string) err
 		return nil
 	}
 
-	p, err := s.sdk.RenameProject(ctx, id, newName)
+	p, err := s.RenameProject(ctx, id, newName)
 	if err != nil {
 		return err
 	}
@@ -465,16 +491,129 @@ func runProjectRename(ctx context.Context, s *service, name, newName string) err
 	return nil
 }
 
-// errDeleteNotImplemented is what 'project delete' returns until it is
-// written, so the command never reports a delete it did not do.
-var errDeleteNotImplemented = errors.New("not implemented yet")
+// stdinIsTerminal reports whether r is a terminal a person can answer the
+// confirmation on. Tests replace it.
+var stdinIsTerminal = func(r io.Reader) bool {
+	f, ok := r.(*os.File)
 
-func runProjectDelete(ctx context.Context, s *service, cfg local.DeleteProjectOptions) error {
-	// TODO(#664): write delete. The SDK this branch sits on has #694 now:
-	// DeleteFiles removes the whole project directory, and a protected one
-	// is refused with ErrProtectedPath, which is what the delete help
-	// describes.
-	return errDeleteNotImplemented
+	return ok && term.IsTerminal(int(f.Fd()))
+}
+
+// errChangedWhileConfirming: the project was deleted, renamed or moved
+// while the command waited for the confirmation.
+var errChangedWhileConfirming = errors.New("the project changed while waiting for confirmation; run the command again")
+
+// runProjectDelete deletes the project called name. With
+// opts.DeleteFiles and without force it first looks the project up,
+// releases what it holds, and asks on stdin for confirmation, so it does
+// not hold the owner lock while a person reads the prompt. It then opens
+// the projects again and deletes the project only if it is still the one
+// that was confirmed, at the same path.
+func runProjectDelete(ctx context.Context, stdin io.Reader, name string, opts local.DeleteProjectOptions, force bool) (err error) {
+	if err := local.CheckNameFormat(name); err != nil {
+		return err
+	}
+
+	var confirmed *api.ProjectSummary
+	if opts.DeleteFiles && !force {
+		p, err := lookUpProject(ctx, name)
+		if err != nil {
+			return err
+		}
+
+		if !stdinIsTerminal(stdin) {
+			return fmt.Errorf("refusing to remove %s without confirmation, because the input is not a terminal; "+
+				"add --force to remove it", p.Path)
+		}
+
+		printRemovalWarning(name, p.Path)
+		fmt.Fprintf(os.Stderr, "Delete project %q and remove %s? [y/N] ", name, p.Path)
+
+		answer, _ := bufio.NewReader(stdin).ReadString('\n')
+		if a := strings.TrimSpace(answer); a != "y" && a != "Y" {
+			fmt.Fprintln(os.Stderr, "Aborted.")
+
+			return nil
+		}
+
+		confirmed = &p
+	}
+
+	s, err := openProjects(ctx, os.Stderr)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, s.close()) }()
+
+	p, err := findProject(ctx, s, name)
+	if err != nil {
+		if confirmed != nil && errors.Is(err, local.ErrNotFound) {
+			return errChangedWhileConfirming
+		}
+
+		return err
+	}
+
+	if confirmed != nil && (p.ID != confirmed.ID || p.Path != confirmed.Path) {
+		return errChangedWhileConfirming
+	}
+
+	if opts.DeleteFiles && force {
+		printRemovalWarning(name, p.Path)
+	}
+
+	id, err := uuid.Parse(p.ID)
+	if err != nil {
+		return fmt.Errorf("project id %q: %w", p.ID, err)
+	}
+
+	job, err := s.DeleteProject(ctx, id, opts)
+	if errors.Is(err, local.ErrProtectedPath) {
+		return fmt.Errorf("%w; 'nebi project delete %s' without --delete-files still deletes the project and leaves its files in place", err, name)
+	}
+
+	if err != nil {
+		return err
+	}
+
+	if job == nil {
+		fmt.Fprintf(os.Stderr, "Deleted project %q. Its files were left in %s\n", name, p.Path)
+
+		return nil
+	}
+
+	// Wait before s.close: the removal runs in this process's runner on
+	// the in-process path.
+	final, err := waitForJob(ctx, s, *job)
+	if err != nil {
+		return err
+	}
+
+	if final.Status != jobs.StatusCompleted {
+		return fmt.Errorf("project %q was deleted, but removing %s %s: %s; nebi finishes the removal the next time it starts",
+			name, p.Path, final.Status, final.Error)
+	}
+
+	fmt.Fprintf(os.Stderr, "Deleted project %q and removed %s\n", name, p.Path)
+
+	return nil
+}
+
+// printRemovalWarning says what delete --delete-files removes.
+func printRemovalWarning(name, path string) {
+	fmt.Fprintf(os.Stderr, "Deleting project %q removes the directory %s and everything in it, including files nebi did not write.\n", name, path)
+}
+
+// lookUpProject finds the project called name and releases what it opened
+// to find it.
+func lookUpProject(ctx context.Context, name string) (_ api.ProjectSummary, err error) {
+	s, err := openProjects(ctx, os.Stderr)
+	if err != nil {
+		return api.ProjectSummary{}, err
+	}
+	defer func() { err = errors.Join(err, s.close()) }()
+
+	return findProject(ctx, s, name)
 }
 
 func parsePackage(s string) (artifact.Package, error) {
@@ -595,21 +734,36 @@ func writeJSON(v any) error {
 	return nil
 }
 
-// findProjectID returns the ID of the project with the given name. Names are
-// unique (see local.Service.ValidateProjectName), so at most one project matches.
-func findProjectID(ctx context.Context, s *service, name string) (uuid.UUID, error) {
-	projects, err := s.sdk.ListProjects(ctx)
+// findProject returns the project with the given name. Names are unique
+// (see local.Service.ValidateProjectName), so at most one project matches.
+func findProject(ctx context.Context, s projects, name string) (api.ProjectSummary, error) {
+	projects, err := s.ListProjects(ctx)
 	if err != nil {
-		return uuid.Nil, err
+		return api.ProjectSummary{}, err
 	}
 
 	for _, p := range projects {
 		if p.Name == name {
-			return p.ID, nil
+			return p, nil
 		}
 	}
 
-	return uuid.Nil, fmt.Errorf("project %q %w", name, local.ErrNotFound)
+	return api.ProjectSummary{}, fmt.Errorf("project %q %w", name, local.ErrNotFound)
+}
+
+// findProjectID returns the ID of the project with the given name.
+func findProjectID(ctx context.Context, s projects, name string) (uuid.UUID, error) {
+	p, err := findProject(ctx, s, name)
+	if err != nil {
+		return uuid.Nil, err
+	}
+
+	id, err := uuid.Parse(p.ID)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("project id %q: %w", p.ID, err)
+	}
+
+	return id, nil
 }
 
 // versionText returns the short form of a version ID (local.ShortID), or

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nebari-dev/nebi/internal/artifact"
 	"github.com/nebari-dev/nebi/internal/client/api"
@@ -49,33 +51,58 @@ func setupCLI(t *testing.T) string {
 func runCLI(t *testing.T, args ...string) (stdout, printed string, err error) {
 	t.Helper()
 
-	// The commands write their data to os.Stdout.
-	r, w, pipeErr := os.Pipe()
-	if pipeErr != nil {
-		t.Fatal(pipeErr)
-	}
+	stdout, _, printed, err = runCLIFull(t, t.Context(), strings.NewReader(""), args...)
 
-	origStdout := os.Stdout
-	os.Stdout = w
-	captured := make(chan string, 1)
-	go func() {
-		data, _ := io.ReadAll(r)
-		captured <- string(data)
-	}()
+	return stdout, printed, err
+}
+
+// runCLIFull is runCLI with the command's context and stdin, and it also
+// returns what the command wrote to stderr.
+func runCLIFull(t *testing.T, ctx context.Context, stdin io.Reader, args ...string) (stdout, stderr, printed string, err error) {
+	t.Helper()
+
+	// The commands write their data to os.Stdout and their messages to
+	// os.Stderr.
+	restoreStdout, outCaptured := captureFile(t, &os.Stdout)
+	restoreStderr, errCaptured := captureFile(t, &os.Stderr)
 
 	var out bytes.Buffer
 	cmd := newRootCmd()
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
+	cmd.SetIn(stdin)
 	cmd.SetArgs(args)
-	err = cmd.ExecuteContext(t.Context())
+	err = cmd.ExecuteContext(ctx)
 
-	os.Stdout = origStdout
-	w.Close()
-	stdout = <-captured
-	r.Close()
+	restoreStdout()
+	restoreStderr()
 
-	return stdout, out.String(), err
+	return <-outCaptured, <-errCaptured, out.String(), err
+}
+
+// captureFile points *f at a pipe. restore puts *f back and closes the
+// pipe's writer; captured then receives what was written.
+func captureFile(t *testing.T, f **os.File) (restore func(), captured <-chan string) {
+	t.Helper()
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	orig := *f
+	*f = w
+	ch := make(chan string, 1)
+	go func() {
+		data, _ := io.ReadAll(r)
+		r.Close()
+		ch <- string(data)
+	}()
+
+	return func() {
+		*f = orig
+		w.Close()
+	}, ch
 }
 
 // TestProjectCommandsInProcess runs the commands the way a user would,
@@ -154,10 +181,11 @@ func TestProjectCommandsInProcess(t *testing.T) {
 	}
 }
 
-// TestProjectCommandsLockHeld: while another process owns the database, a
-// command must not run the SDK in this process. Until the routed path and
-// waiting are written it fails, and changes nothing.
-func TestProjectCommandsLockHeld(t *testing.T) {
+// TestProjectCommandsWaitWhileLockHeld: while another CLI command owns
+// the database, a command waits for it, names its PID, and never runs the
+// SDK in this process. Here the owner never lets go, so each command waits
+// until its context ends, and changes nothing.
+func TestProjectCommandsWaitWhileLockHeld(t *testing.T) {
 	dataDir := setupCLI(t)
 
 	owner, err := jobs.TryAcquireOwner(dataDir)
@@ -167,15 +195,28 @@ func TestProjectCommandsLockHeld(t *testing.T) {
 
 	t.Cleanup(func() { owner.Release() })
 
+	if err := owner.Publish(jobs.OwnerInfo{Kind: jobs.OwnerCLI, NebiVersion: "test", ClientAPIVersion: api.ClientAPIVersion}); err != nil {
+		t.Fatal(err)
+	}
+
 	for _, args := range [][]string{
 		{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"},
 		{"project", "list"},
 		{"project", "show", "demo"},
 		{"project", "rename", "demo", "demo2"},
+		{"project", "delete", "demo"},
+		{"project", "delete", "demo", "--delete-files"},
 	} {
-		_, printed, err := runCLI(t, args...)
-		if err == nil {
-			t.Fatalf("%v: want an error while the lock is held", args)
+		ctx, cancel := context.WithTimeout(t.Context(), 3*ownerPollInterval)
+		_, stderr, printed, err := runCLIFull(t, ctx, strings.NewReader(""), args...)
+		cancel()
+
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("%v: error %v, want it to wait until its context ends", args, err)
+		}
+
+		if want := fmt.Sprintf("Waiting for another nebi command (PID %d)", os.Getpid()); strings.Count(stderr, want) != 1 {
+			t.Errorf("%v: stderr %q, want %q once", args, stderr, want)
 		}
 
 		if strings.Contains(printed, "Usage:") {
@@ -188,41 +229,52 @@ func TestProjectCommandsLockHeld(t *testing.T) {
 	}
 }
 
-// TestProjectDeleteNotImplemented: until delete is written, the command
-// fails instead of exiting 0 with nothing deleted.
-func TestProjectDeleteNotImplemented(t *testing.T) {
-	setupCLI(t)
+// TestProjectCommandWaitsThenRuns: a command that waits for another CLI
+// command runs in this process once that command releases the lock.
+func TestProjectCommandWaitsThenRuns(t *testing.T) {
+	dataDir := setupCLI(t)
 
-	if _, printed, err := runCLI(t, "project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"); err != nil {
-		t.Fatalf("create: %v\n%s", err, printed)
-	}
-
-	for _, args := range [][]string{
-		{"project", "delete", "demo"},
-		{"project", "rm", "demo", "--delete-files", "--force"},
-	} {
-		_, printed, err := runCLI(t, args...)
-		if !errors.Is(err, errDeleteNotImplemented) {
-			t.Errorf("%v: error %v, want errDeleteNotImplemented", args, err)
-		}
-
-		if strings.Contains(printed, "Usage:") {
-			t.Errorf("%v: not a usage error, but cobra printed:\n%s", args, printed)
-		}
-	}
-
-	stdout, printed, err := runCLI(t, "project", "list", "--json")
+	owner, err := jobs.TryAcquireOwner(dataDir)
 	if err != nil {
-		t.Fatalf("list --json: %v\n%s", err, printed)
+		t.Fatal(err)
 	}
 
-	if !strings.Contains(stdout, `"name": "demo"`) {
-		t.Errorf("list --json wrote %q, want demo still listed", stdout)
+	if err := owner.Publish(jobs.OwnerInfo{Kind: jobs.OwnerCLI, NebiVersion: "test", ClientAPIVersion: api.ClientAPIVersion}); err != nil {
+		t.Fatal(err)
 	}
 
-	// The name is required, as the usage line says.
-	if _, printed, err := runCLI(t, "project", "delete"); err == nil || !strings.Contains(printed, "Usage:") {
-		t.Errorf("delete without a name: error %v, want a usage error; cobra printed:\n%s", err, printed)
+	status := newSyncBuffer()
+	type opened struct {
+		s   projects
+		err error
+	}
+	done := make(chan opened, 1)
+	go func() {
+		s, err := openProjects(t.Context(), status)
+		done <- opened{s, err}
+	}()
+
+	status.waitFor(t, fmt.Sprintf("(PID %d)", os.Getpid()))
+
+	if err := owner.Release(); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case o := <-done:
+		if o.err != nil {
+			t.Fatal(o.err)
+		}
+
+		if _, ok := o.s.(*service); !ok {
+			t.Errorf("projects %T, want the in-process service", o.s)
+		}
+
+		if err := o.s.close(); err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(timeout):
+		t.Fatal("the command did not take the lock after it was released")
 	}
 }
 

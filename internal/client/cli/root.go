@@ -8,9 +8,12 @@ import (
 
 // Execute runs the nebi command with the process arguments and ctx as the
 // command's context. When ctx ends, as on Ctrl-C, Wait cancels a job running
-// in this process. A caller that builds ctx with signal.NotifyContext should
-// call its stop function once ctx ends, so that a second Ctrl-C ends the
-// process (see Wait).
+// in this process and detaches from one running in the nebi app. A caller
+// that builds ctx with signal.NotifyContext should call its stop function
+// once ctx ends, so that a second Ctrl-C ends the process (see Wait).
+//
+// When the returned error is an *ExitError, the process should exit with
+// its Code; on any other error, with 1.
 func Execute(ctx context.Context) error {
 	return newRootCmd().ExecuteContext(ctx)
 }

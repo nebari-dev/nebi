@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/nebari-dev/nebi/internal/client/api"
+	"github.com/nebari-dev/nebi/internal/client/apiconv"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/exec"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
@@ -27,8 +28,9 @@ var newPixiRunner = func(ctx context.Context, path string) (local.PixiRunner, er
 	return exec.New(ctx, exec.Options{PixiPath: path})
 }
 
-// service is what the commands use to reach the projects. Today it runs the
-// SDK in this process, while this process holds the owner lock.
+// service runs the project actions in this process, with the SDK, while
+// this process holds the owner lock. It is the projects of a command that
+// took the lock (see openProjects).
 type service struct {
 	sdk *local.Service
 
@@ -42,9 +44,9 @@ type service struct {
 	recovering []uuid.UUID
 }
 
-// createService takes the owner lock for the data directory and builds the
-// SDK service, as boot.Start does before it serves. On error, it closes what
-// it already opened.
+// newService builds the SDK service on the owner lock this process holds,
+// as boot.Start does before it serves. It takes over owner: on error, it
+// closes what it opened and releases the lock.
 //
 // The directories, pixi and the database come from internal/client/setup,
 // which boot uses too. This package must not import boot: boot imports the
@@ -54,26 +56,7 @@ type service struct {
 // TODO: the order of the steps here and in close still mirrors boot.Start
 // and boot's closeRunner and closeStore by hand. If they drift apart, move
 // the runner and service setup into setup as well.
-func createService(ctx context.Context) (_ *service, err error) {
-	dataDir, err := setup.DataDir()
-	if err != nil {
-		return nil, err
-	}
-
-	// The lock comes before the database: a process that does not get it
-	// must not open the database.
-	owner, err := jobs.TryAcquireOwner(dataDir)
-	if err != nil {
-		// TODO(#664): when an app holds the lock, send the command to its
-		// client API; when a CLI command holds it, wait and name its PID.
-		// A job on the routed path runs in the owner, so Ctrl-C detaches
-		// from it instead of cancelling it: a command that waits for such
-		// a job must exit with Wait's Result.ExitCode (ExitDetached, 130).
-		// runProjectCreate maps the job status itself, which is enough
-		// only while every job runs in this process and cannot detach.
-		return nil, err
-	}
-
+func newService(ctx context.Context, owner *jobs.Owner) (_ *service, err error) {
 	s := &service{owner: owner}
 	defer func() {
 		if err != nil {
@@ -124,6 +107,62 @@ func createService(ctx context.Context) (_ *service, err error) {
 
 	return s, nil
 }
+
+func (s *service) CreateProject(ctx context.Context, req local.CreateProjectRequest) (api.Project, api.Job, error) {
+	p, j, err := s.sdk.CreateProject(ctx, req)
+	if err != nil {
+		return api.Project{}, api.Job{}, err
+	}
+
+	return apiconv.Project(p), apiconv.Job(*j, p.Name), nil
+}
+
+func (s *service) ListProjects(ctx context.Context) ([]api.ProjectSummary, error) {
+	projects, err := s.sdk.ListProjects(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]api.ProjectSummary, len(projects))
+	for i, p := range projects {
+		out[i] = apiconv.ProjectSummary(p)
+	}
+
+	return out, nil
+}
+
+func (s *service) GetProject(ctx context.Context, id uuid.UUID) (api.ProjectDetail, error) {
+	p, err := s.sdk.GetProject(ctx, id)
+	if err != nil {
+		return api.ProjectDetail{}, err
+	}
+
+	return apiconv.ProjectDetail(p), nil
+}
+
+func (s *service) RenameProject(ctx context.Context, id uuid.UUID, name string) (api.Project, error) {
+	p, err := s.sdk.RenameProject(ctx, id, name)
+	if err != nil {
+		return api.Project{}, err
+	}
+
+	return apiconv.Project(p), nil
+}
+
+func (s *service) DeleteProject(ctx context.Context, id uuid.UUID, opts local.DeleteProjectOptions) (*api.Job, error) {
+	j, err := s.sdk.DeleteProject(ctx, id, opts)
+	if err != nil || j == nil {
+		return nil, err
+	}
+
+	out := apiconv.Job(*j, "")
+
+	return &out, nil
+}
+
+// jobSource is this process's runner: Ctrl-C cancels its jobs, which
+// cannot outlive the process.
+func (s *service) jobSource() JobSource { return Runner(s.runner) }
 
 // recover finishes what an earlier process left incomplete, as boot's
 // recover does. A failure is not fatal: the records stay, and the next

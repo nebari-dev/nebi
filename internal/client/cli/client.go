@@ -1,6 +1,7 @@
-// Package cli holds the client CLI's shared pieces. Wait follows a job to
-// its end, in this process's runner or behind an owner's client API, and
-// Client is the small client of the job endpoints it needs (issue #681).
+// Package cli holds the client CLI: the nebi command and its project
+// commands, Wait, which follows a job to its end in this process's runner
+// or behind an owner's client API (issue #681), and Client, the small
+// client of the job and project endpoints the commands need.
 //
 // The package reads the client API's contract from internal/client/api. It
 // must not import the API's server (internal/client/server), the
@@ -11,6 +12,7 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,6 +26,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
+	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 )
 
 // Client calls the job endpoints of an owner's client API.
@@ -59,21 +62,32 @@ type APIError struct {
 
 func (e *APIError) Error() string { return e.Message }
 
-// codeErrors maps the codes of the job errors to the runner errors the
-// server's error table maps to them. It holds the codes of the routes
-// Client calls: a route added to Client adds its codes here.
+// codeErrors maps the codes of the job and project errors to the runner
+// and SDK errors the server's error table maps to them. It holds the codes
+// of the routes Client calls: a route added to Client adds its codes here.
 var codeErrors = map[string]error{
-	api.CodeUnknownJob: jobs.ErrUnknownJob,
+	api.CodeUnknownJob:      jobs.ErrUnknownJob,
+	api.CodeNotFound:        local.ErrNotFound,
+	api.CodeInvalidName:     local.ErrInvalidName,
+	api.CodeNoPlatform:      local.ErrNoPlatform,
+	api.CodeInvalidManifest: local.ErrInvalidManifest,
+	api.CodeInvalidTag:      local.ErrInvalidTag,
+	api.CodeInvalidPath:     local.ErrInvalidPath,
+	api.CodeNameTaken:       local.ErrNameTaken,
+	api.CodePathTaken:       local.ErrPathTaken,
+	api.CodePathNotEmpty:    local.ErrPathNotEmpty,
+	api.CodeProtectedPath:   local.ErrProtectedPath,
+	api.CodeProjectBusy:     local.ErrProjectBusy,
 }
 
-// Is reports whether target is the runner error for e's code.
+// Is reports whether target is the runner or SDK error for e's code.
 func (e *APIError) Is(target error) bool {
 	err, ok := codeErrors[e.Code]
 	return ok && err == target
 }
 
-func (c *Client) do(ctx context.Context, method, path string, header http.Header) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+api.Prefix+path, nil)
+func (c *Client) do(ctx context.Context, method, path string, header http.Header, body io.Reader) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+api.Prefix+path, body)
 	if err != nil {
 		return nil, err
 	}
@@ -94,6 +108,83 @@ func (c *Client) do(ctx context.Context, method, path string, header http.Header
 		return nil, &APIError{Status: resp.StatusCode, Code: body.Error.Code, Message: body.Error.Message, Details: body.Error.Details}
 	}
 	return resp, nil
+}
+
+// doJSON sends in, when it is not nil, as the JSON body of the request and
+// decodes the response into out, when it is not nil and the response has a
+// body. It returns the response's status.
+func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) (int, error) {
+	var body io.Reader
+	header := http.Header{"Accept": {"application/json"}}
+	if in != nil {
+		data, err := json.Marshal(in)
+		if err != nil {
+			return 0, fmt.Errorf("encoding the request: %w", err)
+		}
+		body = bytes.NewReader(data)
+		header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.do(ctx, method, path, header, body)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	if out != nil && resp.StatusCode != http.StatusNoContent {
+		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+			return resp.StatusCode, fmt.Errorf("decoding the response of %s %s: %w", method, path, err)
+		}
+	}
+	return resp.StatusCode, nil
+}
+
+// Version calls GET /version.
+func (c *Client) Version(ctx context.Context) (api.VersionResponse, error) {
+	var out api.VersionResponse
+	_, err := c.doJSON(ctx, http.MethodGet, "/version", nil, &out)
+	return out, err
+}
+
+// CreateProject calls POST /projects.
+func (c *Client) CreateProject(ctx context.Context, req api.CreateProjectRequest) (api.CreatedProject, error) {
+	var out api.CreatedProject
+	_, err := c.doJSON(ctx, http.MethodPost, "/projects", req, &out)
+	return out, err
+}
+
+// ListProjects calls GET /projects.
+func (c *Client) ListProjects(ctx context.Context) ([]api.ProjectSummary, error) {
+	var out api.ProjectList
+	_, err := c.doJSON(ctx, http.MethodGet, "/projects", nil, &out)
+	return out.Projects, err
+}
+
+// GetProject calls GET /projects/{id}.
+func (c *Client) GetProject(ctx context.Context, id uuid.UUID) (api.ProjectDetail, error) {
+	var out api.ProjectDetail
+	_, err := c.doJSON(ctx, http.MethodGet, "/projects/"+id.String(), nil, &out)
+	return out, err
+}
+
+// RenameProject calls PATCH /projects/{id}.
+func (c *Client) RenameProject(ctx context.Context, id uuid.UUID, name string) (api.Project, error) {
+	var out api.Project
+	_, err := c.doJSON(ctx, http.MethodPatch, "/projects/"+id.String(), api.RenameProjectRequest{Name: name}, &out)
+	return out, err
+}
+
+// DeleteProject calls DELETE /projects/{id}. It returns the job that
+// removes the files with deleteFiles, and nil without.
+func (c *Client) DeleteProject(ctx context.Context, id uuid.UUID, deleteFiles bool) (*api.Job, error) {
+	path := "/projects/" + id.String()
+	if deleteFiles {
+		path += "?delete_files=true"
+	}
+	var out api.JobResponse
+	status, err := c.doJSON(ctx, http.MethodDelete, path, nil, &out)
+	if err != nil || status == http.StatusNoContent {
+		return nil, err
+	}
+	return &out.Job, nil
 }
 
 // ErrOwnerUnreachable: FollowJobLogs lost the owner's log stream and could
@@ -171,7 +262,7 @@ func (c *Client) followOnce(ctx context.Context, id uuid.UUID, off int64, fn fun
 	if off >= 0 {
 		header.Set("Last-Event-ID", strconv.FormatInt(off, 10))
 	}
-	resp, err := c.do(ctx, http.MethodGet, "/jobs/"+id.String()+"/logs/stream", header)
+	resp, err := c.do(ctx, http.MethodGet, "/jobs/"+id.String()+"/logs/stream", header, nil)
 	var apiErr *APIError
 	switch {
 	case err != nil && ctx.Err() != nil:

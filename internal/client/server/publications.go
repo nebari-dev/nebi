@@ -1,7 +1,6 @@
 package server
 
 import (
-	"fmt"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -14,12 +13,7 @@ import (
 // publicationID returns the publication ID in the path. An ID that is not
 // a UUID names no publication.
 func publicationID(r *http.Request) (uuid.UUID, error) {
-	raw := r.PathValue("id")
-	id, err := uuid.Parse(raw)
-	if err != nil {
-		return uuid.Nil, fmt.Errorf("%w: publication %q", registry.ErrNotFound, raw)
-	}
-	return id, nil
+	return parseID(r.PathValue("id"), registry.ErrNotFound, "publication")
 }
 
 // publishTargets returns the targets of a publish request as the SDK takes
@@ -28,9 +22,9 @@ func publicationID(r *http.Request) (uuid.UUID, error) {
 func publishTargets(in []api.PublishTarget) ([]registry.PublishTarget, error) {
 	out := make([]registry.PublishTarget, len(in))
 	for i, t := range in {
-		id, err := uuid.Parse(t.RegistryID)
+		id, err := parseID(t.RegistryID, registry.ErrNotFound, "registry")
 		if err != nil {
-			return nil, &registry.TargetError{Index: i, Err: fmt.Errorf("%w: registry %q", registry.ErrNotFound, t.RegistryID)}
+			return nil, &registry.TargetError{Index: i, Err: err}
 		}
 		out[i] = registry.PublishTarget{RegistryID: id, Repository: t.Repository, Tag: t.Tag}
 	}

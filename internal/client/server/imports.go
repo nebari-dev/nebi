@@ -31,9 +31,9 @@ func optionalRegistryID(raw string) (*uuid.UUID, error) {
 	if raw == "" {
 		return nil, nil
 	}
-	id, err := uuid.Parse(raw)
+	id, err := parseID(raw, registry.ErrNotFound, "registry")
 	if err != nil {
-		return nil, fmt.Errorf("%w: registry %q", registry.ErrNotFound, raw)
+		return nil, err
 	}
 	return &id, nil
 }

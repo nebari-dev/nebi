@@ -2,7 +2,6 @@ package server
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -26,12 +25,7 @@ func targetDetails(err error) map[string]any {
 // registryID returns the registry ID in the path. An ID that is not a UUID
 // names no registry.
 func registryID(r *http.Request) (uuid.UUID, error) {
-	raw := r.PathValue("id")
-	id, err := uuid.Parse(raw)
-	if err != nil {
-		return uuid.Nil, fmt.Errorf("%w: registry %q", registry.ErrNotFound, raw)
-	}
-	return id, nil
+	return parseID(r.PathValue("id"), registry.ErrNotFound, "registry")
 }
 
 // registryList godoc

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -479,19 +480,28 @@ func runUnpublish(ctx context.Context, s handle, args []string, ref, registryArg
 		return err
 	}
 
-	switch {
-	case final.Status == jobs.StatusCompleted:
+	switch final.Status {
+	case jobs.StatusCompleted:
 		fmt.Fprintf(os.Stderr, "Unpublished version %s: %s@%s is deleted from the registry\n", short, pub.Host+"/"+pub.Repository, pub.Digest)
 
 		return nil
-	case final.Status == jobs.StatusCancelled:
+	case jobs.StatusCancelled:
 		return fmt.Errorf("the unpublish job was cancelled; version %s is still published at %s", short, reference(pub))
-	case strings.HasPrefix(final.Error, registry.CodeUnpublishUnsupported+":"):
-		// The job's error starts with the code (see registry.Unpublish).
-		return fmt.Errorf("the registry cannot delete published content, so version %s is still published at %s; %s", short, reference(pub), hint)
-	default:
-		return fmt.Errorf("the unpublish job failed: %s; version %s is still published at %s", final.Error, short, reference(pub))
 	}
+
+	// A failed unpublish leaves the publication published with the code of
+	// its error. Ctrl-C ends ctx and cancels a job in this process, so the
+	// publication is read without it.
+	pubs, err := s.ListPublications(context.WithoutCancel(ctx), projectID)
+	if err != nil {
+		return err
+	}
+
+	if i := slices.IndexFunc(pubs, func(p api.Publication) bool { return p.ID == pub.ID }); i >= 0 && pubs[i].ErrorCode == registry.CodeUnpublishUnsupported {
+		return fmt.Errorf("the registry cannot delete published content, so version %s is still published at %s; %s", short, reference(pub), hint)
+	}
+
+	return fmt.Errorf("the unpublish job failed: %s; version %s is still published at %s", final.Error, short, reference(pub))
 }
 
 // findPublication returns the publication of the version in the registry

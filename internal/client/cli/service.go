@@ -197,6 +197,10 @@ func (s *service) recover(ctx context.Context) {
 	if err := s.sdk.RecoverInPlaceSolves(ctx); err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: unable to restore the files of interrupted version solves: %v\n", err)
 	}
+
+	if err := s.sdk.RecoverImports(ctx); err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: unable to remove what interrupted imports left behind: %v\n", err)
+	}
 }
 
 // close waits for the removals recovery started, closes the job runner, the

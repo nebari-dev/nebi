@@ -29,7 +29,8 @@ import (
 // The bundle format: one OCI image manifest whose config marks a nebi
 // bundle and whose layers are pixi.toml and pixi.lock, told apart by media
 // type (#718). Bundles published by older clients may also carry asset
-// layers, whose path is the layer's title annotation. The values are the
+// layers, which are not read: a bundle is its pixi.toml and pixi.lock
+// (#719). The values are the
 // ones today's publish uses (internal/oci/publisher.go), so today's
 // `nebi import` and older releases read what this implementation stores.
 const (
@@ -407,17 +408,18 @@ func (b *ociRegistry) Check(ctx context.Context) error {
 	}
 }
 
-// bundleManifest is a nebi bundle's manifest with its layers sorted by
-// role.
+// bundleManifest is a nebi bundle's manifest: its pixi.toml and pixi.lock
+// layers.
 type bundleManifest struct {
 	toml, lock ocispec.Descriptor
-	assets     []ocispec.Descriptor
 }
 
-// classify checks that m is a nebi bundle and sorts its layers. It rejects
-// a missing, duplicated or misnamed pixi.toml or pixi.lock layer, a layer
-// of an unknown media type, pixi files not addressed by SHA-256, and a
-// negative size.
+// classify checks that m is a nebi bundle and finds its pixi.toml and
+// pixi.lock layers. It rejects a missing, duplicated or misnamed pixi.toml
+// or pixi.lock layer, a layer of an unknown media type, pixi files not
+// addressed by SHA-256, and a negative size. Asset layers, which bundles
+// published by older clients can hold, are skipped unread: nebi no longer
+// imports asset files, so their digests, sizes and paths do not matter.
 func classify(m ocispec.Manifest) (*bundleManifest, error) {
 	if m.Config.MediaType != mediaTypePixiConfig {
 		return nil, fmt.Errorf("%w: config media type %s", ErrNotNebiBundle, quoted(m.Config.MediaType))
@@ -433,12 +435,6 @@ func classify(m ocispec.Manifest) (*bundleManifest, error) {
 		case mediaTypePixiLock:
 			have, name, out.lock = &haveLock, "pixi.lock", layer
 		case mediaTypeNebiAsset:
-			// Checked as the pixi layers are, so a malformed digest is
-			// never put in a blob URL.
-			if layer.Digest.Validate() != nil || layer.Size < 0 {
-				return nil, fmt.Errorf("%w: asset %s has an invalid digest or size", ErrNotNebiBundle, quoted(layer.Annotations[ocispec.AnnotationTitle]))
-			}
-			out.assets = append(out.assets, layer)
 			continue
 		default:
 			return nil, fmt.Errorf("%w: layer of unknown media type %s", ErrNotNebiBundle, quoted(layer.MediaType))
@@ -508,7 +504,6 @@ func (b *ociRegistry) resolve(ctx context.Context, ref Ref) (*remote.Repository,
 		ID:             desc.Digest.String(),
 		ManifestSHA256: bm.toml.Digest.Encoded(),
 		LockSHA256:     bm.lock.Digest.Encoded(),
-		HasAssets:      len(bm.assets) > 0,
 	}
 	return repo, bm, obj, nil
 }

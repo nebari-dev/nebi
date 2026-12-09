@@ -94,24 +94,6 @@ func (s *Service) ListTags(ctx context.Context, registryID uuid.UUID, repository
 	return out, nil
 }
 
-// openRegistry returns a saved registry and a Registry built from it and
-// its secret.
-func (s *Service) openRegistry(ctx context.Context, id uuid.UUID) (*RegistryRecord, Registry, error) {
-	rec, err := getRegistry(s.db.WithContext(ctx), id)
-	if err != nil {
-		return nil, nil, err
-	}
-	secret, err := s.secret(id)
-	if err != nil {
-		return nil, nil, err
-	}
-	reg, err := s.newRegistry(registryConfig(rec, secret))
-	if err != nil {
-		return nil, nil, err
-	}
-	return rec, reg, nil
-}
-
 // readListing reads the pages of a listing until it ends or holds more
 // than maxListing entries, and returns the first maxListing with whether
 // there were more. It asks for one entry beyond maxListing rather than

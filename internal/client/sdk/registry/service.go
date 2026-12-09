@@ -515,15 +515,7 @@ func (s *Service) RemoveRegistry(ctx context.Context, id uuid.UUID) error {
 // The secret itself is needed, so a stored secret that cannot be read is
 // an error here, as is a wrong NEBI_SECRETS_KEY.
 func (s *Service) CheckRegistry(ctx context.Context, id uuid.UUID) error {
-	rec, err := getRegistry(s.db.WithContext(ctx), id)
-	if err != nil {
-		return err
-	}
-	secret, err := s.secret(id)
-	if err != nil {
-		return err
-	}
-	reg, err := s.newRegistry(registryConfig(rec, secret))
+	_, reg, err := s.openRegistry(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -539,6 +531,24 @@ func knownSupport(s Support) Support {
 	default:
 		return Unknown
 	}
+}
+
+// openRegistry returns a saved registry and a Registry built from it and
+// its secret.
+func (s *Service) openRegistry(ctx context.Context, id uuid.UUID) (*RegistryRecord, Registry, error) {
+	rec, err := getRegistry(s.db.WithContext(ctx), id)
+	if err != nil {
+		return nil, nil, err
+	}
+	secret, err := s.secret(id)
+	if err != nil {
+		return nil, nil, err
+	}
+	reg, err := s.newRegistry(registryConfig(rec, secret))
+	if err != nil {
+		return nil, nil, err
+	}
+	return rec, reg, nil
 }
 
 // registryConfig is what a Registry needs to connect to a saved registry.

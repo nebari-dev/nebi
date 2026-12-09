@@ -553,26 +553,17 @@ type target struct {
 // one authentication. A publication whose registry was removed is
 // CodeRegistryRemoved.
 func (s *Service) openTarget(ctx context.Context, rowID uuid.UUID) (*target, outcome, bool) {
-	db := s.db.WithContext(ctx)
-	pub, err := getPublication(db, rowID)
+	pub, err := getPublication(s.db.WithContext(ctx), rowID)
 	if err != nil {
 		return nil, failedWith(errorCode(ctx, err), err), false
 	}
 	if pub.RegistryID == nil {
 		return nil, failedWith(CodeRegistryRemoved, ErrRegistryRemoved), false
 	}
-	rec, err := getRegistry(db, *pub.RegistryID)
+	rec, reg, err := s.openRegistry(ctx, *pub.RegistryID)
 	if errors.Is(err, ErrNotFound) {
 		return nil, failedWith(CodeRegistryRemoved, ErrRegistryRemoved), false
 	}
-	if err != nil {
-		return nil, failedWith(errorCode(ctx, err), err), false
-	}
-	secret, err := s.secret(rec.ID)
-	if err != nil {
-		return nil, failedWith(errorCode(ctx, err), err), false
-	}
-	reg, err := s.newRegistry(registryConfig(rec, secret))
 	if err != nil {
 		return nil, failedWith(errorCode(ctx, err), err), false
 	}

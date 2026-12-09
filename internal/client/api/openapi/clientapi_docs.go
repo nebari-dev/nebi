@@ -887,6 +887,420 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "/registries": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Returns every registry saved on this machine, ordered by name, and where their secrets are kept. A secret is never returned: has_secret tells whether one is stored. With secret_store none, a registry can be added, but not with a secret, until NEBI_SECRETS_KEY is set.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "registries"
+                ],
+                "summary": "List registries",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.RegistryList"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "secret_key_invalid: NEBI_SECRETS_KEY is too short, or is not the key the secrets were written with",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Saves a registry and stores its secret, when one is given, in the secret store. The secret is write-only: no response returns it. If the secret cannot be stored, the registry is not saved.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "registries"
+                ],
+                "summary": "Add a registry",
+                "parameters": [
+                    {
+                        "description": "The new registry",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.AddRegistryRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api.Registry"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_body",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "name_taken; secret_store_not_configured when a secret is given and there is no OS keyring and no NEBI_SECRETS_KEY; or secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "body_too_large",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_registry: the name is empty, the URL has no valid host, or the namespace is not a valid repository path",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/registries/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Returns one registry. Its secret is never returned: has_secret tells whether one is stored.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "registries"
+                ],
+                "summary": "Get a registry",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Registry ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.Registry"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Removes the registry and its stored secret at once. The API does not ask for confirmation. If the secret cannot be deleted, the registry is kept. What was published to the registry stays there.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "registries"
+                ],
+                "summary": "Remove a registry",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Registry ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Changes the fields that are given; a field that is missing or null is left as it is. A missing secret keeps the stored one, and an empty secret deletes it. The host cannot be changed: remove the registry and add it again. A changed namespace only changes the default for later publishes. If the secret store cannot be read or written, nothing is changed.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "registries"
+                ],
+                "summary": "Update a registry",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Registry ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The fields to change",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.UpdateRegistryRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.Registry"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_body",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "name_taken; secret_store_not_configured when a secret is given and there is no OS keyring and no NEBI_SECRETS_KEY; or secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "body_too_large",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_registry: the name is empty or the namespace is not a valid repository path",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/registries/{id}/check": {
+            "post": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Makes an authenticated request to the registry with the stored credentials. A 204 means the registry was reached and accepted them; with no stored secret it only means the registry answers. It does not prove that the credentials may push to the namespace. A registry that refuses the credentials is a 409 registry_auth_failed, not a 401, which would mean the session token is bad.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "registries"
+                ],
+                "summary": "Check a registry",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Registry ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token, never the registry's credentials",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "registry_auth_failed when the registry refused the credentials, or secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "registry_unreachable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/version": {
             "get": {
                 "description": "Returns the nebi version, the client API version and the runtime mode. It is the only route that needs no session token, and it returns nothing secret.",
@@ -915,6 +1329,34 @@ const docTemplateclientapi = `{
         }
     },
     "definitions": {
+        "api.AddRegistryRequest": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "example": "GitHub Container Registry"
+                },
+                "namespace": {
+                    "description": "Namespace overrides the path in URL when both are given.",
+                    "type": "string",
+                    "example": "nebari-dev"
+                },
+                "secret": {
+                    "description": "Secret is the password or token. It is write-only: no response\nreturns it. Empty stores none.",
+                    "type": "string",
+                    "format": "password"
+                },
+                "url": {
+                    "description": "URL is a host with an optional scheme and path: \"ghcr.io\",\n\"https://quay.io/nebari\" or \"http://localhost:5000\". Only http://\nmeans plain HTTP. The path is the namespace.",
+                    "type": "string",
+                    "example": "https://ghcr.io/nebari-dev"
+                },
+                "username": {
+                    "type": "string",
+                    "example": "octocat"
+                }
+            }
+        },
         "api.CapabilitiesResponse": {
             "type": "object",
             "properties": {
@@ -1365,6 +1807,75 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "api.Registry": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string",
+                    "example": "2026-12-01T10:00:00Z"
+                },
+                "has_secret": {
+                    "description": "HasSecret reports whether a password or token is stored. It is also\nfalse when one is stored but cannot be read because its entry is\ndamaged: the registry then needs it entered again.",
+                    "type": "boolean",
+                    "example": true
+                },
+                "host": {
+                    "description": "Host is host[:port] with no scheme.",
+                    "type": "string",
+                    "example": "ghcr.io"
+                },
+                "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "5b9d6c1e-2f3a-4b8c-9d0e-1a2b3c4d5e6f"
+                },
+                "name": {
+                    "type": "string",
+                    "example": "GitHub Container Registry"
+                },
+                "namespace": {
+                    "description": "Namespace is where repositories go by default. It may be empty.",
+                    "type": "string",
+                    "example": "nebari-dev"
+                },
+                "plain_http": {
+                    "description": "PlainHTTP is true for a registry added with an http:// URL.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "updated_at": {
+                    "type": "string",
+                    "example": "2026-12-01T10:00:00Z"
+                },
+                "username": {
+                    "description": "Username is empty for anonymous access.",
+                    "type": "string",
+                    "example": "octocat"
+                }
+            }
+        },
+        "api.RegistryList": {
+            "type": "object",
+            "properties": {
+                "registries": {
+                    "description": "Registries are ordered by name.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.Registry"
+                    }
+                },
+                "secret_store": {
+                    "description": "SecretStore is where secrets are kept. With none, a registry can be\nadded, but not with a secret, until NEBI_SECRETS_KEY is set.",
+                    "type": "string",
+                    "enum": [
+                        "keyring",
+                        "encrypted_file",
+                        "none"
+                    ],
+                    "example": "keyring"
+                }
+            }
+        },
         "api.RemoteRef": {
             "type": "object",
             "properties": {
@@ -1386,13 +1897,35 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "api.UpdateRegistryRequest": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "example": "GitHub"
+                },
+                "namespace": {
+                    "type": "string",
+                    "example": "nebari-dev"
+                },
+                "secret": {
+                    "description": "Secret is the new password or token. It is write-only: no response\nreturns it. Missing keeps the stored one, and \"\" deletes it.",
+                    "type": "string",
+                    "format": "password"
+                },
+                "username": {
+                    "type": "string",
+                    "example": "octocat"
+                }
+            }
+        },
         "api.VersionResponse": {
             "type": "object",
             "properties": {
                 "client_api_version": {
                     "description": "ClientAPIVersion is the version of this API, as major.minor.",
                     "type": "string",
-                    "example": "2.0"
+                    "example": "2.1"
                 },
                 "commit": {
                     "description": "Commit is the git commit it was built from, when known.",
@@ -1424,7 +1957,7 @@ const docTemplateclientapi = `{
 
 // SwaggerInfoclientapi holds exported Swagger Info so clients can modify it
 var SwaggerInfoclientapi = &swag.Spec{
-	Version:          "2.0",
+	Version:          "2.1",
 	Host:             "",
 	BasePath:         "/api/v1",
 	Schemes:          []string{},

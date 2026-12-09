@@ -20,6 +20,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
+	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
@@ -50,6 +51,14 @@ func testOptionsWith(t *testing.T, runnerOpts jobs.Options) Options {
 // testOptionsWithPixi is testOptionsWith with pixi as the Service's runner.
 func testOptionsWithPixi(t *testing.T, runnerOpts jobs.Options, pixi local.PixiRunner) Options {
 	t.Helper()
+	return testOptionsFull(t, runnerOpts, pixi, newMemSecrets(registry.SecretStoreKeyring), nil)
+}
+
+// testOptionsFull is testOptionsWithPixi with the registry SDK's secret
+// store and NewRegistry. A nil newRegistry means the SDK's own.
+func testOptionsFull(t *testing.T, runnerOpts jobs.Options, pixi local.PixiRunner,
+	secrets registry.SecretStore, newRegistry func(registry.RegistryConfig) (registry.Registry, error)) Options {
+	t.Helper()
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "nebi-client.db")), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
 	})
@@ -64,14 +73,23 @@ func testOptionsWithPixi(t *testing.T, runnerOpts jobs.Options, pixi local.PixiR
 	if err := local.Migrate(db); err != nil {
 		t.Fatal(err)
 	}
+	if err := registry.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
 	runner := jobs.NewMemory(runnerOpts)
 	t.Cleanup(runner.Close)
-	svc, err := local.New(local.Options{DB: db, Jobs: runner, Pixi: pixi, ProjectsDir: t.TempDir()})
+	svc, err := local.New(local.Options{DB: db, Jobs: runner, Pixi: pixi, ProjectsDir: t.TempDir(),
+		DeleteHooks: []local.DeleteHook{registry.DeletePublications}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(svc.Close)
-	return Options{Service: svc, Jobs: runner, Logger: testLogger(), Version: VersionInfo{NebiVersion: "1.2.3", Commit: "abc123"}}
+	regs, err := registry.New(registry.Options{DB: db, Jobs: runner, Local: svc, Secrets: secrets, NewRegistry: newRegistry})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Options{Service: svc, Jobs: runner, Registries: regs, SecretStore: secrets,
+		Logger: testLogger(), Version: VersionInfo{NebiVersion: "1.2.3", Commit: "abc123"}}
 }
 
 func testLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
@@ -143,9 +161,11 @@ func wantError(t *testing.T, rec *httptest.ResponseRecorder, status int, code st
 func TestNewRequiresDependencies(t *testing.T) {
 	full := testOptions(t)
 	for name, edit := range map[string]func(*Options){
-		"service": func(o *Options) { o.Service = nil },
-		"jobs":    func(o *Options) { o.Jobs = nil },
-		"version": func(o *Options) { o.Version.NebiVersion = "" },
+		"service":      func(o *Options) { o.Service = nil },
+		"jobs":         func(o *Options) { o.Jobs = nil },
+		"registries":   func(o *Options) { o.Registries = nil },
+		"secret store": func(o *Options) { o.SecretStore = nil },
+		"version":      func(o *Options) { o.Version.NebiVersion = "" },
 	} {
 		opts := full
 		edit(&opts)

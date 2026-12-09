@@ -1,5 +1,31 @@
 basePath: /api/v1
 definitions:
+  api.AddRegistryRequest:
+    properties:
+      name:
+        example: GitHub Container Registry
+        type: string
+      namespace:
+        description: Namespace overrides the path in URL when both are given.
+        example: nebari-dev
+        type: string
+      secret:
+        description: |-
+          Secret is the password or token. It is write-only: no response
+          returns it. Empty stores none.
+        format: password
+        type: string
+      url:
+        description: |-
+          URL is a host with an optional scheme and path: "ghcr.io",
+          "https://quay.io/nebari" or "http://localhost:5000". Only http://
+          means plain HTTP. The path is the namespace.
+        example: https://ghcr.io/nebari-dev
+        type: string
+      username:
+        example: octocat
+        type: string
+    type: object
   api.CapabilitiesResponse:
     properties:
       folder_picker:
@@ -378,6 +404,63 @@ definitions:
         example: installed
         type: string
     type: object
+  api.Registry:
+    properties:
+      created_at:
+        example: "2026-12-01T10:00:00Z"
+        type: string
+      has_secret:
+        description: |-
+          HasSecret reports whether a password or token is stored. It is also
+          false when one is stored but cannot be read because its entry is
+          damaged: the registry then needs it entered again.
+        example: true
+        type: boolean
+      host:
+        description: Host is host[:port] with no scheme.
+        example: ghcr.io
+        type: string
+      id:
+        example: 5b9d6c1e-2f3a-4b8c-9d0e-1a2b3c4d5e6f
+        format: uuid
+        type: string
+      name:
+        example: GitHub Container Registry
+        type: string
+      namespace:
+        description: Namespace is where repositories go by default. It may be empty.
+        example: nebari-dev
+        type: string
+      plain_http:
+        description: PlainHTTP is true for a registry added with an http:// URL.
+        example: false
+        type: boolean
+      updated_at:
+        example: "2026-12-01T10:00:00Z"
+        type: string
+      username:
+        description: Username is empty for anonymous access.
+        example: octocat
+        type: string
+    type: object
+  api.RegistryList:
+    properties:
+      registries:
+        description: Registries are ordered by name.
+        items:
+          $ref: '#/definitions/api.Registry'
+        type: array
+      secret_store:
+        description: |-
+          SecretStore is where secrets are kept. With none, a registry can be
+          added, but not with a secret, until NEBI_SECRETS_KEY is set.
+        enum:
+        - keyring
+        - encrypted_file
+        - none
+        example: keyring
+        type: string
+    type: object
   api.RemoteRef:
     properties:
       remote_project_id:
@@ -392,11 +475,29 @@ definitions:
         example: data-science-2
         type: string
     type: object
+  api.UpdateRegistryRequest:
+    properties:
+      name:
+        example: GitHub
+        type: string
+      namespace:
+        example: nebari-dev
+        type: string
+      secret:
+        description: |-
+          Secret is the new password or token. It is write-only: no response
+          returns it. Missing keeps the stored one, and "" deletes it.
+        format: password
+        type: string
+      username:
+        example: octocat
+        type: string
+    type: object
   api.VersionResponse:
     properties:
       client_api_version:
         description: ClientAPIVersion is the version of this API, as major.minor.
-        example: "2.0"
+        example: "2.1"
         type: string
       commit:
         description: Commit is the git commit it was built from, when known.
@@ -419,7 +520,7 @@ info:
     /version needs the session token, as a bearer token or as the session cookie the
     sign-in URL sets.
   title: Nebi client API
-  version: "2.0"
+  version: "2.1"
 paths:
   /capabilities:
     get:
@@ -1044,6 +1145,301 @@ paths:
       summary: Check a project name
       tags:
       - projects
+  /registries:
+    get:
+      description: 'Returns every registry saved on this machine, ordered by name,
+        and where their secrets are kept. A secret is never returned: has_secret tells
+        whether one is stored. With secret_store none, a registry can be added, but
+        not with a secret, until NEBI_SECRETS_KEY is set.'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.RegistryList'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: 'secret_key_invalid: NEBI_SECRETS_KEY is too short, or is not
+            the key the secrets were written with'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: secret_store_unavailable
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: List registries
+      tags:
+      - registries
+    post:
+      consumes:
+      - application/json
+      description: 'Saves a registry and stores its secret, when one is given, in
+        the secret store. The secret is write-only: no response returns it. If the
+        secret cannot be stored, the registry is not saved.'
+      parameters:
+      - description: The new registry
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.AddRegistryRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/api.Registry'
+        "400":
+          description: invalid_body
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host, or forbidden_origin for a request authenticated
+            by the session cookie from another origin
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: name_taken; secret_store_not_configured when a secret is given
+            and there is no OS keyring and no NEBI_SECRETS_KEY; or secret_key_invalid
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "413":
+          description: body_too_large
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: 'invalid_registry: the name is empty, the URL has no valid
+            host, or the namespace is not a valid repository path'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: secret_store_unavailable
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Add a registry
+      tags:
+      - registries
+  /registries/{id}:
+    delete:
+      description: Removes the registry and its stored secret at once. The API does
+        not ask for confirmation. If the secret cannot be deleted, the registry is
+        kept. What was published to the registry stays there.
+      parameters:
+      - description: Registry ID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: No Content
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host, or forbidden_origin for a request authenticated
+            by the session cookie from another origin
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: secret_key_invalid
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: secret_store_unavailable
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Remove a registry
+      tags:
+      - registries
+    get:
+      description: 'Returns one registry. Its secret is never returned: has_secret
+        tells whether one is stored.'
+      parameters:
+      - description: Registry ID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.Registry'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: secret_key_invalid
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: secret_store_unavailable
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Get a registry
+      tags:
+      - registries
+    patch:
+      consumes:
+      - application/json
+      description: 'Changes the fields that are given; a field that is missing or
+        null is left as it is. A missing secret keeps the stored one, and an empty
+        secret deletes it. The host cannot be changed: remove the registry and add
+        it again. A changed namespace only changes the default for later publishes.
+        If the secret store cannot be read or written, nothing is changed.'
+      parameters:
+      - description: Registry ID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: The fields to change
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.UpdateRegistryRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.Registry'
+        "400":
+          description: invalid_body
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host, or forbidden_origin for a request authenticated
+            by the session cookie from another origin
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: name_taken; secret_store_not_configured when a secret is given
+            and there is no OS keyring and no NEBI_SECRETS_KEY; or secret_key_invalid
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "413":
+          description: body_too_large
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: 'invalid_registry: the name is empty or the namespace is not
+            a valid repository path'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: secret_store_unavailable
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Update a registry
+      tags:
+      - registries
+  /registries/{id}/check:
+    post:
+      description: Makes an authenticated request to the registry with the stored
+        credentials. A 204 means the registry was reached and accepted them; with
+        no stored secret it only means the registry answers. It does not prove that
+        the credentials may push to the namespace. A registry that refuses the credentials
+        is a 409 registry_auth_failed, not a 401, which would mean the session token
+        is bad.
+      parameters:
+      - description: Registry ID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: No Content
+        "401":
+          description: 'unauthorized: the session token, never the registry''s credentials'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host, or forbidden_origin for a request authenticated
+            by the session cookie from another origin
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: registry_auth_failed when the registry refused the credentials,
+            or secret_key_invalid
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: secret_store_unavailable
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "502":
+          description: registry_unreachable
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Check a registry
+      tags:
+      - registries
   /version:
     get:
       description: Returns the nebi version, the client API version and the runtime

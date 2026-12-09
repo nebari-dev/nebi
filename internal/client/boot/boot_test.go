@@ -26,6 +26,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/server"
 	"github.com/nebari-dev/nebi/internal/datadir"
+	"github.com/zalando/go-keyring"
 )
 
 // fakePixi stands in for pixi: these tests never lock or install a
@@ -40,6 +41,9 @@ func (fakePixi) CheckLock(context.Context, string, io.Writer) error { return nil
 const brokenPixi = "broken-pixi"
 
 func TestMain(m *testing.M) {
+	// Tests never touch the real OS keyring, which the app probes when
+	// NEBI_SECRETS_KEY is not set.
+	keyring.MockInit()
 	newPixiRunner = func(_ context.Context, path string) (local.PixiRunner, error) {
 		if path == brokenPixi {
 			return nil, errors.New("pixi does not run")

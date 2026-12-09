@@ -18,8 +18,12 @@
 //     before the database is touched, and finds pixi (FindPixi) unless
 //     Options.PixiPath names it.
 //  5. It opens nebi-client.db in the data directory, creating it if
-//     missing, and runs local.Migrate.
-//  6. It builds the job runner, the PixiRunner and the local.Service.
+//     missing, and runs local.Migrate and registry.Migrate.
+//  6. It builds the job runner, the PixiRunner, the local.Service, the
+//     registry secret store (setup.OpenSecretStore) and the
+//     registry.Service. A NEBI_SECRETS_KEY that cannot be used is logged
+//     and does not stop the start: the registry requests that need a
+//     secret report it.
 //  7. It runs RecoverDeletes and RecoverInPlaceSolves. A CLI command that
 //     takes the owner lock runs them too (internal/client/cli); nothing
 //     runs them without the lock.
@@ -52,6 +56,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/exec"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
+	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
 	"github.com/nebari-dev/nebi/internal/client/server"
 	"github.com/nebari-dev/nebi/internal/client/setup"
 	"github.com/nebari-dev/nebi/internal/client/ui"
@@ -129,6 +134,7 @@ type Instance struct {
 	db     *gorm.DB
 	runner *jobs.Memory
 	svc    *local.Service
+	regs   *registry.Service
 
 	listener  net.Listener
 	server    *http.Server
@@ -246,9 +252,13 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 	if err := local.Migrate(inst.db); err != nil {
 		return nil, fmt.Errorf("migrating %s: %w", dbPath, err)
 	}
+	if err := registry.Migrate(inst.db); err != nil {
+		return nil, fmt.Errorf("migrating %s: %w", dbPath, err)
+	}
 	step("database")
 
-	// 6. The runner, pixi and the SDK.
+	// 6. The runner, pixi and the SDKs. A project's publications go in
+	// the transaction that deletes the project.
 	inst.runner = jobs.NewMemory(jobs.Options{})
 	pixi, err := newPixiRunner(ctx, opts.PixiPath)
 	if err != nil {
@@ -259,6 +269,19 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 		Jobs:        inst.runner,
 		Pixi:        pixi,
 		ProjectsDir: opts.ProjectsDir,
+		DeleteHooks: []local.DeleteHook{registry.DeletePublications},
+	}); err != nil {
+		return nil, err
+	}
+	secrets, keyErr := setup.OpenSecretStore(owner.Dir())
+	if keyErr != nil {
+		opts.Logger.Warn("registry passwords cannot be read or saved until "+setup.EnvSecretsKey+" is fixed", "error", keyErr)
+	}
+	if inst.regs, err = registry.New(registry.Options{
+		DB:      inst.db,
+		Jobs:    inst.runner,
+		Local:   inst.svc,
+		Secrets: secrets,
 	}); err != nil {
 		return nil, err
 	}
@@ -271,6 +294,8 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 	apiHandler, err := server.New(server.Options{
 		Service:      inst.svc,
 		Jobs:         inst.runner,
+		Registries:   inst.regs,
+		SecretStore:  secrets,
 		Logger:       opts.Logger,
 		Version:      opts.Version,
 		FolderPicker: opts.FolderPicker,

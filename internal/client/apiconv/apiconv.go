@@ -13,6 +13,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
+	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
 )
 
 // Job returns j as the API's job, with the name of its project.
@@ -78,4 +79,31 @@ func nullableID(uid *uuid.UUID) *string {
 	s := uid.String()
 
 	return &s
+}
+
+// Registry returns r as the API's registry. Every registry the API and
+// the CLI print goes through it, so a field added to the API's registry is
+// set here, once. The secret is not in r and never in the result.
+func Registry(r registry.RegistrySummary) api.Registry {
+	return api.Registry{
+		ID:        r.ID.String(),
+		Name:      r.Name,
+		Host:      r.Host,
+		PlainHTTP: r.PlainHTTP,
+		Namespace: r.Namespace,
+		Username:  r.Username,
+		HasSecret: r.HasSecret,
+		CreatedAt: r.CreatedAt,
+		UpdatedAt: r.UpdatedAt,
+	}
+}
+
+// RegistryList returns regs as the body of GET /registries, with the Kind
+// of the secret store they are kept in.
+func RegistryList(regs []registry.RegistrySummary, secretStore string) api.RegistryList {
+	out := api.RegistryList{Registries: make([]api.Registry, len(regs)), SecretStore: secretStore}
+	for i, r := range regs {
+		out.Registries[i] = Registry(r)
+	}
+	return out
 }

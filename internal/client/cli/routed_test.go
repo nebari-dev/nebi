@@ -21,22 +21,32 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
+	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
 	"github.com/nebari-dev/nebi/internal/client/server"
 	"github.com/nebari-dev/nebi/internal/client/setup"
+	"github.com/zalando/go-keyring"
 )
 
 // ownerHelperEnv makes the test binary run as an owner process: it takes
 // the owner lock for NEBI_DATA_DIR, serves the client API on loopback with
 // fakePixi, publishes its address and token, prints "ready", and exits when
 // stdin closes. ownerHelperAPIEnv overrides the client API version it
-// publishes.
+// publishes, and ownerHelperNoKeyringEnv gives it no OS keyring.
 const (
-	ownerHelperEnv    = "NEBI_TEST_CLI_OWNER_HELPER"
-	ownerHelperAPIEnv = "NEBI_TEST_CLI_OWNER_API_VERSION"
-	ownerHelperToken  = "helper-token"
+	ownerHelperEnv          = "NEBI_TEST_CLI_OWNER_HELPER"
+	ownerHelperAPIEnv       = "NEBI_TEST_CLI_OWNER_API_VERSION"
+	ownerHelperNoKeyringEnv = "NEBI_TEST_CLI_OWNER_NO_KEYRING"
+	ownerHelperToken        = "helper-token"
 )
 
 func TestMain(m *testing.M) {
+	// Tests never touch the real OS keyring, in this process or in the
+	// owner helper.
+	keyring.MockInit()
+	if os.Getenv(ownerHelperNoKeyringEnv) != "" {
+		keyring.MockInitWithError(errors.New("no keyring in this test"))
+	}
+
 	if os.Getenv(ownerHelperEnv) != "" {
 		if err := runOwnerHelper(); err != nil {
 			fmt.Fprintln(os.Stderr, "owner helper:", err)
@@ -84,17 +94,29 @@ func runOwnerHelper() error {
 		return err
 	}
 
+	if err := registry.Migrate(db); err != nil {
+		return err
+	}
+
 	runner := jobs.NewMemory(jobs.Options{})
 	defer runner.Close()
 
-	svc, err := local.New(local.Options{DB: db, Jobs: runner, Pixi: fakePixi{}, ProjectsDir: setup.ProjectsDir()})
+	svc, err := local.New(local.Options{DB: db, Jobs: runner, Pixi: fakePixi{}, ProjectsDir: setup.ProjectsDir(),
+		DeleteHooks: []local.DeleteHook{registry.DeletePublications}})
 	if err != nil {
 		return err
 	}
 	defer svc.Close()
 
-	h, err := server.New(server.Options{Service: svc, Jobs: runner, Version: server.VersionInfo{NebiVersion: "test"},
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	secrets, _ := setup.OpenSecretStore(dataDir)
+
+	regs, err := registry.New(registry.Options{DB: db, Jobs: runner, Local: svc, Secrets: secrets})
+	if err != nil {
+		return err
+	}
+
+	h, err := server.New(server.Options{Service: svc, Jobs: runner, Registries: regs, SecretStore: secrets,
+		Version: server.VersionInfo{NebiVersion: "test"}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		return err
 	}

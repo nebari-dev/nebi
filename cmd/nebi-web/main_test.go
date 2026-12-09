@@ -20,6 +20,7 @@ import (
 
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/pixi"
+	"github.com/zalando/go-keyring"
 )
 
 // These tests run nebi-web for real: the test binary runs again with
@@ -31,6 +32,9 @@ const (
 )
 
 func TestMain(m *testing.M) {
+	// nebi-web probes the OS keyring when NEBI_SECRETS_KEY is not set; the
+	// tests never touch the real one.
+	keyring.MockInit()
 	if os.Getenv(mainEnv) != "" {
 		var args []string
 		if err := json.Unmarshal([]byte(os.Getenv(mainArgsEnv)), &args); err != nil {

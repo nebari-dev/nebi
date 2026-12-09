@@ -6,6 +6,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
+	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
 )
 
 // routes registers every route of the client API, relative to Prefix. A
@@ -29,6 +30,13 @@ func (s *server) routes(r *router) {
 	r.handle(http.MethodGet, "/projects/{id}", s.projectGet)
 	r.handle(http.MethodPatch, "/projects/{id}", s.projectRename)
 	r.handle(http.MethodDelete, "/projects/{id}", s.projectDelete)
+
+	r.handle(http.MethodGet, "/registries", s.registryList)
+	r.handle(http.MethodPost, "/registries", s.registryAdd)
+	r.handle(http.MethodGet, "/registries/{id}", s.registryGet)
+	r.handle(http.MethodPatch, "/registries/{id}", s.registryUpdate)
+	r.handle(http.MethodDelete, "/registries/{id}", s.registryRemove)
+	r.handle(http.MethodPost, "/registries/{id}/check", s.registryCheck)
 }
 
 // errorTable maps every SDK error the handlers return to a status and a
@@ -49,4 +57,18 @@ var errorTable = []errorMapping{
 	{Err: local.ErrPathNotEmpty, Status: http.StatusConflict, Code: api.CodePathNotEmpty},
 	{Err: local.ErrProtectedPath, Status: http.StatusConflict, Code: api.CodeProtectedPath},
 	{Err: local.ErrProjectBusy, Status: http.StatusConflict, Code: api.CodeProjectBusy, Details: busyDetails},
+
+	{Err: registry.ErrNotFound, Status: http.StatusNotFound, Code: api.CodeNotFound},
+	{Err: registry.ErrNameTaken, Status: http.StatusConflict, Code: api.CodeNameTaken},
+	{Err: registry.ErrInvalidRegistry, Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidRegistry},
+	// The two errors the user fixes by setting NEBI_SECRETS_KEY come before
+	// ErrSecretStore: a failed write that could not be undone joins the
+	// store's error to the first one, and the key is what to fix.
+	{Err: registry.ErrNoSecretStore, Status: http.StatusConflict, Code: api.CodeSecretStoreNotConfigured},
+	{Err: registry.ErrSecretKey, Status: http.StatusConflict, Code: api.CodeSecretKeyInvalid},
+	{Err: registry.ErrSecretStore, Status: http.StatusInternalServerError, Code: api.CodeSecretStoreUnavailable},
+	// A registry that refuses the credentials is a 409, not a 401: a 401
+	// means the caller's session token is bad.
+	{Err: registry.ErrAuthFailed, Status: http.StatusConflict, Code: api.CodeRegistryAuthFailed},
+	{Err: registry.ErrUnreachable, Status: http.StatusBadGateway, Code: api.CodeRegistryUnreachable},
 }

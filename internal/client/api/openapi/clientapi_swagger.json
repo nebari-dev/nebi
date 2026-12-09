@@ -880,6 +880,342 @@
                 }
             }
         },
+        "/projects/{id}/publications": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Returns the publications of every version of the project, oldest first, so a version list needs one request to show which versions are published. Match them to versions by version_id. A publication whose registry was removed is kept, with registry_id null.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "publications"
+                ],
+                "summary": "List a project's publications",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.PublicationList"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/versions/{ref}/publish": {
+            "post": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Starts a publish job that sends the version's pixi.toml and pixi.lock, as recorded, to each target's registry under the target's repository and tag. Every check runs first, so a refused request writes nothing. A registry that refuses the push is not an HTTP error: its publication ends failed with an error_code, and the job fails, after the other targets were tried. Read the outcome from the job and from GET /projects/{id}/publications. An error about one target carries its index in details.target.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "publications"
+                ],
+                "summary": "Publish a version",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Version: latest, a tag, a full version ID or a unique prefix of at least 4 characters",
+                        "name": "ref",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The registries and references to publish to",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.PublishRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/api.JobResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_body",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: the project, the version or a target's registry",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "ambiguous_version; reference_taken when another version's publication holds a target's reference; already_published when the version is published to a target's registry under another reference; project_busy, with the project_id and job_ids in details, while a job for the project is pending or running",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "body_too_large",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_target when there is no target or a registry or reference is named twice; invalid_reference when a repository or tag breaks the OCI grammar; invalid_request when the prefix is shorter than 4 characters",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/versions/{ref}/publish-defaults": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Returns the full ID of the version ref names, and one target per registry, ordered by registry name, to fill a publish form with. For a registry the version already has a publication in, the target is that publication's reference, so a retry publishes under the same one. Otherwise the repository is \u003cnamespace\u003e/\u003cproject name\u003e, or the project name for a registry with no namespace, and the tag is the version's short ID. ref is latest, a tag, a full version ID or a unique prefix of one. Writes nothing.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "publications"
+                ],
+                "summary": "Get the publish defaults of a version",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Version: latest, a tag, a full version ID or a unique prefix of at least 4 characters",
+                        "name": "ref",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.PublishDefaults"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: the project or the version",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "ambiguous_version: the prefix matches several versions",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_request: the prefix is shorter than 4 characters",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/publications/{id}": {
+            "delete": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Deletes the publication on this machine and does not contact the registry: what was published stays there. It is the way out when the registry was removed or cannot unpublish.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "publications"
+                ],
+                "summary": "Forget a publication",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Publication ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "project_busy, with the project_id and job_ids in details",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/publications/{id}/unpublish": {
+            "post": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Starts an unpublish job that deletes the published content from the registry by its digest, so every tag on it and every pull by its digest stop working, and then deletes the publication. The API does not ask for confirmation. A registry that refuses the delete is not an HTTP error: the job fails, and the publication stays published with an error_code. A registry that refuses it as unsupported is then marked unsupported, and later unpublishes there are refused with unpublish_unsupported without asking it; DELETE /publications/{id} forgets the publication instead.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "publications"
+                ],
+                "summary": "Unpublish a publication",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Publication ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/api.JobResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "not_published when the publication is not published; registry_removed when its registry was removed; unpublish_unsupported when the registry is known not to delete; project_busy, with the project_id and job_ids in details",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/registries": {
             "get": {
                 "security": [
@@ -1138,7 +1474,7 @@
                         "SessionToken": []
                     }
                 ],
-                "description": "Changes the fields that are given; a field that is missing or null is left as it is. A missing secret keeps the stored one, and an empty secret deletes it. The host cannot be changed: remove the registry and add it again. A changed namespace only changes the default for later publishes. If the secret store cannot be read or written, nothing is changed.",
+                "description": "Changes the fields that are given; a field that is missing or null is left as it is. A missing secret keeps the stored one, and an empty secret deletes it. The host cannot be changed: remove the registry and add it again. A changed namespace only changes the default for later publishes. reset_unpublish sets unpublish back to unknown, so the next unpublish asks the registry again. If the secret store cannot be read or written, nothing is changed.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1800,6 +2136,130 @@
                 }
             }
         },
+        "api.Publication": {
+            "type": "object",
+            "properties": {
+                "digest": {
+                    "description": "Digest is the registry's ID of the published content, for OCI the\nmanifest digest. It is set when Status is published.",
+                    "type": "string",
+                    "example": "sha256:4f6c2b1e8d9a7c5b3e1f0a2d4c6b8e9f1a3c5d7e9b0a2c4e6f8a1b3c5d7e9f0a"
+                },
+                "error": {
+                    "type": "string",
+                    "example": ""
+                },
+                "error_code": {
+                    "description": "ErrorCode and Error say why the last publish or unpublish failed, and\nare empty when it did not. The codes are auth_failed, denied,\nunreachable, tag_exists, registry_removed, cancelled, interrupted,\nunpublish_unsupported and failed, which has the text in Error.",
+                    "type": "string",
+                    "example": ""
+                },
+                "host": {
+                    "description": "Host is the registry host, host[:port].",
+                    "type": "string",
+                    "example": "ghcr.io"
+                },
+                "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "0c6a3d4e-8b1f-4a2c-9e7d-5f6a7b8c9d0e"
+                },
+                "job_id": {
+                    "description": "JobID is the job that last wrote the publication. Jobs are kept in\nmemory, so it may name one the runner no longer knows.",
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "8c4f7a52-5d0e-4c43-9a4f-0b7d0c1e6f21"
+                },
+                "registry_id": {
+                    "description": "RegistryID is null once the registry has been removed. The reference\nstill reads correctly: Host, Repository and Tag are kept.",
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "5b9d6c1e-2f3a-4b8c-9d0e-1a2b3c4d5e6f"
+                },
+                "repository": {
+                    "type": "string",
+                    "example": "nebari-dev/data-science"
+                },
+                "status": {
+                    "description": "Status is where the publication is in its life cycle.",
+                    "type": "string",
+                    "enum": [
+                        "publishing",
+                        "published",
+                        "failed",
+                        "unpublishing"
+                    ],
+                    "example": "published"
+                },
+                "tag": {
+                    "type": "string",
+                    "example": "9f2c1e7"
+                },
+                "version_id": {
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+                }
+            }
+        },
+        "api.PublicationList": {
+            "type": "object",
+            "properties": {
+                "publications": {
+                    "description": "Publications are those of every version of the project, oldest\nfirst.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.Publication"
+                    }
+                }
+            }
+        },
+        "api.PublishDefaults": {
+            "type": "object",
+            "properties": {
+                "targets": {
+                    "description": "Targets has one target per registry, ordered by registry name. For a\nregistry the version already has a publication in, it is that\npublication's reference. Otherwise the repository is\n\u003cnamespace\u003e/\u003cproject name\u003e, or the project name for a registry with no\nnamespace, and the tag is the version's short ID.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.PublishTarget"
+                    }
+                },
+                "version_id": {
+                    "description": "VersionID is the full ID of the version the ref names, so a client\nthat named it by a tag, latest or a prefix knows which version the\ntargets are for.",
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+                }
+            }
+        },
+        "api.PublishRequest": {
+            "type": "object",
+            "properties": {
+                "targets": {
+                    "description": "Targets has at least one entry and names no registry twice. Each\ncarries its own reference.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.PublishTarget"
+                    }
+                }
+            }
+        },
+        "api.PublishTarget": {
+            "type": "object",
+            "properties": {
+                "registry_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "5b9d6c1e-2f3a-4b8c-9d0e-1a2b3c4d5e6f"
+                },
+                "repository": {
+                    "description": "Repository has no host.",
+                    "type": "string",
+                    "example": "nebari-dev/data-science"
+                },
+                "tag": {
+                    "type": "string",
+                    "example": "9f2c1e7"
+                }
+            }
+        },
         "api.Registry": {
             "type": "object",
             "properties": {
@@ -1835,6 +2295,16 @@
                     "description": "PlainHTTP is true for a registry added with an http:// URL.",
                     "type": "boolean",
                     "example": false
+                },
+                "unpublish": {
+                    "description": "Unpublish says whether the registry can delete published content.\nIt starts unknown for most registries, and the first unpublish\nsettles it. With unsupported, an unpublish is refused without asking\nthe registry; reset_unpublish on PATCH sets it back to unknown.",
+                    "type": "string",
+                    "enum": [
+                        "supported",
+                        "unsupported",
+                        "unknown"
+                    ],
+                    "example": "unknown"
                 },
                 "updated_at": {
                     "type": "string",
@@ -1900,6 +2370,11 @@
                 "namespace": {
                     "type": "string",
                     "example": "nebari-dev"
+                },
+                "reset_unpublish": {
+                    "description": "ResetUnpublish sets unpublish back to unknown, so the next unpublish\nasks the registry again, as after its settings changed.",
+                    "type": "boolean",
+                    "example": false
                 },
                 "secret": {
                     "description": "Secret is the new password or token. It is write-only: no response\nreturns it. Missing keeps the stored one, and \"\" deletes it.",

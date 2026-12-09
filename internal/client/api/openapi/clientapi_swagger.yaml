@@ -404,6 +404,120 @@ definitions:
         example: installed
         type: string
     type: object
+  api.Publication:
+    properties:
+      digest:
+        description: |-
+          Digest is the registry's ID of the published content, for OCI the
+          manifest digest. It is set when Status is published.
+        example: sha256:4f6c2b1e8d9a7c5b3e1f0a2d4c6b8e9f1a3c5d7e9b0a2c4e6f8a1b3c5d7e9f0a
+        type: string
+      error:
+        example: ""
+        type: string
+      error_code:
+        description: |-
+          ErrorCode and Error say why the last publish or unpublish failed, and
+          are empty when it did not. The codes are auth_failed, denied,
+          unreachable, tag_exists, registry_removed, cancelled, interrupted,
+          unpublish_unsupported and failed, which has the text in Error.
+        example: ""
+        type: string
+      host:
+        description: Host is the registry host, host[:port].
+        example: ghcr.io
+        type: string
+      id:
+        example: 0c6a3d4e-8b1f-4a2c-9e7d-5f6a7b8c9d0e
+        format: uuid
+        type: string
+      job_id:
+        description: |-
+          JobID is the job that last wrote the publication. Jobs are kept in
+          memory, so it may name one the runner no longer knows.
+        example: 8c4f7a52-5d0e-4c43-9a4f-0b7d0c1e6f21
+        format: uuid
+        type: string
+      registry_id:
+        description: |-
+          RegistryID is null once the registry has been removed. The reference
+          still reads correctly: Host, Repository and Tag are kept.
+        example: 5b9d6c1e-2f3a-4b8c-9d0e-1a2b3c4d5e6f
+        format: uuid
+        type: string
+      repository:
+        example: nebari-dev/data-science
+        type: string
+      status:
+        description: Status is where the publication is in its life cycle.
+        enum:
+        - publishing
+        - published
+        - failed
+        - unpublishing
+        example: published
+        type: string
+      tag:
+        example: 9f2c1e7
+        type: string
+      version_id:
+        example: 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
+        type: string
+    type: object
+  api.PublicationList:
+    properties:
+      publications:
+        description: |-
+          Publications are those of every version of the project, oldest
+          first.
+        items:
+          $ref: '#/definitions/api.Publication'
+        type: array
+    type: object
+  api.PublishDefaults:
+    properties:
+      targets:
+        description: |-
+          Targets has one target per registry, ordered by registry name. For a
+          registry the version already has a publication in, it is that
+          publication's reference. Otherwise the repository is
+          <namespace>/<project name>, or the project name for a registry with no
+          namespace, and the tag is the version's short ID.
+        items:
+          $ref: '#/definitions/api.PublishTarget'
+        type: array
+      version_id:
+        description: |-
+          VersionID is the full ID of the version the ref names, so a client
+          that named it by a tag, latest or a prefix knows which version the
+          targets are for.
+        example: 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
+        type: string
+    type: object
+  api.PublishRequest:
+    properties:
+      targets:
+        description: |-
+          Targets has at least one entry and names no registry twice. Each
+          carries its own reference.
+        items:
+          $ref: '#/definitions/api.PublishTarget'
+        type: array
+    type: object
+  api.PublishTarget:
+    properties:
+      registry_id:
+        example: 5b9d6c1e-2f3a-4b8c-9d0e-1a2b3c4d5e6f
+        format: uuid
+        type: string
+      repository:
+        description: Repository has no host.
+        example: nebari-dev/data-science
+        type: string
+      tag:
+        example: 9f2c1e7
+        type: string
+    type: object
   api.Registry:
     properties:
       created_at:
@@ -435,6 +549,18 @@ definitions:
         description: PlainHTTP is true for a registry added with an http:// URL.
         example: false
         type: boolean
+      unpublish:
+        description: |-
+          Unpublish says whether the registry can delete published content.
+          It starts unknown for most registries, and the first unpublish
+          settles it. With unsupported, an unpublish is refused without asking
+          the registry; reset_unpublish on PATCH sets it back to unknown.
+        enum:
+        - supported
+        - unsupported
+        - unknown
+        example: unknown
+        type: string
       updated_at:
         example: "2026-12-01T10:00:00Z"
         type: string
@@ -483,6 +609,12 @@ definitions:
       namespace:
         example: nebari-dev
         type: string
+      reset_unpublish:
+        description: |-
+          ResetUnpublish sets unpublish back to unknown, so the next unpublish
+          asks the registry again, as after its settings changed.
+        example: false
+        type: boolean
       secret:
         description: |-
           Secret is the new password or token. It is write-only: no response
@@ -1067,6 +1199,174 @@ paths:
       summary: Rename a project
       tags:
       - projects
+  /projects/{id}/publications:
+    get:
+      description: Returns the publications of every version of the project, oldest
+        first, so a version list needs one request to show which versions are published.
+        Match them to versions by version_id. A publication whose registry was removed
+        is kept, with registry_id null.
+      parameters:
+      - description: Project ID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.PublicationList'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: List a project's publications
+      tags:
+      - publications
+  /projects/{id}/versions/{ref}/publish:
+    post:
+      consumes:
+      - application/json
+      description: 'Starts a publish job that sends the version''s pixi.toml and pixi.lock,
+        as recorded, to each target''s registry under the target''s repository and
+        tag. Every check runs first, so a refused request writes nothing. A registry
+        that refuses the push is not an HTTP error: its publication ends failed with
+        an error_code, and the job fails, after the other targets were tried. Read
+        the outcome from the job and from GET /projects/{id}/publications. An error
+        about one target carries its index in details.target.'
+      parameters:
+      - description: Project ID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 'Version: latest, a tag, a full version ID or a unique prefix
+          of at least 4 characters'
+        in: path
+        name: ref
+        required: true
+        type: string
+      - description: The registries and references to publish to
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.PublishRequest'
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/api.JobResponse'
+        "400":
+          description: invalid_body
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host, or forbidden_origin for a request authenticated
+            by the session cookie from another origin
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: 'not_found: the project, the version or a target''s registry'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: ambiguous_version; reference_taken when another version's publication
+            holds a target's reference; already_published when the version is published
+            to a target's registry under another reference; project_busy, with the
+            project_id and job_ids in details, while a job for the project is pending
+            or running
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "413":
+          description: body_too_large
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: invalid_target when there is no target or a registry or reference
+            is named twice; invalid_reference when a repository or tag breaks the
+            OCI grammar; invalid_request when the prefix is shorter than 4 characters
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Publish a version
+      tags:
+      - publications
+  /projects/{id}/versions/{ref}/publish-defaults:
+    get:
+      description: Returns the full ID of the version ref names, and one target per
+        registry, ordered by registry name, to fill a publish form with. For a registry
+        the version already has a publication in, the target is that publication's
+        reference, so a retry publishes under the same one. Otherwise the repository
+        is <namespace>/<project name>, or the project name for a registry with no
+        namespace, and the tag is the version's short ID. ref is latest, a tag, a
+        full version ID or a unique prefix of one. Writes nothing.
+      parameters:
+      - description: Project ID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 'Version: latest, a tag, a full version ID or a unique prefix
+          of at least 4 characters'
+        in: path
+        name: ref
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.PublishDefaults'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: 'not_found: the project or the version'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: 'ambiguous_version: the prefix matches several versions'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: 'invalid_request: the prefix is shorter than 4 characters'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Get the publish defaults of a version
+      tags:
+      - publications
   /projects/default-path:
     get:
       description: Returns the directory a project named name gets when it is created
@@ -1145,6 +1445,94 @@ paths:
       summary: Check a project name
       tags:
       - projects
+  /publications/{id}:
+    delete:
+      description: 'Deletes the publication on this machine and does not contact the
+        registry: what was published stays there. It is the way out when the registry
+        was removed or cannot unpublish.'
+      parameters:
+      - description: Publication ID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: No Content
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host, or forbidden_origin for a request authenticated
+            by the session cookie from another origin
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: project_busy, with the project_id and job_ids in details
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Forget a publication
+      tags:
+      - publications
+  /publications/{id}/unpublish:
+    post:
+      description: 'Starts an unpublish job that deletes the published content from
+        the registry by its digest, so every tag on it and every pull by its digest
+        stop working, and then deletes the publication. The API does not ask for confirmation.
+        A registry that refuses the delete is not an HTTP error: the job fails, and
+        the publication stays published with an error_code. A registry that refuses
+        it as unsupported is then marked unsupported, and later unpublishes there
+        are refused with unpublish_unsupported without asking it; DELETE /publications/{id}
+        forgets the publication instead.'
+      parameters:
+      - description: Publication ID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/api.JobResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host, or forbidden_origin for a request authenticated
+            by the session cookie from another origin
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: not_published when the publication is not published; registry_removed
+            when its registry was removed; unpublish_unsupported when the registry
+            is known not to delete; project_busy, with the project_id and job_ids
+            in details
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Unpublish a publication
+      tags:
+      - publications
   /registries:
     get:
       description: 'Returns every registry saved on this machine, ordered by name,
@@ -1328,7 +1716,9 @@ paths:
         null is left as it is. A missing secret keeps the stored one, and an empty
         secret deletes it. The host cannot be changed: remove the registry and add
         it again. A changed namespace only changes the default for later publishes.
-        If the secret store cannot be read or written, nothing is changed.'
+        reset_unpublish sets unpublish back to unknown, so the next unpublish asks
+        the registry again. If the secret store cannot be read or written, nothing
+        is changed.'
       parameters:
       - description: Registry ID
         format: uuid

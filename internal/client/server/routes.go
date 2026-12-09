@@ -62,6 +62,9 @@ var errorTable = []errorMapping{
 	{Err: local.ErrProjectBusy, Status: http.StatusConflict, Code: api.CodeProjectBusy, Details: busyDetails},
 	// Publish and unpublish (#721) add the version errors of their routes
 	// below this line.
+	{Err: local.ErrAmbiguousVersion, Status: http.StatusConflict, Code: api.CodeAmbiguousVersion},
+	// A malformed version ref, such as a prefix too short to look up.
+	{Err: local.ErrInvalidRequest, Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidRequest},
 
 	{Err: registry.ErrNotFound, Status: http.StatusNotFound, Code: api.CodeNotFound},
 	{Err: registry.ErrNameTaken, Status: http.StatusConflict, Code: api.CodeNameTaken},
@@ -79,6 +82,14 @@ var errorTable = []errorMapping{
 	{Err: registry.ErrInvalidReference, Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidReference, Details: targetDetails},
 	// Publish and unpublish (#721) add their registry errors below this
 	// line.
+	// The errors about one target of a publish carry its index, so a form
+	// can mark the right row.
+	{Err: registry.ErrInvalidTarget, Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidTarget, Details: targetDetails},
+	{Err: registry.ErrReferenceTaken, Status: http.StatusConflict, Code: api.CodeReferenceTaken, Details: targetDetails},
+	{Err: registry.ErrAlreadyPublished, Status: http.StatusConflict, Code: api.CodeAlreadyPublished, Details: targetDetails},
+	{Err: registry.ErrNotPublished, Status: http.StatusConflict, Code: api.CodeNotPublished},
+	{Err: registry.ErrRegistryRemoved, Status: http.StatusConflict, Code: api.CodeRegistryRemoved},
+	{Err: registry.ErrUnpublishUnsupported, Status: http.StatusConflict, Code: api.CodeUnpublishUnsupported},
 
 	// Import and browse (#722) add their errors below this line.
 }

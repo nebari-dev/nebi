@@ -61,20 +61,12 @@ Examples:
   nebi registry list           # List registries
   nebi registry list --json    # List registries in JSON format`,
 		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) (err error) {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
 
-			s, err := openHandle(cmd.Context(), os.Stderr)
-			if err != nil {
-				return err
-			}
-			defer func() { err = errors.Join(err, s.close()) }()
-
-			if err := runRegistryList(cmd.Context(), s, outputJSON); err != nil {
-				return fmt.Errorf("registry list failed: %w", err)
-			}
-
-			return nil
+			return withHandle(cmd, "registry list", func(ctx context.Context, s handle) error {
+				return runRegistryList(ctx, s, outputJSON)
+			})
 		},
 	}
 
@@ -120,17 +112,9 @@ Examples:
 				return fmt.Errorf("registry add failed: %w", err)
 			}
 
-			s, err := openHandle(cmd.Context(), os.Stderr)
-			if err != nil {
-				return err
-			}
-			defer func() { err = errors.Join(err, s.close()) }()
-
-			if err := runRegistryAdd(cmd.Context(), s, req); err != nil {
-				return fmt.Errorf("registry add failed: %w", err)
-			}
-
-			return nil
+			return withHandle(cmd, "registry add", func(ctx context.Context, s handle) error {
+				return runRegistryAdd(ctx, s, req)
+			})
 		},
 	}
 
@@ -178,7 +162,7 @@ Examples:
   nebi registry update ghcr --username "" --clear-password        # Use the registry anonymously
   nebi registry update ghcr --reset-unpublish                     # Let unpublish ask the registry again`,
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) (err error) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			f := cmd.Flags()
 			if !f.Changed("name") && !f.Changed("namespace") && !f.Changed("username") && !passwordStdin && !clearPassword && !resetUnpublish {
 				return errors.New("nothing to update: give --name, --namespace, --username, --password-stdin, --clear-password or --reset-unpublish")
@@ -213,17 +197,9 @@ Examples:
 				}
 			}
 
-			s, err := openHandle(cmd.Context(), os.Stderr)
-			if err != nil {
-				return err
-			}
-			defer func() { err = errors.Join(err, s.close()) }()
-
-			if err := runRegistryUpdate(cmd.Context(), s, args[0], req); err != nil {
-				return fmt.Errorf("registry update failed: %w", err)
-			}
-
-			return nil
+			return withHandle(cmd, "registry update", func(ctx context.Context, s handle) error {
+				return runRegistryUpdate(ctx, s, args[0], req)
+			})
 		},
 	}
 
@@ -289,20 +265,12 @@ Usage:
 Examples:
   nebi registry check ghcr    # Check the registry called ghcr`,
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) (err error) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
 
-			s, err := openHandle(cmd.Context(), os.Stderr)
-			if err != nil {
-				return err
-			}
-			defer func() { err = errors.Join(err, s.close()) }()
-
-			if err := runRegistryCheck(cmd.Context(), s, args[0]); err != nil {
-				return fmt.Errorf("registry check failed: %w", err)
-			}
-
-			return nil
+			return withHandle(cmd, "registry check", func(ctx context.Context, s handle) error {
+				return runRegistryCheck(ctx, s, args[0])
+			})
 		},
 	}
 

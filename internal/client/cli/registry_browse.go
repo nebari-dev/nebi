@@ -38,26 +38,16 @@ Examples:
   nebi registry browse ghcr nebari-dev/my-env     # List a repository's tags
   nebi registry browse ghcr --json                # List the repositories in JSON format`,
 		Args: cobra.RangeArgs(1, 2),
-		RunE: func(cmd *cobra.Command, args []string) (err error) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
 
-			s, err := openHandle(cmd.Context(), os.Stderr)
-			if err != nil {
-				return err
-			}
-			defer func() { err = errors.Join(err, s.close()) }()
+			return withHandle(cmd, "registry browse", func(ctx context.Context, s handle) error {
+				if len(args) == 2 {
+					return runRegistryBrowseTags(ctx, s, args[0], args[1], outputJSON)
+				}
 
-			if len(args) == 2 {
-				err = runRegistryBrowseTags(cmd.Context(), s, args[0], args[1], outputJSON)
-			} else {
-				err = runRegistryBrowse(cmd.Context(), s, args[0], outputJSON)
-			}
-
-			if err != nil {
-				return fmt.Errorf("registry browse failed: %w", err)
-			}
-
-			return nil
+				return runRegistryBrowse(ctx, s, args[0], outputJSON)
+			})
 		},
 	}
 

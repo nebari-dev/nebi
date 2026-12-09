@@ -73,17 +73,9 @@ Examples:
 
 			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
 
-			s, err := openHandle(cmd.Context(), os.Stderr)
-			if err != nil {
-				return err
-			}
-			defer func() { err = errors.Join(err, s.close()) }()
-
-			if err := runImport(cmd.Context(), s, req, registryName); err != nil {
-				return fmt.Errorf("import failed: %w", err)
-			}
-
-			return nil
+			return withHandle(cmd, "import", func(ctx context.Context, s handle) error {
+				return runImport(ctx, s, req, registryName)
+			})
 		},
 	}
 

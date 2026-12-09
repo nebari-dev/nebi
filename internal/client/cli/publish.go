@@ -79,7 +79,7 @@ Examples:
   nebi publish myproject --registry ghcr --registry quay        # Publish to two registries
   nebi publish myproject --registry ghcr --repo team/env --tag stable`,
 		Args: cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) (err error) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			f := cmd.Flags()
 			if len(opts.registries) > 1 && (f.Changed("repo") || f.Changed("tag")) {
 				return errRefWithSeveralRegistries
@@ -95,17 +95,9 @@ Examples:
 
 			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
 
-			s, err := openHandle(cmd.Context(), os.Stderr)
-			if err != nil {
-				return err
-			}
-			defer func() { err = errors.Join(err, s.close()) }()
-
-			if err := runPublish(cmd.Context(), s, args, opts); err != nil {
-				return fmt.Errorf("publish failed: %w", err)
-			}
-
-			return nil
+			return withHandle(cmd, "publish", func(ctx context.Context, s handle) error {
+				return runPublish(ctx, s, args, opts)
+			})
 		},
 	}
 
@@ -153,20 +145,12 @@ Examples:
   nebi unpublish myproject --version v1 --registry ghcr             # Delete version v1 from ghcr
   nebi unpublish myproject --version v1 --registry ghcr --forget    # Forget it and leave it in ghcr`,
 		Args: cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) (err error) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
 
-			s, err := openHandle(cmd.Context(), os.Stderr)
-			if err != nil {
-				return err
-			}
-			defer func() { err = errors.Join(err, s.close()) }()
-
-			if err := runUnpublish(cmd.Context(), s, args, version, registryName, forget); err != nil {
-				return fmt.Errorf("unpublish failed: %w", err)
-			}
-
-			return nil
+			return withHandle(cmd, "unpublish", func(ctx context.Context, s handle) error {
+				return runUnpublish(ctx, s, args, version, registryName, forget)
+			})
 		},
 	}
 
@@ -198,20 +182,12 @@ Examples:
   nebi project publications myproject           # List publications
   nebi project publications myproject --json    # List publications in JSON format`,
 		Args: cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) (err error) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
 
-			s, err := openHandle(cmd.Context(), os.Stderr)
-			if err != nil {
-				return err
-			}
-			defer func() { err = errors.Join(err, s.close()) }()
-
-			if err := runProjectPublications(cmd.Context(), s, args, outputJSON); err != nil {
-				return fmt.Errorf("project publications failed: %w", err)
-			}
-
-			return nil
+			return withHandle(cmd, "project publications", func(ctx context.Context, s handle) error {
+				return runProjectPublications(ctx, s, args, outputJSON)
+			})
 		},
 	}
 

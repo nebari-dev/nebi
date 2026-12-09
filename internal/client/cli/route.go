@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/spf13/cobra"
 
 	"github.com/nebari-dev/nebi/internal/artifact"
 	"github.com/nebari-dev/nebi/internal/client/api"
@@ -140,6 +142,25 @@ func openHandle(ctx context.Context, status io.Writer) (handle, error) {
 		case <-time.After(ownerPollInterval):
 		}
 	}
+}
+
+// withHandle opens a handle for cmd, runs run with it and closes it. An
+// error of run is wrapped as "<name> failed"; an error opening the handle
+// is returned as it is, and an error closing it is joined to the result.
+func withHandle(cmd *cobra.Command, name string, run func(ctx context.Context, s handle) error) (err error) {
+	ctx := cmd.Context()
+
+	s, err := openHandle(ctx, os.Stderr)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, s.close()) }()
+
+	if err := run(ctx, s); err != nil {
+		return fmt.Errorf("%s failed: %w", name, err)
+	}
+
+	return nil
 }
 
 // probeOwner reports whether the owner's client API answers with c's

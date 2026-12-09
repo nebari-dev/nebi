@@ -15,8 +15,10 @@ import (
 // "a___b" are refused).
 //
 // The name is also the default directory name, [workspace].name, the
-// server project name on first push and part of the default OCI repository
-// (<name>-<id8>), so it has to be a valid repository component.
+// server project name on first push and the last component of the default
+// repository a version is published to (<namespace>/<name>, or <name> for a
+// registry with no namespace; see sdk/registry's PublishDefaults), so it has
+// to be a valid repository component.
 var projectNamePattern = regexp.MustCompile(`^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*$`)
 
 // maxProjectNameLen caps names at 63 characters on top of the OCI rule,

@@ -287,6 +287,12 @@ jobs:
           - 5000:5000
         env:
           REGISTRY_STORAGE_DELETE_ENABLED: "true"
+      # The same registry with deletes left off, for the unpublish test
+      # that needs a registry to refuse a delete.
+      registry-no-delete:
+        image: registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+        ports:
+          - 5001:5000
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -295,12 +301,15 @@ jobs:
         with:
           go-version-file: 'go.mod'
 
-      - name: Wait for the registry
-        run: curl -fsS --retry 30 --retry-connrefused --retry-delay 1 http://localhost:5000/v2/
+      - name: Wait for the registries
+        run: |
+          curl -fsS --retry 30 --retry-connrefused --retry-delay 1 http://localhost:5000/v2/
+          curl -fsS --retry 30 --retry-connrefused --retry-delay 1 http://localhost:5001/v2/
 
       - name: Run tests
         env:
           NEBI_TEST_REGISTRY: localhost:5000
+          NEBI_TEST_REGISTRY_NO_DELETE: localhost:5001
         run: go test -tags=e2e -v -race -count=1 -run RealRegistry ./internal/client/sdk/registry/...
 
   backend-security:

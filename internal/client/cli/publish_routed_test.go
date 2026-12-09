@@ -54,6 +54,10 @@ func runPublicationScript(t *testing.T, normalize func(string) string) []command
 		{"", []string{"unpublish", "demo", "--version", "latest", "--registry", goodHost}},
 		{"", []string{"unpublish", "demo", "--version", "latest", "--registry", goodHost, "--forget"}},
 		{"", []string{"project", "publications", "demo"}},
+		// A version the API path can't carry is refused alike both ways.
+		{"", []string{"publish", "demo", "--version", "", "--registry", "nodelete"}},
+		{"", []string{"publish", "demo", "--version", ".", "--registry", "nodelete"}},
+		{"", []string{"unpublish", "demo", "--version", "..", "--registry", "nodelete"}},
 	}
 
 	hosts := strings.NewReplacer(goodHost, "<good>", strings.TrimPrefix(noDelete, "http://"), "<nodelete>", strings.TrimPrefix(bad, "http://"), "<bad>")
@@ -88,7 +92,9 @@ func TestPublicationCommandsRouted(t *testing.T) {
 		1: "no registries", 7: "choose one or more with --registry: good, nodelete", 8: "--repo and --tag cannot be used",
 		10: "the registry cannot delete published content", 11: "the registry cannot unpublish", 17: "not found",
 		19: "the publish to bad failed", 20: `registry "good": publish target 0: invalid reference`, 21: "not found", 22: "not found",
-		25: "the publication's registry was removed",
+		25: "the publication has no saved registry",
+		28: "invalid request: name a version by tag or ID", 29: `not found: no tag or version "." in project demo`,
+		30: `not found: no tag or version ".." in project demo`,
 	}
 	for i, r := range routed {
 		if want, ok := wantErr[i]; ok != (r.err != "") || !strings.Contains(r.err, want) {
@@ -110,7 +116,7 @@ func TestPublicationCommandsRouted(t *testing.T) {
 	wantContains(t, "registry list after --reset-unpublish", routed[14].stdout, `"unpublish": "unknown"`)
 	wantContains(t, "unpublish", routed[16].stderr, "Unpublished version <version>")
 
-	if last := routed[len(routed)-1]; !strings.Contains(last.stdout, "<bad>/team/demo:<version>  failed (auth_failed)") || strings.Contains(last.stdout, "<good>") {
+	if last := routed[27]; !strings.Contains(last.stdout, "<bad>/team/demo:<version>  failed (auth_failed)") || strings.Contains(last.stdout, "<good>") {
 		t.Errorf("the last publications printed %+v, want only the failed one in bad", last)
 	}
 

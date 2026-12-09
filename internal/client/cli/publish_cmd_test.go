@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -594,5 +595,28 @@ func TestPublishAgainFails(t *testing.T) {
 	pubs := listPublications(t, "demo")
 	if len(pubs) != 1 || pubs[0].Status != "published" || pubs[0].Digest != first[0].Digest || pubs[0].ErrorCode != registry.CodeAuthFailed {
 		t.Fatalf("publications %+v, want the first one kept with auth_failed", pubs)
+	}
+}
+
+// TestShellWord: a word that a POSIX shell would split or expand comes back
+// single-quoted, so a pasted hint runs with the word as it is, $ and
+// backquotes included.
+func TestShellWord(t *testing.T) {
+	for in, want := range map[string]string{
+		"ghcr":      "ghcr",
+		"":          "''",
+		"no$del":    "'no$del'",
+		"a`id`":     "'a`id`'",
+		"two words": "'two words'",
+		"it's":      `'it'\''s'`,
+	} {
+		got := shellWord(in)
+		if got != want {
+			t.Errorf("shellWord(%q) = %s, want %s", in, got, want)
+		}
+		out, err := exec.Command("sh", "-c", "printf %s "+got).Output()
+		if err != nil || string(out) != in {
+			t.Errorf("sh read shellWord(%q) as %q (%v)", in, out, err)
+		}
 	}
 }

@@ -503,7 +503,8 @@ definitions:
         type: string
       registry_id:
         description: |-
-          RegistryID is null once the registry has been removed. The reference
+          RegistryID is null once the registry has been removed, and for a
+          version imported from a registry that is not saved. The reference
           still reads correctly: Host, Repository and Tag are kept.
         example: 5b9d6c1e-2f3a-4b8c-9d0e-1a2b3c4d5e6f
         format: uuid
@@ -1313,7 +1314,8 @@ paths:
       description: Returns the publications of every version of the project, oldest
         first, so a version list needs one request to show which versions are published.
         Match them to versions by version_id. A publication whose registry was removed
-        is kept, with registry_id null.
+        is kept, with registry_id null, as is one imported from a registry that is
+        not saved.
       parameters:
       - description: Project ID
         format: uuid
@@ -1706,9 +1708,9 @@ paths:
             $ref: '#/definitions/api.ErrorResponse'
         "409":
           description: not_published when the publication is not published; registry_removed
-            when its registry was removed; unpublish_unsupported when the registry
-            is known not to delete; project_busy, with the project_id and job_ids
-            in details
+            when it has no saved registry (its registry was removed, or it was imported
+            without one); unpublish_unsupported when the registry is known not to
+            delete; project_busy, with the project_id and job_ids in details
           schema:
             $ref: '#/definitions/api.ErrorResponse'
       security:
@@ -2019,8 +2021,8 @@ paths:
         1,000, with truncated set when the registry holds more; those can still be
         imported by their reference. The listing is not filtered down to nebi bundles:
         inspect reports one that is not. A registry that does not list its repositories,
-        as ghcr.io and Docker Hub do not, is a 409 browse_unsupported; its repositories''
-        tags can still be listed one repository at a time.'
+        as Docker Hub does not, is a 409 browse_unsupported; its repositories'' tags
+        can still be listed one repository at a time.'
       parameters:
       - description: Registry ID
         format: uuid

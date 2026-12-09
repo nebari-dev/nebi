@@ -16,6 +16,13 @@ func (o *ownerAPI) ListRegistries(ctx context.Context) (api.RegistryList, error)
 	return o.c.ListRegistries(ctx)
 }
 
+// RegistryID lists the registries: the owner has opened its secret store
+// already.
+func (o *ownerAPI) RegistryID(ctx context.Context, name string) (uuid.UUID, error) {
+	_, id, err := findRegistry(ctx, o, name)
+	return id, err
+}
+
 func (o *ownerAPI) AddRegistry(ctx context.Context, req registry.AddRegistryRequest) (api.Registry, error) {
 	return o.c.AddRegistry(ctx, api.AddRegistryRequest{
 		Name: req.Name, URL: req.URL, Namespace: req.Namespace, Username: req.Username, Secret: req.Secret,

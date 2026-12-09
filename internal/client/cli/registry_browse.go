@@ -27,8 +27,10 @@ says so, and anything not shown can still be imported by its reference. The
 list is not filtered down to nebi bundles: 'nebi import' reports one that is
 not.
 
-Some registries, such as ghcr.io and Docker Hub, do not list their
-repositories. Their tags can still be listed one repository at a time.
+Some registries, such as Docker Hub, do not list their repositories, and
+quay.io lists none under a namespace. Their tags can still be listed one
+repository at a time. ghcr.io lists every repository it hosts, so give its
+registry a namespace.
 
 Usage:
   nebi registry browse <name> [<repository>] [--json]
@@ -64,14 +66,14 @@ type browseHandle interface {
 }
 
 func runRegistryBrowse(ctx context.Context, s browseHandle, name string, outputJSON bool) error {
-	_, id, err := findRegistry(ctx, s, name)
+	id, err := s.RegistryID(ctx, name)
 	if err != nil {
 		return err
 	}
 
 	list, err := s.ListRepositories(ctx, id)
 	if errors.Is(err, registry.ErrBrowseUnsupported) {
-		return fmt.Errorf("%w; list a repository's tags instead with 'nebi registry browse %s <repository>'", err, name)
+		return fmt.Errorf("%w; list a repository's tags instead with 'nebi registry browse %s <repository>'", err, shellWord(name))
 	}
 
 	if err != nil {
@@ -85,7 +87,9 @@ func runRegistryBrowse(ctx context.Context, s browseHandle, name string, outputJ
 	}
 
 	if len(list.Repositories) == 0 {
-		fmt.Fprintf(os.Stderr, "No repositories in registry %q.\n", name)
+		// Some registries answer with an empty catalog rather than refuse
+		// it (quay.io does under a namespace), so say how to go on.
+		fmt.Fprintf(os.Stderr, "No repositories in registry %q. If the registry does not list them, list a repository's tags with 'nebi registry browse %s <repository>'.\n", name, shellWord(name))
 
 		return nil
 	}
@@ -109,7 +113,7 @@ func runRegistryBrowse(ctx context.Context, s browseHandle, name string, outputJ
 }
 
 func runRegistryBrowseTags(ctx context.Context, s browseHandle, name, repository string, outputJSON bool) error {
-	_, id, err := findRegistry(ctx, s, name)
+	id, err := s.RegistryID(ctx, name)
 	if err != nil {
 		return err
 	}

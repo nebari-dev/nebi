@@ -23,9 +23,10 @@ const (
 	CodeAlreadyPublished = "already_published"
 	// CodeNotPublished: unpublish of a publication that is not published.
 	CodeNotPublished = "not_published"
-	// CodeRegistryRemoved: unpublish of a publication whose registry was
-	// removed, so there are no credentials to delete with. Forget it
-	// instead.
+	// CodeRegistryRemoved: unpublish of a publication with no saved
+	// registry, so there are no credentials to delete with: its registry
+	// was removed, or it was imported from a registry that is not saved.
+	// Forget it instead.
 	CodeRegistryRemoved = "registry_removed"
 	// CodeUnpublishUnsupported: the registry is known not to delete
 	// published content. Forget the publication instead.
@@ -68,7 +69,8 @@ type PublishRequest struct {
 type Publication struct {
 	ID        string `json:"id" format:"uuid" example:"0c6a3d4e-8b1f-4a2c-9e7d-5f6a7b8c9d0e"`
 	VersionID string `json:"version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
-	// RegistryID is null once the registry has been removed. The reference
+	// RegistryID is null once the registry has been removed, and for a
+	// version imported from a registry that is not saved. The reference
 	// still reads correctly: Host, Repository and Tag are kept.
 	RegistryID *string `json:"registry_id" format:"uuid" example:"5b9d6c1e-2f3a-4b8c-9d0e-1a2b3c4d5e6f"`
 	// Host is the registry host, host[:port].

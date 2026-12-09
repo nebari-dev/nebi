@@ -20,7 +20,7 @@ import (
 // It returns ErrNotFound for an unknown publication, a *local.BusyError
 // (errors.Is local.ErrProjectBusy) while a job for the project is pending or
 // running, ErrNotPublished when the publication's status is not published,
-// ErrRegistryRemoved when its registry was removed, and
+// ErrRegistryRemoved when it has no saved registry, and
 // ErrUnpublishUnsupported, without asking the registry, when the registry
 // is known not to delete. It then marks the publication unpublishing and
 // submits the job; see unpublishJob.
@@ -47,11 +47,11 @@ func (s *Service) Unpublish(ctx context.Context, publicationID uuid.UUID) (*jobs
 			return fmt.Errorf("%w: publication %s is %s", ErrNotPublished, pub.ID, pub.Status)
 		}
 		if pub.RegistryID == nil {
-			return fmt.Errorf("%w: publication %s", ErrRegistryRemoved, pub.ID)
+			return fmt.Errorf("%w: publication %s: its registry was removed, or it was imported without a saved registry", ErrRegistryRemoved, pub.ID)
 		}
 		rec, err := getRegistry(db, *pub.RegistryID)
 		if errors.Is(err, ErrNotFound) {
-			return fmt.Errorf("%w: publication %s", ErrRegistryRemoved, pub.ID)
+			return fmt.Errorf("%w: publication %s: its registry was removed", ErrRegistryRemoved, pub.ID)
 		}
 		if err != nil {
 			return err

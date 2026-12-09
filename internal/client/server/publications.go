@@ -104,7 +104,7 @@ func (s *server) publish(w http.ResponseWriter, r *http.Request) error {
 // publicationList godoc
 //
 //	@Summary		List a project's publications
-//	@Description	Returns the publications of every version of the project, oldest first, so a version list needs one request to show which versions are published. Match them to versions by version_id. A publication whose registry was removed is kept, with registry_id null.
+//	@Description	Returns the publications of every version of the project, oldest first, so a version list needs one request to show which versions are published. Match them to versions by version_id. A publication whose registry was removed is kept, with registry_id null, as is one imported from a registry that is not saved.
 //	@Tags			publications
 //	@Produce		json
 //	@Security		SessionToken
@@ -139,7 +139,7 @@ func (s *server) publicationList(w http.ResponseWriter, r *http.Request) error {
 //	@Failure		401	{object}	api.ErrorResponse
 //	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found"
-//	@Failure		409	{object}	api.ErrorResponse	"not_published when the publication is not published; registry_removed when its registry was removed; unpublish_unsupported when the registry is known not to delete; project_busy, with the project_id and job_ids in details"
+//	@Failure		409	{object}	api.ErrorResponse	"not_published when the publication is not published; registry_removed when it has no saved registry (its registry was removed, or it was imported without one); unpublish_unsupported when the registry is known not to delete; project_busy, with the project_id and job_ids in details"
 //	@Router			/publications/{id}/unpublish [post]
 func (s *server) unpublish(w http.ResponseWriter, r *http.Request) error {
 	id, err := publicationID(r)

@@ -120,7 +120,7 @@ func (s *server) projectImportFromRegistry(w http.ResponseWriter, r *http.Reques
 // registryRepositories godoc
 //
 //	@Summary		List a registry's repositories
-//	@Description	Lists the repositories under the registry's namespace, at most 1,000, with truncated set when the registry holds more; those can still be imported by their reference. The listing is not filtered down to nebi bundles: inspect reports one that is not. A registry that does not list its repositories, as ghcr.io and Docker Hub do not, is a 409 browse_unsupported; its repositories' tags can still be listed one repository at a time.
+//	@Description	Lists the repositories under the registry's namespace, at most 1,000, with truncated set when the registry holds more; those can still be imported by their reference. The listing is not filtered down to nebi bundles: inspect reports one that is not. A registry that does not list its repositories, as Docker Hub does not, is a 409 browse_unsupported; its repositories' tags can still be listed one repository at a time.
 //	@Tags			registries
 //	@Produce		json
 //	@Security		SessionToken

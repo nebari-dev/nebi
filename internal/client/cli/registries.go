@@ -18,6 +18,10 @@ type registries interface {
 	// ListRegistries returns the registries, ordered by name, and the kind
 	// of the secret store, as GET /registries does.
 	ListRegistries(ctx context.Context) (api.RegistryList, error)
+	// RegistryID returns the ID of the registry called name, or
+	// registry.ErrNotFound. In-process it does not read the secret store,
+	// so a command that needs no secret never opens it.
+	RegistryID(ctx context.Context, name string) (uuid.UUID, error)
 	AddRegistry(ctx context.Context, req registry.AddRegistryRequest) (api.Registry, error)
 	UpdateRegistry(ctx context.Context, req registry.UpdateRegistryRequest) (api.Registry, error)
 	RemoveRegistry(ctx context.Context, id uuid.UUID) error
@@ -40,6 +44,12 @@ func findRegistry(ctx context.Context, r registries, name string) (api.Registry,
 	return registryNamed(list.Registries, name)
 }
 
+// notFoundNamed is the error for a registry name no registry has, the
+// same on both paths.
+func notFoundNamed(name string) error {
+	return fmt.Errorf("registry %q %w", name, registry.ErrNotFound)
+}
+
 // registryNamed returns the registry of all called name, and its ID, as
 // findRegistry does without listing the registries.
 func registryNamed(all []api.Registry, name string) (api.Registry, uuid.UUID, error) {
@@ -56,5 +66,5 @@ func registryNamed(all []api.Registry, name string) (api.Registry, uuid.UUID, er
 		return reg, id, nil
 	}
 
-	return api.Registry{}, uuid.Nil, fmt.Errorf("registry %q %w", name, registry.ErrNotFound)
+	return api.Registry{}, uuid.Nil, notFoundNamed(name)
 }

@@ -26,7 +26,9 @@
 //     secret report it.
 //  7. It runs RecoverDeletes, RecoverInPlaceSolves, RecoverImports and
 //     RecoverPublications. A CLI command that takes the owner lock runs
-//     them too (internal/client/cli); nothing runs them without the lock.
+//     them too (internal/client/cli), RecoverPublications only once it
+//     builds the registry SDK, which every publication command does first;
+//     nothing runs them without the lock.
 //  8. It publishes owner.json again, with the address and the session
 //     token.
 //  9. It serves the client API, behind the token, and the client UI.

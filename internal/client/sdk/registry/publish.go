@@ -265,6 +265,10 @@ type plannedTarget struct {
 	// prev is the row it replaces, nil when it is new. Publish puts it
 	// back if the job cannot be submitted.
 	prev *Publication
+	// dropped is the version's failed row in the registry, deleted when
+	// row takes over prev, a row of the version whose registry was
+	// removed. Publish puts it back too.
+	dropped *Publication
 	// name is the registry's name, for the job log and error.
 	name string
 }
@@ -286,7 +290,9 @@ func (p *publishPlan) rowIDs() []uuid.UUID {
 // a tag deleted in the registry. A reference held by any other row is
 // ErrReferenceTaken, except a row of the same version whose registry was
 // removed: it becomes the target's row, as the same reference in a
-// registry added again is the same place.
+// registry added again is the same place. A failed row of the version in
+// the registry is then dropped, since the version has one row per
+// registry.
 func (s *Service) planPublish(ctx context.Context, projectID uuid.UUID, versionID string, targets []PublishTarget) (*publishPlan, error) {
 	db := s.db.WithContext(ctx)
 	plan := &publishPlan{}
@@ -314,12 +320,13 @@ func (s *Service) planPublish(ctx context.Context, projectID uuid.UUID, versionI
 		if err != nil {
 			return nil, err
 		}
+		var dropped *Publication
 		if holder != nil && (own == nil || holder.ID != own.ID) {
 			orphan := holder.RegistryID == nil && holder.ProjectID == projectID && holder.VersionID == versionID
-			if !orphan || own != nil {
+			if !orphan || (own != nil && own.Status != PublicationFailed) {
 				return refuse(fmt.Errorf("%w: %s", ErrReferenceTaken, ref))
 			}
-			own = holder
+			own, dropped = holder, own
 		}
 
 		row := Publication{
@@ -339,7 +346,7 @@ func (s *Service) planPublish(ctx context.Context, projectID uuid.UUID, versionI
 				row.Digest = own.Digest
 			}
 		}
-		plan.targets = append(plan.targets, plannedTarget{row: row, prev: own, name: rec.Name})
+		plan.targets = append(plan.targets, plannedTarget{row: row, prev: own, dropped: dropped, name: rec.Name})
 	}
 	return plan, nil
 }
@@ -369,12 +376,18 @@ func getPublication(db *gorm.DB, id uuid.UUID) (*Publication, error) {
 	return p, nil
 }
 
-// writePlan writes the plan's rows in one transaction. A reference that
-// another process took since planPublish read the rows is
-// ErrReferenceTaken.
+// writePlan writes the plan's rows in one transaction. A reference taken
+// since planPublish read the rows, as an import job of another project
+// records its source without the service's lock, is ErrReferenceTaken
+// for that target.
 func (s *Service) writePlan(ctx context.Context, plan *publishPlan) error {
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		for _, t := range plan.targets {
+		for i, t := range plan.targets {
+			if t.dropped != nil {
+				if err := tx.Delete(&Publication{}, "id = ?", t.dropped.ID).Error; err != nil {
+					return err
+				}
+			}
 			row := t.row
 			var err error
 			if t.prev != nil {
@@ -382,16 +395,20 @@ func (s *Service) writePlan(ctx context.Context, plan *publishPlan) error {
 			} else {
 				err = tx.Create(&row).Error
 			}
+			if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed: client_publications.host") {
+				return &TargetError{Index: i, Err: fmt.Errorf("%w: %s/%s:%s", ErrReferenceTaken, row.Host, row.Repository, row.Tag)}
+			}
 			if err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+	var target *TargetError
+	if errors.As(err, &target) {
+		return err
+	}
 	if err != nil {
-		if strings.Contains(err.Error(), "UNIQUE constraint failed: client_publications.host") {
-			return fmt.Errorf("%w: %w", ErrReferenceTaken, err)
-		}
 		return fmt.Errorf("writing publications: %w", err)
 	}
 	return nil
@@ -408,6 +425,10 @@ func (s *Service) undoPlan(ctx context.Context, plan *publishPlan) error {
 				err = tx.Save(&prev).Error
 			} else {
 				err = tx.Delete(&Publication{}, "id = ?", t.row.ID).Error
+			}
+			if err == nil && t.dropped != nil {
+				dropped := *t.dropped
+				err = tx.Create(&dropped).Error
 			}
 			if err != nil {
 				return err
@@ -601,11 +622,11 @@ func (s *Service) openTarget(ctx context.Context, rowID uuid.UUID) (*target, out
 		return nil, failedWith(errorCode(ctx, err), err), false
 	}
 	if pub.RegistryID == nil {
-		return nil, failedWith(CodeRegistryRemoved, ErrRegistryRemoved), false
+		return nil, failedWith(CodeRegistryRemoved, fmt.Errorf("%w: its registry was removed", ErrRegistryRemoved)), false
 	}
 	rec, reg, err := s.openRegistry(ctx, *pub.RegistryID)
 	if errors.Is(err, ErrNotFound) {
-		return nil, failedWith(CodeRegistryRemoved, ErrRegistryRemoved), false
+		return nil, failedWith(CodeRegistryRemoved, fmt.Errorf("%w: its registry was removed", ErrRegistryRemoved)), false
 	}
 	if err != nil {
 		return nil, failedWith(errorCode(ctx, err), err), false

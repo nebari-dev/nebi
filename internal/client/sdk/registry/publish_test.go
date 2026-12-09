@@ -509,7 +509,8 @@ func TestRecoverPublications(t *testing.T) {
 
 // Removing a registry keeps its publications, with RegistryID nil. The
 // same version published again to the same reference through a registry
-// added again takes the row over.
+// added again takes the row over, also when a failed publish through that
+// registry left the version a row there.
 func TestRemoveRegistryKeepsPublications(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
@@ -542,11 +543,16 @@ func TestRemoveRegistryKeepsPublications(t *testing.T) {
 		}
 	}
 
-	again, _ := e.addMemRegistry("a again", "a.example", "")
+	again, againMem := e.addMemRegistry("a again", "a.example", "")
+	againMem.Fail("Put", fmt.Errorf("%w: dial", ErrUnreachable))
+	if done := e.publish(p.ID, v.ID, PublishTarget{RegistryID: again.ID, Repository: "env", Tag: "other"}); done.Status != jobs.StatusFailed {
+		t.Fatalf("publish with a failing Put ended %s", done.Status)
+	}
+	againMem.Fail("Put", nil)
 	if done := e.publish(p.ID, v.ID, PublishTarget{RegistryID: again.ID, Repository: "env", Tag: "v1"}); done.Status != jobs.StatusCompleted {
 		t.Fatal(done.Error)
 	}
-	if row := e.row(p.ID, v.ID, again.ID); row.ID != before.ID {
+	if row := e.row(p.ID, v.ID, again.ID); row.ID != before.ID || row.Status != PublicationPublished {
 		t.Errorf("a new row %+v, want the removed registry's row taken over", row)
 	}
 	if n := len(e.rows()); n != 2 {
@@ -821,5 +827,38 @@ func TestFailedPublishAgainKeepsThePublication(t *testing.T) {
 	}
 	if done := e.unpublish(first.ID); done.Status != jobs.StatusCompleted {
 		t.Errorf("unpublish ended %s: %s", done.Status, done.Error)
+	}
+}
+
+// A reference another project took between planPublish and writePlan, as
+// an import job recording its source does without the service's lock, is
+// ErrReferenceTaken for that target, and no row is written.
+func TestWritePlanReferenceTakenMeanwhile(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	p, v := e.createProject("env")
+	other, ov := e.createProject("other")
+	a, _ := e.addMemRegistry("a", "a.example", "")
+	b, _ := e.addMemRegistry("b", "b.example", "")
+
+	plan, err := e.svc.planPublish(ctx, p.ID, v.ID, []PublishTarget{
+		{RegistryID: a.ID, Repository: "env", Tag: "v1"},
+		{RegistryID: b.ID, Repository: "env", Tag: "v1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	taken := Publication{ID: uuid.New(), ProjectID: other.ID, VersionID: ov.ID, Host: "b.example", Repository: "env", Tag: "v1", Status: PublicationPublished, Digest: "sha256:x"}
+	if err := e.db.Create(&taken).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	err = e.svc.writePlan(ctx, plan)
+	var target *TargetError
+	if !errors.As(err, &target) || target.Index != 1 || !errors.Is(err, ErrReferenceTaken) || !strings.Contains(err.Error(), "b.example/env:v1") {
+		t.Fatalf("writePlan = %v, want target 1 ErrReferenceTaken naming b.example/env:v1", err)
+	}
+	if rows := e.rows(); len(rows) != 1 || rows[0].ID != taken.ID {
+		t.Errorf("rows %+v, want only the one taken meanwhile", rows)
 	}
 }

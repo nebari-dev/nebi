@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"text/tabwriter"
 
@@ -200,6 +199,10 @@ Examples:
 func runPublish(ctx context.Context, s handle, args []string, opts publishOptions) error {
 	p, projectID, err := projectArg(ctx, s, args)
 	if err != nil {
+		return err
+	}
+
+	if err := checkVersionRef(p, opts.version); err != nil {
 		return err
 	}
 
@@ -427,6 +430,10 @@ func runUnpublish(ctx context.Context, s handle, args []string, ref, registryArg
 		return err
 	}
 
+	if err := checkVersionRef(p, ref); err != nil {
+		return err
+	}
+
 	defaults, err := s.PublishDefaults(ctx, projectID, ref)
 	if err != nil {
 		return err
@@ -500,9 +507,9 @@ func runUnpublish(ctx context.Context, s handle, args []string, ref, registryArg
 // full reference is registryArg: such a publication has no registry name
 // left to give, and --forget is the way to drop it.
 func findPublication(ctx context.Context, s handle, projectID uuid.UUID, versionID, registryArg string) (api.Publication, uuid.UUID, error) {
-	list, err := s.ListRegistries(ctx)
-	if err != nil {
-		return api.Publication{}, uuid.Nil, err
+	regID, lookupErr := s.RegistryID(ctx, registryArg)
+	if lookupErr != nil && !errors.Is(lookupErr, registry.ErrNotFound) {
+		return api.Publication{}, uuid.Nil, lookupErr
 	}
 
 	pubs, err := s.ListPublications(ctx, projectID)
@@ -512,19 +519,15 @@ func findPublication(ctx context.Context, s handle, projectID uuid.UUID, version
 
 	var matches []api.Publication
 
-	reg, _, err := registryNamed(list.Registries, registryArg)
-
 	switch {
-	case err == nil:
-		pub, ok := publicationIn(pubs, versionID, reg.ID)
+	case lookupErr == nil:
+		pub, ok := publicationIn(pubs, versionID, regID.String())
 		if !ok {
 			return api.Publication{}, uuid.Nil, fmt.Errorf("publication of version %s in registry %q %w",
 				local.ShortID(versionID), registryArg, registry.ErrNotFound)
 		}
 
 		matches = append(matches, pub)
-	case !errors.Is(err, registry.ErrNotFound):
-		return api.Publication{}, uuid.Nil, err
 	default:
 		for _, p := range pubs {
 			if p.VersionID == versionID && p.RegistryID == nil && (p.Host == registryArg || reference(p) == registryArg) {
@@ -554,14 +557,30 @@ func findPublication(ctx context.Context, s handle, projectID uuid.UUID, version
 	}
 }
 
-// shellWord quotes s for a command line when it holds characters a shell
-// would split or interpret.
+// checkVersionRef refuses, before any request, a --version the API path
+// can't carry: an empty one, and "." and "..", which the HTTP router cleans
+// out of the path. It words the refusal as the project SDK does, so the
+// command says the same in-process and routed.
+func checkVersionRef(p api.ProjectSummary, ref string) error {
+	switch ref {
+	case "":
+		return fmt.Errorf("%w: name a version by tag or ID", local.ErrInvalidRequest)
+	case ".", "..":
+		return fmt.Errorf("%w: no tag or version %q in project %s", local.ErrNotFound, ref, p.Name)
+	}
+
+	return nil
+}
+
+// shellWord quotes s for a POSIX shell command line when it holds
+// characters a shell would split or interpret. It single-quotes, since a
+// shell still expands $ and backquotes inside double quotes.
 func shellWord(s string) string {
 	if s != "" && !strings.ContainsAny(s, " \t\n'\"\\$`*?!;&|<>()[]{}#~") {
 		return s
 	}
 
-	return strconv.Quote(s)
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 func runProjectPublications(ctx context.Context, s handle, args []string, outputJSON bool) error {

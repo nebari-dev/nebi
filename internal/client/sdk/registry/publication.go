@@ -38,7 +38,8 @@ type Publication struct {
 	ID        uuid.UUID `gorm:"type:text;primaryKey" json:"id"`
 	ProjectID uuid.UUID `gorm:"type:text;not null;index;uniqueIndex:idx_client_publications_target,priority:1" json:"project_id"`
 	VersionID string    `gorm:"type:text;not null;index;uniqueIndex:idx_client_publications_target,priority:2" json:"version_id"`
-	// RegistryID is nil once the registry has been removed. SQLite treats
+	// RegistryID is nil once the registry has been removed, and for a
+	// version imported from a registry that is not saved. SQLite treats
 	// NULLs as distinct in a unique index, so several publications of one
 	// version can outlive their registries.
 	RegistryID *uuid.UUID `gorm:"type:text;index;uniqueIndex:idx_client_publications_target,priority:3" json:"registry_id,omitempty"`

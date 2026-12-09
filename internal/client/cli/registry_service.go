@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 
@@ -57,6 +58,24 @@ func (s *service) ListRegistries(ctx context.Context) (api.RegistryList, error) 
 	}
 
 	return apiconv.RegistryList(list, s.secrets.Kind()), nil
+}
+
+func (s *service) RegistryID(ctx context.Context, name string) (uuid.UUID, error) {
+	regs, err := s.registrySDK()
+	if err != nil {
+		return uuid.Nil, err
+	}
+
+	reg, err := regs.RegistryNamed(ctx, name)
+	if errors.Is(err, registry.ErrNotFound) {
+		return uuid.Nil, notFoundNamed(name)
+	}
+
+	if err != nil {
+		return uuid.Nil, err
+	}
+
+	return reg.ID, nil
 }
 
 func (s *service) AddRegistry(ctx context.Context, req registry.AddRegistryRequest) (api.Registry, error) {

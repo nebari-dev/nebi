@@ -93,7 +93,7 @@ Examples:
 // runImport inspects the reference, starts the import and waits for it.
 func runImport(ctx context.Context, s handle, req registry.ImportProjectRequest, registryName string) error {
 	if registryName != "" {
-		_, id, err := findRegistry(ctx, s, registryName)
+		id, err := s.RegistryID(ctx, registryName)
 		if err != nil {
 			return err
 		}

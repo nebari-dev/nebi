@@ -346,6 +346,21 @@ func (s *Service) ListRegistries(ctx context.Context) ([]RegistrySummary, error)
 	return out, nil
 }
 
+// RegistryNamed returns the registry called name. Unlike ListRegistries and
+// GetRegistry it does not read the secret store, so naming a registry
+// neither opens the store nor fails when NEBI_SECRETS_KEY can't be used. A
+// name no registry has is ErrNotFound.
+func (s *Service) RegistryNamed(ctx context.Context, name string) (*RegistryRecord, error) {
+	var reg RegistryRecord
+	if err := s.db.WithContext(ctx).First(&reg, "name = ?", name).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("%w: %s", ErrNotFound, name)
+		}
+		return nil, fmt.Errorf("reading registry: %w", err)
+	}
+	return &reg, nil
+}
+
 // GetRegistry returns the registry with the given ID. As in
 // ListRegistries, a stored secret that cannot be read shows as none.
 func (s *Service) GetRegistry(ctx context.Context, id uuid.UUID) (*RegistrySummary, error) {

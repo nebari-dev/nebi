@@ -67,7 +67,9 @@ type ImportRequest struct {
 	// Recorded, when set, runs inside the transaction that records the
 	// first version, so what it writes is committed with the version or
 	// not at all. An error from it fails the import, as if the version
-	// could not be recorded. It may write to log.
+	// could not be recorded. It may write to log. The transaction's
+	// context (tx.Statement.Context) is the import job's, so
+	// jobs.IDFromContext gives the job.
 	Recorded func(tx *gorm.DB, v *ProjectVersion, log io.Writer) error
 }
 
@@ -272,14 +274,16 @@ func removeCreatedDirs(dir, createdRoot string) error {
 }
 
 // importJob is the body of an import job; see ImportProject. Until the
-// version is recorded, any failure, a cancel included, undoes the import
-// before the job ends, so a read that sees the job ended no longer finds
-// the project.
+// version is recorded, any failure, a cancel or a panic included, undoes
+// the import before the job ends, so a read that sees the job ended no
+// longer finds the project.
 func (s *Service) importJob(projectID uuid.UUID, dir string, req ImportRequest) jobs.Func {
 	return func(ctx context.Context, log io.Writer) (err error) {
+		// Every way out before the version is recorded is a failure. It is
+		// told by recorded, not by err, which a panic leaves nil.
 		recorded := false
 		defer func() {
-			if err == nil || recorded {
+			if recorded {
 				return
 			}
 			if undoErr := s.abandonImport(context.WithoutCancel(ctx), projectID); undoErr != nil {

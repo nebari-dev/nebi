@@ -974,7 +974,7 @@
                         "SessionToken": []
                     }
                 ],
-                "description": "Returns the publications of every version of the project, oldest first, so a version list needs one request to show which versions are published. Match them to versions by version_id. A publication whose registry was removed is kept, with registry_id null.",
+                "description": "Returns the publications of every version of the project, oldest first, so a version list needs one request to show which versions are published. Match them to versions by version_id. A publication whose registry was removed is kept, with registry_id null, as is one imported from a registry that is not saved.",
                 "produces": [
                     "application/json"
                 ],
@@ -1295,7 +1295,7 @@
                         }
                     },
                     "409": {
-                        "description": "not_published when the publication is not published; registry_removed when its registry was removed; unpublish_unsupported when the registry is known not to delete; project_busy, with the project_id and job_ids in details",
+                        "description": "not_published when the publication is not published; registry_removed when it has no saved registry (its registry was removed, or it was imported without one); unpublish_unsupported when the registry is known not to delete; project_busy, with the project_id and job_ids in details",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -1724,7 +1724,7 @@
                         "SessionToken": []
                     }
                 ],
-                "description": "Lists the repositories under the registry's namespace, at most 1,000, with truncated set when the registry holds more; those can still be imported by their reference. The listing is not filtered down to nebi bundles: inspect reports one that is not. A registry that does not list its repositories, as ghcr.io and Docker Hub do not, is a 409 browse_unsupported; its repositories' tags can still be listed one repository at a time.",
+                "description": "Lists the repositories under the registry's namespace, at most 1,000, with truncated set when the registry holds more; those can still be imported by their reference. The listing is not filtered down to nebi bundles: inspect reports one that is not. A registry that does not list its repositories, as Docker Hub does not, is a 409 browse_unsupported; its repositories' tags can still be listed one repository at a time.",
                 "produces": [
                     "application/json"
                 ],
@@ -2555,7 +2555,7 @@
                     "example": "8c4f7a52-5d0e-4c43-9a4f-0b7d0c1e6f21"
                 },
                 "registry_id": {
-                    "description": "RegistryID is null once the registry has been removed. The reference\nstill reads correctly: Host, Repository and Tag are kept.",
+                    "description": "RegistryID is null once the registry has been removed, and for a\nversion imported from a registry that is not saved. The reference\nstill reads correctly: Host, Repository and Tag are kept.",
                     "type": "string",
                     "format": "uuid",
                     "example": "5b9d6c1e-2f3a-4b8c-9d0e-1a2b3c4d5e6f"

@@ -43,9 +43,11 @@ var (
 	// ErrNotPublished: Unpublish: the publication's status is not
 	// published.
 	ErrNotPublished = errors.New("the publication is not published")
-	// ErrRegistryRemoved: Unpublish: the publication's registry was
-	// removed, so there are no credentials to delete with.
-	ErrRegistryRemoved = errors.New("the publication's registry was removed")
+	// ErrRegistryRemoved: Unpublish: the publication has no saved registry,
+	// so there are no credentials to delete with. Its registry was removed,
+	// or it was imported from a registry that was never saved. Also the
+	// error of a job target whose registry was removed while it ran.
+	ErrRegistryRemoved = errors.New("the publication has no saved registry")
 	// ErrUnpublishUnsupported: Unpublish: the registry is known not to
 	// delete published objects.
 	ErrUnpublishUnsupported = errors.New("the registry cannot unpublish")

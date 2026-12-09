@@ -264,6 +264,13 @@ func TestImportProjectByTag(t *testing.T) {
 			t.Errorf("job log lacks %q:\n%s", want, logs)
 		}
 	}
+
+	// With no saved registry there are no credentials to unpublish with,
+	// and the error does not claim a registry was removed.
+	_, err = e.svc.Unpublish(context.Background(), pub.ID)
+	if !errors.Is(err, ErrRegistryRemoved) || !strings.Contains(err.Error(), "imported without a saved registry") {
+		t.Errorf("Unpublish = %v, want ErrRegistryRemoved saying it was imported without a saved registry", err)
+	}
 }
 
 func TestImportProjectByDigest(t *testing.T) {

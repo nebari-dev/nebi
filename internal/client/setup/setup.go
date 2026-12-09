@@ -5,7 +5,8 @@
 // the settings stay in one place.
 //
 // It is a leaf: it imports no other part of the client than the registry
-// SDK, whose secret store it opens. The CLI must not depend on the client
+// SDK, whose secret store it opens, and what that imports (the project SDK
+// and the job runner). The CLI must not depend on the client
 // API's server, the UI or the composition roots, and boot imports all of
 // them, so what the CLI shares with boot lives here (see imports_test.go,
 // here and in internal/client/cli).

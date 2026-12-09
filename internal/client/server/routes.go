@@ -72,7 +72,9 @@ var errorTable = []errorMapping{
 	// A malformed version ref, such as a prefix too short to look up.
 	{Err: local.ErrInvalidRequest, Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidRequest},
 
-	{Err: registry.ErrNotFound, Status: http.StatusNotFound, Code: api.CodeNotFound},
+	// A publish target naming a registry that does not exist carries its
+	// index, as the errors about one target below do.
+	{Err: registry.ErrNotFound, Status: http.StatusNotFound, Code: api.CodeNotFound, Details: targetDetails},
 	{Err: registry.ErrNameTaken, Status: http.StatusConflict, Code: api.CodeNameTaken},
 	{Err: registry.ErrInvalidRegistry, Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidRegistry},
 	// The two errors the user fixes by setting NEBI_SECRETS_KEY come before

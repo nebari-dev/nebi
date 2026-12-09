@@ -351,6 +351,7 @@ func TestImportFailureLeavesNothing(t *testing.T) {
 		fetchErr error
 		setup    func(h *harness)
 		recorded error
+		panics   bool
 		want     string
 	}{
 		{name: "fetch fails", fetchErr: errFetch, want: errFetch.Error()},
@@ -360,6 +361,9 @@ func TestImportFailureLeavesNothing(t *testing.T) {
 		{name: "lock check cannot run", spec: importedSpec(), setup: func(h *harness) { h.pixi.checkErr = errors.New("pixi is broken") }, want: "pixi is broken"},
 		{name: "version cannot be recorded", spec: importedSpec(), setup: func(h *harness) { h.versions.setRecordErr(errors.New("disk full")) }, want: "disk full"},
 		{name: "Recorded fails", spec: importedSpec(), recorded: errors.New("source record failed"), want: "source record failed"},
+		// A panic is a failure too: the runner recovers it, and the import
+		// is undone before the job ends, not at the next start.
+		{name: "Recorded panics", spec: importedSpec(), panics: true, want: "job panicked: boom"},
 	} {
 		for _, existing := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, existing directory %v", c.name, existing), func(t *testing.T) {
@@ -382,6 +386,9 @@ func TestImportFailureLeavesNothing(t *testing.T) {
 				req.Path = dir
 				if c.recorded != nil {
 					req.Recorded = func(*gorm.DB, *ProjectVersion, io.Writer) error { return c.recorded }
+				}
+				if c.panics {
+					req.Recorded = func(*gorm.DB, *ProjectVersion, io.Writer) error { panic("boom") }
 				}
 				p, job := h.mustImport(req)
 				if job.Status != jobs.StatusFailed || !strings.Contains(job.Error, c.want) {

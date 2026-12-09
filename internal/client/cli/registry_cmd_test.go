@@ -404,6 +404,33 @@ func TestRegistryUnusableSecretsKey(t *testing.T) {
 	}
 }
 
+// Naming a registry does not read the secret store: unpublish --forget,
+// which needs no secret, works with a NEBI_SECRETS_KEY that cannot be used.
+func TestRegistryNameLookupNeedsNoSecret(t *testing.T) {
+	setupCLI(t)
+	good := ociRegistry(t, ociBehaviour{})
+
+	for _, args := range [][]string{
+		{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"},
+		{"registry", "add", "--name", "good", "--url", good + "/team"},
+		{"publish", "demo"},
+	} {
+		if _, _, err := runCLI(t, args...); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+
+	t.Setenv(setup.EnvSecretsKey, "too-short")
+
+	if _, _, err := runCLI(t, "unpublish", "demo", "--version", "latest", "--registry", "good", "--forget"); err != nil {
+		t.Fatalf("unpublish --forget with an unusable key: %v", err)
+	}
+
+	if _, _, err := runCLI(t, "unpublish", "demo", "--version", "latest", "--registry", "nosuch", "--forget"); !errors.Is(err, registry.ErrNotFound) || !strings.Contains(err.Error(), `registry "nosuch" not found`) {
+		t.Fatalf("unpublish from a registry that does not exist: %v, want ErrNotFound naming it", err)
+	}
+}
+
 func TestRegistryRemoveConfirmation(t *testing.T) {
 	setupCLI(t)
 

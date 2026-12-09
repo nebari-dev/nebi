@@ -323,7 +323,7 @@ func runRegistryAdd(ctx context.Context, s registries, req registry.AddRegistryR
 }
 
 func runRegistryUpdate(ctx context.Context, s registries, name string, req registry.UpdateRegistryRequest) error {
-	_, id, err := findRegistry(ctx, s, name)
+	id, err := s.RegistryID(ctx, name)
 	if err != nil {
 		return err
 	}

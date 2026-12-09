@@ -848,9 +848,10 @@ func (b *ociRegistry) requestPageSize(limit int) int {
 }
 
 // catalogError maps an error from reading the catalog. A registry without
-// a catalog may refuse it rather than say so: ghcr.io and Docker Hub
-// refuse the catalog scope at the token server, also to valid credentials,
-// and a token without the scope is denied. Harbor answers 400 to a last
+// a catalog may refuse it rather than say so: Docker Hub refuses the
+// catalog scope at the token server, also to valid credentials, and a
+// token without the scope is denied. (ghcr.io grants it, and its catalog
+// lists every repository on the host, in order, from last.) Harbor answers 400 to a last
 // that is not a repository it holds, so its catalog can't be started at a
 // namespace. Those are ErrBrowseUnsupported. A store that can't be
 // reached, and credentials that are refused, are not.

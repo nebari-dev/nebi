@@ -284,25 +284,15 @@ func chooseRegistries(all []api.Registry, names []string) ([]api.Registry, error
 	out := make([]api.Registry, 0, len(names))
 
 	for _, name := range names {
-		i := indexOfRegistry(all, name)
-		if i < 0 {
-			return nil, fmt.Errorf("registry %q %w", name, registry.ErrNotFound)
+		reg, _, err := registryNamed(all, name)
+		if err != nil {
+			return nil, err
 		}
 
-		out = append(out, all[i])
+		out = append(out, reg)
 	}
 
 	return out, nil
-}
-
-func indexOfRegistry(all []api.Registry, name string) int {
-	for i, r := range all {
-		if r.Name == name {
-			return i
-		}
-	}
-
-	return -1
 }
 
 func registryNames(regs []api.Registry) string {
@@ -522,15 +512,20 @@ func findPublication(ctx context.Context, s handle, projectID uuid.UUID, version
 
 	var matches []api.Publication
 
-	if i := indexOfRegistry(list.Registries, registryArg); i >= 0 {
-		pub, ok := publicationIn(pubs, versionID, list.Registries[i].ID)
+	reg, _, err := registryNamed(list.Registries, registryArg)
+
+	switch {
+	case err == nil:
+		pub, ok := publicationIn(pubs, versionID, reg.ID)
 		if !ok {
 			return api.Publication{}, uuid.Nil, fmt.Errorf("publication of version %s in registry %q %w",
 				local.ShortID(versionID), registryArg, registry.ErrNotFound)
 		}
 
 		matches = append(matches, pub)
-	} else {
+	case !errors.Is(err, registry.ErrNotFound):
+		return api.Publication{}, uuid.Nil, err
+	default:
 		for _, p := range pubs {
 			if p.VersionID == versionID && p.RegistryID == nil && (p.Host == registryArg || reference(p) == registryArg) {
 				matches = append(matches, p)

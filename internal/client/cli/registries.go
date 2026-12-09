@@ -37,7 +37,13 @@ func findRegistry(ctx context.Context, r registries, name string) (api.Registry,
 		return api.Registry{}, uuid.Nil, err
 	}
 
-	for _, reg := range list.Registries {
+	return registryNamed(list.Registries, name)
+}
+
+// registryNamed returns the registry of all called name, and its ID, as
+// findRegistry does without listing the registries.
+func registryNamed(all []api.Registry, name string) (api.Registry, uuid.UUID, error) {
+	for _, reg := range all {
 		if reg.Name != name {
 			continue
 		}

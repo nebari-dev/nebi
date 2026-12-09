@@ -34,6 +34,8 @@ Environment variables:
 
 	rootCmd.AddCommand(newProjectCmd())
 	rootCmd.AddCommand(newRegistryCmd())
+	rootCmd.AddCommand(newPublishCmd())
+	rootCmd.AddCommand(newUnpublishCmd())
 	rootCmd.AddCommand(newImportCmd())
 
 	return rootCmd

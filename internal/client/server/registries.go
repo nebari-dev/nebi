@@ -120,7 +120,7 @@ func (s *server) registryGet(w http.ResponseWriter, r *http.Request) error {
 // registryUpdate godoc
 //
 //	@Summary		Update a registry
-//	@Description	Changes the fields that are given; a field that is missing or null is left as it is. A missing secret keeps the stored one, and an empty secret deletes it. The host cannot be changed: remove the registry and add it again. A changed namespace only changes the default for later publishes. If the secret store cannot be read or written, nothing is changed.
+//	@Description	Changes the fields that are given; a field that is missing or null is left as it is. A missing secret keeps the stored one, and an empty secret deletes it. The host cannot be changed: remove the registry and add it again. A changed namespace only changes the default for later publishes. reset_unpublish sets unpublish back to unknown, so the next unpublish asks the registry again. If the secret store cannot be read or written, nothing is changed.
 //	@Tags			registries
 //	@Accept			json
 //	@Produce		json
@@ -148,6 +148,7 @@ func (s *server) registryUpdate(w http.ResponseWriter, r *http.Request) error {
 	}
 	reg, err := s.opts.Registries.UpdateRegistry(r.Context(), registry.UpdateRegistryRequest{
 		ID: id, Name: req.Name, Namespace: req.Namespace, Username: req.Username, Secret: req.Secret,
+		ResetUnpublish: req.ResetUnpublish,
 	})
 	if err != nil {
 		return err

@@ -60,7 +60,12 @@ type Registry struct {
 	// HasSecret reports whether a password or token is stored. It is also
 	// false when one is stored but cannot be read because its entry is
 	// damaged: the registry then needs it entered again.
-	HasSecret bool      `json:"has_secret" example:"true"`
+	HasSecret bool `json:"has_secret" example:"true"`
+	// Unpublish says whether the registry can delete published content.
+	// It starts unknown for most registries, and the first unpublish
+	// settles it. With unsupported, an unpublish is refused without asking
+	// the registry; reset_unpublish on PATCH sets it back to unknown.
+	Unpublish string    `json:"unpublish" enums:"supported,unsupported,unknown" example:"unknown"`
 	CreatedAt time.Time `json:"created_at" example:"2026-12-01T10:00:00Z"`
 	UpdatedAt time.Time `json:"updated_at" example:"2026-12-01T10:00:00Z"`
 }
@@ -99,4 +104,7 @@ type UpdateRegistryRequest struct {
 	// Secret is the new password or token. It is write-only: no response
 	// returns it. Missing keeps the stored one, and "" deletes it.
 	Secret *string `json:"secret,omitempty" format:"password"`
+	// ResetUnpublish sets unpublish back to unknown, so the next unpublish
+	// asks the registry again, as after its settings changed.
+	ResetUnpublish bool `json:"reset_unpublish,omitempty" example:"false"`
 }

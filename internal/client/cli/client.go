@@ -91,6 +91,14 @@ var codeErrors = map[string][]error{
 	api.CodeRegistryUnreachable:      {registry.ErrUnreachable},
 	api.CodeInvalidReference:         {registry.ErrInvalidReference},
 	// Publish and unpublish (#721) add their codes below this line.
+	api.CodeAmbiguousVersion:     {local.ErrAmbiguousVersion},
+	api.CodeInvalidRequest:       {local.ErrInvalidRequest},
+	api.CodeInvalidTarget:        {registry.ErrInvalidTarget},
+	api.CodeReferenceTaken:       {registry.ErrReferenceTaken},
+	api.CodeAlreadyPublished:     {registry.ErrAlreadyPublished},
+	api.CodeNotPublished:         {registry.ErrNotPublished},
+	api.CodeRegistryRemoved:      {registry.ErrRegistryRemoved},
+	api.CodeUnpublishUnsupported: {registry.ErrUnpublishUnsupported},
 
 	// Import and browse (#722) add their codes below this line.
 	api.CodeAmbiguousRegistry: {registry.ErrAmbiguousRegistry},

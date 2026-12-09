@@ -148,8 +148,8 @@ Examples:
 
 func newRegistryUpdateCmd() *cobra.Command {
 	var (
-		newName, namespace, username string
-		passwordStdin, clearPassword bool
+		newName, namespace, username                 string
+		passwordStdin, clearPassword, resetUnpublish bool
 	)
 
 	cmd := &cobra.Command{
@@ -164,24 +164,29 @@ The new password or token is read from stdin with --password-stdin. When
 with no echo; an empty answer keeps the stored one. --clear-password deletes
 the stored one.
 
+Once a registry has refused to delete published content, 'nebi unpublish' is
+refused there without asking it. After the registry's settings change,
+--reset-unpublish lets the next unpublish ask it again.
+
 Usage:
   nebi registry update <name> [--name <new-name>] [--namespace <namespace>] [--username <user>]
-                              [--password-stdin] [--clear-password]
+                              [--password-stdin] [--clear-password] [--reset-unpublish]
 
 Examples:
   nebi registry update ghcr --name github                         # Rename a registry
   echo "$TOKEN" | nebi registry update ghcr --password-stdin      # Replace the password
-  nebi registry update ghcr --username "" --clear-password        # Use the registry anonymously`,
+  nebi registry update ghcr --username "" --clear-password        # Use the registry anonymously
+  nebi registry update ghcr --reset-unpublish                     # Let unpublish ask the registry again`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) (err error) {
 			f := cmd.Flags()
-			if !f.Changed("name") && !f.Changed("namespace") && !f.Changed("username") && !passwordStdin && !clearPassword {
-				return errors.New("nothing to update: give --name, --namespace, --username, --password-stdin or --clear-password")
+			if !f.Changed("name") && !f.Changed("namespace") && !f.Changed("username") && !passwordStdin && !clearPassword && !resetUnpublish {
+				return errors.New("nothing to update: give --name, --namespace, --username, --password-stdin, --clear-password or --reset-unpublish")
 			}
 
 			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
 
-			req := registry.UpdateRegistryRequest{}
+			req := registry.UpdateRegistryRequest{ResetUnpublish: resetUnpublish}
 			if f.Changed("name") {
 				req.Name = &newName
 			}
@@ -228,6 +233,7 @@ Examples:
 	f.StringVar(&username, "username", "", "Username, empty for anonymous access; on a terminal, the password is asked for unless --password-stdin or --clear-password is given")
 	f.BoolVar(&passwordStdin, "password-stdin", false, "Read the new password or token from stdin")
 	f.BoolVar(&clearPassword, "clear-password", false, "Delete the stored password or token")
+	f.BoolVar(&resetUnpublish, "reset-unpublish", false, "Forget that the registry refused to unpublish, so the next unpublish asks it again")
 	cmd.MarkFlagsMutuallyExclusive("password-stdin", "clear-password")
 
 	return cmd

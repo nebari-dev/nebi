@@ -93,6 +93,7 @@ func Registry(r registry.RegistrySummary) api.Registry {
 		Namespace: r.Namespace,
 		Username:  r.Username,
 		HasSecret: r.HasSecret,
+		Unpublish: string(r.Unpublish),
 		CreatedAt: r.CreatedAt,
 		UpdatedAt: r.UpdatedAt,
 	}
@@ -104,6 +105,45 @@ func RegistryList(regs []registry.RegistrySummary, secretStore string) api.Regis
 	out := api.RegistryList{Registries: make([]api.Registry, len(regs)), SecretStore: secretStore}
 	for i, r := range regs {
 		out.Registries[i] = Registry(r)
+	}
+	return out
+}
+
+// PublishDefaults returns the defaults of the version versionID as the body
+// of GET /projects/{id}/versions/{ref}/publish-defaults.
+func PublishDefaults(versionID string, targets []registry.PublishTarget) api.PublishDefaults {
+	out := api.PublishDefaults{VersionID: versionID, Targets: make([]api.PublishTarget, len(targets))}
+	for i, t := range targets {
+		out.Targets[i] = api.PublishTarget{RegistryID: t.RegistryID.String(), Repository: t.Repository, Tag: t.Tag}
+	}
+	return out
+}
+
+// Publication returns p as the API's publication. Its project and times
+// are not part of the API's type: a publication is read through its
+// project.
+func Publication(p registry.Publication) api.Publication {
+	return api.Publication{
+		ID:         p.ID.String(),
+		VersionID:  p.VersionID,
+		RegistryID: nullableID(p.RegistryID),
+		Host:       p.Host,
+		Repository: p.Repository,
+		Tag:        p.Tag,
+		Digest:     p.Digest,
+		Status:     string(p.Status),
+		ErrorCode:  p.ErrorCode,
+		Error:      p.Error,
+		JobID:      nullableID(p.JobID),
+	}
+}
+
+// PublicationList returns pubs as the body of GET
+// /projects/{id}/publications.
+func PublicationList(pubs []registry.Publication) api.PublicationList {
+	out := api.PublicationList{Publications: make([]api.Publication, len(pubs))}
+	for i, p := range pubs {
+		out.Publications[i] = Publication(p)
 	}
 	return out
 }

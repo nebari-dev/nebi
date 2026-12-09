@@ -59,7 +59,10 @@ func testOptionsWithPixi(t *testing.T, runnerOpts jobs.Options, pixi local.PixiR
 func testOptionsFull(t *testing.T, runnerOpts jobs.Options, pixi local.PixiRunner,
 	secrets registry.SecretStore, newRegistry func(registry.RegistryConfig) (registry.Registry, error)) Options {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "nebi-client.db")), &gorm.Config{
+	// Opened as setup.OpenDatabase opens the client database: a publish
+	// job writes its rows while the request that started it still writes,
+	// and without the busy timeout one of them fails with SQLITE_BUSY.
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "nebi-client.db")+"?_pragma=busy_timeout(10000)&_pragma=foreign_keys(ON)"), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
 	})
 	if err != nil {

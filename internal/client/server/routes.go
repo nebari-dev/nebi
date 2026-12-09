@@ -81,4 +81,15 @@ var errorTable = []errorMapping{
 	// line.
 
 	// Import and browse (#722) add their errors below this line.
+	{Err: registry.ErrAmbiguousRegistry, Status: http.StatusConflict, Code: api.CodeAmbiguousRegistry, Details: ambiguousDetails},
+	{Err: registry.ErrReferenceNotFound, Status: http.StatusNotFound, Code: api.CodeReferenceNotFound},
+	// A registry that refuses access is a 409, as one that refuses the
+	// credentials is.
+	{Err: registry.ErrDenied, Status: http.StatusConflict, Code: api.CodeRegistryDenied},
+	{Err: registry.ErrNotNebiBundle, Status: http.StatusUnprocessableEntity, Code: api.CodeNotNebiBundle},
+	{Err: registry.ErrBundleTooLarge, Status: http.StatusUnprocessableEntity, Code: api.CodeBundleTooLarge},
+	// A bundle whose bytes do not match their hashes is the registry's
+	// fault, as an unreachable registry is.
+	{Err: registry.ErrBundleCorrupt, Status: http.StatusBadGateway, Code: api.CodeBundleCorrupt},
+	{Err: registry.ErrBrowseUnsupported, Status: http.StatusConflict, Code: api.CodeBrowseUnsupported},
 }

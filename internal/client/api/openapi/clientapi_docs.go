@@ -610,6 +610,93 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "/projects/import-from-registry": {
+            "post": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Creates a project whose first version is the pixi.toml and pixi.lock of a bundle in a registry, byte for byte, with origin registry. name is required: the API never takes it from the bundle, and the name in the imported pixi.toml is not rewritten. registry_id and the reference are resolved as by GET /registry-bundles/inspect, and the name and path are checked with the rules of POST /projects, before anything is created and with no request to the registry. The project is then listed at once, in state creating, and the registry_import job fetches the files, checks that the lock matches the manifest without solving, records the version and installs it with install. A failure inside the job, such as a stale lock or a failed fetch, fails the job rather than this request; a failed or cancelled import removes the project and the directory it created. An install that fails afterwards keeps the project, in state install_failed. Call inspect first to report reference, credential and bundle errors before a project exists.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "projects"
+                ],
+                "summary": "Import a project from a registry",
+                "parameters": [
+                    {
+                        "description": "The bundle and the new project",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.ImportProjectRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/api.CreatedProject"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_body",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token, never the registry's credentials",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found when registry_id names no registry",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "ambiguous_registry, whose details carry candidates, a list of {id, name}; name_taken, path_taken, path_not_empty (the directory holds a pixi.toml or a pixi.lock) or protected_path; secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "body_too_large",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_reference; invalid_name, also for a missing name; or invalid_path when path is not absolute, is a file, or the directory cannot be created there",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/projects/validate-name": {
             "get": {
                 "security": [
@@ -1301,6 +1388,244 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "/registries/{id}/repositories": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Lists the repositories under the registry's namespace, at most 1,000, with truncated set when the registry holds more; those can still be imported by their reference. The listing is not filtered down to nebi bundles: inspect reports one that is not. A registry that does not list its repositories, as ghcr.io and Docker Hub do not, is a 409 browse_unsupported; its repositories' tags can still be listed one repository at a time.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "registries"
+                ],
+                "summary": "List a registry's repositories",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Registry ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.RepositoryList"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token, never the registry's credentials",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "browse_unsupported, registry_auth_failed, registry_denied or secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "registry_unreachable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/registries/{id}/tags": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Lists the tags of a repository in the registry, with the digest each names, at most 1,000, ordered by name, with truncated set when the repository has more. The repository is a query parameter, not part of the path, because its name holds slashes; it is the whole path, namespace included, as the repositories route lists it.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "registries"
+                ],
+                "summary": "List a repository's tags",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Registry ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "The repository, such as nebari-dev/my-env",
+                        "name": "repository",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.TagList"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token, never the registry's credentials",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found when the registry does not exist; reference_not_found when the repository is not in it",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "browse_unsupported when the registry's tag listing cannot be paged, registry_auth_failed, registry_denied or secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_reference: the repository is missing or not a valid repository name",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "registry_unreachable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/registry-bundles/inspect": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Reads the manifest and pixi.toml of a reference and returns the bundle's name, description, platforms and the digest the reference resolved to. It creates nothing and is safe to repeat. A client calls it before an import to show what the bundle is and to offer its name as the project name. Without registry_id, the saved registry that matches the reference's host reads it (of several on one host, the one whose namespace is the longest prefix of the repository), or it is read anonymously when none matches. With registry_id, that registry's credentials are used, and the reference may leave out the host: it is then read in that registry, under its namespace. A registry that refuses the credentials is a 409, not a 401, which would mean the session token is bad.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "registries"
+                ],
+                "summary": "Inspect a bundle in a registry",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "host/repository:tag or host/repository@sha256:\u003cdigest\u003e; the host may be left out with registry_id",
+                        "name": "reference",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "The saved registry whose credentials read the bundle",
+                        "name": "registry_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.BundleInfo"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token, never the registry's credentials",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found when registry_id names no registry; reference_not_found when the repository, tag or digest is not in the registry",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "ambiguous_registry, whose details carry candidates, a list of {id, name}; registry_auth_failed; registry_denied, which some registries also answer for a repository that does not exist; secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_reference: the reference does not parse, has no tag or digest, has no host and no registry_id, or names a host other than the registry's; not_nebi_bundle; bundle_too_large",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "registry_unreachable or bundle_corrupt",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/version": {
             "get": {
                 "description": "Returns the nebi version, the client API version and the runtime mode. It is the only route that needs no session token, and it returns nothing secret.",
@@ -1354,6 +1679,36 @@ const docTemplateclientapi = `{
                 "username": {
                     "type": "string",
                     "example": "octocat"
+                }
+            }
+        },
+        "api.BundleInfo": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string",
+                    "example": "Analysis notebooks"
+                },
+                "digest": {
+                    "description": "Digest is the manifest digest the reference resolved to.",
+                    "type": "string",
+                    "example": "sha256:3b4f1c0e9a8d7f6e5d4c3b2a1908f7e6d5c4b3a291807f6e5d4c3b2a19087f6e"
+                },
+                "name": {
+                    "description": "Name and Description are [workspace].name and description from the\nbundle's pixi.toml. Either may be empty.",
+                    "type": "string",
+                    "example": "my-env"
+                },
+                "platforms": {
+                    "description": "Platforms are the bundle's platforms; empty, never null, when its\npixi.toml names none.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "linux-64",
+                        "osx-arm64"
+                    ]
                 }
             }
         },
@@ -1447,6 +1802,36 @@ const docTemplateclientapi = `{
             "properties": {
                 "error": {
                     "$ref": "#/definitions/api.ErrorBody"
+                }
+            }
+        },
+        "api.ImportProjectRequest": {
+            "type": "object",
+            "properties": {
+                "install": {
+                    "description": "Install also installs the environment once the version is recorded.",
+                    "type": "boolean"
+                },
+                "name": {
+                    "description": "Name is the project name, which is required. The API never takes it\nfrom the bundle: offer BundleInfo.name as the default and check the\npick with GET /projects/validate-name. The name in the imported\npixi.toml is not rewritten.",
+                    "type": "string",
+                    "example": "my-env"
+                },
+                "path": {
+                    "description": "Path is the project directory, with the rules of POST /projects: it\nmust be absolute, and empty means the default path. A directory that\nalready holds a pixi.toml or a pixi.lock is refused.",
+                    "type": "string",
+                    "example": "/home/me/nebi-projects/my-env"
+                },
+                "reference": {
+                    "description": "Reference is host/repository:tag or host/repository@sha256:\u003cdigest\u003e.\nWith registry_id the host may be left out: the reference is then\nread in that registry, under its namespace.",
+                    "type": "string",
+                    "example": "ghcr.io/nebari-dev/my-env:a3f9c1b"
+                },
+                "registry_id": {
+                    "description": "RegistryID names the saved registry whose credentials read the\nbundle. Missing or null means the saved registry that matches the\nreference's host, or anonymous access when none does.",
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "5b9d6c1e-2f3a-4b8c-9d0e-1a2b3c4d5e6f"
                 }
             }
         },
@@ -1894,6 +2279,63 @@ const docTemplateclientapi = `{
                 "name": {
                     "type": "string",
                     "example": "data-science-2"
+                }
+            }
+        },
+        "api.Repository": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "description": "Name is the whole repository path, namespace included, ready to put\nin a reference.",
+                    "type": "string",
+                    "example": "nebari-dev/my-env"
+                }
+            }
+        },
+        "api.RepositoryList": {
+            "type": "object",
+            "properties": {
+                "repositories": {
+                    "description": "Repositories are the first 1,000 at most, ordered by name.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.Repository"
+                    }
+                },
+                "truncated": {
+                    "description": "Truncated is true when the registry holds more than were returned.\nThose can still be imported by their reference.",
+                    "type": "boolean",
+                    "example": false
+                }
+            }
+        },
+        "api.Tag": {
+            "type": "object",
+            "properties": {
+                "digest": {
+                    "type": "string",
+                    "example": "sha256:3b4f1c0e9a8d7f6e5d4c3b2a1908f7e6d5c4b3a291807f6e5d4c3b2a19087f6e"
+                },
+                "name": {
+                    "type": "string",
+                    "example": "a3f9c1b"
+                }
+            }
+        },
+        "api.TagList": {
+            "type": "object",
+            "properties": {
+                "tags": {
+                    "description": "Tags are the first 1,000 at most, ordered by name.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.Tag"
+                    }
+                },
+                "truncated": {
+                    "description": "Truncated is true when the repository has more tags than were\nreturned.",
+                    "type": "boolean",
+                    "example": false
                 }
             }
         },

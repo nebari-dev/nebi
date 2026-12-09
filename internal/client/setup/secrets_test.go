@@ -90,3 +90,64 @@ func TestOpenSecretStoreUnusableKey(t *testing.T) {
 		})
 	}
 }
+
+// Without NEBI_SECRETS_KEY the store is opened on its first use, not by
+// OpenSecretStore: picking it probes the OS keyring. Each method opens it,
+// once. With the key set it is opened at once, so a bad key is reported at
+// start.
+func TestOpenSecretStoreOpensKeyringOnFirstUse(t *testing.T) {
+	opened := 0
+	orig := openRegistryStore
+	openRegistryStore = func(dataDir, key string) (registry.SecretStore, error) {
+		opened++
+		return orig(dataDir, key)
+	}
+	t.Cleanup(func() { openRegistryStore = orig })
+
+	id := uuid.New()
+	for name, use := range map[string]func(registry.SecretStore){
+		"Set":    func(s registry.SecretStore) { _ = s.Set(id, "s3cret") },
+		"Get":    func(s registry.SecretStore) { _, _ = s.Get(id) },
+		"Delete": func(s registry.SecretStore) { _ = s.Delete(id) },
+		"Kind":   func(s registry.SecretStore) { _ = s.Kind() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(EnvSecretsKey, "")
+			opened = 0
+			store, err := OpenSecretStore(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if opened != 0 {
+				t.Fatalf("OpenSecretStore opened the store %d times before its first use", opened)
+			}
+			use(store)
+			if opened != 1 {
+				t.Fatalf("%s opened the store %d times, want 1", name, opened)
+			}
+			if err := store.Set(id, "s3cret"); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := store.Get(id); err != nil || got != "s3cret" {
+				t.Fatalf("Get = %q, %v", got, err)
+			}
+			if kind := store.Kind(); kind != registry.SecretStoreKeyring {
+				t.Errorf("Kind = %s, want %s", kind, registry.SecretStoreKeyring)
+			}
+			if opened != 1 {
+				t.Errorf("the store was opened %d times, want 1", opened)
+			}
+		})
+	}
+
+	t.Run("key set", func(t *testing.T) {
+		t.Setenv(EnvSecretsKey, testSecretsKey)
+		opened = 0
+		if _, err := OpenSecretStore(t.TempDir()); err != nil {
+			t.Fatal(err)
+		}
+		if opened != 1 {
+			t.Errorf("OpenSecretStore with a key opened the store %d times, want 1", opened)
+		}
+	})
+}

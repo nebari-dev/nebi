@@ -2,6 +2,7 @@ package setup
 
 import (
 	"os"
+	"sync"
 
 	"github.com/google/uuid"
 
@@ -25,13 +26,55 @@ const EnvSecretsKey = "NEBI_SECRETS_KEY"
 // it by setting the variable. The returned error is that same error, for
 // the caller to log; it is nil when the store works. It never holds the
 // key.
+//
+// With the key set, the store is opened here, so a key that cannot be
+// used is reported at once. Without it, the store is opened on its first
+// use: picking it then probes the OS keyring, which costs a subprocess on
+// macOS and can ask the user to unlock the keyring on Linux, and a process
+// that never reads or writes a secret need not do that.
 func OpenSecretStore(dataDir string) (registry.SecretStore, error) {
-	store, err := registry.OpenSecretStore(dataDir, os.Getenv(EnvSecretsKey))
+	key := os.Getenv(EnvSecretsKey)
+	if key == "" {
+		return &lazySecretStore{open: func() registry.SecretStore {
+			store, err := openRegistryStore(dataDir, "")
+			if err != nil {
+				// registry.OpenSecretStore returns no error without a key.
+				return unusableSecretStore{err: err}
+			}
+			return store
+		}}, nil
+	}
+	store, err := openRegistryStore(dataDir, key)
 	if err != nil {
 		return unusableSecretStore{err: err}, err
 	}
 	return store, nil
 }
+
+// openRegistryStore is registry.OpenSecretStore. Tests replace it to see
+// when the store is opened.
+var openRegistryStore = registry.OpenSecretStore
+
+// lazySecretStore opens the store it stands for on its first use, and then
+// passes every call on to it.
+type lazySecretStore struct {
+	open  func() registry.SecretStore
+	once  sync.Once
+	store registry.SecretStore
+}
+
+func (s *lazySecretStore) get() registry.SecretStore {
+	s.once.Do(func() { s.store = s.open() })
+	return s.store
+}
+
+func (s *lazySecretStore) Set(id uuid.UUID, secret string) error { return s.get().Set(id, secret) }
+
+func (s *lazySecretStore) Get(id uuid.UUID) (string, error) { return s.get().Get(id) }
+
+func (s *lazySecretStore) Delete(id uuid.UUID) error { return s.get().Delete(id) }
+
+func (s *lazySecretStore) Kind() string { return s.get().Kind() }
 
 // unusableSecretStore stands in for the encrypted file when
 // NEBI_SECRETS_KEY cannot be used. Its Kind is the encrypted file's: the

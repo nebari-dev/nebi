@@ -14,10 +14,8 @@ import (
 )
 
 // registrySDK returns the registry SDK over the service's database, runner
-// and project SDK, built the first time a command needs it. A project
-// command never builds it, and so never opens the secret store: with no
-// NEBI_SECRETS_KEY that probes the OS keyring, which can ask the user to
-// unlock it.
+// and project SDK, built the first time a command needs it, so a project
+// command never builds it or repairs publication records.
 //
 // A NEBI_SECRETS_KEY that cannot be used does not fail here. As in the app,
 // the actions that need a secret return its error (see

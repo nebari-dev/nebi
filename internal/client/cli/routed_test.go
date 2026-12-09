@@ -1,0 +1,404 @@
+package cli
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nebari-dev/nebi/internal/client/api"
+	"github.com/nebari-dev/nebi/internal/client/jobs"
+	"github.com/nebari-dev/nebi/internal/client/sdk/local"
+	"github.com/nebari-dev/nebi/internal/client/server"
+	"github.com/nebari-dev/nebi/internal/client/setup"
+)
+
+// ownerHelperEnv makes the test binary run as an owner process: it takes
+// the owner lock for NEBI_DATA_DIR, serves the client API on loopback with
+// fakePixi, publishes its address and token, prints "ready", and exits when
+// stdin closes. ownerHelperAPIEnv overrides the client API version it
+// publishes.
+const (
+	ownerHelperEnv    = "NEBI_TEST_CLI_OWNER_HELPER"
+	ownerHelperAPIEnv = "NEBI_TEST_CLI_OWNER_API_VERSION"
+	ownerHelperToken  = "helper-token"
+)
+
+func TestMain(m *testing.M) {
+	if os.Getenv(ownerHelperEnv) != "" {
+		if err := runOwnerHelper(); err != nil {
+			fmt.Fprintln(os.Stderr, "owner helper:", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+
+	os.Exit(m.Run())
+}
+
+func runOwnerHelper() error {
+	dataDir, err := setup.DataDir()
+	if err != nil {
+		return err
+	}
+
+	owner, err := jobs.TryAcquireOwner(dataDir)
+	if err != nil {
+		return err
+	}
+	defer owner.Release()
+
+	info := jobs.OwnerInfo{Kind: jobs.OwnerWeb, NebiVersion: "test", ClientAPIVersion: api.ClientAPIVersion}
+	if v := os.Getenv(ownerHelperAPIEnv); v != "" {
+		info.ClientAPIVersion = v
+	}
+
+	if err := owner.Publish(info); err != nil {
+		return err
+	}
+
+	db, err := setup.OpenDatabase(filepath.Join(dataDir, setup.DatabaseFile))
+	if err != nil {
+		return err
+	}
+
+	sqlDB, err := db.DB()
+	if err != nil {
+		return err
+	}
+	defer sqlDB.Close()
+
+	if err := local.Migrate(db); err != nil {
+		return err
+	}
+
+	runner := jobs.NewMemory(jobs.Options{})
+	defer runner.Close()
+
+	svc, err := local.New(local.Options{DB: db, Jobs: runner, Pixi: fakePixi{}, ProjectsDir: setup.ProjectsDir()})
+	if err != nil {
+		return err
+	}
+	defer svc.Close()
+
+	h, err := server.New(server.Options{Service: svc, Jobs: runner, Version: server.VersionInfo{NebiVersion: "test"},
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if err != nil {
+		return err
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+ownerHelperToken {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(api.ErrorResponse{Error: api.ErrorBody{Code: api.CodeUnauthorized, Message: "unauthorized"}})
+
+			return
+		}
+		h.ServeHTTP(w, r)
+	}), ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+
+	info.Address, info.Token = ln.Addr().String(), ownerHelperToken
+	if err := owner.Publish(info); err != nil {
+		return err
+	}
+
+	fmt.Println("ready")
+	_, _ = io.Copy(io.Discard, os.Stdin)
+
+	return nil
+}
+
+// startOwnerHelper starts a second process that owns the test's data
+// directory and serves the client API, and waits until it is ready. env is
+// added to the process environment. It stops when the test ends.
+func startOwnerHelper(t *testing.T, env ...string) {
+	t.Helper()
+
+	cmd := exec.Command(os.Args[0], "-test.run=^$")
+	cmd.Env = append(append(os.Environ(), ownerHelperEnv+"=1"), env...)
+	cmd.Stderr = os.Stderr
+
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		_ = stdin.Close()
+
+		done := make(chan struct{})
+		go func() {
+			_ = cmd.Wait()
+			close(done)
+		}()
+
+		select {
+		case <-done:
+		case <-time.After(timeout):
+			_ = cmd.Process.Kill()
+			<-done
+		}
+	})
+
+	ready := make(chan bool, 1)
+	go func() {
+		sc := bufio.NewScanner(stdout)
+		ready <- sc.Scan() && sc.Text() == "ready"
+		_, _ = io.Copy(io.Discard, stdout)
+	}()
+
+	select {
+	case ok := <-ready:
+		if !ok {
+			t.Fatal("the owner helper did not start")
+		}
+	case <-time.After(timeout):
+		t.Fatal("the owner helper did not get ready")
+	}
+}
+
+// commandResult is what a command printed and returned, with what differs
+// between two data directories (paths, IDs, times) left out.
+type commandResult struct {
+	stdout, stderr, err string
+}
+
+// runScript runs the same project commands against the projects in the
+// test's data directory and returns what each printed. The text outputs
+// hold paths, IDs and times, which differ between runs; normalize replaces
+// them.
+func runScript(t *testing.T, normalize func(string) string) []commandResult {
+	t.Helper()
+
+	scripts := [][]string{
+		{"project", "create", "alpha", "--platform", "linux-64", "--channel", "conda-forge", "--tag", "first"},
+		{"project", "create", "beta", "--platform", "linux-64", "--channel", "conda-forge", "--install"},
+		{"project", "create", "alpha", "--platform", "linux-64", "--channel", "conda-forge"},
+		{"project", "list"},
+		{"project", "show", "alpha"},
+		{"project", "rename", "alpha", "beta"},
+		{"project", "rename", "alpha", "gamma"},
+		{"project", "show", "alpha"},
+		{"project", "delete", "gamma"},
+		{"project", "delete", "beta", "--delete-files", "--force"},
+		{"project", "list"},
+	}
+
+	out := make([]commandResult, len(scripts))
+	for i, args := range scripts {
+		stdout, stderr, _, err := runCLIFull(t, t.Context(), strings.NewReader(""), args...)
+
+		r := commandResult{stdout: normalize(stdout), stderr: normalize(stderr)}
+		if err != nil {
+			r.err = normalize(err.Error())
+		}
+
+		out[i] = r
+	}
+
+	return out
+}
+
+// normalizer replaces the data directory, projects directory, UUIDs,
+// version IDs and times in command output.
+func normalizer(dataDir, projectsDir string) func(string) string {
+	return func(s string) string {
+		s = strings.ReplaceAll(s, projectsDir, "<projects>")
+		s = strings.ReplaceAll(s, dataDir, "<data>")
+		s = uuidPattern.ReplaceAllString(s, "<uuid>")
+		s = shortVersionPattern.ReplaceAllString(s, "<version>")
+		s = datePattern.ReplaceAllString(s, "<time>")
+
+		return s
+	}
+}
+
+// TestProjectCommandsRouted: while an app owns the database, every project
+// command goes through its client API, in a second process, and prints the
+// same output, returns the same errors and exit codes, as when it runs in
+// this process.
+func TestProjectCommandsRouted(t *testing.T) {
+	// In this process.
+	dataDir := setupCLI(t)
+	inProcess := runScript(t, normalizer(dataDir, os.Getenv(setup.EnvProjectsDir)))
+
+	// Through a second process that owns another data directory.
+	dataDir = setupCLI(t)
+	projectsDir := os.Getenv(setup.EnvProjectsDir)
+	startOwnerHelper(t)
+
+	routed := runScript(t, normalizer(dataDir, projectsDir))
+
+	for i := range inProcess {
+		if inProcess[i] != routed[i] {
+			t.Errorf("command %d differs:\nin process: %+v\nrouted:     %+v", i, inProcess[i], routed[i])
+		}
+	}
+
+	// The commands did their work, and the expected errors happened.
+	wantErr := map[int]string{2: "name is already taken", 5: "name is already taken", 7: "not found"}
+	for i, r := range routed {
+		if want, ok := wantErr[i]; ok != (r.err != "") || !strings.Contains(r.err, want) {
+			t.Errorf("command %d: error %q, want %q", i, r.err, want)
+		}
+	}
+
+	if last := routed[len(routed)-1]; last.stderr == "" || !strings.Contains(last.stderr, "No tracked projects") {
+		t.Errorf("the last list printed %+v, want no projects", last)
+	}
+
+	// The routed commands never opened this process's database: the helper
+	// owns it. The data directory holds the helper's database, and the
+	// helper still holds the lock.
+	if _, err := jobs.TryAcquireOwner(dataDir); !errors.Is(err, jobs.ErrOwnerLockHeld) {
+		t.Fatalf("the helper must still own %s: %v", dataDir, err)
+	}
+}
+
+// TestProjectCommandsRoutedErrorsAreTyped: an error from the client API
+// matches the SDK's error with errors.Is, as on the in-process path.
+func TestProjectCommandsRoutedErrorsAreTyped(t *testing.T) {
+	setupCLI(t)
+	startOwnerHelper(t)
+
+	createDemo(t, "demo")
+	createDemo(t, "other")
+
+	_, _, err := runCLI(t, "project", "rename", "demo", "other")
+	if !errors.Is(err, local.ErrNameTaken) {
+		t.Errorf("rename to a taken name: error %v, want ErrNameTaken", err)
+	}
+
+	if _, _, err := runCLI(t, "project", "show", "nosuch"); !errors.Is(err, local.ErrNotFound) {
+		t.Errorf("show of a missing project: error %v, want ErrNotFound", err)
+	}
+
+	if _, _, err := runCLI(t, "project", "create", "third", "--from-file", writeManifest(t, "[workspace]\nchannels = [\"conda-forge\"]\n")); !errors.Is(err, local.ErrNoPlatform) {
+		t.Errorf("create with no platform: error %v, want ErrNoPlatform", err)
+	}
+}
+
+func writeManifest(t *testing.T, content string) string {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "pixi.toml")
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	return path
+}
+
+// TestProjectCommandsVersionMismatch: a CLI and an owner whose client API
+// versions do not work together fail at once, before anything is sent,
+// with a message that names both versions and what to upgrade.
+func TestProjectCommandsVersionMismatch(t *testing.T) {
+	major, minor, ok := parseAPIVersion(api.ClientAPIVersion)
+	if !ok {
+		t.Fatalf("api.ClientAPIVersion %q", api.ClientAPIVersion)
+	}
+
+	tests := []struct {
+		name, owner, upgrade string
+	}{
+		{"older major", fmt.Sprintf("%d.%d", major-1, minor), "upgrade nebi-web"},
+		{"newer major", fmt.Sprintf("%d.0", major+1), "upgrade this nebi CLI"},
+		{"unreadable", "v9", "upgrade this nebi CLI"},
+	}
+	if minor > 0 {
+		tests = append(tests, struct{ name, owner, upgrade string }{"older minor", fmt.Sprintf("%d.%d", major, minor-1), "upgrade nebi-web"})
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dataDir := setupCLI(t)
+			startOwnerHelper(t, ownerHelperAPIEnv+"="+tt.owner)
+
+			ctx, cancel := context.WithTimeout(t.Context(), timeout)
+			defer cancel()
+
+			_, _, _, err := runCLIFull(t, ctx, strings.NewReader(""), "project", "list")
+			if !errors.Is(err, ErrIncompatibleOwner) {
+				t.Fatalf("error %v, want ErrIncompatibleOwner", err)
+			}
+
+			for _, want := range []string{fmt.Sprintf("%q", tt.owner), fmt.Sprintf("%q", api.ClientAPIVersion), tt.upgrade} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q, want %q", err, want)
+				}
+			}
+
+			if _, err := os.Stat(filepath.Join(dataDir, setup.DatabaseFile)); err != nil {
+				t.Errorf("the helper's database: %v", err)
+			}
+		})
+	}
+}
+
+func TestCheckClientAPIVersion(t *testing.T) {
+	major, minor, _ := parseAPIVersion(api.ClientAPIVersion)
+
+	for _, v := range []string{api.ClientAPIVersion, fmt.Sprintf("%d.%d", major, minor+1)} {
+		if err := checkClientAPIVersion(jobs.OwnerInfo{Kind: jobs.OwnerDesktop, PID: 1, ClientAPIVersion: v}); err != nil {
+			t.Errorf("owner %s: %v, want it to work with %s", v, err, api.ClientAPIVersion)
+		}
+	}
+
+	for _, v := range []string{"", "2", "2.x", "-1.0", fmt.Sprintf("%d.0", major+1)} {
+		if err := checkClientAPIVersion(jobs.OwnerInfo{Kind: jobs.OwnerDesktop, PID: 1, ClientAPIVersion: v}); !errors.Is(err, ErrIncompatibleOwner) {
+			t.Errorf("owner %q: %v, want ErrIncompatibleOwner", v, err)
+		}
+	}
+}
+
+// TestCodeErrorsCoverProjectCodes: every project error code the server
+// can return matches its SDK error on the routed path.
+func TestCodeErrorsCoverProjectCodes(t *testing.T) {
+	for code, target := range map[string]error{
+		api.CodeNotFound: local.ErrNotFound, api.CodeInvalidName: local.ErrInvalidName,
+		api.CodeNoPlatform: local.ErrNoPlatform, api.CodeInvalidManifest: local.ErrInvalidManifest,
+		api.CodeInvalidTag: local.ErrInvalidTag, api.CodeInvalidPath: local.ErrInvalidPath,
+		api.CodeNameTaken: local.ErrNameTaken, api.CodePathTaken: local.ErrPathTaken,
+		api.CodePathNotEmpty: local.ErrPathNotEmpty, api.CodeProtectedPath: local.ErrProtectedPath,
+		api.CodeProjectBusy: local.ErrProjectBusy,
+	} {
+		if err := error(&APIError{Code: code}); !errors.Is(err, target) {
+			t.Errorf("code %s does not match %v", code, target)
+		}
+	}
+}
+
+var (
+	uuidPattern         = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+	shortVersionPattern = regexp.MustCompile(`\b[0-9a-f]{7,64}\b`)
+	datePattern         = regexp.MustCompile(`\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})?`)
+)

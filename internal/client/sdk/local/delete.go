@@ -124,27 +124,7 @@ func (s *Service) DeleteProject(ctx context.Context, id uuid.UUID, opts DeletePr
 	}
 
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := deletePendingRestores(tx, id); err != nil {
-			return err
-		}
-		if err := deleteProjectVersions(tx, id); err != nil {
-			return err
-		}
-		// An import that could not be undone leaves its record with the
-		// project. It must not outlive the project: RecoverImports would
-		// remove whatever is at its path by then.
-		if err := tx.Delete(&pendingImport{}, "project_id = ?", id).Error; err != nil {
-			return fmt.Errorf("deleting the import record: %w", err)
-		}
-		for _, hook := range s.deleteHooks {
-			if err := hook(tx, id); err != nil {
-				return err
-			}
-		}
-		if err := tx.Delete(&Project{}, "id = ?", id).Error; err != nil {
-			return fmt.Errorf("deleting project row: %w", err)
-		}
-		return nil
+		return s.deleteProjectRows(tx, id)
 	})
 	if err != nil {
 		restore()
@@ -163,6 +143,33 @@ func (s *Service) DeleteProject(ctx context.Context, id uuid.UUID, opts DeletePr
 	// removal job is not kept for it either.
 	_ = s.jobs.ProjectDeleted(context.WithoutCancel(ctx), id)
 	return job, err
+}
+
+// deleteProjectRows deletes, in tx, the project row and every row that
+// belongs to it: its pending restores, its versions and tags, its
+// pendingImport record and the rows of the DeleteHooks.
+func (s *Service) deleteProjectRows(tx *gorm.DB, id uuid.UUID) error {
+	if err := deletePendingRestores(tx, id); err != nil {
+		return err
+	}
+	if err := deleteProjectVersions(tx, id); err != nil {
+		return err
+	}
+	// An import that could not be undone leaves its record with the
+	// project. It must not outlive the project: RecoverImports would
+	// remove whatever is at its path by then.
+	if err := tx.Delete(&pendingImport{}, "project_id = ?", id).Error; err != nil {
+		return fmt.Errorf("deleting the import record: %w", err)
+	}
+	for _, hook := range s.deleteHooks {
+		if err := hook(tx, id); err != nil {
+			return err
+		}
+	}
+	if err := tx.Delete(&Project{}, "id = ?", id).Error; err != nil {
+		return fmt.Errorf("deleting project row: %w", err)
+	}
+	return nil
 }
 
 // submitRemoval submits the job that removes a deleted project's

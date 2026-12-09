@@ -429,21 +429,7 @@ func (s *Service) abandonImport(ctx context.Context, projectID uuid.UUID) error 
 		return err
 	}
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := deleteProjectVersions(tx, projectID); err != nil {
-			return err
-		}
-		for _, hook := range s.deleteHooks {
-			if err := hook(tx, projectID); err != nil {
-				return err
-			}
-		}
-		if err := tx.Delete(&pendingImport{}, "project_id = ?", projectID).Error; err != nil {
-			return fmt.Errorf("deleting the import record: %w", err)
-		}
-		if err := tx.Delete(&Project{}, "id = ?", projectID).Error; err != nil {
-			return fmt.Errorf("deleting project row: %w", err)
-		}
-		return nil
+		return s.deleteProjectRows(tx, projectID)
 	})
 	if err != nil {
 		return err

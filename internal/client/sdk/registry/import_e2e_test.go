@@ -138,6 +138,30 @@ func testImportEndToEnd(t *testing.T, reg *testRegistry) {
 		}
 	})
 
+	t.Run("publish, then import", func(t *testing.T) {
+		src, v := e.createProject("source")
+		done := e.publish(src.ID, v.ID, PublishTarget{RegistryID: saved.ID, Repository: "team/source", Tag: "v1"})
+		if done.Status != jobs.StatusCompleted {
+			t.Fatalf("publish job = %+v\n%s", done, e.logs(done.ID))
+		}
+		row := e.row(src.ID, v.ID, saved.ID)
+
+		p, job := e.importAndWait(ImportProjectRequest{Reference: reg.host + "/team/source:v1", Name: "republished"})
+		if job.Status != jobs.StatusCompleted {
+			t.Fatalf("import job = %+v\n%s", job, e.logs(job.ID))
+		}
+		got, err := e.local.ResolveVersion(ctx, p.ID, "latest")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Manifest != v.Manifest || got.Lock != v.Lock {
+			t.Errorf("the imported version %s does not hold the files of the published version %s", got.ID, v.ID)
+		}
+		if !strings.Contains(e.logs(job.ID), row.Digest) {
+			t.Errorf("the import did not fetch the published digest %s:\n%s", row.Digest, e.logs(job.ID))
+		}
+	})
+
 	t.Run("refused credentials", func(t *testing.T) {
 		wrong := "not-" + secret
 		if _, err := e.svc.UpdateRegistry(ctx, UpdateRegistryRequest{ID: saved.ID, Secret: &wrong}); err != nil {

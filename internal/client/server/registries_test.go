@@ -99,12 +99,17 @@ type regEnv struct {
 	checked  []registry.RegistryConfig
 }
 
-// checkRegistry is a Registry whose Check returns the env's checkErr. The
-// registry routes call nothing else on it.
+// checkRegistry is a Registry whose Check returns the env's checkErr, and
+// which knows nothing of what its store can do. The registry routes call
+// nothing else on it.
 type checkRegistry struct {
 	registry.Registry
 	cfg registry.RegistryConfig
 	env *regEnv
+}
+
+func (checkRegistry) Capabilities() registry.Capabilities {
+	return registry.Capabilities{Delete: registry.Unknown, Browse: registry.Unknown}
 }
 
 func (c checkRegistry) Check(context.Context) error {

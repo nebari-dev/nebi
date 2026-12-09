@@ -24,9 +24,9 @@
 //     registry.Service. A NEBI_SECRETS_KEY that cannot be used is logged
 //     and does not stop the start: the registry requests that need a
 //     secret report it.
-//  7. It runs RecoverDeletes, RecoverInPlaceSolves and RecoverImports. A CLI command that
-//     takes the owner lock runs them too (internal/client/cli); nothing
-//     runs them without the lock.
+//  7. It runs RecoverDeletes, RecoverInPlaceSolves, RecoverImports and
+//     RecoverPublications. A CLI command that takes the owner lock runs
+//     them too (internal/client/cli); nothing runs them without the lock.
 //  8. It publishes owner.json again, with the address and the session
 //     token.
 //  9. It serves the client API, behind the token, and the client UI.
@@ -364,6 +364,9 @@ func (i *Instance) recover(ctx context.Context) {
 	}
 	if err := i.svc.RecoverImports(ctx); err != nil {
 		i.logger.Warn("removing what interrupted imports left behind", "error", err)
+	}
+	if err := i.regs.RecoverPublications(ctx); err != nil {
+		i.logger.Warn("repairing the records of interrupted publishes and unpublishes", "error", err)
 	}
 }
 

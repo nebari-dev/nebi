@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"fmt"
+	"os"
 
 	"github.com/google/uuid"
 
@@ -33,6 +35,14 @@ func (s *service) registrySDK() (*registry.Service, error) {
 	}
 
 	s.regs, s.secrets = regs, secrets
+
+	// As boot's recover does at startup. This process holds the owner lock,
+	// so a publication left in publishing or unpublishing has no job. A
+	// failure is not fatal: the records stay, and the next start tries
+	// again.
+	if err := regs.RecoverPublications(context.Background()); err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: unable to repair the records of interrupted publishes and unpublishes: %v\n", err)
+	}
 
 	return regs, nil
 }

@@ -37,6 +37,9 @@ func setupCLI(t *testing.T) string {
 	t.Setenv(setup.EnvProjectsDir, t.TempDir())
 	// setup.FindPixi returns the variable as it is, so no pixi is looked up.
 	t.Setenv(setup.EnvPixiPath, "fake-pixi")
+	// Registry passwords go to the mock keyring (see TestMain), whatever
+	// the environment the tests run in sets.
+	t.Setenv(setup.EnvSecretsKey, "")
 
 	orig := newPixiRunner
 	newPixiRunner = func(context.Context, string) (local.PixiRunner, error) { return fakePixi{}, nil }
@@ -245,12 +248,12 @@ func TestProjectCommandWaitsThenRuns(t *testing.T) {
 
 	status := newSyncBuffer()
 	type opened struct {
-		s   projects
+		s   handle
 		err error
 	}
 	done := make(chan opened, 1)
 	go func() {
-		s, err := openProjects(t.Context(), status)
+		s, err := openHandle(t.Context(), status)
 		done <- opened{s, err}
 	}()
 

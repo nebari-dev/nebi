@@ -11,12 +11,19 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
+	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"gorm.io/gorm"
 )
 
-// Options configures a Service. DB and Secrets are required.
+// Options configures a Service. DB, Secrets and Local are required.
 type Options struct {
 	DB *gorm.DB
+	// Local is the project SDK over the same database. Publish reads a
+	// version's files through it, import creates its project through it,
+	// and the publish and unpublish jobs go to its job runner
+	// (local.Service.SubmitWhenIdle), the one its busy check reads.
+	// sdk/local does not import this package.
+	Local *local.Service
 	// Secrets keeps registry passwords and tokens. The composition roots
 	// read NEBI_SECRETS_KEY and pass OpenSecretStore's result; tests pass
 	// an in-memory one.
@@ -30,6 +37,7 @@ type Options struct {
 // Service is the registry SDK.
 type Service struct {
 	db          *gorm.DB
+	local       *local.Service
 	secrets     SecretStore
 	newRegistry func(RegistryConfig) (Registry, error)
 
@@ -38,20 +46,21 @@ type Service struct {
 	mu sync.Mutex
 }
 
-// New returns a Service. The client_registries table must exist; see
-// Migrate.
+// New returns a Service. Its tables must exist; see Migrate.
 func New(opts Options) (*Service, error) {
 	switch {
 	case opts.DB == nil:
 		return nil, errors.New("registry: Options.DB is required")
 	case opts.Secrets == nil:
 		return nil, errors.New("registry: Options.Secrets is required")
+	case opts.Local == nil:
+		return nil, errors.New("registry: Options.Local is required")
 	}
 	newRegistry := opts.NewRegistry
 	if newRegistry == nil {
 		newRegistry = NewRegistry
 	}
-	return &Service{db: opts.DB, secrets: opts.Secrets, newRegistry: newRegistry}, nil
+	return &Service{db: opts.DB, local: opts.Local, secrets: opts.Secrets, newRegistry: newRegistry}, nil
 }
 
 // AddRegistryRequest describes a registry to add.
@@ -76,6 +85,9 @@ type UpdateRegistryRequest struct {
 	Username  *string
 	// Secret: nil leaves the stored secret alone, "" deletes it.
 	Secret *string
+	// ResetUnpublish sets RegistryRecord.Unpublish back to unknown, for a
+	// registry whose settings changed since an unpublish settled it.
+	ResetUnpublish bool
 }
 
 // String masks Secret, so a request can be printed or logged. A pointer to
@@ -119,8 +131,8 @@ func (r UpdateRegistryRequest) String() string {
 		masked := "***"
 		secret = &masked
 	}
-	return fmt.Sprintf("{ID:%s Name:%s Namespace:%s Username:%s Secret:%s}",
-		r.ID, show(r.Name), show(r.Namespace), show(r.Username), show(secret))
+	return fmt.Sprintf("{ID:%s Name:%s Namespace:%s Username:%s Secret:%s ResetUnpublish:%t}",
+		r.ID, show(r.Name), show(r.Namespace), show(r.Username), show(secret), r.ResetUnpublish)
 }
 
 // GoString masks Secret for %#v.
@@ -267,6 +279,14 @@ func (s *Service) AddRegistry(ctx context.Context, req AddRegistryRequest) (*Reg
 		Namespace: namespace,
 		Username:  req.Username,
 	}
+	// Whether the registry deletes is known without asking it only for the
+	// hosts in the implementation's table; any other starts unknown, and
+	// the first unpublish settles it.
+	impl, err := s.newRegistry(registryConfig(&reg, req.Secret))
+	if err != nil {
+		return nil, err
+	}
+	reg.Unpublish = knownSupport(impl.Capabilities().Delete)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -311,6 +331,25 @@ func (s *Service) ListRegistries(ctx context.Context) ([]RegistrySummary, error)
 	return out, nil
 }
 
+// SecretStoreKind is the Kind of the secret store the service keeps
+// secrets in, which GET /registries and nebi registry list report.
+func (s *Service) SecretStoreKind() string { return s.secrets.Kind() }
+
+// RegistryNamed returns the registry called name. Unlike ListRegistries and
+// GetRegistry it does not read the secret store, so naming a registry
+// neither opens the store nor fails when NEBI_SECRETS_KEY can't be used. A
+// name no registry has is ErrNotFound.
+func (s *Service) RegistryNamed(ctx context.Context, name string) (*RegistryRecord, error) {
+	var reg RegistryRecord
+	if err := s.db.WithContext(ctx).First(&reg, "name = ?", name).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("%w: %s", ErrNotFound, name)
+		}
+		return nil, fmt.Errorf("reading registry: %w", err)
+	}
+	return &reg, nil
+}
+
 // GetRegistry returns the registry with the given ID. As in
 // ListRegistries, a stored secret that cannot be read shows as none.
 func (s *Service) GetRegistry(ctx context.Context, id uuid.UUID) (*RegistrySummary, error) {
@@ -322,7 +361,7 @@ func (s *Service) GetRegistry(ctx context.Context, id uuid.UUID) (*RegistrySumma
 }
 
 // UpdateRegistry changes a registry's name, namespace, username or
-// secret. A changed namespace only changes the default for later
+// secret, and can set its Unpublish value back to unknown. A changed namespace only changes the default for later
 // publishes. If the secret store cannot be read or written, nothing is
 // changed and the store's error is returned, as in AddRegistry.
 //
@@ -363,6 +402,9 @@ func (s *Service) UpdateRegistry(ctx context.Context, req UpdateRegistryRequest)
 	if req.Username != nil {
 		reg.Username = *req.Username
 	}
+	if req.ResetUnpublish {
+		reg.Unpublish = Unknown
+	}
 	// As in AddRegistry, the secret is written before the row, and put
 	// back if the row cannot be written.
 	prevSecret, err := s.secret(reg.ID)
@@ -384,12 +426,18 @@ func (s *Service) UpdateRegistry(ctx context.Context, req UpdateRegistryRequest)
 		hasSecret = *req.Secret != ""
 	}
 	reg.UpdatedAt = db.NowFunc()
-	res := db.Model(&RegistryRecord{}).Where("id = ?", reg.ID).Updates(map[string]any{
+	updates := map[string]any{
 		"name":       reg.Name,
 		"namespace":  reg.Namespace,
 		"username":   reg.Username,
 		"updated_at": reg.UpdatedAt,
-	})
+	}
+	// Unpublish is written only when it is reset: an unpublish job sets it
+	// without the service's lock, and a value read above may be stale.
+	if req.ResetUnpublish {
+		updates["unpublish"] = Unknown
+	}
+	res := db.Model(&RegistryRecord{}).Where("id = ?", reg.ID).Updates(updates)
 	restoreTo := prevSecret
 	switch {
 	case res.Error != nil:
@@ -411,7 +459,8 @@ func (s *Service) UpdateRegistry(ctx context.Context, req UpdateRegistryRequest)
 
 // RemoveRegistry deletes a registry and its secret. If the secret cannot
 // be deleted, the registry is kept and the store's error is returned, as in
-// AddRegistry.
+// AddRegistry. Its publications are kept with RegistryID nil: what was
+// published stays in the registry, and the rows still say where.
 //
 // A registry whose stored secret cannot be read, because its entry in the
 // store is damaged, is removed all the same, with that entry. With the
@@ -437,7 +486,16 @@ func (s *Service) RemoveRegistry(ctx context.Context, id uuid.UUID) error {
 	if err := s.putSecret(id, ""); err != nil {
 		return err
 	}
-	if err := db.Delete(&RegistryRecord{}, "id = ?", id).Error; err != nil {
+	// The registry's publications are kept, with no registry, so the
+	// Published badge still shows where each version went. Their reference
+	// is copied on the row, so they read the same without the registry.
+	err = db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&Publication{}).Where("registry_id = ?", id).Update("registry_id", nil).Error; err != nil {
+			return fmt.Errorf("detaching the registry's publications: %w", err)
+		}
+		return tx.Delete(&RegistryRecord{}, "id = ?", id).Error
+	})
+	if err != nil {
 		err = fmt.Errorf("removing registry: %w", err)
 		if prevSecret != "" {
 			err = s.restoreSecret(err, id, prevSecret)
@@ -461,19 +519,40 @@ func (s *Service) RemoveRegistry(ctx context.Context, id uuid.UUID) error {
 // The secret itself is needed, so a stored secret that cannot be read is
 // an error here, as is a wrong NEBI_SECRETS_KEY.
 func (s *Service) CheckRegistry(ctx context.Context, id uuid.UUID) error {
-	rec, err := getRegistry(s.db.WithContext(ctx), id)
-	if err != nil {
-		return err
-	}
-	secret, err := s.secret(id)
-	if err != nil {
-		return err
-	}
-	reg, err := s.newRegistry(registryConfig(rec, secret))
+	_, reg, err := s.openRegistry(ctx, id)
 	if err != nil {
 		return err
 	}
 	return reg.Check(ctx)
+}
+
+// knownSupport returns s when it is one of the three Support values, and
+// Unknown otherwise, so a value no caller expects is never stored.
+func knownSupport(s Support) Support {
+	switch s {
+	case Supported, Unsupported:
+		return s
+	default:
+		return Unknown
+	}
+}
+
+// openRegistry returns a saved registry and a Registry built from it and
+// its secret.
+func (s *Service) openRegistry(ctx context.Context, id uuid.UUID) (*RegistryRecord, Registry, error) {
+	rec, err := getRegistry(s.db.WithContext(ctx), id)
+	if err != nil {
+		return nil, nil, err
+	}
+	secret, err := s.secret(id)
+	if err != nil {
+		return nil, nil, err
+	}
+	reg, err := s.newRegistry(registryConfig(rec, secret))
+	if err != nil {
+		return nil, nil, err
+	}
+	return rec, reg, nil
 }
 
 // registryConfig is what a Registry needs to connect to a saved registry.

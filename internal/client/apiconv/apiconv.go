@@ -13,6 +13,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
+	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
 )
 
 // Job returns j as the API's job, with the name of its project.
@@ -78,4 +79,71 @@ func nullableID(uid *uuid.UUID) *string {
 	s := uid.String()
 
 	return &s
+}
+
+// Registry returns r as the API's registry. Every registry the API and
+// the CLI print goes through it, so a field added to the API's registry is
+// set here, once. The secret is not in r and never in the result.
+func Registry(r registry.RegistrySummary) api.Registry {
+	return api.Registry{
+		ID:        r.ID.String(),
+		Name:      r.Name,
+		Host:      r.Host,
+		PlainHTTP: r.PlainHTTP,
+		Namespace: r.Namespace,
+		Username:  r.Username,
+		HasSecret: r.HasSecret,
+		Unpublish: string(r.Unpublish),
+		CreatedAt: r.CreatedAt,
+		UpdatedAt: r.UpdatedAt,
+	}
+}
+
+// RegistryList returns regs as the body of GET /registries, with the Kind
+// of the secret store they are kept in.
+func RegistryList(regs []registry.RegistrySummary, secretStore string) api.RegistryList {
+	out := api.RegistryList{Registries: make([]api.Registry, len(regs)), SecretStore: secretStore}
+	for i, r := range regs {
+		out.Registries[i] = Registry(r)
+	}
+	return out
+}
+
+// PublishDefaults returns d as the body of GET
+// /projects/{id}/versions/{ref}/publish-defaults.
+func PublishDefaults(d *registry.PublishDefaults) api.PublishDefaults {
+	out := api.PublishDefaults{VersionID: d.VersionID, Targets: make([]api.PublishTarget, len(d.Targets))}
+	for i, t := range d.Targets {
+		out.Targets[i] = api.PublishTarget{RegistryID: t.RegistryID.String(), Repository: t.Repository, Tag: t.Tag}
+	}
+	return out
+}
+
+// Publication returns p as the API's publication. Its project and times
+// are not part of the API's type: a publication is read through its
+// project.
+func Publication(p registry.Publication) api.Publication {
+	return api.Publication{
+		ID:         p.ID.String(),
+		VersionID:  p.VersionID,
+		RegistryID: nullableID(p.RegistryID),
+		Host:       p.Host,
+		Repository: p.Repository,
+		Tag:        p.Tag,
+		Digest:     p.Digest,
+		Status:     string(p.Status),
+		ErrorCode:  p.ErrorCode,
+		Error:      p.Error,
+		JobID:      nullableID(p.JobID),
+	}
+}
+
+// PublicationList returns pubs as the body of GET
+// /projects/{id}/publications.
+func PublicationList(pubs []registry.Publication) api.PublicationList {
+	out := api.PublicationList{Publications: make([]api.Publication, len(pubs))}
+	for i, p := range pubs {
+		out.Publications[i] = Publication(p)
+	}
+	return out
 }

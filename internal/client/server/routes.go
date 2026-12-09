@@ -6,6 +6,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
+	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
 )
 
 // routes registers every route of the client API, relative to Prefix. A
@@ -29,6 +30,24 @@ func (s *server) routes(r *router) {
 	r.handle(http.MethodGet, "/projects/{id}", s.projectGet)
 	r.handle(http.MethodPatch, "/projects/{id}", s.projectRename)
 	r.handle(http.MethodDelete, "/projects/{id}", s.projectDelete)
+
+	r.handle(http.MethodGet, "/registries", s.registryList)
+	r.handle(http.MethodPost, "/registries", s.registryAdd)
+	r.handle(http.MethodGet, "/registries/{id}", s.registryGet)
+	r.handle(http.MethodPatch, "/registries/{id}", s.registryUpdate)
+	r.handle(http.MethodDelete, "/registries/{id}", s.registryRemove)
+	r.handle(http.MethodPost, "/registries/{id}/check", s.registryCheck)
+
+	r.handle(http.MethodGet, "/projects/{id}/versions/{ref}/publish-defaults", s.publishDefaults)
+	r.handle(http.MethodPost, "/projects/{id}/versions/{ref}/publish", s.publish)
+	r.handle(http.MethodGet, "/projects/{id}/publications", s.publicationList)
+	r.handle(http.MethodPost, "/publications/{id}/unpublish", s.unpublish)
+	r.handle(http.MethodDelete, "/publications/{id}", s.publicationForget)
+
+	r.handle(http.MethodGet, "/registry-bundles/inspect", s.bundleInspect)
+	r.handle(http.MethodPost, "/projects/import-from-registry", s.projectImportFromRegistry)
+	r.handle(http.MethodGet, "/registries/{id}/repositories", s.registryRepositories)
+	r.handle(http.MethodGet, "/registries/{id}/tags", s.registryTags)
 }
 
 // errorTable maps every SDK error the handlers return to a status and a
@@ -49,4 +68,44 @@ var errorTable = []errorMapping{
 	{Err: local.ErrPathNotEmpty, Status: http.StatusConflict, Code: api.CodePathNotEmpty},
 	{Err: local.ErrProtectedPath, Status: http.StatusConflict, Code: api.CodeProtectedPath},
 	{Err: local.ErrProjectBusy, Status: http.StatusConflict, Code: api.CodeProjectBusy, Details: busyDetails},
+	{Err: local.ErrAmbiguousVersion, Status: http.StatusConflict, Code: api.CodeAmbiguousVersion},
+	// A malformed version ref, such as a prefix too short to look up.
+	{Err: local.ErrInvalidRequest, Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidRequest},
+
+	// A publish target naming a registry that does not exist carries its
+	// index, as the errors about one target below do.
+	{Err: registry.ErrNotFound, Status: http.StatusNotFound, Code: api.CodeNotFound, Details: targetDetails},
+	{Err: registry.ErrNameTaken, Status: http.StatusConflict, Code: api.CodeNameTaken},
+	{Err: registry.ErrInvalidRegistry, Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidRegistry},
+	// The two errors the user fixes by setting NEBI_SECRETS_KEY come before
+	// ErrSecretStore: a failed write that could not be undone joins the
+	// store's error to the first one, and the key is what to fix.
+	{Err: registry.ErrNoSecretStore, Status: http.StatusConflict, Code: api.CodeSecretStoreNotConfigured},
+	{Err: registry.ErrSecretKey, Status: http.StatusConflict, Code: api.CodeSecretKeyInvalid},
+	{Err: registry.ErrSecretStore, Status: http.StatusInternalServerError, Code: api.CodeSecretStoreUnavailable},
+	// A registry that refuses the credentials is a 409, not a 401: a 401
+	// means the caller's session token is bad.
+	{Err: registry.ErrAuthFailed, Status: http.StatusConflict, Code: api.CodeRegistryAuthFailed},
+	{Err: registry.ErrUnreachable, Status: http.StatusBadGateway, Code: api.CodeRegistryUnreachable},
+	{Err: registry.ErrInvalidReference, Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidReference, Details: targetDetails},
+	// The errors about one target of a publish carry its index, so a form
+	// can mark the right row.
+	{Err: registry.ErrInvalidTarget, Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidTarget, Details: targetDetails},
+	{Err: registry.ErrReferenceTaken, Status: http.StatusConflict, Code: api.CodeReferenceTaken, Details: targetDetails},
+	{Err: registry.ErrAlreadyPublished, Status: http.StatusConflict, Code: api.CodeAlreadyPublished, Details: targetDetails},
+	{Err: registry.ErrNotPublished, Status: http.StatusConflict, Code: api.CodeNotPublished},
+	{Err: registry.ErrRegistryRemoved, Status: http.StatusConflict, Code: api.CodeRegistryRemoved},
+	{Err: registry.ErrUnpublishUnsupported, Status: http.StatusConflict, Code: api.CodeUnpublishUnsupported},
+
+	{Err: registry.ErrAmbiguousRegistry, Status: http.StatusConflict, Code: api.CodeAmbiguousRegistry, Details: ambiguousDetails},
+	{Err: registry.ErrReferenceNotFound, Status: http.StatusNotFound, Code: api.CodeReferenceNotFound},
+	// A registry that refuses access is a 409, as one that refuses the
+	// credentials is.
+	{Err: registry.ErrDenied, Status: http.StatusConflict, Code: api.CodeRegistryDenied},
+	{Err: registry.ErrNotNebiBundle, Status: http.StatusUnprocessableEntity, Code: api.CodeNotNebiBundle},
+	{Err: registry.ErrBundleTooLarge, Status: http.StatusUnprocessableEntity, Code: api.CodeBundleTooLarge},
+	// A bundle whose bytes do not match their hashes is the registry's
+	// fault, as an unreachable registry is.
+	{Err: registry.ErrBundleCorrupt, Status: http.StatusBadGateway, Code: api.CodeBundleCorrupt},
+	{Err: registry.ErrBrowseUnsupported, Status: http.StatusConflict, Code: api.CodeBrowseUnsupported},
 }

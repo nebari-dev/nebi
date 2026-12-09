@@ -80,7 +80,7 @@ func (s *Service) CreateProject(ctx context.Context, req CreateProjectRequest) (
 	if err != nil {
 		return nil, nil, err
 	}
-	dir, err := s.createPath(req)
+	dir, err := s.projectPath(req.Name, req.Path)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -188,19 +188,6 @@ func hasPlatform(platforms []string) bool {
 		}
 	}
 	return false
-}
-
-// createPath returns the absolute, symlink-resolved project directory, or
-// ErrInvalidPath when req.Path cannot be resolved.
-func (s *Service) createPath(req CreateProjectRequest) (string, error) {
-	if req.Path == "" {
-		return s.DefaultProjectPath(req.Name)
-	}
-	dir, err := normalizePath(req.Path)
-	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrInvalidPath, err)
-	}
-	return dir, nil
 }
 
 // checkPathFree returns ErrPathTaken when a project already tracks dir, a

@@ -29,9 +29,17 @@ type RegistryRecord struct {
 	Username string `json:"username"`
 	// Settings holds what only one kind needs, and no secrets. It is empty
 	// for OCI.
-	Settings  map[string]string `gorm:"serializer:json" json:"settings,omitempty"`
-	CreatedAt time.Time         `json:"created_at"`
-	UpdatedAt time.Time         `json:"updated_at"`
+	Settings map[string]string `gorm:"serializer:json" json:"settings,omitempty"`
+	// Unpublish says whether this registry can delete a published object.
+	// AddRegistry sets it from the implementation's table of known hosts
+	// (Capabilities().Delete), so it starts unknown for most registries. An
+	// unpublish that succeeds sets it to supported, and one the registry
+	// refuses as unsupported sets it to unsupported, after which Unpublish
+	// is refused without asking the registry. UpdateRegistry can set it
+	// back to unknown, for a registry whose settings changed.
+	Unpublish Support   `gorm:"not null;default:unknown" json:"unpublish"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // TableName keeps the client table apart from the server's registry tables.
@@ -47,14 +55,16 @@ type RegistrySummary struct {
 	HasSecret bool `json:"has_secret"`
 }
 
-// Migrate creates the client_registries table when it is missing. It is
-// idempotent.
+// Migrate creates the client_registries and client_publications tables
+// when they are missing. It is idempotent.
 func Migrate(db *gorm.DB) error {
-	if db.Migrator().HasTable(&RegistryRecord{}) {
-		return nil
-	}
-	if err := db.Migrator().CreateTable(&RegistryRecord{}); err != nil {
-		return fmt.Errorf("migrating client registry table: %w", err)
+	for _, model := range []any{&RegistryRecord{}, &Publication{}} {
+		if db.Migrator().HasTable(model) {
+			continue
+		}
+		if err := db.Migrator().CreateTable(model); err != nil {
+			return fmt.Errorf("migrating client registry tables: %w", err)
+		}
 	}
 	return nil
 }

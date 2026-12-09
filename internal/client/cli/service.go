@@ -15,6 +15,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/exec"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
+	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
 	"github.com/nebari-dev/nebi/internal/client/setup"
 )
 
@@ -28,11 +29,15 @@ var newPixiRunner = func(ctx context.Context, path string) (local.PixiRunner, er
 	return exec.New(ctx, exec.Options{PixiPath: path})
 }
 
-// service runs the project actions in this process, with the SDK, while
-// this process holds the owner lock. It is the projects of a command that
-// took the lock (see openProjects).
+// service runs a command's actions in this process, with the SDKs, while
+// this process holds the owner lock. It is the handle of a command that
+// took the lock (see openHandle). Its registry actions are in
+// registry_service.go.
 type service struct {
 	sdk *local.Service
+
+	// regs is the registry SDK, nil until registrySDK builds it.
+	regs *registry.Service
 
 	// What sdk needs, kept so close can shut it down in order.
 	owner  *jobs.Owner
@@ -54,8 +59,10 @@ type service struct {
 // imports_test.go).
 //
 // TODO: the order of the steps here and in close still mirrors boot.Start
-// and boot's closeRunner and closeStore by hand. If they drift apart, move
-// the runner and service setup into setup as well.
+// and boot's closeRunner and closeStore by hand, and so does the registry
+// SDK: registry.Migrate, the DeleteHooks and the secret store from
+// setup.OpenSecretStore (registrySDK). If they drift apart, move the
+// runner and service setup into setup as well.
 func newService(ctx context.Context, owner *jobs.Owner) (_ *service, err error) {
 	s := &service{owner: owner}
 	defer func() {
@@ -87,6 +94,10 @@ func newService(ctx context.Context, owner *jobs.Owner) (_ *service, err error) 
 		return nil, fmt.Errorf("migrating %s: %w", dbPath, err)
 	}
 
+	if err := registry.Migrate(s.db); err != nil {
+		return nil, fmt.Errorf("migrating %s: %w", dbPath, err)
+	}
+
 	s.runner = jobs.NewMemory(jobs.Options{})
 	pixi, err := newPixiRunner(ctx, pixiPath)
 	if err != nil {
@@ -98,6 +109,9 @@ func newService(ctx context.Context, owner *jobs.Owner) (_ *service, err error) 
 		Jobs:        s.runner,
 		Pixi:        pixi,
 		ProjectsDir: setup.ProjectsDir(),
+		// A project's publications go in the transaction that deletes
+		// the project.
+		DeleteHooks: []local.DeleteHook{registry.DeletePublications},
 	})
 	if err != nil {
 		return nil, err
@@ -180,6 +194,10 @@ func (s *service) recover(ctx context.Context) {
 
 	if err := s.sdk.RecoverInPlaceSolves(ctx); err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: unable to restore the files of interrupted version solves: %v\n", err)
+	}
+
+	if err := s.sdk.RecoverImports(ctx); err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: unable to remove what interrupted imports left behind: %v\n", err)
 	}
 }
 

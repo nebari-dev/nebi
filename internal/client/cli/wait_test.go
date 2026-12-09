@@ -23,6 +23,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
+	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
 	"github.com/nebari-dev/nebi/internal/client/server"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -63,6 +64,9 @@ func newOwner(t *testing.T) owner {
 	if err := local.Migrate(db); err != nil {
 		t.Fatal(err)
 	}
+	if err := registry.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
 	runner := jobs.NewMemory(jobs.Options{})
 	t.Cleanup(runner.Close)
 	svc, err := local.New(local.Options{DB: db, Jobs: runner, Pixi: fakePixi{}, ProjectsDir: t.TempDir()})
@@ -70,8 +74,16 @@ func newOwner(t *testing.T) owner {
 		t.Fatal(err)
 	}
 	t.Cleanup(svc.Close)
-	h, err := server.New(server.Options{Service: svc, Jobs: runner, Version: server.VersionInfo{NebiVersion: "test"},
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	secrets, err := registry.OpenSecretStore(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	regs, err := registry.New(registry.Options{DB: db, Local: svc, Secrets: secrets})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := server.New(server.Options{Service: svc, Jobs: runner, Registries: regs,
+		Version: server.VersionInfo{NebiVersion: "test"}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}

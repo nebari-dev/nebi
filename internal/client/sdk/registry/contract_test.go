@@ -137,7 +137,7 @@ func runContract(t *testing.T, newEnv func(t *testing.T) contractEnv) {
 		b := env.registry
 		a := bundle("a")
 		obj := mustPut(t, b, "team/env", "v1", a)
-		if obj.ID == "" || obj.ManifestSHA256 != sha256Hex(a.Manifest) || obj.LockSHA256 != sha256Hex(a.Lock) || obj.HasAssets {
+		if obj.ID == "" || obj.ManifestSHA256 != sha256Hex(a.Manifest) || obj.LockSHA256 != sha256Hex(a.Lock) {
 			t.Fatalf("Put returned %+v, want an ID and the hashes of the files", obj)
 		}
 		for _, ref := range []Ref{{Repository: "team/env", Tag: "v1"}, {Repository: "team/env", ID: obj.ID}} {

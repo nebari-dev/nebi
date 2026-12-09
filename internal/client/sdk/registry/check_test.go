@@ -14,12 +14,8 @@ import (
 // newRegistry, and its secret store.
 func newCheckService(t *testing.T, newRegistry func(RegistryConfig) (Registry, error)) (*Service, *memSecrets) {
 	t.Helper()
-	secrets := newMemSecrets()
-	svc, err := New(Options{DB: openTestDB(t), Secrets: secrets, NewRegistry: newRegistry})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	return svc, secrets
+	e := newTestEnv(t, func(o *Options) { o.NewRegistry = newRegistry })
+	return e.svc, e.secrets
 }
 
 // TestCheckRegistryGoesThroughTheRegistry checks that CheckRegistry builds
@@ -42,9 +38,12 @@ func TestCheckRegistryGoesThroughTheRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddRegistry: %v", err)
 	}
-	if len(built) != 0 || len(mem.Calls()) != 0 {
-		t.Fatalf("adding a registry built %d registries and made %d calls", len(built), len(mem.Calls()))
+	// Adding builds a Registry only to read its Capabilities, which make no
+	// request.
+	if len(mem.Calls()) != 0 {
+		t.Fatalf("adding a registry made %d calls", len(mem.Calls()))
 	}
+	built = nil
 
 	for _, id := range []uuid.UUID{withSecret.ID, anonymous.ID} {
 		if err := svc.CheckRegistry(ctx, id); err != nil {
@@ -101,6 +100,7 @@ func TestCheckRegistryWithoutARegistry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddRegistry: %v", err)
 	}
+	built = 0 // AddRegistry builds one to read its Capabilities
 
 	if err := svc.CheckRegistry(ctx, uuid.New()); !errors.Is(err, ErrNotFound) {
 		t.Errorf("CheckRegistry of an unknown registry: got %v, want ErrNotFound", err)

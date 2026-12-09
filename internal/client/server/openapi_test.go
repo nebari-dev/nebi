@@ -86,3 +86,37 @@ func TestOpenAPISpecJobEnums(t *testing.T) {
 		t.Errorf("spec job statuses %v, want jobs.Statuses() %v", got, statuses)
 	}
 }
+
+// A secret is write-only, and no example in the spec holds one: the secret
+// fields of the registry requests have no example, and no response type
+// has a secret field.
+func TestOpenAPISpecHasNoSecretExample(t *testing.T) {
+	var spec struct {
+		Definitions map[string]struct {
+			Properties map[string]map[string]json.RawMessage `json:"properties"`
+		} `json:"definitions"`
+	}
+	if err := json.Unmarshal([]byte(openapi.SwaggerInfoclientapi.ReadDoc()), &spec); err != nil {
+		t.Fatalf("decoding the generated spec: %v", err)
+	}
+	for _, name := range []string{"api.AddRegistryRequest", "api.UpdateRegistryRequest"} {
+		secret, ok := spec.Definitions[name].Properties["secret"]
+		if !ok {
+			t.Fatalf("the spec's %s has no secret", name)
+		}
+		if _, ok := secret["example"]; ok {
+			t.Errorf("the spec's %s.secret has an example", name)
+		}
+	}
+	for _, name := range []string{"api.Registry", "api.RegistryList"} {
+		def, ok := spec.Definitions[name]
+		if !ok {
+			t.Fatalf("the spec has no %s", name)
+		}
+		for prop := range def.Properties {
+			if strings.Contains(prop, "secret") && prop != "has_secret" && prop != "secret_store" {
+				t.Errorf("the response type %s has the field %s", name, prop)
+			}
+		}
+	}
+}

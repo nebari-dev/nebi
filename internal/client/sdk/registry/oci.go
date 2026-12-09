@@ -21,6 +21,7 @@ import (
 	"golang.org/x/sync/errgroup"
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/errdef"
+	orasregistry "oras.land/oras-go/v2/registry"
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
 	"oras.land/oras-go/v2/registry/remote/errcode"
@@ -29,7 +30,8 @@ import (
 // The bundle format: one OCI image manifest whose config marks a nebi
 // bundle and whose layers are pixi.toml and pixi.lock, told apart by media
 // type (#718). Bundles published by older clients may also carry asset
-// layers, whose path is the layer's title annotation. The values are the
+// layers, which are not read: a bundle is its pixi.toml and pixi.lock
+// (#719). The values are the
 // ones today's publish uses (internal/oci/publisher.go), so today's
 // `nebi import` and older releases read what this implementation stores.
 const (
@@ -86,6 +88,8 @@ type ociRegistry struct {
 	plainHTTP bool
 	anonymous bool
 	client    *auth.Client
+	// harbor is whether the registry is Harbor's, once isHarbor has asked.
+	harbor *bool
 	// maxPageSize is maxListPageSize; tests lower it to read a page over
 	// several requests.
 	maxPageSize int
@@ -110,6 +114,12 @@ func newOCIRegistry(cfg RegistryConfig, client *http.Client) (*ociRegistry, erro
 		b.client.Credential = auth.StaticCredential(cfg.Host, auth.Credential{Username: cfg.Username, Password: cfg.Secret})
 	}
 	return b, nil
+}
+
+// apiHost is the host the registry's API is at, as oras resolves it:
+// registry-1.docker.io for docker.io, and the saved host for any other.
+func (b *ociRegistry) apiHost() string {
+	return orasregistry.Reference{Registry: b.host}.Host()
 }
 
 // pingKey is the context key under which Check passes its pingTrace.
@@ -361,10 +371,64 @@ func (b *ociRegistry) fetchError(ctx context.Context, err error) error {
 	return b.mapError(ctx, err)
 }
 
+// deleteSupport is the table of known hosts: whether a registry host
+// deletes a manifest by digest (DELETE /v2/<repository>/manifests/<digest>).
+// There is no safe way to ask a registry without deleting something, so a
+// host is listed only once a real test has deleted a manifest there, or
+// been refused, and a host that is not listed is Unknown: the first
+// unpublish settles it for that saved registry (#718).
+//
+// Tested with TestHostedRegistry, against an account on each host:
+//   - ghcr.io answers a DELETE by digest with 405 Method Not Allowed and
+//     the error code UNSUPPORTED, and the manifest stays. A package
+//     version is deleted through GitHub's own API or web pages.
+//   - quay.io answers 202 Accepted and removes the manifest and every tag
+//     that names it; a second DELETE is 404 MANIFEST_UNKNOWN. It asks for
+//     the scope pull,push for the request, and its token server answers
+//     400 to a scope with the delete action (see deleteManifest).
+//   - docker.io (registry-1.docker.io, which docker.io resolves to)
+//     answers 202 Accepted and removes the manifest and every tag that
+//     names it. A second DELETE of the same digest is 202 too. A tag in a
+//     repository that does not exist yet is 404 after the token, and the
+//     first push creates the repository, public unless the account's
+//     default says otherwise.
+//
+// Harbor is self-hosted, so it is not listed: its host is each instance's
+// own. Harbor v2.16 (demo.goharbor.io) answers 202 Accepted and removes
+// the manifest and every tag that names it; a second DELETE is 404. A tag
+// in a repository that does not exist yet is 404, as on the hosts above.
+//
+// The registry:2 image (distribution 2.8.3) is self-hosted, so its answer
+// depends on how each instance is set up, not on its host:
+//   - With REGISTRY_STORAGE_DELETE_ENABLED=true it answers 202 Accepted and
+//     removes the manifest and every tag that names it.
+//   - Without it, it answers every manifest DELETE, by digest or by tag,
+//     with 405 Method Not Allowed and the error code UNSUPPORTED ("The
+//     operation is unsupported.").
+//
+// distribution v3.0.0, run as a process, answers a DELETE by digest the
+// same way, deletes on and off. It differs for a DELETE by tag, which it
+// accepts (202) also with deletes off; Delete never sends one.
+//
+// Which answers mean "not supported" is in refused, which Delete uses: a
+// 405, or the error code UNSUPPORTED with any status. Delete returns those
+// as ErrDeleteUnsupported. Any other refusal (401, 403, DENIED) is about the
+// credentials and is mapped as for every other request.
+var deleteSupport = map[string]Support{
+	"ghcr.io": Unsupported,
+	"quay.io": Supported,
+	// Looked up by apiHost, so docker.io is listed as the host it resolves to.
+	"registry-1.docker.io": Supported,
+}
+
+// Capabilities looks the host up in deleteSupport. Whether a registry lists
+// repositories and tags is not known without trying.
 func (b *ociRegistry) Capabilities() Capabilities {
-	// Which hosts delete manifests is learned from real tests in #718,
-	// which adds a table of known hosts. Until then nothing is known.
-	return Capabilities{Delete: Unknown, Browse: Unknown}
+	del, ok := deleteSupport[b.apiHost()]
+	if !ok {
+		del = Unknown
+	}
+	return Capabilities{Delete: del, Browse: Unknown}
 }
 
 // Check makes an authenticated request to the registry's /v2/ endpoint.
@@ -407,17 +471,18 @@ func (b *ociRegistry) Check(ctx context.Context) error {
 	}
 }
 
-// bundleManifest is a nebi bundle's manifest with its layers sorted by
-// role.
+// bundleManifest is a nebi bundle's manifest: its pixi.toml and pixi.lock
+// layers.
 type bundleManifest struct {
 	toml, lock ocispec.Descriptor
-	assets     []ocispec.Descriptor
 }
 
-// classify checks that m is a nebi bundle and sorts its layers. It rejects
-// a missing, duplicated or misnamed pixi.toml or pixi.lock layer, a layer
-// of an unknown media type, pixi files not addressed by SHA-256, and a
-// negative size.
+// classify checks that m is a nebi bundle and finds its pixi.toml and
+// pixi.lock layers. It rejects a missing, duplicated or misnamed pixi.toml
+// or pixi.lock layer, a layer of an unknown media type, pixi files not
+// addressed by SHA-256, and a negative size. Asset layers, which bundles
+// published by older clients can hold, are skipped unread: nebi no longer
+// imports asset files, so their digests, sizes and paths do not matter.
 func classify(m ocispec.Manifest) (*bundleManifest, error) {
 	if m.Config.MediaType != mediaTypePixiConfig {
 		return nil, fmt.Errorf("%w: config media type %s", ErrNotNebiBundle, quoted(m.Config.MediaType))
@@ -433,12 +498,6 @@ func classify(m ocispec.Manifest) (*bundleManifest, error) {
 		case mediaTypePixiLock:
 			have, name, out.lock = &haveLock, "pixi.lock", layer
 		case mediaTypeNebiAsset:
-			// Checked as the pixi layers are, so a malformed digest is
-			// never put in a blob URL.
-			if layer.Digest.Validate() != nil || layer.Size < 0 {
-				return nil, fmt.Errorf("%w: asset %s has an invalid digest or size", ErrNotNebiBundle, quoted(layer.Annotations[ocispec.AnnotationTitle]))
-			}
-			out.assets = append(out.assets, layer)
 			continue
 		default:
 			return nil, fmt.Errorf("%w: layer of unknown media type %s", ErrNotNebiBundle, quoted(layer.MediaType))
@@ -508,7 +567,6 @@ func (b *ociRegistry) resolve(ctx context.Context, ref Ref) (*remote.Repository,
 		ID:             desc.Digest.String(),
 		ManifestSHA256: bm.toml.Digest.Encoded(),
 		LockSHA256:     bm.lock.Digest.Encoded(),
-		HasAssets:      len(bm.assets) > 0,
 	}
 	return repo, bm, obj, nil
 }
@@ -650,20 +708,66 @@ func (b *ociRegistry) Delete(ctx context.Context, repository, id string) error {
 	if err != nil {
 		return fmt.Errorf("%w: %s@%s", ErrReferenceNotFound, repository, id)
 	}
-	repo, err := b.repository(repository)
-	if err != nil {
-		return err
-	}
-	// A descriptor without a media type makes oras send the DELETE alone,
-	// without fetching the manifest first.
-	err = repo.Manifests().Delete(ctx, ocispec.Descriptor{Digest: d})
+	err = b.deleteManifest(ctx, repository, d)
 	if refused(err) {
 		return fmt.Errorf("%w: %w", ErrDeleteUnsupported, err)
 	}
 	return b.mapError(ctx, err)
 }
 
-// ListRepositories pages through the registry's catalog. The catalog is in
+// deleteManifest sends the DELETE through the authenticating client and
+// not through oras' repository, which first asks the token server for the
+// delete action. Which scope a delete needs is the registry's to say, in
+// the challenge that answers the request: distribution asks for delete,
+// and quay.io for pull,push, and quay.io's token server answers 400 to a
+// scope with delete in it. So no scope is asked for ahead of the
+// challenge.
+//
+// The request goes to the host oras sends every other request to, which
+// for docker.io is registry-1.docker.io: docker.io itself redirects to
+// www.docker.com. An answer from another path, after a redirect, is not
+// the registry's, as in Check: www.docker.com's home page answers 200, and
+// taking that for a delete records one that never happened.
+func (b *ociRegistry) deleteManifest(ctx context.Context, repository string, d digest.Digest) error {
+	scheme := "https"
+	if b.plainHTTP {
+		scheme = "http"
+	}
+	target := fmt.Sprintf("%s://%s/v2/%s/manifests/%s", scheme, b.apiHost(), repository, d)
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, target, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := b.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.Request.URL.Path != req.URL.Path {
+		// The URL is not quoted: a redirect can carry a token.
+		return fmt.Errorf("%w: the host did not answer as an OCI registry: it redirects the delete to another path", ErrUnreachable)
+	}
+	switch {
+	case resp.StatusCode >= 200 && resp.StatusCode < 300:
+		return nil
+	case resp.StatusCode == http.StatusNotFound:
+		return fmt.Errorf("%s@%s: %w", repository, d, errdef.ErrNotFound)
+	}
+	refusal := &errcode.ErrorResponse{Method: req.Method, URL: resp.Request.URL, StatusCode: resp.StatusCode}
+	var body struct {
+		Errors errcode.Errors `json:"errors"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxErrorBodyBytes)).Decode(&body); err == nil {
+		refusal.Errors = body.Errors
+	}
+	return refusal
+}
+
+// maxErrorBodyBytes is the most of a refusal's body deleteManifest reads.
+const maxErrorBodyBytes = 8 << 10
+
+// ListRepositories pages through the registry's catalog, or for Harbor
+// through Harbor's own API (harborRepositories). The catalog is in
 // lexical order, so the repositories under namespace follow namespace+"/"
 // and end at the first name without that prefix. Lexical order is byte
 // order, or path order as registry:2 sorts its catalog, where "/" comes
@@ -674,6 +778,9 @@ func (b *ociRegistry) ListRepositories(ctx context.Context, namespace string, p 
 		if err := checkRepository(namespace); err != nil {
 			return nil, "", err
 		}
+	}
+	if b.isHarbor(ctx) {
+		return b.harborRepositories(ctx, namespace, p)
 	}
 	reg, err := b.registry()
 	if err != nil {
@@ -741,10 +848,13 @@ func (b *ociRegistry) requestPageSize(limit int) int {
 }
 
 // catalogError maps an error from reading the catalog. A registry without
-// a catalog may refuse it rather than say so: ghcr.io and Docker Hub
-// refuse the catalog scope at the token server, also to valid credentials,
-// and a token without the scope is denied. Those are ErrBrowseUnsupported.
-// A store that can't be reached, and credentials that are refused, are not.
+// a catalog may refuse it rather than say so: Docker Hub refuses the
+// catalog scope at the token server, also to valid credentials, and a
+// token without the scope is denied. (ghcr.io grants it, and its catalog
+// lists every repository on the host, in order, from last.) Harbor answers 400 to a last
+// that is not a repository it holds, so its catalog can't be started at a
+// namespace. Those are ErrBrowseUnsupported. A store that can't be
+// reached, and credentials that are refused, are not.
 func (b *ociRegistry) catalogError(ctx context.Context, err error) error {
 	mapped := b.mapError(ctx, err)
 	unsupported := fmt.Errorf("%w: %w", ErrBrowseUnsupported, err)
@@ -752,7 +862,7 @@ func (b *ociRegistry) catalogError(ctx context.Context, err error) error {
 	switch {
 	case ctx.Err() != nil, errors.Is(mapped, ErrUnreachable):
 		return mapped
-	case errors.Is(err, errCatalogOrder), refused(err, http.StatusNotFound), errors.Is(mapped, ErrDenied):
+	case errors.Is(err, errCatalogOrder), refused(err, http.StatusNotFound, http.StatusBadRequest), errors.Is(mapped, ErrDenied):
 		return unsupported
 	case errors.As(err, &authErr):
 		// The token server refused the catalog scope. Whether it refused

@@ -14,6 +14,8 @@ import (
 	"github.com/zalando/go-keyring"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+
+	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 )
 
 // testSecretStore runs the SecretStore contract against store.
@@ -218,10 +220,7 @@ func TestServiceWithNoSecretStore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenSecretStore: %v", err)
 	}
-	svc, err := New(Options{DB: openTestDB(t), Secrets: store})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	svc := newTestEnv(t, func(o *Options) { o.Secrets, o.NewRegistry = store, nil }).svc
 	ctx := context.Background()
 
 	_, err = svc.AddRegistry(ctx, AddRegistryRequest{Name: "private", URL: "ghcr.io", Username: "bot", Secret: "s3cret"})
@@ -273,13 +272,13 @@ func TestServiceWithTheEncryptedFile(t *testing.T) {
 		if err != nil {
 			t.Fatalf("open db: %v", err)
 		}
+		if err := local.Migrate(db); err != nil {
+			t.Fatalf("local.Migrate: %v", err)
+		}
 		if err := Migrate(db); err != nil {
 			t.Fatalf("Migrate: %v", err)
 		}
-		svc, err := New(Options{DB: db, Secrets: store})
-		if err != nil {
-			t.Fatalf("New: %v", err)
-		}
+		svc := newTestEnvOn(t, db, func(o *Options) { o.Secrets, o.NewRegistry = store, nil }).svc
 		sqlDB, err := db.DB()
 		if err != nil {
 			t.Fatal(err)

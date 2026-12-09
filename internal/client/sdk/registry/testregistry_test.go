@@ -62,6 +62,10 @@ type testRegistry struct {
 	// tokenStatus, when set, is the status /token answers every request
 	// with.
 	tokenStatus int
+	// refuseDeleteScope makes /token answer 400 to a scope that asks for
+	// the delete action, as quay.io's does: its scopes are pull, push and
+	// *, and a manifest delete there needs pull,push.
+	refuseDeleteScope bool
 	// lenientToken hands wrong credentials an anonymous token when a scope
 	// is asked for, and refuses them only without one, as Harbor's token
 	// server does.
@@ -139,19 +143,31 @@ func newTestRegistry(t *testing.T) *testRegistry {
 // sets it (the backend-test-registry job); the tests skip without it.
 const realRegistryEnv = "NEBI_TEST_REGISTRY"
 
+// realRegistryNoDeleteEnv names a second real registry like the first, but
+// with deletes turned off, for the unpublish test that needs a registry to
+// refuse a delete. CI sets it in the same job.
+const realRegistryNoDeleteEnv = "NEBI_TEST_REGISTRY_NO_DELETE"
+
 // newRealTestRegistry returns the adapter in front of the registry
 // NEBI_TEST_REGISTRY names, and skips the test when it is not set. Each
 // value keeps its repositories under a namespace of its own, which the
 // adapter adds to every request and takes off every answer.
 func newRealTestRegistry(t *testing.T) *testRegistry {
 	t.Helper()
-	host := os.Getenv(realRegistryEnv)
+	return newRealTestRegistryFrom(t, realRegistryEnv)
+}
+
+// newRealTestRegistryFrom is newRealTestRegistry for the registry the
+// environment variable env names.
+func newRealTestRegistryFrom(t *testing.T, env string) *testRegistry {
+	t.Helper()
+	host := os.Getenv(env)
 	if host == "" {
-		t.Skipf("%s is not set", realRegistryEnv)
+		t.Skipf("%s is not set", env)
 	}
 	upstream, err := url.Parse("http://" + host)
 	if err != nil {
-		t.Fatalf("%s: %v", realRegistryEnv, err)
+		t.Fatalf("%s: %v", env, err)
 	}
 	var id [6]byte
 	if _, err := rand.Read(id[:]); err != nil {
@@ -281,6 +297,10 @@ func (r *testRegistry) serveToken(w http.ResponseWriter, req *http.Request) {
 	r.tokenRequests++
 	if r.tokenStatus != 0 {
 		writeRegError(w, r.tokenStatus, "DENIED", "token refused")
+		return
+	}
+	if r.refuseDeleteScope && strings.Contains(req.URL.Query().Get("scope"), "delete") {
+		writeRegError(w, http.StatusBadRequest, "INVALID_REQUEST", "Unable to decode repository and actions")
 		return
 	}
 	if r.catalogTokenStatus != 0 && strings.Contains(req.URL.Query().Get("scope"), "registry:catalog") {

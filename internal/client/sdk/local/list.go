@@ -16,11 +16,15 @@ import (
 type State string
 
 const (
-	// StateCreating: the create job is pending or running.
+	// StateCreating: the create job, or the import job of a project made
+	// by ImportProject, is pending or running.
 	StateCreating State = "creating"
 	// StateLockFailed: the project has no versions because the create job
 	// failed or was cancelled (or did not survive a restart). JobID is that
-	// job, when known.
+	// job, when known. An import that fails removes its project, so a
+	// project being imported reports it only for a moment: after its job
+	// ended without running and before ImportProject's clean-up, or after a
+	// restart until RecoverImports runs.
 	StateLockFailed State = "lock_failed"
 	// StateInstalling: an install is pending or running.
 	StateInstalling State = "installing"
@@ -53,10 +57,10 @@ type ProjectSummary struct {
 	Path string    `json:"path"`
 
 	State State `json:"state"`
-	// JobID is the job behind State: the active create, create_version,
-	// install or uninstall job, or the failed one for StateLockFailed and
-	// StateInstallFailed while the runner keeps it. A failure from before
-	// a restart has no job.
+	// JobID is the job behind State: the active create, import,
+	// create_version, install or uninstall job, or the failed one for
+	// StateLockFailed and StateInstallFailed while the runner keeps it. A
+	// failure from before a restart has no job.
 	JobID *uuid.UUID `json:"job_id,omitempty"`
 
 	// InstalledVersion is the ID of the version nebi last recorded as
@@ -193,8 +197,13 @@ type projectRead struct {
 //
 // The guarantee covers only what a job writes. State written outside a
 // job is not bracketed by the two job reads:
-//   - CreateProject inserts the row before it submits the create job, so a
-//     read in between sees the row with no job.
+//   - CreateProject and ImportProject insert the row before they submit
+//     the create or import job, so a read in between sees the row with no
+//     job.
+//   - An import job that ends without running (cancelled while pending)
+//     has its project removed after it has ended (see watchImport), so a
+//     read in between reports lock_failed linked to that job; the next
+//     read returns ErrNotFound.
 //   - DeleteProject deletes the row and versions in a transaction, not a
 //     job, so a read that loads the row before the delete commits and the
 //     versions after it reports lock_failed linked to the create job; the
@@ -345,8 +354,9 @@ func envInstalled(dir string) bool {
 // whether InstallingVersionID is set (installUnfinished) and whether
 // .pixi/envs exists (envOnDisk), and returns the job the state refers to.
 //
-// An active (pending or running) create job wins. A project with no
-// versions is lock_failed. An active install or uninstall comes next; then
+// An active (pending or running) create job wins, and so does an import
+// job (see creatingJob), which plays the create job's part for a project
+// made by ImportProject. A project with no versions is lock_failed. An active install or uninstall comes next; then
 // a failed or cancelled last install wins over what is on disk, because
 // pixi can leave a partial .pixi/envs behind when it stops early. An
 // install or uninstall cancelled while pending never ran pixi, so it is
@@ -362,7 +372,7 @@ func envInstalled(dir string) bool {
 // set only after an install succeeds, is what tells a real install apart
 // from a .pixi/envs created by running pixi outside nebi.
 func deriveState(versionCount int, projectJobs []jobs.Job, hasInstalledVersion, installUnfinished, envOnDisk bool) (State, *uuid.UUID) {
-	create := latestJob(projectJobs, func(j jobs.Job) bool { return j.Type == jobs.TypeCreate })
+	create := latestJob(projectJobs, func(j jobs.Job) bool { return creatingJob(j.Type) })
 	if create != nil && create.Active() {
 		return StateCreating, &create.ID
 	}
@@ -373,7 +383,7 @@ func deriveState(versionCount int, projectJobs []jobs.Job, hasInstalledVersion, 
 		return StateLockFailed, nil
 	}
 
-	// The environment jobs: installs, uninstalls, and create and
+	// The environment jobs: installs, uninstalls, and create, import and
 	// create_version jobs that got as far as installing.
 	env := latestJob(projectJobs, func(j jobs.Job) bool {
 		if !j.Active() && !j.Started() {
@@ -383,7 +393,7 @@ func deriveState(versionCount int, projectJobs []jobs.Job, hasInstalledVersion, 
 			return j.Active() || j.Stage == StageInstall
 		}
 		return j.Type == jobs.TypeUninstall ||
-			((j.Type == jobs.TypeCreate || j.Type == jobs.TypeCreateVersion) && j.Stage == StageInstall)
+			((creatingJob(j.Type) || j.Type == jobs.TypeCreateVersion) && j.Stage == StageInstall)
 	})
 	if env != nil && env.Active() {
 		if env.Type == jobs.TypeUninstall {

@@ -15,13 +15,22 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-func TestNewRequiresDBAndSecrets(t *testing.T) {
-	db := openTestDB(t)
-	if _, err := New(Options{Secrets: newMemSecrets()}); err == nil {
-		t.Error("New without DB: want an error")
+func TestNewRequiresItsDependencies(t *testing.T) {
+	e := newTestEnv(t)
+	full := Options{DB: e.db, Secrets: e.secrets, Local: e.local}
+	if _, err := New(full); err != nil {
+		t.Fatalf("New with every dependency: %v", err)
 	}
-	if _, err := New(Options{DB: db}); err == nil {
-		t.Error("New without Secrets: want an error")
+	for name, drop := range map[string]func(*Options){
+		"DB":      func(o *Options) { o.DB = nil },
+		"Secrets": func(o *Options) { o.Secrets = nil },
+		"Local":   func(o *Options) { o.Local = nil },
+	} {
+		opts := full
+		drop(&opts)
+		if _, err := New(opts); err == nil {
+			t.Errorf("New without %s: want an error", name)
+		}
 	}
 }
 

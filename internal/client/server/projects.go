@@ -32,10 +32,16 @@ func busyDetails(err error) map[string]any {
 // projectID returns the project ID in the path. An ID that is not a UUID
 // names no project.
 func projectID(r *http.Request) (uuid.UUID, error) {
-	raw := r.PathValue("id")
+	return parseID(r.PathValue("id"), local.ErrNotFound, "project")
+}
+
+// parseID parses the ID of a resource, a project, registry or publication,
+// as a request gives it. An ID that is not a UUID names no such resource:
+// the error wraps notFound and names the resource and the ID.
+func parseID(raw string, notFound error, what string) (uuid.UUID, error) {
 	id, err := uuid.Parse(raw)
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("%w: project %q", local.ErrNotFound, raw)
+		return uuid.Nil, fmt.Errorf("%w: %s %q", notFound, what, raw)
 	}
 	return id, nil
 }

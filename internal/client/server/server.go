@@ -22,6 +22,7 @@ import (
 
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
+	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
 )
 
 // VersionInfo is the build information GET /version reports.
@@ -38,6 +39,10 @@ type Options struct {
 	Service *local.Service
 	// Jobs is the job runner the Service submits to. Required.
 	Jobs *jobs.Memory
+	// Registries is the registry SDK, over the same database and project
+	// SDK.
+	// Required.
+	Registries *registry.Service
 	// Logger receives server errors. Nil means slog.Default().
 	Logger *slog.Logger
 	// Version is reported by GET /version. NebiVersion is required.
@@ -61,6 +66,8 @@ func New(opts Options) (http.Handler, error) {
 		return nil, errors.New("server: Options.Service is required")
 	case opts.Jobs == nil:
 		return nil, errors.New("server: Options.Jobs is required")
+	case opts.Registries == nil:
+		return nil, errors.New("server: Options.Registries is required")
 	case opts.Version.NebiVersion == "":
 		return nil, errors.New("server: Options.Version.NebiVersion is required")
 	}

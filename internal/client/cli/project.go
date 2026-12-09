@@ -42,6 +42,7 @@ func newProjectCmd() *cobra.Command {
 	cmd.AddCommand(showCmd)
 	cmd.AddCommand(renameCmd)
 	cmd.AddCommand(deleteCmd)
+	cmd.AddCommand(newProjectPublicationsCmd())
 
 	return cmd
 }
@@ -83,7 +84,7 @@ Examples:
   nebi project create myproject --from-file ./pixi.toml                      # Create a project from a pixi.toml file
   nebi project create myproject --from-file ./pixi.toml --path ./myproject   # Create a project in the given directory`,
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) (err error) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg.Name = args[0]
 
 			if err := parseCreateProjectFlags(&cfg, packages, manifestFname); err != nil {
@@ -98,17 +99,9 @@ Examples:
 
 			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
 
-			s, err := openProjects(cmd.Context(), os.Stderr)
-			if err != nil {
-				return err
-			}
-			defer func() { err = errors.Join(err, s.close()) }()
-
-			if err := runProjectCreate(cmd.Context(), s, cfg); err != nil {
-				return fmt.Errorf("project create failed: %w", err)
-			}
-
-			return nil
+			return withHandle(cmd, "project create", func(ctx context.Context, s handle) error {
+				return runProjectCreate(ctx, s, cfg)
+			})
 		},
 	}
 
@@ -144,20 +137,12 @@ Examples:
   nebi project list           # List projects
   nebi project list --json    # List projects in JSON format`,
 		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) (err error) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
 
-			s, err := openProjects(cmd.Context(), os.Stderr)
-			if err != nil {
-				return err
-			}
-			defer func() { err = errors.Join(err, s.close()) }()
-
-			if err := runProjectList(cmd.Context(), s, outputJson); err != nil {
-				return fmt.Errorf("project list failed: %w", err)
-			}
-
-			return nil
+			return withHandle(cmd, "project list", func(ctx context.Context, s handle) error {
+				return runProjectList(ctx, s, outputJson)
+			})
 		},
 	}
 
@@ -181,20 +166,12 @@ Examples:
   nebi project show myproject           # Show project details
   nebi project show myproject --json    # Show project details in JSON format`,
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) (err error) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
 
-			s, err := openProjects(cmd.Context(), os.Stderr)
-			if err != nil {
-				return err
-			}
-			defer func() { err = errors.Join(err, s.close()) }()
-
-			if err := runProjectShow(cmd.Context(), s, args[0], outputJson); err != nil {
-				return fmt.Errorf("project show failed: %w", err)
-			}
-
-			return nil
+			return withHandle(cmd, "project show", func(ctx context.Context, s handle) error {
+				return runProjectShow(ctx, s, args[0], outputJson)
+			})
 		},
 	}
 
@@ -217,20 +194,12 @@ Usage:
 Examples:
   nebi project rename myproject newname    # Rename myproject to newname`,
 		Args: cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) (err error) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
 
-			s, err := openProjects(cmd.Context(), os.Stderr)
-			if err != nil {
-				return err
-			}
-			defer func() { err = errors.Join(err, s.close()) }()
-
-			if err := runProjectRename(cmd.Context(), s, args[0], args[1]); err != nil {
-				return fmt.Errorf("project rename failed: %w", err)
-			}
-
-			return nil
+			return withHandle(cmd, "project rename", func(ctx context.Context, s handle) error {
+				return runProjectRename(ctx, s, args[0], args[1])
+			})
 		},
 	}
 
@@ -304,7 +273,7 @@ var errDetached = errors.New("detached from the job, which keeps running in the 
 // waitForJob follows job in s to its end, writing its log to stderr. On
 // Ctrl-C it detaches from a job in the owner (an *ExitError with
 // ExitDetached) and cancels a job in this process.
-func waitForJob(ctx context.Context, s projects, job api.Job) (jobs.Job, error) {
+func waitForJob(ctx context.Context, s handle, job api.Job) (jobs.Job, error) {
 	id, err := uuid.Parse(job.ID)
 	if err != nil {
 		return jobs.Job{}, fmt.Errorf("job id %q: %w", job.ID, err)
@@ -322,7 +291,7 @@ func waitForJob(ctx context.Context, s projects, job api.Job) (jobs.Job, error) 
 	return res.Job, nil
 }
 
-func runProjectCreate(ctx context.Context, s projects, cfg local.CreateProjectRequest) error {
+func runProjectCreate(ctx context.Context, s handle, cfg local.CreateProjectRequest) error {
 	// The SDK's errors are returned as they are: the command adds the one
 	// prefix that names it (see RunE).
 	p, job, err := s.CreateProject(ctx, cfg)
@@ -539,7 +508,7 @@ func runProjectDelete(ctx context.Context, stdin io.Reader, name string, opts lo
 		confirmed = &p
 	}
 
-	s, err := openProjects(ctx, os.Stderr)
+	s, err := openHandle(ctx, os.Stderr)
 	if err != nil {
 		return err
 	}
@@ -607,7 +576,7 @@ func printRemovalWarning(name, path string) {
 // lookUpProject finds the project called name and releases what it opened
 // to find it.
 func lookUpProject(ctx context.Context, name string) (_ api.ProjectSummary, err error) {
-	s, err := openProjects(ctx, os.Stderr)
+	s, err := openHandle(ctx, os.Stderr)
 	if err != nil {
 		return api.ProjectSummary{}, err
 	}

@@ -38,18 +38,24 @@ func checkForbidden(t *testing.T, what string, deps, forbidden []string) {
 }
 
 // serviceFiles are the files of this package that are not part of an
-// implementation, and may reach the database: the service (#717) keeps its
-// database model in this package. Its secret stores do not use the
+// implementation, and may reach the database, sdk/local and the job runner:
+// the service (#717, #718, #719) keeps its database models in this package. Its secret stores do not use the
 // database, but name registries by uuid.UUID, a package that depends on
 // database/sql/driver.
 var serviceFiles = map[string]bool{
+	"browse.go":               true,
 	"errors.go":               true,
+	"import.go":               true,
+	"publication.go":          true,
+	"publish.go":              true,
 	"record.go":               true,
 	"secrets.go":              true,
 	"secrets_file.go":         true,
+	"secrets_lazy.go":         true,
 	"secrets_lock_unix.go":    true,
 	"secrets_lock_windows.go": true,
 	"service.go":              true,
+	"unpublish.go":            true,
 }
 
 // TestImports checks the package boundary from #724: sdk/registry does not

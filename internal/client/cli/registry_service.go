@@ -14,9 +14,10 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/setup"
 )
 
-// registrySDK returns the registry SDK over the service's database, runner
-// and project SDK, built the first time a command needs it, so a project
-// command never builds it or repairs publication records.
+// registrySDK returns the registry SDK over the service's database and
+// project SDK, whose runner its jobs go to, built the first time a command
+// needs it, so a project command never builds it or repairs publication
+// records.
 //
 // A NEBI_SECRETS_KEY that cannot be used does not fail here. As in the app,
 // the actions that need a secret return its error (see
@@ -28,12 +29,12 @@ func (s *service) registrySDK() (*registry.Service, error) {
 
 	secrets, _ := setup.OpenSecretStore(s.owner.Dir())
 
-	regs, err := registry.New(registry.Options{DB: s.db, Jobs: s.runner, Local: s.sdk, Secrets: secrets})
+	regs, err := registry.New(registry.Options{DB: s.db, Local: s.sdk, Secrets: secrets})
 	if err != nil {
 		return nil, err
 	}
 
-	s.regs, s.secrets = regs, secrets
+	s.regs = regs
 
 	// As boot's recover does at startup. This process holds the owner lock,
 	// so a publication left in publishing or unpublishing has no job. A
@@ -57,7 +58,7 @@ func (s *service) ListRegistries(ctx context.Context) (api.RegistryList, error) 
 		return api.RegistryList{}, err
 	}
 
-	return apiconv.RegistryList(list, s.secrets.Kind()), nil
+	return apiconv.RegistryList(list, regs.SecretStoreKind()), nil
 }
 
 func (s *service) RegistryID(ctx context.Context, name string) (uuid.UUID, error) {

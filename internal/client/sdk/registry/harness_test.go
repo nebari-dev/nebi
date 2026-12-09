@@ -190,7 +190,6 @@ func newTestEnvOn(t *testing.T, db *gorm.DB, mods ...func(*Options)) *testEnv {
 	}
 	opts := Options{
 		DB:      db,
-		Jobs:    e.runner,
 		Local:   e.local,
 		Secrets: e.secrets,
 		NewRegistry: func(cfg RegistryConfig) (Registry, error) {

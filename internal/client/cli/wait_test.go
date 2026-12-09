@@ -78,11 +78,11 @@ func newOwner(t *testing.T) owner {
 	if err != nil {
 		t.Fatal(err)
 	}
-	regs, err := registry.New(registry.Options{DB: db, Jobs: runner, Local: svc, Secrets: secrets})
+	regs, err := registry.New(registry.Options{DB: db, Local: svc, Secrets: secrets})
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := server.New(server.Options{Service: svc, Jobs: runner, Registries: regs, SecretStore: secrets,
+	h, err := server.New(server.Options{Service: svc, Jobs: runner, Registries: regs,
 		Version: server.VersionInfo{NebiVersion: "test"}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		t.Fatal(err)

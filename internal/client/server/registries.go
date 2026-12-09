@@ -46,7 +46,7 @@ func (s *server) registryList(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, apiconv.RegistryList(regs, s.opts.SecretStore.Kind()))
+	writeJSON(w, http.StatusOK, apiconv.RegistryList(regs, s.opts.Registries.SecretStoreKind()))
 	return nil
 }
 

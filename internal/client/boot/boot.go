@@ -281,7 +281,6 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 	}
 	if inst.regs, err = registry.New(registry.Options{
 		DB:      inst.db,
-		Jobs:    inst.runner,
 		Local:   inst.svc,
 		Secrets: secrets,
 	}); err != nil {
@@ -297,7 +296,6 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 		Service:      inst.svc,
 		Jobs:         inst.runner,
 		Registries:   inst.regs,
-		SecretStore:  secrets,
 		Logger:       opts.Logger,
 		Version:      opts.Version,
 		FolderPicker: opts.FolderPicker,

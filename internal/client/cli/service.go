@@ -36,10 +36,8 @@ var newPixiRunner = func(ctx context.Context, path string) (local.PixiRunner, er
 type service struct {
 	sdk *local.Service
 
-	// regs is the registry SDK and secrets its secret store, both nil until
-	// registrySDK builds them.
-	regs    *registry.Service
-	secrets registry.SecretStore
+	// regs is the registry SDK, nil until registrySDK builds it.
+	regs *registry.Service
 
 	// What sdk needs, kept so close can shut it down in order.
 	owner  *jobs.Owner

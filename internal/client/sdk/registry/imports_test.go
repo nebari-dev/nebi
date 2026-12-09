@@ -51,6 +51,7 @@ var serviceFiles = map[string]bool{
 	"record.go":               true,
 	"secrets.go":              true,
 	"secrets_file.go":         true,
+	"secrets_lazy.go":         true,
 	"secrets_lock_unix.go":    true,
 	"secrets_lock_windows.go": true,
 	"service.go":              true,

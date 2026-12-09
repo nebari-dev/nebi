@@ -17,14 +17,13 @@ import (
 
 func TestNewRequiresItsDependencies(t *testing.T) {
 	e := newTestEnv(t)
-	full := Options{DB: e.db, Secrets: e.secrets, Jobs: e.runner, Local: e.local}
+	full := Options{DB: e.db, Secrets: e.secrets, Local: e.local}
 	if _, err := New(full); err != nil {
 		t.Fatalf("New with every dependency: %v", err)
 	}
 	for name, drop := range map[string]func(*Options){
 		"DB":      func(o *Options) { o.DB = nil },
 		"Secrets": func(o *Options) { o.Secrets = nil },
-		"Jobs":    func(o *Options) { o.Jobs = nil },
 		"Local":   func(o *Options) { o.Local = nil },
 	} {
 		opts := full

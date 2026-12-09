@@ -110,12 +110,12 @@ func runOwnerHelper() error {
 
 	secrets, _ := setup.OpenSecretStore(dataDir)
 
-	regs, err := registry.New(registry.Options{DB: db, Jobs: runner, Local: svc, Secrets: secrets})
+	regs, err := registry.New(registry.Options{DB: db, Local: svc, Secrets: secrets})
 	if err != nil {
 		return err
 	}
 
-	h, err := server.New(server.Options{Service: svc, Jobs: runner, Registries: regs, SecretStore: secrets,
+	h, err := server.New(server.Options{Service: svc, Jobs: runner, Registries: regs,
 		Version: server.VersionInfo{NebiVersion: "test"}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		return err

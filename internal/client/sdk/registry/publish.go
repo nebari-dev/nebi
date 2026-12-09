@@ -202,33 +202,29 @@ func (s *Service) Publish(ctx context.Context, req PublishRequest) (*jobs.Job, e
 	if err := s.settle(ctx, &req.ProjectID); err != nil {
 		return nil, err
 	}
-	var job *jobs.Job
-	// The checks of the rows, their writes and the Submit run under the
+	// The checks of the rows, their writes and the submit run under the
 	// project SDK's lock, so no other job can be submitted for the project
 	// in between, and under s.mu, so no other publish, unpublish or
 	// registry removal can change the rows the checks read.
-	err = s.local.WhenIdle(ctx, req.ProjectID, func() error {
-		plan, err := s.planPublish(ctx, req.ProjectID, v.ID, req.Targets)
-		if err != nil {
-			return err
+	var plan *publishPlan
+	job, err := s.local.SubmitWhenIdle(ctx, req.ProjectID, func() (*local.IdleJob, error) {
+		var err error
+		if plan, err = s.planPublish(ctx, req.ProjectID, v.ID, req.Targets); err != nil {
+			return nil, err
 		}
 		if err := s.writePlan(ctx, plan); err != nil {
-			return err
+			return nil, err
 		}
-		job, err = s.jobs.Submit(ctx, req.ProjectID, jobs.TypePublish, s.publishJob(plan, bundle))
-		if err != nil {
-			err = fmt.Errorf("submitting publish job: %w", err)
-			if undoErr := s.undoPlan(context.WithoutCancel(ctx), plan); undoErr != nil {
-				err = errors.Join(err, undoErr)
-			}
-			return err
-		}
-		s.setJobID(ctx, plan.rowIDs(), job.ID)
-		return nil
+		return &local.IdleJob{
+			Type: jobs.TypePublish,
+			Run:  s.publishJob(plan, bundle),
+			Undo: func(ctx context.Context) error { return s.undoPlan(ctx, plan) },
+		}, nil
 	})
 	if err != nil {
 		return nil, err
 	}
+	s.setJobID(ctx, plan.rowIDs(), job.ID)
 	return job, nil
 }
 
@@ -737,7 +733,7 @@ func (s *Service) settle(ctx context.Context, projectID *uuid.UUID) error {
 	for _, row := range rows {
 		byID, ok := projectJobs[row.ProjectID]
 		if !ok {
-			list, err := s.jobs.ProjectJobs(ctx, row.ProjectID)
+			list, err := s.local.ProjectJobs(ctx, row.ProjectID)
 			if err != nil {
 				return fmt.Errorf("reading jobs of project %s: %w", row.ProjectID, err)
 			}

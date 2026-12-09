@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/nebari-dev/nebi/internal/client/jobs"
+	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 )
 
 // Unpublish deletes a published object from its registry and returns the
@@ -35,48 +36,48 @@ func (s *Service) Unpublish(ctx context.Context, publicationID uuid.UUID) (*jobs
 	if err := s.settle(ctx, &pub.ProjectID); err != nil {
 		return nil, err
 	}
-	var job *jobs.Job
-	// As in Publish, the checks, the write and the Submit run under the
+	// As in Publish, the checks, the write and the submit run under the
 	// project SDK's lock and s.mu.
-	err = s.local.WhenIdle(ctx, pub.ProjectID, func() error {
+	job, err := s.local.SubmitWhenIdle(ctx, pub.ProjectID, func() (*local.IdleJob, error) {
 		pub, err := getPublication(db, publicationID)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if pub.Status != PublicationPublished {
-			return fmt.Errorf("%w: publication %s is %s", ErrNotPublished, pub.ID, pub.Status)
+			return nil, fmt.Errorf("%w: publication %s is %s", ErrNotPublished, pub.ID, pub.Status)
 		}
 		if pub.RegistryID == nil {
-			return fmt.Errorf("%w: publication %s: its registry was removed, or it was imported without a saved registry", ErrRegistryRemoved, pub.ID)
+			return nil, fmt.Errorf("%w: publication %s: its registry was removed, or it was imported without a saved registry", ErrRegistryRemoved, pub.ID)
 		}
 		rec, err := getRegistry(db, *pub.RegistryID)
 		if errors.Is(err, ErrNotFound) {
-			return fmt.Errorf("%w: publication %s: its registry was removed", ErrRegistryRemoved, pub.ID)
+			return nil, fmt.Errorf("%w: publication %s: its registry was removed", ErrRegistryRemoved, pub.ID)
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if rec.Unpublish == Unsupported {
-			return fmt.Errorf("%w: %s", ErrUnpublishUnsupported, rec.Name)
+			return nil, fmt.Errorf("%w: %s", ErrUnpublishUnsupported, rec.Name)
 		}
 		if err := s.markUnpublishing(ctx, pub.ID); err != nil {
-			return err
+			return nil, err
 		}
-		job, err = s.jobs.Submit(ctx, pub.ProjectID, jobs.TypeUnpublish, s.unpublishJob(pub.ID))
-		if err != nil {
-			err = fmt.Errorf("submitting unpublish job: %w", err)
+		return &local.IdleJob{
+			Type: jobs.TypeUnpublish,
+			Run:  s.unpublishJob(pub.ID),
 			// Put the row back as it was, error and job included.
-			if undoErr := db.WithContext(context.WithoutCancel(ctx)).Save(pub).Error; undoErr != nil {
-				err = errors.Join(err, fmt.Errorf("putting back publication %s: %w", pub.ID, undoErr))
-			}
-			return err
-		}
-		s.setJobID(ctx, []uuid.UUID{pub.ID}, job.ID)
-		return nil
+			Undo: func(ctx context.Context) error {
+				if err := db.WithContext(ctx).Save(pub).Error; err != nil {
+					return fmt.Errorf("putting back publication %s: %w", pub.ID, err)
+				}
+				return nil
+			},
+		}, nil
 	})
 	if err != nil {
 		return nil, err
 	}
+	s.setJobID(ctx, []uuid.UUID{publicationID}, job.ID)
 	return job, nil
 }
 

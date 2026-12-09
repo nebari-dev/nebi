@@ -87,11 +87,11 @@ func testOptionsFull(t *testing.T, runnerOpts jobs.Options, pixi local.PixiRunne
 		t.Fatal(err)
 	}
 	t.Cleanup(svc.Close)
-	regs, err := registry.New(registry.Options{DB: db, Jobs: runner, Local: svc, Secrets: secrets, NewRegistry: newRegistry})
+	regs, err := registry.New(registry.Options{DB: db, Local: svc, Secrets: secrets, NewRegistry: newRegistry})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Options{Service: svc, Jobs: runner, Registries: regs, SecretStore: secrets,
+	return Options{Service: svc, Jobs: runner, Registries: regs,
 		Logger: testLogger(), Version: VersionInfo{NebiVersion: "1.2.3", Commit: "abc123"}}
 }
 
@@ -164,11 +164,10 @@ func wantError(t *testing.T, rec *httptest.ResponseRecorder, status int, code st
 func TestNewRequiresDependencies(t *testing.T) {
 	full := testOptions(t)
 	for name, edit := range map[string]func(*Options){
-		"service":      func(o *Options) { o.Service = nil },
-		"jobs":         func(o *Options) { o.Jobs = nil },
-		"registries":   func(o *Options) { o.Registries = nil },
-		"secret store": func(o *Options) { o.SecretStore = nil },
-		"version":      func(o *Options) { o.Version.NebiVersion = "" },
+		"service":    func(o *Options) { o.Service = nil },
+		"jobs":       func(o *Options) { o.Jobs = nil },
+		"registries": func(o *Options) { o.Registries = nil },
+		"version":    func(o *Options) { o.Version.NebiVersion = "" },
 	} {
 		opts := full
 		edit(&opts)

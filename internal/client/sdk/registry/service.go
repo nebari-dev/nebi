@@ -11,30 +11,18 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
-	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"gorm.io/gorm"
 )
 
-// JobRunner is what the service needs of the job runner
-// (internal/client/jobs). *jobs.Memory implements it. It must be the runner
-// Local submits to, so that a busy check sees every job of a project.
-type JobRunner interface {
-	// Submit adds run as a job of the given type for the project.
-	Submit(ctx context.Context, projectID uuid.UUID, typ jobs.Type, run jobs.Func) (*jobs.Job, error)
-	// ProjectJobs returns the project's jobs the runner still keeps, oldest
-	// first.
-	ProjectJobs(ctx context.Context, projectID uuid.UUID) ([]jobs.Job, error)
-}
-
-// Options configures a Service. DB, Secrets, Jobs and Local are required.
+// Options configures a Service. DB, Secrets and Local are required.
 type Options struct {
 	DB *gorm.DB
-	// Jobs runs the publish, unpublish and import jobs.
-	Jobs JobRunner
 	// Local is the project SDK over the same database. Publish reads a
-	// version's files through it, and import creates its project through
-	// it. sdk/local does not import this package.
+	// version's files through it, import creates its project through it,
+	// and the publish and unpublish jobs go to its job runner
+	// (local.Service.SubmitWhenIdle), the one its busy check reads.
+	// sdk/local does not import this package.
 	Local *local.Service
 	// Secrets keeps registry passwords and tokens. The composition roots
 	// read NEBI_SECRETS_KEY and pass OpenSecretStore's result; tests pass
@@ -49,7 +37,6 @@ type Options struct {
 // Service is the registry SDK.
 type Service struct {
 	db          *gorm.DB
-	jobs        JobRunner
 	local       *local.Service
 	secrets     SecretStore
 	newRegistry func(RegistryConfig) (Registry, error)
@@ -66,8 +53,6 @@ func New(opts Options) (*Service, error) {
 		return nil, errors.New("registry: Options.DB is required")
 	case opts.Secrets == nil:
 		return nil, errors.New("registry: Options.Secrets is required")
-	case opts.Jobs == nil:
-		return nil, errors.New("registry: Options.Jobs is required")
 	case opts.Local == nil:
 		return nil, errors.New("registry: Options.Local is required")
 	}
@@ -75,7 +60,7 @@ func New(opts Options) (*Service, error) {
 	if newRegistry == nil {
 		newRegistry = NewRegistry
 	}
-	return &Service{db: opts.DB, jobs: opts.Jobs, local: opts.Local, secrets: opts.Secrets, newRegistry: newRegistry}, nil
+	return &Service{db: opts.DB, local: opts.Local, secrets: opts.Secrets, newRegistry: newRegistry}, nil
 }
 
 // AddRegistryRequest describes a registry to add.
@@ -345,6 +330,10 @@ func (s *Service) ListRegistries(ctx context.Context) ([]RegistrySummary, error)
 	}
 	return out, nil
 }
+
+// SecretStoreKind is the Kind of the secret store the service keeps
+// secrets in, which GET /registries and nebi registry list report.
+func (s *Service) SecretStoreKind() string { return s.secrets.Kind() }
 
 // RegistryNamed returns the registry called name. Unlike ListRegistries and
 // GetRegistry it does not read the secret store, so naming a registry

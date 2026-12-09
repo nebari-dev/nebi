@@ -26,6 +26,10 @@ const (
 	// CodeRegistryUnreachable: the registry could not be reached, or did
 	// not answer as a registry.
 	CodeRegistryUnreachable = "registry_unreachable"
+	// CodeInvalidReference: a repository, a tag or a whole reference such
+	// as ghcr.io/nebari-dev/my-env:a3f9c1b breaks the OCI grammar. For a
+	// publish, details carry target, the index of the target it is in.
+	CodeInvalidReference = "invalid_reference"
 )
 
 // What RegistryList.SecretStore reports.

@@ -37,6 +37,9 @@ func (s *server) routes(r *router) {
 	r.handle(http.MethodPatch, "/registries/{id}", s.registryUpdate)
 	r.handle(http.MethodDelete, "/registries/{id}", s.registryRemove)
 	r.handle(http.MethodPost, "/registries/{id}/check", s.registryCheck)
+
+	s.publicationRoutes(r)
+	s.importRoutes(r)
 }
 
 // errorTable maps every SDK error the handlers return to a status and a
@@ -57,6 +60,8 @@ var errorTable = []errorMapping{
 	{Err: local.ErrPathNotEmpty, Status: http.StatusConflict, Code: api.CodePathNotEmpty},
 	{Err: local.ErrProtectedPath, Status: http.StatusConflict, Code: api.CodeProtectedPath},
 	{Err: local.ErrProjectBusy, Status: http.StatusConflict, Code: api.CodeProjectBusy, Details: busyDetails},
+	// Publish and unpublish (#721) add the version errors of their routes
+	// below this line.
 
 	{Err: registry.ErrNotFound, Status: http.StatusNotFound, Code: api.CodeNotFound},
 	{Err: registry.ErrNameTaken, Status: http.StatusConflict, Code: api.CodeNameTaken},
@@ -71,4 +76,9 @@ var errorTable = []errorMapping{
 	// means the caller's session token is bad.
 	{Err: registry.ErrAuthFailed, Status: http.StatusConflict, Code: api.CodeRegistryAuthFailed},
 	{Err: registry.ErrUnreachable, Status: http.StatusBadGateway, Code: api.CodeRegistryUnreachable},
+	{Err: registry.ErrInvalidReference, Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidReference, Details: targetDetails},
+	// Publish and unpublish (#721) add their registry errors below this
+	// line.
+
+	// Import and browse (#722) add their errors below this line.
 }

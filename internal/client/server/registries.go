@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -10,6 +11,17 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/apiconv"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
 )
+
+// targetDetails returns the index of the publish target a
+// *registry.TargetError names, so a form can mark the right row. An error
+// that is about no one target has no details.
+func targetDetails(err error) map[string]any {
+	var target *registry.TargetError
+	if !errors.As(err, &target) {
+		return nil
+	}
+	return map[string]any{"target": target.Index}
+}
 
 // registryID returns the registry ID in the path. An ID that is not a UUID
 // names no registry.

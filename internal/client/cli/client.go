@@ -89,6 +89,10 @@ var codeErrors = map[string][]error{
 	api.CodeSecretKeyInvalid:         {registry.ErrSecretKey},
 	api.CodeRegistryAuthFailed:       {registry.ErrAuthFailed},
 	api.CodeRegistryUnreachable:      {registry.ErrUnreachable},
+	api.CodeInvalidReference:         {registry.ErrInvalidReference},
+	// Publish and unpublish (#721) add their codes below this line.
+
+	// Import and browse (#722) add their codes below this line.
 }
 
 // Is reports whether target is a runner or SDK error for e's code.

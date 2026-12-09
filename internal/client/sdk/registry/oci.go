@@ -377,6 +377,10 @@ func (b *ociRegistry) fetchError(ctx context.Context, err error) error {
 //     with 405 Method Not Allowed and the error code UNSUPPORTED ("The
 //     operation is unsupported.").
 //
+// distribution v3.0.0, run as a process, answers a DELETE by digest the
+// same way, deletes on and off. It differs for a DELETE by tag, which it
+// accepts (202) also with deletes off; Delete never sends one.
+//
 // ghcr.io, quay.io, docker.io and Harbor have not been tested.
 //
 // Which answers mean "not supported" is in refused, which Delete uses: a

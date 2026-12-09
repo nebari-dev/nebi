@@ -98,7 +98,7 @@ Examples:
 
 			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
 
-			s, err := openProjects(cmd.Context(), os.Stderr)
+			s, err := openHandle(cmd.Context(), os.Stderr)
 			if err != nil {
 				return err
 			}
@@ -147,7 +147,7 @@ Examples:
 		RunE: func(cmd *cobra.Command, args []string) (err error) {
 			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
 
-			s, err := openProjects(cmd.Context(), os.Stderr)
+			s, err := openHandle(cmd.Context(), os.Stderr)
 			if err != nil {
 				return err
 			}
@@ -184,7 +184,7 @@ Examples:
 		RunE: func(cmd *cobra.Command, args []string) (err error) {
 			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
 
-			s, err := openProjects(cmd.Context(), os.Stderr)
+			s, err := openHandle(cmd.Context(), os.Stderr)
 			if err != nil {
 				return err
 			}
@@ -220,7 +220,7 @@ Examples:
 		RunE: func(cmd *cobra.Command, args []string) (err error) {
 			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
 
-			s, err := openProjects(cmd.Context(), os.Stderr)
+			s, err := openHandle(cmd.Context(), os.Stderr)
 			if err != nil {
 				return err
 			}
@@ -304,7 +304,7 @@ var errDetached = errors.New("detached from the job, which keeps running in the 
 // waitForJob follows job in s to its end, writing its log to stderr. On
 // Ctrl-C it detaches from a job in the owner (an *ExitError with
 // ExitDetached) and cancels a job in this process.
-func waitForJob(ctx context.Context, s projects, job api.Job) (jobs.Job, error) {
+func waitForJob(ctx context.Context, s handle, job api.Job) (jobs.Job, error) {
 	id, err := uuid.Parse(job.ID)
 	if err != nil {
 		return jobs.Job{}, fmt.Errorf("job id %q: %w", job.ID, err)
@@ -322,7 +322,7 @@ func waitForJob(ctx context.Context, s projects, job api.Job) (jobs.Job, error) 
 	return res.Job, nil
 }
 
-func runProjectCreate(ctx context.Context, s projects, cfg local.CreateProjectRequest) error {
+func runProjectCreate(ctx context.Context, s handle, cfg local.CreateProjectRequest) error {
 	// The SDK's errors are returned as they are: the command adds the one
 	// prefix that names it (see RunE).
 	p, job, err := s.CreateProject(ctx, cfg)
@@ -539,7 +539,7 @@ func runProjectDelete(ctx context.Context, stdin io.Reader, name string, opts lo
 		confirmed = &p
 	}
 
-	s, err := openProjects(ctx, os.Stderr)
+	s, err := openHandle(ctx, os.Stderr)
 	if err != nil {
 		return err
 	}
@@ -607,7 +607,7 @@ func printRemovalWarning(name, path string) {
 // lookUpProject finds the project called name and releases what it opened
 // to find it.
 func lookUpProject(ctx context.Context, name string) (_ api.ProjectSummary, err error) {
-	s, err := openProjects(ctx, os.Stderr)
+	s, err := openHandle(ctx, os.Stderr)
 	if err != nil {
 		return api.ProjectSummary{}, err
 	}

@@ -19,19 +19,17 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/setup"
 )
 
-// projects is where a command's project actions run: the SDK in this
-// process (service), or the client API of the process that owns the data
-// directory (ownerProjects). Both return the client API's types and the
-// SDK's errors, so a command prints the same output and returns the same
-// errors and exit codes on either path.
-type projects interface {
-	CreateProject(ctx context.Context, req local.CreateProjectRequest) (api.Project, api.Job, error)
-	ListProjects(ctx context.Context) ([]api.ProjectSummary, error)
-	GetProject(ctx context.Context, id uuid.UUID) (api.ProjectDetail, error)
-	RenameProject(ctx context.Context, id uuid.UUID, name string) (api.Project, error)
-	// DeleteProject returns the job that removes the files with
-	// opts.DeleteFiles, and nil without.
-	DeleteProject(ctx context.Context, id uuid.UUID, opts local.DeleteProjectOptions) (*api.Job, error)
+// handle is what a command opens with openHandle: the SDKs in this process
+// (service), or the client API of the process that owns the data directory
+// (ownerAPI). Each resource's actions are an interface of their own,
+// embedded here, so a command that needs several, such as a publish that
+// names a project and a registry, opens one handle and takes the owner lock
+// once. Both implementations return the client API's types and the SDKs'
+// errors, so a command prints the same output and returns the same errors
+// and exit codes on either path.
+type handle interface {
+	projects
+	registries
 	// jobSource is where the jobs the actions start run, for Wait.
 	jobSource() JobSource
 	// close releases what the command holds: the owner lock and the
@@ -40,11 +38,22 @@ type projects interface {
 	close() error
 }
 
+// projects are the project actions of a handle.
+type projects interface {
+	CreateProject(ctx context.Context, req local.CreateProjectRequest) (api.Project, api.Job, error)
+	ListProjects(ctx context.Context) ([]api.ProjectSummary, error)
+	GetProject(ctx context.Context, id uuid.UUID) (api.ProjectDetail, error)
+	RenameProject(ctx context.Context, id uuid.UUID, name string) (api.Project, error)
+	// DeleteProject returns the job that removes the files with
+	// opts.DeleteFiles, and nil without.
+	DeleteProject(ctx context.Context, id uuid.UUID, opts local.DeleteProjectOptions) (*api.Job, error)
+}
+
 // ErrIncompatibleOwner: the process that owns the data directory speaks a
 // client API version this CLI cannot use.
 var ErrIncompatibleOwner = errors.New("incompatible nebi version")
 
-// ownerPollInterval is how often openProjects looks at the owner again
+// ownerPollInterval is how often openHandle looks at the owner again
 // while it waits.
 var ownerPollInterval = 200 * time.Millisecond
 
@@ -52,8 +61,7 @@ var ownerPollInterval = 200 * time.Millisecond
 // client API answers.
 const ownerProbeTimeout = 5 * time.Second
 
-// openProjects returns where the command's project actions run, as decided
-// in #667:
+// openHandle returns where the command's actions run, as decided in #667:
 //
 //   - When it takes the owner lock, the SDK runs in this process.
 //   - When the lock is held and owner.json gives an address that answers,
@@ -65,7 +73,7 @@ const ownerProbeTimeout = 5 * time.Second
 //     once per owner, and tries again until ctx ends.
 //
 // It never runs in-process while another process holds the lock.
-func openProjects(ctx context.Context, status io.Writer) (projects, error) {
+func openHandle(ctx context.Context, status io.Writer) (handle, error) {
 	dataDir, err := setup.DataDir()
 	if err != nil {
 		return nil, err
@@ -113,7 +121,7 @@ func openProjects(ctx context.Context, status io.Writer) (projects, error) {
 				}
 
 				if ok {
-					return &ownerProjects{c: c}, nil
+					return &ownerAPI{c: c}, nil
 				}
 			}
 		}
@@ -228,13 +236,14 @@ func parseAPIVersion(v string) (major, minor int, ok bool) {
 	return major, minor, true
 }
 
-// ownerProjects sends the project actions to the owner's client API. The
-// jobs they start run in the owner and keep running if this command exits.
-type ownerProjects struct {
+// ownerAPI sends a command's actions to the owner's client API. The jobs
+// they start run in the owner and keep running if this command exits. Its
+// registry actions are in registry_owner.go.
+type ownerAPI struct {
 	c *Client
 }
 
-func (o *ownerProjects) CreateProject(ctx context.Context, req local.CreateProjectRequest) (api.Project, api.Job, error) {
+func (o *ownerAPI) CreateProject(ctx context.Context, req local.CreateProjectRequest) (api.Project, api.Job, error) {
 	out, err := o.c.CreateProject(ctx, apiCreateProjectRequest(req))
 	if err != nil {
 		return api.Project{}, api.Job{}, err
@@ -243,27 +252,27 @@ func (o *ownerProjects) CreateProject(ctx context.Context, req local.CreateProje
 	return out.Project, out.Job, nil
 }
 
-func (o *ownerProjects) ListProjects(ctx context.Context) ([]api.ProjectSummary, error) {
+func (o *ownerAPI) ListProjects(ctx context.Context) ([]api.ProjectSummary, error) {
 	return o.c.ListProjects(ctx)
 }
 
-func (o *ownerProjects) GetProject(ctx context.Context, id uuid.UUID) (api.ProjectDetail, error) {
+func (o *ownerAPI) GetProject(ctx context.Context, id uuid.UUID) (api.ProjectDetail, error) {
 	return o.c.GetProject(ctx, id)
 }
 
-func (o *ownerProjects) RenameProject(ctx context.Context, id uuid.UUID, name string) (api.Project, error) {
+func (o *ownerAPI) RenameProject(ctx context.Context, id uuid.UUID, name string) (api.Project, error) {
 	return o.c.RenameProject(ctx, id, name)
 }
 
-func (o *ownerProjects) DeleteProject(ctx context.Context, id uuid.UUID, opts local.DeleteProjectOptions) (*api.Job, error) {
+func (o *ownerAPI) DeleteProject(ctx context.Context, id uuid.UUID, opts local.DeleteProjectOptions) (*api.Job, error) {
 	return o.c.DeleteProject(ctx, id, opts.DeleteFiles)
 }
 
 // jobSource is the owner: Ctrl-C detaches from its jobs, which keep
 // running there.
-func (o *ownerProjects) jobSource() JobSource { return Owner(o.c) }
+func (o *ownerAPI) jobSource() JobSource { return Owner(o.c) }
 
-func (o *ownerProjects) close() error { return nil }
+func (o *ownerAPI) close() error { return nil }
 
 // apiCreateProjectRequest is req as the body of POST /projects.
 func apiCreateProjectRequest(req local.CreateProjectRequest) api.CreateProjectRequest {

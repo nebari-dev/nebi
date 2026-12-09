@@ -1,7 +1,7 @@
-// Package cli holds the client CLI: the nebi command and its project
-// commands, Wait, which follows a job to its end in this process's runner
+// Package cli holds the client CLI: the nebi command and its project and
+// registry commands, Wait, which follows a job to its end in this process's runner
 // or behind an owner's client API (issue #681), and Client, the small
-// client of the job and project endpoints the commands need.
+// client of the job, project and registry endpoints the commands need.
 //
 // The package reads the client API's contract from internal/client/api. It
 // must not import the API's server (internal/client/server), the
@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,6 +28,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
+	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
 )
 
 // Client calls the job endpoints of an owner's client API.
@@ -62,28 +64,36 @@ type APIError struct {
 
 func (e *APIError) Error() string { return e.Message }
 
-// codeErrors maps the codes of the job and project errors to the runner
-// and SDK errors the server's error table maps to them. It holds the codes
-// of the routes Client calls: a route added to Client adds its codes here.
-var codeErrors = map[string]error{
-	api.CodeUnknownJob:      jobs.ErrUnknownJob,
-	api.CodeNotFound:        local.ErrNotFound,
-	api.CodeInvalidName:     local.ErrInvalidName,
-	api.CodeNoPlatform:      local.ErrNoPlatform,
-	api.CodeInvalidManifest: local.ErrInvalidManifest,
-	api.CodeInvalidTag:      local.ErrInvalidTag,
-	api.CodeInvalidPath:     local.ErrInvalidPath,
-	api.CodeNameTaken:       local.ErrNameTaken,
-	api.CodePathTaken:       local.ErrPathTaken,
-	api.CodePathNotEmpty:    local.ErrPathNotEmpty,
-	api.CodeProtectedPath:   local.ErrProtectedPath,
-	api.CodeProjectBusy:     local.ErrProjectBusy,
+// codeErrors maps the codes of the job, project and registry errors to the
+// runner and SDK errors the server's error table maps to them. A code that
+// several SDKs share, such as not_found, matches each of their errors: the
+// command that got it knows which resource it asked for. It holds the
+// codes of the routes Client calls: a route added to Client adds its codes
+// here.
+var codeErrors = map[string][]error{
+	api.CodeUnknownJob:               {jobs.ErrUnknownJob},
+	api.CodeNotFound:                 {local.ErrNotFound, registry.ErrNotFound},
+	api.CodeInvalidName:              {local.ErrInvalidName},
+	api.CodeNoPlatform:               {local.ErrNoPlatform},
+	api.CodeInvalidManifest:          {local.ErrInvalidManifest},
+	api.CodeInvalidTag:               {local.ErrInvalidTag},
+	api.CodeInvalidPath:              {local.ErrInvalidPath},
+	api.CodeNameTaken:                {local.ErrNameTaken, registry.ErrNameTaken},
+	api.CodePathTaken:                {local.ErrPathTaken},
+	api.CodePathNotEmpty:             {local.ErrPathNotEmpty},
+	api.CodeProtectedPath:            {local.ErrProtectedPath},
+	api.CodeProjectBusy:              {local.ErrProjectBusy},
+	api.CodeInvalidRegistry:          {registry.ErrInvalidRegistry},
+	api.CodeSecretStoreUnavailable:   {registry.ErrSecretStore},
+	api.CodeSecretStoreNotConfigured: {registry.ErrNoSecretStore},
+	api.CodeSecretKeyInvalid:         {registry.ErrSecretKey},
+	api.CodeRegistryAuthFailed:       {registry.ErrAuthFailed},
+	api.CodeRegistryUnreachable:      {registry.ErrUnreachable},
 }
 
-// Is reports whether target is the runner or SDK error for e's code.
+// Is reports whether target is a runner or SDK error for e's code.
 func (e *APIError) Is(target error) bool {
-	err, ok := codeErrors[e.Code]
-	return ok && err == target
+	return slices.Contains(codeErrors[e.Code], target)
 }
 
 func (c *Client) do(ctx context.Context, method, path string, header http.Header, body io.Reader) (*http.Response, error) {

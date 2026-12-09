@@ -1,0 +1,98 @@
+package cli
+
+import (
+	"context"
+
+	"github.com/google/uuid"
+
+	"github.com/nebari-dev/nebi/internal/client/api"
+	"github.com/nebari-dev/nebi/internal/client/apiconv"
+	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
+	"github.com/nebari-dev/nebi/internal/client/setup"
+)
+
+// registrySDK returns the registry SDK over the service's database, runner
+// and project SDK, built the first time a command needs it. A project
+// command never builds it, and so never opens the secret store: with no
+// NEBI_SECRETS_KEY that probes the OS keyring, which can ask the user to
+// unlock it.
+//
+// A NEBI_SECRETS_KEY that cannot be used does not fail here. As in the app,
+// the actions that need a secret return its error (see
+// setup.OpenSecretStore), so a command fails the same way on either path.
+func (s *service) registrySDK() (*registry.Service, error) {
+	if s.regs != nil {
+		return s.regs, nil
+	}
+
+	secrets, _ := setup.OpenSecretStore(s.owner.Dir())
+
+	regs, err := registry.New(registry.Options{DB: s.db, Jobs: s.runner, Local: s.sdk, Secrets: secrets})
+	if err != nil {
+		return nil, err
+	}
+
+	s.regs, s.secrets = regs, secrets
+
+	return regs, nil
+}
+
+func (s *service) ListRegistries(ctx context.Context) (api.RegistryList, error) {
+	regs, err := s.registrySDK()
+	if err != nil {
+		return api.RegistryList{}, err
+	}
+
+	list, err := regs.ListRegistries(ctx)
+	if err != nil {
+		return api.RegistryList{}, err
+	}
+
+	return apiconv.RegistryList(list, s.secrets.Kind()), nil
+}
+
+func (s *service) AddRegistry(ctx context.Context, req registry.AddRegistryRequest) (api.Registry, error) {
+	regs, err := s.registrySDK()
+	if err != nil {
+		return api.Registry{}, err
+	}
+
+	reg, err := regs.AddRegistry(ctx, req)
+	if err != nil {
+		return api.Registry{}, err
+	}
+
+	return apiconv.Registry(*reg), nil
+}
+
+func (s *service) UpdateRegistry(ctx context.Context, req registry.UpdateRegistryRequest) (api.Registry, error) {
+	regs, err := s.registrySDK()
+	if err != nil {
+		return api.Registry{}, err
+	}
+
+	reg, err := regs.UpdateRegistry(ctx, req)
+	if err != nil {
+		return api.Registry{}, err
+	}
+
+	return apiconv.Registry(*reg), nil
+}
+
+func (s *service) RemoveRegistry(ctx context.Context, id uuid.UUID) error {
+	regs, err := s.registrySDK()
+	if err != nil {
+		return err
+	}
+
+	return regs.RemoveRegistry(ctx, id)
+}
+
+func (s *service) CheckRegistry(ctx context.Context, id uuid.UUID) error {
+	regs, err := s.registrySDK()
+	if err != nil {
+		return err
+	}
+
+	return regs.CheckRegistry(ctx, id)
+}

@@ -25,6 +25,7 @@ func (o *ownerAPI) AddRegistry(ctx context.Context, req registry.AddRegistryRequ
 func (o *ownerAPI) UpdateRegistry(ctx context.Context, req registry.UpdateRegistryRequest) (api.Registry, error) {
 	return o.c.UpdateRegistry(ctx, req.ID, api.UpdateRegistryRequest{
 		Name: req.Name, Namespace: req.Namespace, Username: req.Username, Secret: req.Secret,
+		ResetUnpublish: req.ResetUnpublish,
 	})
 }
 

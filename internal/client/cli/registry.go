@@ -39,6 +39,7 @@ no NEBI_SECRETS_KEY, a registry can be added, but not with a password.`,
 	cmd.AddCommand(newRegistryUpdateCmd())
 	cmd.AddCommand(newRegistryRemoveCmd())
 	cmd.AddCommand(newRegistryCheckCmd())
+	cmd.AddCommand(newRegistryBrowseCmd())
 
 	return cmd
 }

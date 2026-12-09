@@ -34,6 +34,7 @@ Environment variables:
 
 	rootCmd.AddCommand(newProjectCmd())
 	rootCmd.AddCommand(newRegistryCmd())
+	rootCmd.AddCommand(newImportCmd())
 
 	return rootCmd
 }

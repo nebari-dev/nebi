@@ -93,6 +93,13 @@ var codeErrors = map[string][]error{
 	// Publish and unpublish (#721) add their codes below this line.
 
 	// Import and browse (#722) add their codes below this line.
+	api.CodeAmbiguousRegistry: {registry.ErrAmbiguousRegistry},
+	api.CodeReferenceNotFound: {registry.ErrReferenceNotFound},
+	api.CodeRegistryDenied:    {registry.ErrDenied},
+	api.CodeNotNebiBundle:     {registry.ErrNotNebiBundle},
+	api.CodeBundleTooLarge:    {registry.ErrBundleTooLarge},
+	api.CodeBundleCorrupt:     {registry.ErrBundleCorrupt},
+	api.CodeBrowseUnsupported: {registry.ErrBrowseUnsupported},
 }
 
 // Is reports whether target is a runner or SDK error for e's code.

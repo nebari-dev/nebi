@@ -14,14 +14,6 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
 )
 
-// importRoutes registers the routes of inspect, import and browse (#722).
-func (s *server) importRoutes(r *router) {
-	r.handle(http.MethodGet, "/registry-bundles/inspect", s.bundleInspect)
-	r.handle(http.MethodPost, "/projects/import-from-registry", s.projectImportFromRegistry)
-	r.handle(http.MethodGet, "/registries/{id}/repositories", s.registryRepositories)
-	r.handle(http.MethodGet, "/registries/{id}/tags", s.registryTags)
-}
-
 // ambiguousDetails returns the registries an *registry.AmbiguousRegistryError
 // names, so a client can ask the user to pick one and send its ID.
 func ambiguousDetails(err error) map[string]any {

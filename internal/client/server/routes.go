@@ -38,8 +38,16 @@ func (s *server) routes(r *router) {
 	r.handle(http.MethodDelete, "/registries/{id}", s.registryRemove)
 	r.handle(http.MethodPost, "/registries/{id}/check", s.registryCheck)
 
-	s.publicationRoutes(r)
-	s.importRoutes(r)
+	r.handle(http.MethodGet, "/projects/{id}/versions/{ref}/publish-defaults", s.publishDefaults)
+	r.handle(http.MethodPost, "/projects/{id}/versions/{ref}/publish", s.publish)
+	r.handle(http.MethodGet, "/projects/{id}/publications", s.publicationList)
+	r.handle(http.MethodPost, "/publications/{id}/unpublish", s.unpublish)
+	r.handle(http.MethodDelete, "/publications/{id}", s.publicationForget)
+
+	r.handle(http.MethodGet, "/registry-bundles/inspect", s.bundleInspect)
+	r.handle(http.MethodPost, "/projects/import-from-registry", s.projectImportFromRegistry)
+	r.handle(http.MethodGet, "/registries/{id}/repositories", s.registryRepositories)
+	r.handle(http.MethodGet, "/registries/{id}/tags", s.registryTags)
 }
 
 // errorTable maps every SDK error the handlers return to a status and a
@@ -60,8 +68,6 @@ var errorTable = []errorMapping{
 	{Err: local.ErrPathNotEmpty, Status: http.StatusConflict, Code: api.CodePathNotEmpty},
 	{Err: local.ErrProtectedPath, Status: http.StatusConflict, Code: api.CodeProtectedPath},
 	{Err: local.ErrProjectBusy, Status: http.StatusConflict, Code: api.CodeProjectBusy, Details: busyDetails},
-	// Publish and unpublish (#721) add the version errors of their routes
-	// below this line.
 	{Err: local.ErrAmbiguousVersion, Status: http.StatusConflict, Code: api.CodeAmbiguousVersion},
 	// A malformed version ref, such as a prefix too short to look up.
 	{Err: local.ErrInvalidRequest, Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidRequest},
@@ -80,8 +86,6 @@ var errorTable = []errorMapping{
 	{Err: registry.ErrAuthFailed, Status: http.StatusConflict, Code: api.CodeRegistryAuthFailed},
 	{Err: registry.ErrUnreachable, Status: http.StatusBadGateway, Code: api.CodeRegistryUnreachable},
 	{Err: registry.ErrInvalidReference, Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidReference, Details: targetDetails},
-	// Publish and unpublish (#721) add their registry errors below this
-	// line.
 	// The errors about one target of a publish carry its index, so a form
 	// can mark the right row.
 	{Err: registry.ErrInvalidTarget, Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidTarget, Details: targetDetails},
@@ -91,7 +95,6 @@ var errorTable = []errorMapping{
 	{Err: registry.ErrRegistryRemoved, Status: http.StatusConflict, Code: api.CodeRegistryRemoved},
 	{Err: registry.ErrUnpublishUnsupported, Status: http.StatusConflict, Code: api.CodeUnpublishUnsupported},
 
-	// Import and browse (#722) add their errors below this line.
 	{Err: registry.ErrAmbiguousRegistry, Status: http.StatusConflict, Code: api.CodeAmbiguousRegistry, Details: ambiguousDetails},
 	{Err: registry.ErrReferenceNotFound, Status: http.StatusNotFound, Code: api.CodeReferenceNotFound},
 	// A registry that refuses access is a 409, as one that refuses the

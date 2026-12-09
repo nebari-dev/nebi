@@ -11,16 +11,6 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
 )
 
-// publicationRoutes registers the routes of publish, publications and
-// unpublish (#721).
-func (s *server) publicationRoutes(r *router) {
-	r.handle(http.MethodGet, "/projects/{id}/versions/{ref}/publish-defaults", s.publishDefaults)
-	r.handle(http.MethodPost, "/projects/{id}/versions/{ref}/publish", s.publish)
-	r.handle(http.MethodGet, "/projects/{id}/publications", s.publicationList)
-	r.handle(http.MethodPost, "/publications/{id}/unpublish", s.unpublish)
-	r.handle(http.MethodDelete, "/publications/{id}", s.publicationForget)
-}
-
 // publicationID returns the publication ID in the path. An ID that is not
 // a UUID names no publication.
 func publicationID(r *http.Request) (uuid.UUID, error) {

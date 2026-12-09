@@ -212,6 +212,103 @@ func TestOCICapabilities(t *testing.T) {
 	}
 }
 
+// Harbor answers 400 BAD_REQUEST to a catalog request whose last is not a
+// repository it holds, so a namespace's repositories can't be listed from
+// its catalog: that is ErrBrowseUnsupported, not an error of its own.
+func TestOCICatalogBadRequest(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/v2/_catalog" {
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		fmt.Fprintf(w, `{"errors":[{"code":"BAD_REQUEST","message":"the last: %s should be a valid repository name."}]}`, req.URL.Query().Get("last"))
+	}))
+	t.Cleanup(srv.Close)
+	cfg := RegistryConfig{Kind: KindOCI, Host: strings.TrimPrefix(srv.URL, "http://"), PlainHTTP: true}
+	b, err := newOCIRegistry(cfg, &http.Client{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = b.ListRepositories(context.Background(), "team", Page{})
+	wantErr(t, "ListRepositories", err, ErrBrowseUnsupported)
+}
+
+// docker.io is sent its requests, and looked up in the table of known
+// hosts (TestOCIKnownHosts), as the host oras resolves it to: docker.io
+// itself redirects to www.docker.com.
+func TestOCIDockerHubHost(t *testing.T) {
+	for _, host := range []string{"docker.io", "registry-1.docker.io"} {
+		b, err := newOCIRegistry(RegistryConfig{Kind: KindOCI, Host: host}, &http.Client{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := b.apiHost(); got != "registry-1.docker.io" {
+			t.Errorf("%s: apiHost = %q", host, got)
+		}
+	}
+}
+
+// A DELETE answered from another path, after a redirect, is not a delete,
+// whatever that path answers: docker.io sends it to www.docker.com, whose
+// home page answers 200. A redirect to the same path on another host is
+// followed, as Check follows one for /v2/.
+func TestOCIDeleteRedirect(t *testing.T) {
+	ctx := context.Background()
+	d := digest.FromString("manifest")
+	path := "/v2/env/manifests/" + d.String()
+	serve := func(handler http.HandlerFunc) string {
+		srv := httptest.NewServer(handler)
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}
+	del := func(base string) error {
+		cfg := RegistryConfig{Kind: KindOCI, Host: strings.TrimPrefix(base, "http://"), PlainHTTP: true, Username: "u", Secret: "p"}
+		b, err := newOCIRegistry(cfg, &http.Client{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b.Delete(ctx, "env", d.String())
+	}
+	home := serve(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == path {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		fmt.Fprint(w, "<html>welcome</html>")
+	})
+	for _, c := range []struct {
+		name string
+		to   func(*http.Request) string
+		want error
+	}{
+		{"to another path, answering 200", func(*http.Request) string { return "/welcome" }, ErrUnreachable},
+		{"to another host's home page, answering 200", func(*http.Request) string { return home + "/" }, ErrUnreachable},
+		{"to the same path on another host, answering 202", func(req *http.Request) string { return home + req.URL.Path }, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			base := serve(func(w http.ResponseWriter, req *http.Request) {
+				if req.URL.Path == path {
+					http.Redirect(w, req, c.to(req), http.StatusFound)
+					return
+				}
+				fmt.Fprint(w, "<html>welcome</html>")
+			})
+			err := del(base)
+			if c.want == nil {
+				if err != nil {
+					t.Fatalf("Delete: %v", err)
+				}
+				return
+			}
+			wantErr(t, "Delete", err, c.want)
+			if errors.Is(err, ErrDeleteUnsupported) {
+				t.Errorf("Delete: %v, which records the host as not deleting", err)
+			}
+		})
+	}
+}
+
 // withKnownHost lists host in the table of known hosts for the rest of the
 // test. Tests that use it must not run in parallel.
 func withKnownHost(t *testing.T, host string, s Support) {
@@ -1616,7 +1713,13 @@ func TestOCIMissingBlob(t *testing.T) {
 // The hosts in the table of known hosts are the ones a real test has
 // settled (see deleteSupport); any other host is Unknown.
 func TestOCIKnownHosts(t *testing.T) {
-	for host, want := range map[string]Support{"ghcr.io": Unsupported, "quay.io": Supported, "docker.io": Unknown, "registry.example.com": Unknown} {
+	for host, want := range map[string]Support{
+		"ghcr.io":              Unsupported,
+		"quay.io":              Supported,
+		"docker.io":            Supported,
+		"registry-1.docker.io": Supported,
+		"registry.example.com": Unknown,
+	} {
 		reg, err := NewRegistry(RegistryConfig{Kind: KindOCI, Host: host})
 		if err != nil {
 			t.Fatal(err)

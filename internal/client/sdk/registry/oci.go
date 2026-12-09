@@ -21,6 +21,7 @@ import (
 	"golang.org/x/sync/errgroup"
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/errdef"
+	orasregistry "oras.land/oras-go/v2/registry"
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
 	"oras.land/oras-go/v2/registry/remote/errcode"
@@ -111,6 +112,12 @@ func newOCIRegistry(cfg RegistryConfig, client *http.Client) (*ociRegistry, erro
 		b.client.Credential = auth.StaticCredential(cfg.Host, auth.Credential{Username: cfg.Username, Password: cfg.Secret})
 	}
 	return b, nil
+}
+
+// apiHost is the host the registry's API is at, as oras resolves it:
+// registry-1.docker.io for docker.io, and the saved host for any other.
+func (b *ociRegistry) apiHost() string {
+	return orasregistry.Reference{Registry: b.host}.Host()
 }
 
 // pingKey is the context key under which Check passes its pingTrace.
@@ -377,8 +384,17 @@ func (b *ociRegistry) fetchError(ctx context.Context, err error) error {
 //     that names it; a second DELETE is 404 MANIFEST_UNKNOWN. It asks for
 //     the scope pull,push for the request, and its token server answers
 //     400 to a scope with the delete action (see deleteManifest).
+//   - docker.io (registry-1.docker.io, which docker.io resolves to)
+//     answers 202 Accepted and removes the manifest and every tag that
+//     names it. A second DELETE of the same digest is 202 too. A tag in a
+//     repository that does not exist yet is 404 after the token, and the
+//     first push creates the repository, public unless the account's
+//     default says otherwise.
 //
-// docker.io and Harbor have not been tested, so they are not listed.
+// Harbor is self-hosted, so it is not listed: its host is each instance's
+// own. Harbor v2.16 (demo.goharbor.io) answers 202 Accepted and removes
+// the manifest and every tag that names it; a second DELETE is 404. A tag
+// in a repository that does not exist yet is 404, as on the hosts above.
 //
 // The registry:2 image (distribution 2.8.3) is self-hosted, so its answer
 // depends on how each instance is set up, not on its host:
@@ -399,12 +415,14 @@ func (b *ociRegistry) fetchError(ctx context.Context, err error) error {
 var deleteSupport = map[string]Support{
 	"ghcr.io": Unsupported,
 	"quay.io": Supported,
+	// Looked up by apiHost, so docker.io is listed as the host it resolves to.
+	"registry-1.docker.io": Supported,
 }
 
 // Capabilities looks the host up in deleteSupport. Whether a registry lists
 // repositories and tags is not known without trying.
 func (b *ociRegistry) Capabilities() Capabilities {
-	del, ok := deleteSupport[b.host]
+	del, ok := deleteSupport[b.apiHost()]
 	if !ok {
 		del = Unknown
 	}
@@ -702,12 +720,18 @@ func (b *ociRegistry) Delete(ctx context.Context, repository, id string) error {
 // and quay.io for pull,push, and quay.io's token server answers 400 to a
 // scope with delete in it. So no scope is asked for ahead of the
 // challenge.
+//
+// The request goes to the host oras sends every other request to, which
+// for docker.io is registry-1.docker.io: docker.io itself redirects to
+// www.docker.com. An answer from another path, after a redirect, is not
+// the registry's, as in Check: www.docker.com's home page answers 200, and
+// taking that for a delete records one that never happened.
 func (b *ociRegistry) deleteManifest(ctx context.Context, repository string, d digest.Digest) error {
 	scheme := "https"
 	if b.plainHTTP {
 		scheme = "http"
 	}
-	target := fmt.Sprintf("%s://%s/v2/%s/manifests/%s", scheme, b.host, repository, d)
+	target := fmt.Sprintf("%s://%s/v2/%s/manifests/%s", scheme, b.apiHost(), repository, d)
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, target, nil)
 	if err != nil {
 		return err
@@ -717,6 +741,10 @@ func (b *ociRegistry) deleteManifest(ctx context.Context, repository string, d d
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.Request.URL.Path != req.URL.Path {
+		// The URL is not quoted: a redirect can carry a token.
+		return fmt.Errorf("%w: the host did not answer as an OCI registry: it redirects the delete to another path", ErrUnreachable)
+	}
 	switch {
 	case resp.StatusCode >= 200 && resp.StatusCode < 300:
 		return nil
@@ -816,8 +844,10 @@ func (b *ociRegistry) requestPageSize(limit int) int {
 // catalogError maps an error from reading the catalog. A registry without
 // a catalog may refuse it rather than say so: ghcr.io and Docker Hub
 // refuse the catalog scope at the token server, also to valid credentials,
-// and a token without the scope is denied. Those are ErrBrowseUnsupported.
-// A store that can't be reached, and credentials that are refused, are not.
+// and a token without the scope is denied. Harbor answers 400 to a last
+// that is not a repository it holds, so its catalog can't be started at a
+// namespace. Those are ErrBrowseUnsupported. A store that can't be
+// reached, and credentials that are refused, are not.
 func (b *ociRegistry) catalogError(ctx context.Context, err error) error {
 	mapped := b.mapError(ctx, err)
 	unsupported := fmt.Errorf("%w: %w", ErrBrowseUnsupported, err)
@@ -825,7 +855,7 @@ func (b *ociRegistry) catalogError(ctx context.Context, err error) error {
 	switch {
 	case ctx.Err() != nil, errors.Is(mapped, ErrUnreachable):
 		return mapped
-	case errors.Is(err, errCatalogOrder), refused(err, http.StatusNotFound), errors.Is(mapped, ErrDenied):
+	case errors.Is(err, errCatalogOrder), refused(err, http.StatusNotFound, http.StatusBadRequest), errors.Is(mapped, ErrDenied):
 		return unsupported
 	case errors.As(err, &authErr):
 		// The token server refused the catalog scope. Whether it refused

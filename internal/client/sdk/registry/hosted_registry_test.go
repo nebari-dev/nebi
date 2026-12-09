@@ -168,7 +168,9 @@ func TestHostedRegistry(t *testing.T) {
 	_, err = reg.Stat(ctx, Ref{Repository: repository, Tag: tag})
 	step("stat by tag after the delete", err)
 	_, err = reg.Stat(ctx, Ref{Repository: repository, ID: obj.ID})
-	step("stat by digest after the delete", err)
+	if step("stat by digest after the delete", err) == "ok" && deleted == "ok" {
+		t.Errorf("the delete succeeded and the manifest is still there")
+	}
 	step("delete by digest again", reg.Delete(ctx, repository, obj.ID))
 
 	// The same through the Service, as nebi publish and nebi unpublish.
@@ -193,6 +195,11 @@ func TestHostedRegistry(t *testing.T) {
 	done = e.unpublish(pub.ID)
 	t.Logf("unpublish job: %s %s\n%s", done.Status, done.Error, e.logs(done.ID))
 	t.Logf("after the unpublish the registry's unpublish value is %s", e.record(saved.ID).Unpublish)
+	if done.Status == jobs.StatusCompleted {
+		if _, err := reg.Stat(ctx, Ref{Repository: repository, ID: pub.Digest}); !errors.Is(err, ErrReferenceNotFound) {
+			t.Errorf("the unpublish completed and the manifest is still there: %v", err)
+		}
+	}
 
 	t.Logf("RESULT %s: delete by digest: %s", host, deleted)
 }

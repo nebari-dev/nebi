@@ -369,9 +369,19 @@ func (b *ociRegistry) fetchError(ctx context.Context, err error) error {
 // been refused, and a host that is not listed is Unknown: the first
 // unpublish settles it for that saved registry (#718).
 //
-// No host is listed yet. The only registry tested so far is the registry:2
-// image (distribution 2.8.3), which is self-hosted, so its answer depends
-// on how each instance is set up, not on its host:
+// Tested with TestHostedRegistry, against an account on each host:
+//   - ghcr.io answers a DELETE by digest with 405 Method Not Allowed and
+//     the error code UNSUPPORTED, and the manifest stays. A package
+//     version is deleted through GitHub's own API or web pages.
+//   - quay.io answers 202 Accepted and removes the manifest and every tag
+//     that names it; a second DELETE is 404 MANIFEST_UNKNOWN. It asks for
+//     the scope pull,push for the request, and its token server answers
+//     400 to a scope with the delete action (see deleteManifest).
+//
+// docker.io and Harbor have not been tested, so they are not listed.
+//
+// The registry:2 image (distribution 2.8.3) is self-hosted, so its answer
+// depends on how each instance is set up, not on its host:
 //   - With REGISTRY_STORAGE_DELETE_ENABLED=true it answers 202 Accepted and
 //     removes the manifest and every tag that names it.
 //   - Without it, it answers every manifest DELETE, by digest or by tag,
@@ -382,13 +392,14 @@ func (b *ociRegistry) fetchError(ctx context.Context, err error) error {
 // same way, deletes on and off. It differs for a DELETE by tag, which it
 // accepts (202) also with deletes off; Delete never sends one.
 //
-// ghcr.io, quay.io, docker.io and Harbor have not been tested.
-//
 // Which answers mean "not supported" is in refused, which Delete uses: a
 // 405, or the error code UNSUPPORTED with any status. Delete returns those
 // as ErrDeleteUnsupported. Any other refusal (401, 403, DENIED) is about the
 // credentials and is mapped as for every other request.
-var deleteSupport = map[string]Support{}
+var deleteSupport = map[string]Support{
+	"ghcr.io": Unsupported,
+	"quay.io": Supported,
+}
 
 // Capabilities looks the host up in deleteSupport. Whether a registry lists
 // repositories and tags is not known without trying.
@@ -677,18 +688,53 @@ func (b *ociRegistry) Delete(ctx context.Context, repository, id string) error {
 	if err != nil {
 		return fmt.Errorf("%w: %s@%s", ErrReferenceNotFound, repository, id)
 	}
-	repo, err := b.repository(repository)
-	if err != nil {
-		return err
-	}
-	// A descriptor without a media type makes oras send the DELETE alone,
-	// without fetching the manifest first.
-	err = repo.Manifests().Delete(ctx, ocispec.Descriptor{Digest: d})
+	err = b.deleteManifest(ctx, repository, d)
 	if refused(err) {
 		return fmt.Errorf("%w: %w", ErrDeleteUnsupported, err)
 	}
 	return b.mapError(ctx, err)
 }
+
+// deleteManifest sends the DELETE through the authenticating client and
+// not through oras' repository, which first asks the token server for the
+// delete action. Which scope a delete needs is the registry's to say, in
+// the challenge that answers the request: distribution asks for delete,
+// and quay.io for pull,push, and quay.io's token server answers 400 to a
+// scope with delete in it. So no scope is asked for ahead of the
+// challenge.
+func (b *ociRegistry) deleteManifest(ctx context.Context, repository string, d digest.Digest) error {
+	scheme := "https"
+	if b.plainHTTP {
+		scheme = "http"
+	}
+	target := fmt.Sprintf("%s://%s/v2/%s/manifests/%s", scheme, b.host, repository, d)
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, target, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := b.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch {
+	case resp.StatusCode >= 200 && resp.StatusCode < 300:
+		return nil
+	case resp.StatusCode == http.StatusNotFound:
+		return fmt.Errorf("%s@%s: %w", repository, d, errdef.ErrNotFound)
+	}
+	refusal := &errcode.ErrorResponse{Method: req.Method, URL: resp.Request.URL, StatusCode: resp.StatusCode}
+	var body struct {
+		Errors errcode.Errors `json:"errors"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxErrorBodyBytes)).Decode(&body); err == nil {
+		refusal.Errors = body.Errors
+	}
+	return refusal
+}
+
+// maxErrorBodyBytes is the most of a refusal's body deleteManifest reads.
+const maxErrorBodyBytes = 8 << 10
 
 // ListRepositories pages through the registry's catalog. The catalog is in
 // lexical order, so the repositories under namespace follow namespace+"/"

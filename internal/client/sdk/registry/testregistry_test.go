@@ -62,6 +62,10 @@ type testRegistry struct {
 	// tokenStatus, when set, is the status /token answers every request
 	// with.
 	tokenStatus int
+	// refuseDeleteScope makes /token answer 400 to a scope that asks for
+	// the delete action, as quay.io's does: its scopes are pull, push and
+	// *, and a manifest delete there needs pull,push.
+	refuseDeleteScope bool
 	// lenientToken hands wrong credentials an anonymous token when a scope
 	// is asked for, and refuses them only without one, as Harbor's token
 	// server does.
@@ -293,6 +297,10 @@ func (r *testRegistry) serveToken(w http.ResponseWriter, req *http.Request) {
 	r.tokenRequests++
 	if r.tokenStatus != 0 {
 		writeRegError(w, r.tokenStatus, "DENIED", "token refused")
+		return
+	}
+	if r.refuseDeleteScope && strings.Contains(req.URL.Query().Get("scope"), "delete") {
+		writeRegError(w, http.StatusBadRequest, "INVALID_REQUEST", "Unable to decode repository and actions")
 		return
 	}
 	if r.catalogTokenStatus != 0 && strings.Contains(req.URL.Query().Get("scope"), "registry:catalog") {

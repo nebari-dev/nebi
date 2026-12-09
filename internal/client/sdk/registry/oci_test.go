@@ -1036,6 +1036,22 @@ func TestOCIDeleteIsByDigest(t *testing.T) {
 	}
 }
 
+// quay.io's token server knows the actions pull, push and * and answers
+// 400 to a scope with delete in it, while the registry deletes a manifest
+// for a pull,push token. Delete leaves the scope to the registry's
+// challenge, so it works there.
+func TestOCIDeleteWhenTheTokenServerRefusesTheDeleteAction(t *testing.T) {
+	reg := newTestRegistry(t)
+	reg.set(func(r *testRegistry) { r.user, r.pass, r.bearer, r.refuseDeleteScope = "u", "right", true, true })
+	b := reg.open("u", "right")
+	obj := mustPut(t, b, "env", "v1", bundle("a"))
+	if err := b.Delete(context.Background(), "env", obj.ID); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	_, err := b.Stat(context.Background(), Ref{Repository: "env", ID: obj.ID})
+	wantErr(t, "Stat after the delete", err, ErrReferenceNotFound)
+}
+
 // Some registries (Quay) refuse to serve the empty blob, so an empty file
 // is read without fetching it.
 func TestOCIEmptyFiles(t *testing.T) {
@@ -1595,4 +1611,18 @@ func TestOCIMissingBlob(t *testing.T) {
 		_, _, err := b.GetManifest(ctx, ref)
 		wantCorrupt("GetManifest", err)
 	})
+}
+
+// The hosts in the table of known hosts are the ones a real test has
+// settled (see deleteSupport); any other host is Unknown.
+func TestOCIKnownHosts(t *testing.T) {
+	for host, want := range map[string]Support{"ghcr.io": Unsupported, "quay.io": Supported, "docker.io": Unknown, "registry.example.com": Unknown} {
+		reg, err := NewRegistry(RegistryConfig{Kind: KindOCI, Host: host})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := reg.Capabilities().Delete; got != want {
+			t.Errorf("%s: Delete = %s, want %s", host, got, want)
+		}
+	}
 }

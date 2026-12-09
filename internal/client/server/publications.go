@@ -58,20 +58,11 @@ func (s *server) publishDefaults(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	// The ref is resolved here, not only inside PublishDefaults, because
-	// the response names the version it resolved to: a client that names
-	// a version by latest, a tag or a prefix, such as nebi unpublish, needs
-	// its full ID to find the version's publications. Passing the full ID
-	// on resolves to the same version.
-	v, err := s.opts.Service.ResolveVersion(r.Context(), id, r.PathValue("ref"))
+	defaults, err := s.opts.Registries.PublishDefaults(r.Context(), id, r.PathValue("ref"))
 	if err != nil {
 		return err
 	}
-	targets, err := s.opts.Registries.PublishDefaults(r.Context(), id, v.ID)
-	if err != nil {
-		return err
-	}
-	writeJSON(w, http.StatusOK, apiconv.PublishDefaults(v.ID, targets))
+	writeJSON(w, http.StatusOK, apiconv.PublishDefaults(defaults))
 	return nil
 }
 

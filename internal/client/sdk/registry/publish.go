@@ -77,20 +77,31 @@ func (e *TargetError) Error() string { return fmt.Sprintf("publish target %d: %v
 // Unwrap makes errors.Is match the sentinel the error wraps.
 func (e *TargetError) Unwrap() error { return e.Err }
 
-// PublishDefaults returns one target per registry, ordered as
+// PublishDefaults is what a publish form starts from: the version a ref
+// names and one target per registry for it.
+type PublishDefaults struct {
+	// VersionID is the full ID of the version, so a caller that named it by
+	// a tag, latest or a prefix knows which version the targets are for.
+	VersionID string
+	Targets   []PublishTarget
+}
+
+// PublishDefaults resolves ref, as local.Service.ResolveVersion does, and
+// returns the version's full ID with one target per registry, ordered as
 // ListRegistries orders them. For a registry the version already has a
-// publication in, it returns that publication's reference, so a retry or a
-// repeat publishes under the same one. Otherwise the repository is
+// publication in, the target is that publication's reference, so a retry or
+// a repeat publishes under the same one. Otherwise the repository is
 // <namespace>/<project name>, or the project name for a registry with no
 // namespace, and the tag is the version's short ID.
 //
-// An unknown project or version is local.ErrNotFound.
-func (s *Service) PublishDefaults(ctx context.Context, projectID uuid.UUID, versionID string) ([]PublishTarget, error) {
-	name, err := s.projectName(ctx, projectID)
+// An unknown project or version is local.ErrNotFound, and a ref that
+// ResolveVersion refuses is its error.
+func (s *Service) PublishDefaults(ctx context.Context, projectID uuid.UUID, ref string) (*PublishDefaults, error) {
+	v, err := s.local.ResolveVersion(ctx, projectID, ref)
 	if err != nil {
 		return nil, err
 	}
-	v, err := s.local.ResolveVersion(ctx, projectID, versionID)
+	name, err := s.projectName(ctx, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -118,7 +129,7 @@ func (s *Service) PublishDefaults(ctx context.Context, projectID uuid.UUID, vers
 		}
 		out = append(out, t)
 	}
-	return out, nil
+	return &PublishDefaults{VersionID: v.ID, Targets: out}, nil
 }
 
 // projectName returns the project's name, or local.ErrNotFound.

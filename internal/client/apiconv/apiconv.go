@@ -109,11 +109,11 @@ func RegistryList(regs []registry.RegistrySummary, secretStore string) api.Regis
 	return out
 }
 
-// PublishDefaults returns the defaults of the version versionID as the body
-// of GET /projects/{id}/versions/{ref}/publish-defaults.
-func PublishDefaults(versionID string, targets []registry.PublishTarget) api.PublishDefaults {
-	out := api.PublishDefaults{VersionID: versionID, Targets: make([]api.PublishTarget, len(targets))}
-	for i, t := range targets {
+// PublishDefaults returns d as the body of GET
+// /projects/{id}/versions/{ref}/publish-defaults.
+func PublishDefaults(d *registry.PublishDefaults) api.PublishDefaults {
+	out := api.PublishDefaults{VersionID: d.VersionID, Targets: make([]api.PublishTarget, len(d.Targets))}
+	for i, t := range d.Targets {
 		out.Targets[i] = api.PublishTarget{RegistryID: t.RegistryID.String(), Repository: t.Repository, Tag: t.Tag}
 	}
 	return out

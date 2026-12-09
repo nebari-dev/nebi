@@ -13,25 +13,16 @@ import (
 // The publication actions of service: each one calls the registry SDK in
 // this process and returns what the client API would.
 
-// PublishDefaults resolves the ref first, as the client API's handler
-// does, so the result names the version on both paths.
 func (s *service) PublishDefaults(ctx context.Context, projectID uuid.UUID, ref string) (api.PublishDefaults, error) {
 	regs, err := s.registrySDK()
 	if err != nil {
 		return api.PublishDefaults{}, err
 	}
-
-	v, err := s.sdk.ResolveVersion(ctx, projectID, ref)
+	defaults, err := regs.PublishDefaults(ctx, projectID, ref)
 	if err != nil {
 		return api.PublishDefaults{}, err
 	}
-
-	targets, err := regs.PublishDefaults(ctx, projectID, v.ID)
-	if err != nil {
-		return api.PublishDefaults{}, err
-	}
-
-	return apiconv.PublishDefaults(v.ID, targets), nil
+	return apiconv.PublishDefaults(defaults), nil
 }
 
 func (s *service) Publish(ctx context.Context, req registry.PublishRequest) (api.Job, error) {

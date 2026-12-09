@@ -93,10 +93,11 @@ func TestPublishDefaults(t *testing.T) {
 	noNS, _ := e.addMemRegistry("b", "b.example", "")
 	edited, _ := e.addMemRegistry("c", "c.example", "team")
 
-	got, err := e.svc.PublishDefaults(ctx, p.ID, v.ID)
+	defaults, err := e.svc.PublishDefaults(ctx, p.ID, v.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	got := defaults.Targets
 	short := local.ShortID(v.ID)
 	want := []PublishTarget{
 		{RegistryID: withNS.ID, Repository: "nebari-dev/my-env", Tag: short},
@@ -112,10 +113,11 @@ func TestPublishDefaults(t *testing.T) {
 
 	// Where the version is already published, its reference is the default.
 	e.publish(p.ID, v.ID, PublishTarget{RegistryID: edited.ID, Repository: "elsewhere/env", Tag: "stable"})
-	got, err = e.svc.PublishDefaults(ctx, p.ID, v.ID)
+	defaults, err = e.svc.PublishDefaults(ctx, p.ID, v.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	got = defaults.Targets
 	want[2] = PublishTarget{RegistryID: edited.ID, Repository: "elsewhere/env", Tag: "stable"}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("defaults after a publish = %+v, want %+v", got, want)

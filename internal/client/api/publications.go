@@ -81,7 +81,8 @@ type Publication struct {
 	// Status is where the publication is in its life cycle.
 	Status string `json:"status" enums:"publishing,published,failed,unpublishing" example:"published"`
 	// ErrorCode and Error say why the last publish or unpublish failed, and
-	// are empty when it did not. The codes are auth_failed, denied,
+	// are empty when it did not. A published publication has them when a
+	// later publish again or unpublish of it failed. The codes are auth_failed, denied,
 	// unreachable, tag_exists, registry_removed, cancelled, interrupted,
 	// unpublish_unsupported and failed, which has the text in Error.
 	ErrorCode string `json:"error_code" example:""`

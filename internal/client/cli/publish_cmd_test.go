@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	ggcrregistry "github.com/google/go-containerregistry/pkg/registry"
@@ -30,6 +33,9 @@ type ociBehaviour struct {
 	// denyPush refuses every write with 403 DENIED. To a client with no
 	// credentials, which the tests are, that is auth_failed.
 	denyPush bool
+	// intercept, when set, sees every request first and reports whether
+	// it answered it.
+	intercept func(w http.ResponseWriter, r *http.Request) bool
 }
 
 // ociRegistry is an OCI registry in this process, go-containerregistry's,
@@ -41,6 +47,7 @@ func ociRegistry(t *testing.T, b ociBehaviour) string {
 	inner := ggcrregistry.New(ggcrregistry.Logger(log.New(io.Discard, "", 0)))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case b.intercept != nil && b.intercept(w, r):
 		case b.noDeletes && r.Method == http.MethodDelete:
 			writeOCIError(w, http.StatusMethodNotAllowed, "UNSUPPORTED", "The operation is unsupported.")
 		case b.denyPush && (r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch):
@@ -515,5 +522,77 @@ func TestWithTargetRegistry(t *testing.T) {
 		if got := withTargetRegistry(err, regs); got != err {
 			t.Errorf("withTargetRegistry(%v) = %v, want it unchanged", err, got)
 		}
+	}
+}
+
+// Ctrl-C during an in-process publish cancels the job, and the command
+// still prints what each registry ended as: the registry that finished
+// before it stays published.
+func TestPublishInterrupted(t *testing.T) {
+	setupCLI(t)
+	mustRun(t, "registry", "add", "--name", "good", "--url", ociRegistry(t, ociBehaviour{})+"/team")
+
+	// The slow registry holds every push until the client gives up.
+	started := make(chan struct{})
+	var once sync.Once
+	slow := ociRegistry(t, ociBehaviour{intercept: func(_ http.ResponseWriter, r *http.Request) bool {
+		if r.Method == http.MethodPost {
+			once.Do(func() { close(started) })
+			<-r.Context().Done()
+
+			return true
+		}
+
+		return false
+	}})
+	mustRun(t, "registry", "add", "--name", "slow", "--url", slow+"/team")
+	createDemo(t, "demo")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	go func() {
+		<-started
+		cancel()
+	}()
+
+	stdout, _, _, err := runCLIFull(t, ctx, strings.NewReader(""), "publish", "demo", "--registry", "good", "--registry", "slow")
+	if err == nil || !strings.Contains(err.Error(), "the publish job was cancelled") {
+		t.Fatalf("interrupted publish: %v, want it to say the job was cancelled", err)
+	}
+
+	wantContains(t, "interrupted publish", stdout, "good  published  ", "slow  failed     ", "cancelled: ")
+}
+
+// A publish again that fails leaves the publication published, and the
+// command still reports the registry as failed.
+func TestPublishAgainFails(t *testing.T) {
+	setupCLI(t)
+
+	var refuse atomic.Bool
+	url := ociRegistry(t, ociBehaviour{intercept: func(w http.ResponseWriter, _ *http.Request) bool {
+		if refuse.Load() {
+			writeOCIError(w, http.StatusForbidden, "DENIED", "requested access to the resource is denied")
+		}
+
+		return refuse.Load()
+	}})
+	mustRun(t, "registry", "add", "--name", "good", "--url", url+"/team")
+	createDemo(t, "demo")
+	mustRun(t, "publish", "demo")
+	first := listPublications(t, "demo")
+
+	refuse.Store(true)
+
+	stdout, _, err := runCLI(t, "publish", "demo")
+	if err == nil || !strings.Contains(err.Error(), "publish failed: the publish to good failed") {
+		t.Fatalf("publish again against a refusing registry: %v, want it to fail naming good", err)
+	}
+
+	wantContains(t, "publish again", stdout, "good  failed  ", "auth_failed: ", "still published as "+first[0].Digest)
+
+	pubs := listPublications(t, "demo")
+	if len(pubs) != 1 || pubs[0].Status != "published" || pubs[0].Digest != first[0].Digest || pubs[0].ErrorCode != registry.CodeAuthFailed {
+		t.Fatalf("publications %+v, want the first one kept with auth_failed", pubs)
 	}
 }

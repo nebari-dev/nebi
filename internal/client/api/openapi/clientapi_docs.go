@@ -2541,7 +2541,7 @@ const docTemplateclientapi = `{
                     "example": ""
                 },
                 "error_code": {
-                    "description": "ErrorCode and Error say why the last publish or unpublish failed, and\nare empty when it did not. The codes are auth_failed, denied,\nunreachable, tag_exists, registry_removed, cancelled, interrupted,\nunpublish_unsupported and failed, which has the text in Error.",
+                    "description": "ErrorCode and Error say why the last publish or unpublish failed, and\nare empty when it did not. A published publication has them when a\nlater publish again or unpublish of it failed. The codes are auth_failed, denied,\nunreachable, tag_exists, registry_removed, cancelled, interrupted,\nunpublish_unsupported and failed, which has the text in Error.",
                     "type": "string",
                     "example": ""
                 },

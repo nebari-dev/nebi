@@ -263,7 +263,9 @@ func runPublish(ctx context.Context, s handle, args []string, opts publishOption
 		return err
 	}
 
-	pubs, err := s.ListPublications(ctx, projectID)
+	// Ctrl-C ends ctx and cancels a job in this process. What each registry
+	// ended as is still read and printed.
+	pubs, err := s.ListPublications(context.WithoutCancel(ctx), projectID)
 	if err != nil {
 		return err
 	}
@@ -401,7 +403,10 @@ func withTargetRegistry(err error, regs []api.Registry) error {
 
 // printPublishResults prints one line per registry with the outcome of
 // its publication of the version, and returns the names of the registries
-// it failed in.
+// it failed in. It is called after the publish job ended, so an error code
+// on a publication is this publish's: a publication that was published
+// before stays published when a publish again fails, and is a failure
+// here.
 func printPublishResults(regs []api.Registry, versionID string, pubs []api.Publication) ([]string, error) {
 	var failed []string
 
@@ -414,6 +419,9 @@ func printPublishResults(regs []api.Registry, versionID string, pubs []api.Publi
 		case !ok:
 			failed = append(failed, reg.Name)
 			fmt.Fprintf(w, "%s\tfailed\t-\tno publication was recorded\n", reg.Name)
+		case pub.Status == string(registry.PublicationPublished) && pub.ErrorCode != "":
+			failed = append(failed, reg.Name)
+			fmt.Fprintf(w, "%s\tfailed\t%s\t%s: %s (still published as %s)\n", reg.Name, reference(pub), pub.ErrorCode, pub.Error, pub.Digest)
 		case pub.Status == string(registry.PublicationPublished):
 			fmt.Fprintf(w, "%s\tpublished\t%s\t%s\n", reg.Name, reference(pub), pub.Digest)
 		default:

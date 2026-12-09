@@ -171,8 +171,11 @@ func (s *Service) ListPublications(ctx context.Context, projectID uuid.UUID) ([]
 // version already has in that registry, and submits one publish job. The
 // job handles the targets one after another, and a target that fails does
 // not stop the others; see publishTarget. Each row ends published, with
-// the object's ID in Digest, or failed, with ErrorCode and Error. The job
-// fails, naming the failed registries, when any target failed.
+// the object's ID in Digest, or failed, with ErrorCode and Error. A row
+// that was published before the attempt is not failed by it: it ends
+// published as it was, with the attempt's ErrorCode and Error (see
+// afterFailure). The job fails, naming the failed registries, when any
+// target failed.
 func (s *Service) Publish(ctx context.Context, req PublishRequest) (*jobs.Job, error) {
 	if err := checkTargets(req.Targets); err != nil {
 		return nil, err
@@ -320,6 +323,10 @@ func (s *Service) planPublish(ctx context.Context, projectID uuid.UUID, versionI
 		}
 		if own != nil {
 			row.ID, row.CreatedAt = own.ID, own.CreatedAt
+			if own.Status == PublicationPublished {
+				// Kept while the row is publishing: see afterFailure.
+				row.Digest = own.Digest
+			}
 		}
 		plan.targets = append(plan.targets, plannedTarget{row: row, prev: own, name: rec.Name})
 	}
@@ -486,12 +493,37 @@ func (s *Service) publishJob(plan *publishPlan, bundle Bundle) jobs.Func {
 	}
 }
 
+// afterFailure returns the status and digest of a publishing row whose
+// publish did not succeed. A row that was published before keeps its
+// digest while it is publishing, and goes back to published with it: the
+// failed attempt says nothing about what is in the registry, and without
+// the digest the publication could no longer be unpublished. Any other row
+// is failed.
+func afterFailure(row Publication) (PublicationStatus, string) {
+	if row.Digest != "" {
+		return PublicationPublished, row.Digest
+	}
+	return PublicationFailed, ""
+}
+
 // recordOutcome writes how a target ended on its row, with the job's ID.
-// It is written even when the job is being cancelled.
+// It is written even when the job is being cancelled. A failure is written
+// as afterFailure says, with the outcome's code and error.
 func (s *Service) recordOutcome(ctx context.Context, rowID uuid.UUID, out outcome) error {
+	db := s.db.WithContext(context.WithoutCancel(ctx))
+	status, digest := out.status, out.digest
+	if out.status == PublicationFailed {
+		row, err := findPublication(db, "id = ?", rowID)
+		if err != nil {
+			return fmt.Errorf("recording the outcome of publication %s: %w", rowID, err)
+		}
+		if row != nil {
+			status, digest = afterFailure(*row)
+		}
+	}
 	updates := map[string]any{
-		"status":     out.status,
-		"digest":     out.digest,
+		"status":     status,
+		"digest":     digest,
 		"error_code": out.code,
 		"error":      "",
 		"updated_at": s.db.NowFunc(),
@@ -502,7 +534,7 @@ func (s *Service) recordOutcome(ctx context.Context, rowID uuid.UUID, out outcom
 	if jobID, ok := jobs.IDFromContext(ctx); ok {
 		updates["job_id"] = jobID
 	}
-	err := s.db.WithContext(context.WithoutCancel(ctx)).Model(&Publication{}).Where("id = ?", rowID).Updates(updates).Error
+	err := db.Model(&Publication{}).Where("id = ?", rowID).Updates(updates).Error
 	if err != nil {
 		return fmt.Errorf("recording the outcome of publication %s: %w", rowID, err)
 	}
@@ -589,6 +621,14 @@ func (s *Service) pushBundle(ctx context.Context, reg Registry, ref Ref, bundle 
 	case ctx.Err() == nil && (errors.Is(err, ErrNotNebiBundle) || errors.Is(err, ErrBundleCorrupt)):
 		// Something is under the tag, and it is not this bundle.
 		return failedWith(CodeTagExists, fmt.Errorf("the tag already holds other content, which is not overwritten: %w", err))
+	case ctx.Err() == nil && (errors.Is(err, ErrDenied) || errors.Is(err, ErrAuthFailed)):
+		// A registry may refuse the lookup of a tag in a repository that
+		// does not exist yet rather than answer that it is not there. The
+		// push creates the repository, so it is tried, and its error is the
+		// target's: credentials that are wrong are refused there as well.
+		// Credentials that may push and may not read would overwrite a tag
+		// this way.
+		fmt.Fprintf(log, "the registry refused the lookup of the tag (%v); pushing, which creates a repository that does not exist yet\n", err)
 	case ctx.Err() != nil || !errors.Is(err, ErrReferenceNotFound):
 		return failedWith(errorCode(ctx, err), err)
 	}
@@ -611,8 +651,9 @@ func anyActive(byID map[uuid.UUID]jobs.Job) bool {
 
 // RecoverPublications repairs the rows left by jobs that no longer exist,
 // as after a restart: a row in publishing becomes failed with
-// CodeInterrupted, and a row in unpublishing goes back to published with
-// that code. A row whose job was cancelled before it started is repaired
+// CodeInterrupted, or published again when it was published before (see
+// afterFailure), and a row in unpublishing goes back to published, each
+// with that code. A row whose job was cancelled before it started is repaired
 // the same way, with CodeCancelled. The composition roots call it once at
 // startup, after the job runner exists and before the client API serves.
 func (s *Service) RecoverPublications(ctx context.Context) error {
@@ -674,9 +715,9 @@ func (s *Service) settle(ctx context.Context, projectID *uuid.UUID) error {
 		case job != nil && job.Status == jobs.StatusFailed:
 			why = "the job ended before this target finished: " + job.Error
 		}
-		status := PublicationFailed
-		if row.Status == PublicationUnpublishing {
-			status = PublicationPublished
+		status := PublicationPublished
+		if row.Status == PublicationPublishing {
+			status, _ = afterFailure(row)
 		}
 		err := db.Model(&Publication{}).Where("id = ? AND status = ?", row.ID, row.Status).Updates(map[string]any{
 			"status":     status,

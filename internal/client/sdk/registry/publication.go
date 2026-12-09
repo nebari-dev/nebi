@@ -16,7 +16,8 @@ const (
 	// finished it.
 	PublicationPublishing PublicationStatus = "publishing"
 	// PublicationPublished: the version is in the registry under the
-	// reference, and Digest is set.
+	// reference, and Digest is set. ErrorCode is set as well when a later
+	// publish again or unpublish of it failed.
 	PublicationPublished PublicationStatus = "published"
 	// PublicationFailed: the last publish of the target failed; see
 	// ErrorCode and Error.

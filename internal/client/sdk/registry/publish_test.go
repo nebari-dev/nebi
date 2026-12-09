@@ -746,3 +746,85 @@ func TestPublishBusyCheckDoesNotRace(t *testing.T) {
 		}
 	}
 }
+
+// A registry may refuse to look up a tag in a repository that does not
+// exist yet. The push, which creates the repository, is still tried, and
+// its result is the target's.
+func TestPublishWhenTheTagLookupIsRefused(t *testing.T) {
+	for _, refusal := range []error{ErrDenied, ErrAuthFailed} {
+		t.Run(refusal.Error(), func(t *testing.T) {
+			e := newTestEnv(t)
+			p, v := e.createProject("env")
+			reg, mem := e.addMemRegistry("a", "a.example", "")
+			target := PublishTarget{RegistryID: reg.ID, Repository: "env", Tag: "v1"}
+			mem.Fail("Stat", fmt.Errorf("%w: 401 for a repository that does not exist", refusal))
+
+			done := e.publish(p.ID, v.ID, target)
+			row := e.row(p.ID, v.ID, reg.ID)
+			if done.Status != jobs.StatusCompleted || row.Status != PublicationPublished || row.Digest == "" {
+				t.Fatalf("job %s (%s), row %+v; want published", done.Status, done.Error, row)
+			}
+			if n := len(callsOf(mem, "Put")); n != 1 {
+				t.Errorf("%d pushes, want 1", n)
+			}
+
+			// A push that is refused as well is the target's error.
+			q, qv := e.createProject("q")
+			mem.Fail("Put", fmt.Errorf("%w: no push access", ErrDenied))
+			done = e.publish(q.ID, qv.ID, PublishTarget{RegistryID: reg.ID, Repository: "q", Tag: "v1"})
+			row = e.row(q.ID, qv.ID, reg.ID)
+			if done.Status != jobs.StatusFailed || row.Status != PublicationFailed || row.ErrorCode != CodeDenied || !strings.Contains(row.Error, "no push access") {
+				t.Errorf("job %s, row %+v; want failed with the push's denied", done.Status, row)
+			}
+		})
+	}
+}
+
+// A publish again that fails does not lose the publication: what was
+// published is still in the registry as far as anyone knows, so the row is
+// published again, with its digest and the error of the attempt, and can
+// still be unpublished.
+func TestFailedPublishAgainKeepsThePublication(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	p, v := e.createProject("env")
+	reg, mem := e.addMemRegistry("a", "a.example", "")
+	target := PublishTarget{RegistryID: reg.ID, Repository: "env", Tag: "v1"}
+	e.publish(p.ID, v.ID, target)
+	first := e.row(p.ID, v.ID, reg.ID)
+
+	mem.Fail("Stat", fmt.Errorf("%w: no route to host", ErrUnreachable))
+	done := e.publish(p.ID, v.ID, target)
+	row := e.row(p.ID, v.ID, reg.ID)
+	if done.Status != jobs.StatusFailed || !strings.Contains(done.Error, CodeUnreachable) {
+		t.Fatalf("job %s: %s; want failed with unreachable", done.Status, done.Error)
+	}
+	if row.ID != first.ID || row.Status != PublicationPublished || row.Digest != first.Digest || row.ErrorCode != CodeUnreachable || row.Error == "" {
+		t.Fatalf("row %+v; want published as %s with unreachable", row, first.Digest)
+	}
+
+	// Cancelled before the job ran.
+	release := e.occupyRunner()
+	job := e.startPublish(p.ID, v.ID, target)
+	if err := e.runner.Cancel(ctx, job.ID); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	e.wait(job)
+	pubs, err := e.svc.ListPublications(ctx, p.ID)
+	if err != nil || len(pubs) != 1 || pubs[0].Status != PublicationPublished || pubs[0].Digest != first.Digest || pubs[0].ErrorCode != CodeCancelled {
+		t.Fatalf("after a cancelled publish again: %+v, %v; want published as %s with cancelled", pubs, err, first.Digest)
+	}
+
+	// The next success clears the error.
+	mem.Fail("Stat", nil)
+	if done := e.publish(p.ID, v.ID, target); done.Status != jobs.StatusCompleted {
+		t.Fatalf("job %s: %s", done.Status, done.Error)
+	}
+	if row := e.row(p.ID, v.ID, reg.ID); row.Status != PublicationPublished || row.Digest != first.Digest || row.ErrorCode != "" || row.Error != "" {
+		t.Errorf("row %+v; want published with no error", row)
+	}
+	if done := e.unpublish(first.ID); done.Status != jobs.StatusCompleted {
+		t.Errorf("unpublish ended %s: %s", done.Status, done.Error)
+	}
+}

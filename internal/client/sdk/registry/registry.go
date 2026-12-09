@@ -90,8 +90,6 @@ type Object struct {
 	// They mean the same for every kind.
 	ManifestSHA256 string
 	LockSHA256     string
-	// HasAssets reports files besides pixi.toml and pixi.lock.
-	HasAssets bool
 }
 
 // TagInfo is one tag in a listing, with the ID of the object it names.
@@ -162,13 +160,6 @@ type Registry interface {
 	ListTags(ctx context.Context, repository string, p Page) (tags []TagInfo, next string, err error)
 }
 
-// AssetFetcher is implemented by a Registry whose bundles can hold files
-// besides the two pixi files. Only the OCI one does, for bundles
-// published by older clients.
-type AssetFetcher interface {
-	WriteAssets(ctx context.Context, ref Ref, dir string) error
-}
-
 // Errors every implementation returns. Callers match them with errors.Is;
 // the returned error usually wraps one of them with detail.
 var (
@@ -197,8 +188,8 @@ var (
 	// missing from the store.
 	ErrBundleCorrupt = errors.New("the stored bundle is damaged")
 	// ErrBundleTooLarge: a file is over the size limits in internal/limits,
-	// or the manifest or the assets are over the caps an implementation
-	// sets itself (the OCI one: maxManifestBytes and maxAssetBytes).
+	// or the manifest is over the cap an implementation sets itself (the
+	// OCI one: maxManifestBytes).
 	ErrBundleTooLarge = errors.New("bundle file is over the size limit")
 	// ErrDeleteUnsupported: the store does not delete objects.
 	ErrDeleteUnsupported = errors.New("the store does not delete objects")

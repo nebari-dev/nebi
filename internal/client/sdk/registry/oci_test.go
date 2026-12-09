@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -184,12 +183,8 @@ func TestNewRegistry(t *testing.T) {
 			t.Errorf("host %s: %v", host, err)
 		}
 	}
-	b, err := NewRegistry(RegistryConfig{Kind: KindOCI, Host: "localhost:5000", Settings: map[string]string{}})
-	if err != nil {
+	if _, err := NewRegistry(RegistryConfig{Kind: KindOCI, Host: "localhost:5000", Settings: map[string]string{}}); err != nil {
 		t.Fatalf("NewRegistry: %v", err)
-	}
-	if _, ok := b.(AssetFetcher); !ok {
-		t.Error("the OCI implementation is not an AssetFetcher")
 	}
 }
 
@@ -1019,7 +1014,6 @@ func TestOCIDeleteIsByDigest(t *testing.T) {
 // Some registries (Quay) refuse to serve the empty blob, so an empty file
 // is read without fetching it.
 func TestOCIEmptyFiles(t *testing.T) {
-	ctx := context.Background()
 	reg := newTestRegistry(t)
 	b := reg.open("", "")
 	reg.set(func(r *testRegistry) { r.refuseEmptyBlob = true })
@@ -1029,20 +1023,79 @@ func TestOCIEmptyFiles(t *testing.T) {
 	if !bytes.Equal(got.Manifest, empty.Manifest) || len(got.Lock) != 0 {
 		t.Errorf("Get = %q, %q", got.Manifest, got.Lock)
 	}
-
-	reg.pushManifest("assets", oci.MediaTypePixiConfig,
-		testLayer{oci.MediaTypePixiToml, "pixi.toml", empty.Manifest},
-		testLayer{oci.MediaTypePixiLock, "pixi.lock", bundle("a").Lock},
-		testLayer{oci.MediaTypeNebiAsset, "pkg/__init__.py", nil})
-	dir := t.TempDir()
-	if err := b.(AssetFetcher).WriteAssets(ctx, Ref{Repository: "env", Tag: "assets"}, dir); err != nil {
-		t.Fatalf("WriteAssets: %v", err)
-	}
-	if info, err := os.Stat(filepath.Join(dir, "pkg", "__init__.py")); err != nil || info.Size() != 0 {
-		t.Errorf("empty asset: %v, %v", info, err)
-	}
 	if slices.Contains(reg.requestLog(), "GET /v2/env/blobs/"+emptyDigest) {
 		t.Error("the empty blob was fetched")
+	}
+}
+
+// A bundle published by an older client can hold asset layers. They are
+// skipped unread (#719): Stat, Get and GetManifest return the pixi files
+// and fetch no asset, so an asset whose blob is gone, or whose descriptor
+// is malformed, does not matter.
+func TestOCIIgnoresAssetLayers(t *testing.T) {
+	ctx := context.Background()
+	reg := newTestRegistry(t)
+	b := reg.open("", "")
+	a := bundle("a")
+
+	// Today's nebi publish, which adds the project's other files as
+	// assets.
+	project := t.TempDir()
+	writeFile(t, filepath.Join(project, "pixi.toml"), a.Manifest)
+	writeFile(t, filepath.Join(project, "pixi.lock"), a.Lock)
+	asset := []byte("x,y\n1,2\n")
+	writeFile(t, filepath.Join(project, "data", "points.csv"), asset)
+	if _, err := oci.Publish(ctx, project, oci.Registry{Host: reg.host, PlainHTTP: true}, "env", "published"); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	_, rc, err := reg.repository("env").FetchReference(ctx, "published")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var published ocispec.Manifest
+	err = json.NewDecoder(rc).Decode(&published)
+	rc.Close()
+	if err != nil || len(published.Layers) != 3 || published.Layers[2].MediaType != oci.MediaTypeNebiAsset {
+		t.Fatalf("today's publish stored %+v, %v; want an asset layer after the pixi files", published.Layers, err)
+	}
+	reg.set(func(r *testRegistry) { r.missingBlobs[digest.FromBytes(asset).String()] = true })
+
+	// An asset descriptor whose digest is not one.
+	malformed, _ := json.Marshal(ocispec.Manifest{
+		Versioned: specs.Versioned{SchemaVersion: 2},
+		MediaType: ocispec.MediaTypeImageManifest,
+		Config:    descriptor(oci.MediaTypePixiConfig, []byte("{}"), ""),
+		Layers: []ocispec.Descriptor{
+			descriptor(oci.MediaTypePixiToml, a.Manifest, "pixi.toml"),
+			descriptor(oci.MediaTypePixiLock, a.Lock, "pixi.lock"),
+			{MediaType: oci.MediaTypeNebiAsset, Digest: "nocolon", Size: -1, Annotations: map[string]string{ocispec.AnnotationTitle: "../../etc/passwd"}},
+		},
+	})
+	mustPut(t, b, "env", "base", a) // stores the pixi blobs the manifest names
+	reg.set(func(r *testRegistry) {
+		r.manifests["malformed"] = fakeManifest{ocispec.MediaTypeImageManifest, malformed, digest.FromBytes(malformed).String()}
+	})
+
+	for _, tag := range []string{"published", "malformed"} {
+		ref := Ref{Repository: "env", Tag: tag}
+		reg.resetLog()
+		obj, err := b.Stat(ctx, ref)
+		if err != nil || obj.ManifestSHA256 != sha256Hex(a.Manifest) || obj.LockSHA256 != sha256Hex(a.Lock) {
+			t.Fatalf("Stat %s = %+v, %v", tag, obj, err)
+		}
+		got, _ := mustGet(t, b, ref)
+		if !bytes.Equal(got.Manifest, a.Manifest) || !bytes.Equal(got.Lock, a.Lock) {
+			t.Errorf("Get %s = %q, %q", tag, got.Manifest, got.Lock)
+		}
+		manifest, _, err := b.GetManifest(ctx, ref)
+		if err != nil || !bytes.Equal(manifest, a.Manifest) {
+			t.Errorf("GetManifest %s = %q, %v", tag, manifest, err)
+		}
+		for _, req := range reg.requestLog() {
+			if strings.Contains(req, digest.FromBytes(asset).String()) || strings.Contains(req, "nocolon") {
+				t.Errorf("%s: an asset was fetched: %s", tag, req)
+			}
+		}
 	}
 }
 
@@ -1126,7 +1179,6 @@ func TestOCINoSecretLeaks(t *testing.T) {
 		errs = append(errs, err)
 		_, _, err = b.ListTags(ctx, "env", Page{})
 		errs = append(errs, err)
-		errs = append(errs, b.(AssetFetcher).WriteAssets(ctx, ref, t.TempDir()))
 
 		// The same secret, accepted but without push rights.
 		reg.set(func(r *testRegistry) { r.pass, r.readOnly = secret, true })
@@ -1175,7 +1227,7 @@ func testCompatibility(t *testing.T, reg *testRegistry) {
 		if !bytes.Equal(got.Manifest, a.Manifest) || !bytes.Equal(got.Lock, a.Lock) {
 			t.Error("Get returned other bytes than today's publish stored")
 		}
-		if obj.ID != res.Digest || obj.ManifestSHA256 != sha256Hex(a.Manifest) || obj.LockSHA256 != sha256Hex(a.Lock) || obj.HasAssets {
+		if obj.ID != res.Digest || obj.ManifestSHA256 != sha256Hex(a.Manifest) || obj.LockSHA256 != sha256Hex(a.Lock) {
 			t.Errorf("object = %+v, publish digest %s", obj, res.Digest)
 		}
 	})
@@ -1211,369 +1263,6 @@ func writeFile(t *testing.T, path string, data []byte) {
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
-}
-
-func TestOCIWriteAssets(t *testing.T) {
-	ctx := context.Background()
-	reg := newTestRegistry(t)
-	b := reg.open("", "")
-	fetcher := b.(AssetFetcher)
-	a := bundle("a")
-
-	// An older bundle with an asset file, published by today's nebi publish.
-	project := t.TempDir()
-	writeFile(t, filepath.Join(project, "pixi.toml"), a.Manifest)
-	writeFile(t, filepath.Join(project, "pixi.lock"), a.Lock)
-	asset := []byte("x,y\n1,2\n")
-	writeFile(t, filepath.Join(project, "data", "points.csv"), asset)
-	if _, err := oci.Publish(ctx, project, oci.Registry{Host: reg.host, PlainHTTP: true}, "env", "assets"); err != nil {
-		t.Fatalf("Publish: %v", err)
-	}
-	ref := Ref{Repository: "env", Tag: "assets"}
-
-	t.Run("writes the asset files", func(t *testing.T) {
-		obj, err := b.Stat(ctx, ref)
-		if err != nil || !obj.HasAssets {
-			t.Fatalf("Stat = %+v, %v; want HasAssets", obj, err)
-		}
-		dir := t.TempDir()
-		if err := fetcher.WriteAssets(ctx, ref, dir); err != nil {
-			t.Fatalf("WriteAssets: %v", err)
-		}
-		got, err := os.ReadFile(filepath.Join(dir, "data", "points.csv"))
-		if err != nil || !bytes.Equal(got, asset) {
-			t.Errorf("asset = %q, %v", got, err)
-		}
-		for _, core := range []string{"pixi.toml", "pixi.lock"} {
-			if _, err := os.Stat(filepath.Join(dir, core)); !os.IsNotExist(err) {
-				t.Errorf("WriteAssets wrote %s", core)
-			}
-		}
-	})
-
-	t.Run("by ID", func(t *testing.T) {
-		obj, err := b.Stat(ctx, ref)
-		if err != nil {
-			t.Fatal(err)
-		}
-		dir := t.TempDir()
-		if err := fetcher.WriteAssets(ctx, Ref{Repository: "env", ID: obj.ID}, dir); err != nil {
-			t.Fatalf("WriteAssets: %v", err)
-		}
-		if _, err := os.Stat(filepath.Join(dir, "data", "points.csv")); err != nil {
-			t.Error(err)
-		}
-	})
-
-	t.Run("a bundle without assets writes nothing", func(t *testing.T) {
-		mustPut(t, b, "env", "plain", a)
-		dir := t.TempDir()
-		if err := fetcher.WriteAssets(ctx, Ref{Repository: "env", Tag: "plain"}, dir); err != nil {
-			t.Fatalf("WriteAssets: %v", err)
-		}
-		if entries, _ := os.ReadDir(dir); len(entries) != 0 {
-			t.Errorf("wrote %d entries", len(entries))
-		}
-	})
-
-	t.Run("does not overwrite a file", func(t *testing.T) {
-		dir := t.TempDir()
-		writeFile(t, filepath.Join(dir, "data", "points.csv"), []byte("mine"))
-		if err := fetcher.WriteAssets(ctx, ref, dir); err == nil {
-			t.Fatal("WriteAssets over an existing file returned no error")
-		}
-		if got, _ := os.ReadFile(filepath.Join(dir, "data", "points.csv")); string(got) != "mine" {
-			t.Errorf("existing file changed to %q", got)
-		}
-	})
-
-	t.Run("refuses unsafe paths", func(t *testing.T) {
-		toml := testLayer{oci.MediaTypePixiToml, "pixi.toml", a.Manifest}
-		lock := testLayer{oci.MediaTypePixiLock, "pixi.lock", a.Lock}
-		deep := strings.Repeat("a/", maxAssetPathDepth) + "f.txt"
-		long := strings.Repeat(strings.Repeat("b", 31)+"/", maxAssetPathBytes/32) + "f.txt"
-		// ok.txt/inner and OK.TXT/inner need ok.txt to be a directory.
-		for i, title := range []string{"../escape.txt", "/abs.txt", "data/../../escape.txt", `dir\file.txt`, "Pixi.toml", "ok.txt", deep, long, "ok.txt/inner", "OK.TXT/inner"} {
-			tag := fmt.Sprintf("unsafe%d", i)
-			// The safe title is paired with an unsafe one, so nothing at
-			// all may be written.
-			reg.pushManifest(tag, oci.MediaTypePixiConfig, toml, lock,
-				testLayer{oci.MediaTypeNebiAsset, "ok.txt", []byte("ok")},
-				testLayer{oci.MediaTypeNebiAsset, title, []byte("bad")})
-			parent := t.TempDir()
-			dir := filepath.Join(parent, "project")
-			if err := os.Mkdir(dir, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			err := fetcher.WriteAssets(ctx, Ref{Repository: "env", Tag: tag}, dir)
-			wantErr(t, "WriteAssets with title "+title, err, ErrNotNebiBundle)
-			if entries, _ := os.ReadDir(dir); len(entries) != 0 {
-				t.Errorf("title %q: wrote into the project", title)
-			}
-			if entries, _ := os.ReadDir(parent); len(entries) != 1 {
-				t.Errorf("title %q: wrote next to the project", title)
-			}
-		}
-	})
-
-	t.Run("the deepest path allowed", func(t *testing.T) {
-		toml := testLayer{oci.MediaTypePixiToml, "pixi.toml", a.Manifest}
-		lock := testLayer{oci.MediaTypePixiLock, "pixi.lock", a.Lock}
-		title := strings.Repeat("a/", maxAssetPathDepth-1) + "f.txt"
-		reg.pushManifest("deepest", oci.MediaTypePixiConfig, toml, lock,
-			testLayer{oci.MediaTypeNebiAsset, title, []byte("deep")},
-			testLayer{oci.MediaTypeNebiAsset, strings.Repeat("a/", maxAssetPathDepth/2) + "g.txt", nil})
-		dir := t.TempDir()
-		if err := fetcher.WriteAssets(ctx, Ref{Repository: "env", Tag: "deepest"}, dir); err != nil {
-			t.Fatalf("WriteAssets: %v", err)
-		}
-		if got, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(title))); err != nil || string(got) != "deep" {
-			t.Errorf("asset = %q, %v", got, err)
-		}
-	})
-
-	t.Run("invalid asset descriptor", func(t *testing.T) {
-		for i, d := range []struct {
-			digest string
-			size   int64
-		}{
-			{"md5:d41d8cd98f00b204e9800998ecf8427e", 3},
-			{"nocolon", 3},
-			{"sha512:abc", 3},
-			{digest.FromString("x").String(), -1},
-		} {
-			body, _ := json.Marshal(ocispec.Manifest{
-				Versioned: specs.Versioned{SchemaVersion: 2},
-				MediaType: ocispec.MediaTypeImageManifest,
-				Config:    descriptor(oci.MediaTypePixiConfig, []byte("{}"), ""),
-				Layers: []ocispec.Descriptor{
-					descriptor(oci.MediaTypePixiToml, a.Manifest, "pixi.toml"),
-					descriptor(oci.MediaTypePixiLock, a.Lock, "pixi.lock"),
-					{
-						MediaType:   oci.MediaTypeNebiAsset,
-						Digest:      digest.Digest(d.digest),
-						Size:        d.size,
-						Annotations: map[string]string{ocispec.AnnotationTitle: "x.txt"},
-					},
-				},
-			})
-			tag := fmt.Sprintf("baddesc%d", i)
-			reg.set(func(r *testRegistry) {
-				r.manifests[tag] = fakeManifest{ocispec.MediaTypeImageManifest, body, digest.FromBytes(body).String()}
-			})
-			reg.resetLog()
-			dir := t.TempDir()
-			err := fetcher.WriteAssets(ctx, Ref{Repository: "env", Tag: tag}, dir)
-			wantErr(t, "WriteAssets with digest "+d.digest, err, ErrNotNebiBundle)
-			_, err = b.Stat(ctx, Ref{Repository: "env", Tag: tag})
-			wantErr(t, "Stat with digest "+d.digest, err, ErrNotNebiBundle)
-			for _, req := range reg.requestLog() {
-				if strings.Contains(req, "/blobs/") {
-					t.Errorf("digest %s: fetched a blob: %s", d.digest, req)
-				}
-			}
-			if entries, _ := os.ReadDir(dir); len(entries) != 0 {
-				t.Errorf("digest %s: wrote %d entries", d.digest, len(entries))
-			}
-		}
-	})
-
-	t.Run("corrupt asset", func(t *testing.T) {
-		reg.set(func(r *testRegistry) { r.corrupt[digest.FromBytes(asset).String()] = true })
-		defer reg.set(func(r *testRegistry) { delete(r.corrupt, digest.FromBytes(asset).String()) })
-		dir := t.TempDir()
-		err := fetcher.WriteAssets(ctx, ref, dir)
-		wantErr(t, "WriteAssets", err, ErrBundleCorrupt)
-		if _, err := os.Stat(filepath.Join(dir, "data", "points.csv")); !os.IsNotExist(err) {
-			t.Error("a corrupt asset was left on disk")
-		}
-	})
-
-	t.Run("over the size cap", func(t *testing.T) {
-		// A manifest can declare any size. The assets of this one add up to
-		// more than the cap, so nothing is fetched or written.
-		big := func(title string) ocispec.Descriptor {
-			return ocispec.Descriptor{
-				MediaType:   oci.MediaTypeNebiAsset,
-				Digest:      digest.FromString(title),
-				Size:        maxAssetBytes/2 + 1,
-				Annotations: map[string]string{ocispec.AnnotationTitle: title},
-			}
-		}
-		body, _ := json.Marshal(ocispec.Manifest{
-			Versioned: specs.Versioned{SchemaVersion: 2},
-			MediaType: ocispec.MediaTypeImageManifest,
-			Config:    descriptor(oci.MediaTypePixiConfig, []byte("{}"), ""),
-			Layers: []ocispec.Descriptor{
-				descriptor(oci.MediaTypePixiToml, a.Manifest, "pixi.toml"),
-				descriptor(oci.MediaTypePixiLock, a.Lock, "pixi.lock"),
-				big("one.bin"), big("two.bin"),
-			},
-		})
-		reg.set(func(r *testRegistry) {
-			r.manifests["huge"] = fakeManifest{ocispec.MediaTypeImageManifest, body, digest.FromBytes(body).String()}
-		})
-		reg.resetLog()
-		dir := t.TempDir()
-		err := fetcher.WriteAssets(ctx, Ref{Repository: "env", Tag: "huge"}, dir)
-		wantErr(t, "WriteAssets", err, ErrBundleTooLarge)
-		for _, req := range reg.requestLog() {
-			if strings.Contains(req, "/blobs/") {
-				t.Errorf("fetched a blob: %s", req)
-			}
-		}
-		if entries, _ := os.ReadDir(dir); len(entries) != 0 {
-			t.Errorf("wrote %d entries", len(entries))
-		}
-	})
-
-	t.Run("a failure leaves nothing behind", func(t *testing.T) {
-		toml := testLayer{oci.MediaTypePixiToml, "pixi.toml", a.Manifest}
-		lock := testLayer{oci.MediaTypePixiLock, "pixi.lock", a.Lock}
-		bad := []byte("corrupt in transit")
-		reg.pushManifest("partial", oci.MediaTypePixiConfig, toml, lock,
-			testLayer{oci.MediaTypeNebiAsset, "keep/one.txt", []byte("one")},
-			testLayer{oci.MediaTypeNebiAsset, "new/sub/two.txt", []byte("two")},
-			testLayer{oci.MediaTypeNebiAsset, "z/three.txt", bad})
-		reg.set(func(r *testRegistry) { r.corrupt[digest.FromBytes(bad).String()] = true })
-		defer reg.set(func(r *testRegistry) { delete(r.corrupt, digest.FromBytes(bad).String()) })
-		dir := t.TempDir()
-		// A directory that was there before stays, even empty.
-		if err := os.Mkdir(filepath.Join(dir, "keep"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		err := fetcher.WriteAssets(ctx, Ref{Repository: "env", Tag: "partial"}, dir)
-		wantErr(t, "WriteAssets", err, ErrBundleCorrupt)
-		var left []string
-		filepath.WalkDir(dir, func(p string, _ os.DirEntry, _ error) error {
-			if rel, _ := filepath.Rel(dir, p); rel != "." {
-				left = append(left, filepath.ToSlash(rel))
-			}
-			return nil
-		})
-		if !slices.Equal(left, []string{"keep"}) {
-			t.Errorf("left behind %q, want only the directory that was there", left)
-		}
-	})
-
-	// The assets are fetched in parallel, as today's import does: each
-	// fetch here waits until another one is in flight, and gives up after
-	// a few seconds when none comes.
-	t.Run("fetches in parallel", func(t *testing.T) {
-		toml := testLayer{oci.MediaTypePixiToml, "pixi.toml", a.Manifest}
-		lock := testLayer{oci.MediaTypePixiLock, "pixi.lock", a.Lock}
-		blobs := map[string]bool{}
-		layers := []testLayer{toml, lock}
-		for i := 1; i <= 4; i++ {
-			data := []byte(fmt.Sprintf("asset %d", i))
-			blobs["/v2/env/blobs/"+digest.FromBytes(data).String()] = true
-			layers = append(layers, testLayer{oci.MediaTypeNebiAsset, fmt.Sprintf("p/%d.txt", i), data})
-		}
-		reg.pushManifest("parallel", oci.MediaTypePixiConfig, layers...)
-		var inFlight, most atomic.Int32
-		overlapped := make(chan struct{})
-		var once sync.Once
-		reg.set(func(r *testRegistry) {
-			r.onRequest = func(req *http.Request) {
-				if req.Method != http.MethodGet || !blobs[req.URL.Path] {
-					return
-				}
-				n := inFlight.Add(1)
-				defer inFlight.Add(-1)
-				for {
-					if m := most.Load(); n <= m || most.CompareAndSwap(m, n) {
-						break
-					}
-				}
-				if n >= 2 {
-					once.Do(func() { close(overlapped) })
-				}
-				select {
-				case <-overlapped:
-				case <-time.After(5 * time.Second):
-				}
-			}
-		})
-		defer reg.set(func(r *testRegistry) { r.onRequest = nil })
-		dir := t.TempDir()
-		if err := fetcher.WriteAssets(ctx, Ref{Repository: "env", Tag: "parallel"}, dir); err != nil {
-			t.Fatalf("WriteAssets: %v", err)
-		}
-		if n := most.Load(); n < 2 {
-			t.Errorf("at most %d asset fetch in flight, want several", n)
-		}
-		for i := 1; i <= 4; i++ {
-			got, err := os.ReadFile(filepath.Join(dir, "p", fmt.Sprintf("%d.txt", i)))
-			if err != nil || string(got) != fmt.Sprintf("asset %d", i) {
-				t.Errorf("asset %d = %q, %v", i, got, err)
-			}
-		}
-	})
-
-	t.Run("missing reference", func(t *testing.T) {
-		err := fetcher.WriteAssets(ctx, Ref{Repository: "env", Tag: "missing"}, t.TempDir())
-		wantErr(t, "WriteAssets", err, ErrReferenceNotFound)
-	})
-
-	t.Run("cancelled", func(t *testing.T) {
-		cancelled, cancel := context.WithCancel(ctx)
-		cancel()
-		wantErr(t, "WriteAssets", fetcher.WriteAssets(cancelled, ref, t.TempDir()), context.Canceled)
-	})
-
-	// Empty assets make no request, so only WriteAssets itself can notice
-	// a cancellation that comes after the manifest is read.
-	t.Run("cancelled after the manifest is read", func(t *testing.T) {
-		toml := testLayer{oci.MediaTypePixiToml, "pixi.toml", a.Manifest}
-		lock := testLayer{oci.MediaTypePixiLock, "pixi.lock", a.Lock}
-		for _, title := range []string{"d/e/empty.txt", "empty.txt"} {
-			reg.pushManifest("empty", oci.MediaTypePixiConfig, toml, lock,
-				testLayer{oci.MediaTypeNebiAsset, title, nil})
-			late := &lateCancel{Context: ctx}
-			reg.set(func(r *testRegistry) {
-				r.onRequest = func(req *http.Request) {
-					if strings.Contains(req.URL.Path, "/manifests/") {
-						late.cancelled.Store(true)
-					}
-				}
-			})
-			dir := t.TempDir()
-			err := fetcher.WriteAssets(late, Ref{Repository: "env", Tag: "empty"}, dir)
-			reg.set(func(r *testRegistry) { r.onRequest = nil })
-			wantErr(t, "WriteAssets of "+title, err, context.Canceled)
-			if entries, _ := os.ReadDir(dir); len(entries) != 0 {
-				t.Errorf("%s: left %d entries", title, len(entries))
-			}
-		}
-	})
-
-	// A cancelled call does not go on to the next asset. The file in the
-	// way shows it: writing the asset would fail on it with another error.
-	t.Run("cancelled before an asset is written", func(t *testing.T) {
-		reg.pushManifest("empty", oci.MediaTypePixiConfig,
-			testLayer{oci.MediaTypePixiToml, "pixi.toml", a.Manifest},
-			testLayer{oci.MediaTypePixiLock, "pixi.lock", a.Lock},
-			testLayer{oci.MediaTypeNebiAsset, "empty.txt", nil})
-		late := &lateCancel{Context: ctx}
-		reg.set(func(r *testRegistry) {
-			r.onRequest = func(req *http.Request) {
-				if strings.Contains(req.URL.Path, "/manifests/") {
-					late.cancelled.Store(true)
-				}
-			}
-		})
-		defer reg.set(func(r *testRegistry) { r.onRequest = nil })
-		dir := t.TempDir()
-		writeFile(t, filepath.Join(dir, "empty.txt"), []byte("mine"))
-		err := fetcher.WriteAssets(late, Ref{Repository: "env", Tag: "empty"}, dir)
-		wantErr(t, "WriteAssets", err, context.Canceled)
-		if errors.Is(err, fs.ErrExist) {
-			t.Errorf("WriteAssets went on to write the asset: %v", err)
-		}
-		if got, err := os.ReadFile(filepath.Join(dir, "empty.txt")); err != nil || string(got) != "mine" {
-			t.Errorf("the file that was there = %q, %v", got, err)
-		}
-	})
 }
 
 // A host that redirects GET /v2/ to another path is not answering as an OCI
@@ -1828,14 +1517,6 @@ func TestOCIErrorsQuoteManifestNames(t *testing.T) {
 		"config media type": manifest(ocispec.Descriptor{MediaType: hostile}),
 		"layer media type":  manifest(config, toml, lock, ocispec.Descriptor{MediaType: hostile}),
 		"pixi layer title":  manifest(config, descriptor(mediaTypePixiToml, a.Manifest, hostile), lock),
-		"asset title": manifest(config, toml, lock, ocispec.Descriptor{
-			MediaType: mediaTypeNebiAsset, Digest: "nocolon", Annotations: map[string]string{ocispec.AnnotationTitle: hostile},
-		}),
-		"unsafe path":     validateAssetPaths([]string{hostile}),
-		"colliding paths": validateAssetPaths([]string{"data/" + strings.Repeat("x", 900), "DATA/" + strings.Repeat("x", 900)}),
-		"file and directory": validateAssetPaths([]string{
-			"data/" + strings.Repeat("x", 900), "data/" + strings.Repeat("x", 900) + "/f",
-		}),
 	} {
 		if err == nil {
 			t.Errorf("%s: no error", what)
@@ -1849,84 +1530,6 @@ func TestOCIErrorsQuoteManifestNames(t *testing.T) {
 			t.Errorf("%s: the error is %d bytes long", what, len(msg))
 		}
 	}
-}
-
-// lateCancel reports itself cancelled once cancelled is set. Its Done
-// channel never closes, so a request in flight is not cut short.
-type lateCancel struct {
-	context.Context
-	cancelled atomic.Bool
-}
-
-func (c *lateCancel) Err() error {
-	if c.cancelled.Load() {
-		return context.Canceled
-	}
-	return c.Context.Err()
-}
-
-func TestMakeDirs(t *testing.T) {
-	newRoot := func(t *testing.T) *os.Root {
-		root, err := os.OpenRoot(t.TempDir())
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { root.Close() })
-		return root
-	}
-
-	t.Run("cancelled", func(t *testing.T) {
-		root := newRoot(t)
-		cancelled, cancel := context.WithCancel(context.Background())
-		cancel()
-		var made []string
-		err := makeDirs(cancelled, root, []string{"a/b/f.txt"}, &made)
-		wantErr(t, "makeDirs", err, context.Canceled)
-		if entries, _ := os.ReadDir(root.Name()); len(made) != 0 || len(entries) != 0 {
-			t.Errorf("made %q", made)
-		}
-	})
-
-	// The walk does not rely on validateAssetPaths to end.
-	t.Run("an unchecked absolute path", func(t *testing.T) {
-		root := newRoot(t)
-		var made []string
-		_ = makeDirs(context.Background(), root, []string{"/abs.txt", "//x/y.txt"}, &made)
-		if entries, _ := os.ReadDir(root.Name()); len(made) != 0 || len(entries) != 0 {
-			t.Errorf("made %q", made)
-		}
-	})
-
-	t.Run("makes each directory once, parents first", func(t *testing.T) {
-		root := newRoot(t)
-		if err := os.Mkdir(filepath.Join(root.Name(), "s"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		var made []string
-		paths := []string{"s/x/f", "s/y/g", "s/x/h", "s-t/f", "s/x/z/k", "top.txt", "s/x/z/k2"}
-		if err := makeDirs(context.Background(), root, paths, &made); err != nil {
-			t.Fatal(err)
-		}
-		// "s" was there already.
-		want := []string{"s-t", filepath.Join("s", "x"), filepath.Join("s", "x", "z"), filepath.Join("s", "y")}
-		if !slices.Equal(made, want) {
-			t.Errorf("made %q, want %q", made, want)
-		}
-		for _, d := range want {
-			if fi, err := os.Stat(filepath.Join(root.Name(), d)); err != nil || !fi.IsDir() {
-				t.Errorf("%s: %v", d, err)
-			}
-		}
-	})
-
-	t.Run("a file in the way", func(t *testing.T) {
-		root := newRoot(t)
-		writeFile(t, filepath.Join(root.Name(), "f"), nil)
-		var made []string
-		if err := makeDirs(context.Background(), root, []string{"f/g.txt"}, &made); err == nil {
-			t.Error("makeDirs through a file returned no error")
-		}
-	})
 }
 
 // A blob the manifest lists but the registry does not have is a damaged
@@ -1966,19 +1569,5 @@ func TestOCIMissingBlob(t *testing.T) {
 		defer missing(a.Manifest)()
 		_, _, err := b.GetManifest(ctx, ref)
 		wantCorrupt("GetManifest", err)
-	})
-	t.Run("WriteAssets without an asset", func(t *testing.T) {
-		asset := []byte("asset")
-		reg.pushManifest("assets", oci.MediaTypePixiConfig,
-			testLayer{oci.MediaTypePixiToml, "pixi.toml", a.Manifest},
-			testLayer{oci.MediaTypePixiLock, "pixi.lock", a.Lock},
-			testLayer{oci.MediaTypeNebiAsset, "data/f.txt", asset})
-		defer missing(asset)()
-		dir := t.TempDir()
-		err := b.(AssetFetcher).WriteAssets(ctx, Ref{Repository: "env", Tag: "assets"}, dir)
-		wantCorrupt("WriteAssets", err)
-		if entries, _ := os.ReadDir(dir); len(entries) != 0 {
-			t.Errorf("WriteAssets left %d entries", len(entries))
-		}
 	})
 }

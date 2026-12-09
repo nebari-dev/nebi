@@ -69,6 +69,11 @@ type JobRunner interface {
 	// finished job does nothing. A file removal job cannot be cancelled;
 	// for one that is active, Cancel returns a *jobs.NotCancellableError.
 	Cancel(ctx context.Context, jobID uuid.UUID) error
+	// Wait blocks until the job has finished or ctx is done, and returns
+	// the job's final snapshot. ImportProject uses it to undo an import
+	// whose job ended without running, as one cancelled while pending
+	// does.
+	Wait(ctx context.Context, jobID uuid.UUID) (jobs.Job, error)
 }
 
 // PixiRunner runs pixi in a project directory (internal/client/sdk/exec).

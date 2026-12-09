@@ -24,6 +24,7 @@ const (
 	OriginCreated  VersionOrigin = "created"  // CreateProject and CreateVersion, solved by nebi
 	OriginResolved VersionOrigin = "resolved" // CreateResolvedVersion, solved outside nebi
 	OriginPulled   VersionOrigin = "pulled"   // written by sdk/remote on pull
+	OriginRegistry VersionOrigin = "registry" // ImportProject from a registry, by sdk/registry
 )
 
 // EnvironmentSpecification is a pixi.toml together with the pixi.lock
@@ -228,7 +229,7 @@ func (s *Service) recordVersion(tx *gorm.DB, req recordVersionRequest) (*Project
 		return nil, fmt.Errorf("%w: a version needs a pixi.lock", ErrInvalidRequest)
 	}
 	switch req.Origin {
-	case OriginCreated, OriginResolved, OriginPulled:
+	case OriginCreated, OriginResolved, OriginPulled, OriginRegistry:
 	default:
 		return nil, fmt.Errorf("unknown version origin %q", req.Origin)
 	}

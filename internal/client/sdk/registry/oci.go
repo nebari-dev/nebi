@@ -88,6 +88,8 @@ type ociRegistry struct {
 	plainHTTP bool
 	anonymous bool
 	client    *auth.Client
+	// harbor is whether the registry is Harbor's, once isHarbor has asked.
+	harbor *bool
 	// maxPageSize is maxListPageSize; tests lower it to read a page over
 	// several requests.
 	maxPageSize int
@@ -764,7 +766,8 @@ func (b *ociRegistry) deleteManifest(ctx context.Context, repository string, d d
 // maxErrorBodyBytes is the most of a refusal's body deleteManifest reads.
 const maxErrorBodyBytes = 8 << 10
 
-// ListRepositories pages through the registry's catalog. The catalog is in
+// ListRepositories pages through the registry's catalog, or for Harbor
+// through Harbor's own API (harborRepositories). The catalog is in
 // lexical order, so the repositories under namespace follow namespace+"/"
 // and end at the first name without that prefix. Lexical order is byte
 // order, or path order as registry:2 sorts its catalog, where "/" comes
@@ -775,6 +778,9 @@ func (b *ociRegistry) ListRepositories(ctx context.Context, namespace string, p 
 		if err := checkRepository(namespace); err != nil {
 			return nil, "", err
 		}
+	}
+	if b.isHarbor(ctx) {
+		return b.harborRepositories(ctx, namespace, p)
 	}
 	reg, err := b.registry()
 	if err != nil {

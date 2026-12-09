@@ -749,34 +749,27 @@ func TestPublishBusyCheckDoesNotRace(t *testing.T) {
 	}
 }
 
-// A registry may refuse to look up a tag in a repository that does not
-// exist yet. The push, which creates the repository, is still tried, and
-// its result is the target's.
+// A refused lookup of the tag stops the publish to that target: a tag that
+// can't be read can't be checked, so nothing is pushed over it.
 func TestPublishWhenTheTagLookupIsRefused(t *testing.T) {
-	for _, refusal := range []error{ErrDenied, ErrAuthFailed} {
-		t.Run(refusal.Error(), func(t *testing.T) {
+	for _, c := range []struct {
+		refusal error
+		code    string
+	}{{ErrDenied, CodeDenied}, {ErrAuthFailed, CodeAuthFailed}} {
+		t.Run(c.refusal.Error(), func(t *testing.T) {
 			e := newTestEnv(t)
 			p, v := e.createProject("env")
 			reg, mem := e.addMemRegistry("a", "a.example", "")
 			target := PublishTarget{RegistryID: reg.ID, Repository: "env", Tag: "v1"}
-			mem.Fail("Stat", fmt.Errorf("%w: 401 for a repository that does not exist", refusal))
+			mem.Fail("Stat", fmt.Errorf("%w: refused the lookup", c.refusal))
 
 			done := e.publish(p.ID, v.ID, target)
 			row := e.row(p.ID, v.ID, reg.ID)
-			if done.Status != jobs.StatusCompleted || row.Status != PublicationPublished || row.Digest == "" {
-				t.Fatalf("job %s (%s), row %+v; want published", done.Status, done.Error, row)
+			if done.Status != jobs.StatusFailed || row.Status != PublicationFailed || row.ErrorCode != c.code || !strings.Contains(row.Error, "refused the lookup") {
+				t.Fatalf("job %s (%s), row %+v; want failed with %s", done.Status, done.Error, row, c.code)
 			}
-			if n := len(callsOf(mem, "Put")); n != 1 {
-				t.Errorf("%d pushes, want 1", n)
-			}
-
-			// A push that is refused as well is the target's error.
-			q, qv := e.createProject("q")
-			mem.Fail("Put", fmt.Errorf("%w: no push access", ErrDenied))
-			done = e.publish(q.ID, qv.ID, PublishTarget{RegistryID: reg.ID, Repository: "q", Tag: "v1"})
-			row = e.row(q.ID, qv.ID, reg.ID)
-			if done.Status != jobs.StatusFailed || row.Status != PublicationFailed || row.ErrorCode != CodeDenied || !strings.Contains(row.Error, "no push access") {
-				t.Errorf("job %s, row %+v; want failed with the push's denied", done.Status, row)
+			if n := len(callsOf(mem, "Put")); n != 0 {
+				t.Errorf("%d pushes after a refused lookup, want none", n)
 			}
 		})
 	}

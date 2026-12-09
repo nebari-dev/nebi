@@ -655,15 +655,12 @@ func (s *Service) pushBundle(ctx context.Context, reg Registry, ref Ref, bundle 
 	case ctx.Err() == nil && (errors.Is(err, ErrNotNebiBundle) || errors.Is(err, ErrBundleCorrupt)):
 		// Something is under the tag, and it is not this bundle.
 		return failedWith(CodeTagExists, fmt.Errorf("the tag already holds other content, which is not overwritten: %w", err))
-	case ctx.Err() == nil && (errors.Is(err, ErrDenied) || errors.Is(err, ErrAuthFailed)):
-		// A registry may refuse the lookup of a tag in a repository that
-		// does not exist yet rather than answer that it is not there. The
-		// push creates the repository, so it is tried, and its error is the
-		// target's: credentials that are wrong are refused there as well.
-		// Credentials that may push and may not read would overwrite a tag
-		// this way.
-		fmt.Fprintf(log, "the registry refused the lookup of the tag (%v); pushing, which creates a repository that does not exist yet\n", err)
 	case ctx.Err() != nil || !errors.Is(err, ErrReferenceNotFound):
+		// A refused lookup (ErrDenied, ErrAuthFailed) stops the push too:
+		// a tag that can't be read can't be checked, and credentials that
+		// may push and may not read would overwrite it. ghcr.io, quay.io,
+		// docker.io and Harbor answer 404 for a tag in a repository that
+		// does not exist yet.
 		return failedWith(errorCode(ctx, err), err)
 	}
 	obj, err = reg.Put(ctx, ref.Repository, ref.Tag, bundle, log)

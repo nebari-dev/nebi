@@ -66,7 +66,7 @@ func (e *AmbiguousRegistryError) Error() string {
 	for i, c := range e.Candidates {
 		names[i] = fmt.Sprintf("%q", c.Name)
 	}
-	return fmt.Sprintf("%v: %s is the host of registries %s; name one", ErrAmbiguousRegistry, e.Host, strings.Join(names, ", "))
+	return fmt.Sprintf("%v: %s is the host of registries %s", ErrAmbiguousRegistry, e.Host, strings.Join(names, ", "))
 }
 
 // Unwrap makes errors.Is(err, ErrAmbiguousRegistry) true.

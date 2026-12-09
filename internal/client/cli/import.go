@@ -134,13 +134,13 @@ func runImport(ctx context.Context, s handle, req registry.ImportProjectRequest,
 }
 
 // withRegistryHint says how to settle a reference that several saved
-// registries match. The SDK's error names them and ends with "name one".
+// registries match. The SDK's error ends with their names.
 func withRegistryHint(err error) error {
 	if !errors.Is(err, registry.ErrAmbiguousRegistry) {
 		return err
 	}
 
-	return fmt.Errorf("%w with --registry <name>", err)
+	return fmt.Errorf("%w; name one with --registry <name>", err)
 }
 
 // importJobError is the error for an import job that failed or was

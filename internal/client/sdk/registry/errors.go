@@ -28,9 +28,11 @@ var (
 
 // Errors of publish and unpublish (issue #718). A project with a pending or
 // running job is refused with a *local.BusyError, which matches
-// local.ErrProjectBusy.
+// local.ErrProjectBusy. An error about one target of a publish comes in a
+// *TargetError, which says which target.
 var (
-	// ErrInvalidTarget: a publish names no target, or one registry twice.
+	// ErrInvalidTarget: a publish names no target, one registry twice, or
+	// one reference twice (through two registries of one host).
 	ErrInvalidTarget = errors.New("invalid publish target")
 	// ErrReferenceTaken: another version's publication already holds the
 	// reference.

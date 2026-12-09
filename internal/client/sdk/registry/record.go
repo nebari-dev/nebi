@@ -29,9 +29,17 @@ type RegistryRecord struct {
 	Username string `json:"username"`
 	// Settings holds what only one kind needs, and no secrets. It is empty
 	// for OCI.
-	Settings  map[string]string `gorm:"serializer:json" json:"settings,omitempty"`
-	CreatedAt time.Time         `json:"created_at"`
-	UpdatedAt time.Time         `json:"updated_at"`
+	Settings map[string]string `gorm:"serializer:json" json:"settings,omitempty"`
+	// Unpublish says whether this registry can delete a published object.
+	// AddRegistry sets it from the implementation's table of known hosts
+	// (Capabilities().Delete), so it starts unknown for most registries. An
+	// unpublish that succeeds sets it to supported, and one the registry
+	// refuses as unsupported sets it to unsupported, after which Unpublish
+	// is refused without asking the registry. UpdateRegistry can set it
+	// back to unknown, for a registry whose settings changed.
+	Unpublish Support   `gorm:"not null;default:unknown" json:"unpublish"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // TableName keeps the client table apart from the server's registry tables.

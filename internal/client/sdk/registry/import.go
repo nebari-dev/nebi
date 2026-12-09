@@ -355,8 +355,17 @@ func recordSource(tx *gorm.DB, src *source, digest string, v *local.ProjectVersi
 		Status:     PublicationPublished,
 	}
 	if src.record != nil {
-		id := src.record.ID
-		pub.RegistryID = &id
+		// The registry may have been removed since the request was made.
+		// RemoveRegistry could not detach this row then, so it is written
+		// as that would have left it.
+		var n int64
+		if err := tx.Model(&RegistryRecord{}).Where("id = ?", src.record.ID).Count(&n).Error; err != nil {
+			return fmt.Errorf("reading registry %s: %w", src.record.Name, err)
+		}
+		if n > 0 {
+			id := src.record.ID
+			pub.RegistryID = &id
+		}
 	}
 	if jobID, ok := jobs.IDFromContext(tx.Statement.Context); ok {
 		pub.JobID = &jobID

@@ -745,3 +745,32 @@ func (d *digestRegistry) digestOf(obj *Object) string {
 	o := *obj
 	return d.out(&o).ID
 }
+
+// A registry removed while the import job runs is not recorded on the
+// publication: the row is one of a removed registry, as RemoveRegistry
+// leaves them.
+func TestImportSourceRecordAfterItsRegistryWasRemoved(t *testing.T) {
+	ctx := context.Background()
+	e := newTestEnv(t)
+	reg, mem := e.addMemRegistry("team", "ghcr.io", "")
+	e.seedBundle("ghcr.io", "nebari-dev/env", "v1", importBundle("upstream"))
+
+	started, release := mem.Hold("Get")
+	defer release()
+	_, job, err := e.svc.ImportProject(ctx, ImportProjectRequest{Reference: "ghcr.io/nebari-dev/env:v1", Name: "my-env"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	if err := e.svc.RemoveRegistry(ctx, reg.ID); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if done := e.wait(job); done.Status != jobs.StatusCompleted {
+		t.Fatalf("job = %+v\n%s", done, e.logs(done.ID))
+	}
+	pubs := e.publications()
+	if len(pubs) != 1 || pubs[0].RegistryID != nil || pubs[0].Status != PublicationPublished {
+		t.Errorf("publications = %+v; want one, published, with no registry", pubs)
+	}
+}

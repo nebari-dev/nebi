@@ -188,8 +188,8 @@ func TestNewRegistry(t *testing.T) {
 	}
 }
 
-// Opening a registry makes no request, and nothing is known about a host
-// until the registry tests in #718 fill in a table. That Capabilities makes
+// Opening a registry makes no request, and Delete comes from the table of
+// known hosts: a host that is not in it is Unknown. That Capabilities makes
 // no request is in the contract suite.
 func TestOCICapabilities(t *testing.T) {
 	reg := newTestRegistry(t)
@@ -200,6 +200,31 @@ func TestOCICapabilities(t *testing.T) {
 	if got := b.Capabilities(); got != (Capabilities{Delete: Unknown, Browse: Unknown}) {
 		t.Errorf("Capabilities = %+v", got)
 	}
+
+	for _, want := range []Support{Supported, Unsupported} {
+		withKnownHost(t, reg.host, want)
+		if got := reg.open("u", "p").Capabilities(); got != (Capabilities{Delete: want, Browse: Unknown}) {
+			t.Errorf("listed as %s: Capabilities = %+v", want, got)
+		}
+	}
+	if got := reg.requestLog(); len(got) != 0 {
+		t.Errorf("Capabilities made requests: %q", got)
+	}
+}
+
+// withKnownHost lists host in the table of known hosts for the rest of the
+// test. Tests that use it must not run in parallel.
+func withKnownHost(t *testing.T, host string, s Support) {
+	t.Helper()
+	prev, had := deleteSupport[host]
+	deleteSupport[host] = s
+	t.Cleanup(func() {
+		if had {
+			deleteSupport[host] = prev
+		} else {
+			delete(deleteSupport, host)
+		}
+	})
 }
 
 func TestOCICheck(t *testing.T) {

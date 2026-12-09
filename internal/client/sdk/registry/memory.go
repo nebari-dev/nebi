@@ -21,9 +21,10 @@ import (
 // it to the service.
 //
 // Its IDs are plain counters, not digests, so a caller that parses an ID
-// fails its own tests. It can be told to fail (Fail, FailPartway) and what
-// to report as its capabilities (SetCapabilities), and it records the calls
-// it receives (Calls).
+// fails its own tests. It can be told to fail (Fail, FailPartway), to hold
+// a call until the test lets it go on (Hold) and what to report as its
+// capabilities (SetCapabilities), and it records the calls it receives
+// (Calls).
 type MemoryRegistry struct {
 	mu      sync.Mutex
 	repos   map[string]*memRepo
@@ -32,6 +33,14 @@ type MemoryRegistry struct {
 	partway map[string]error
 	calls   []Call
 	caps    Capabilities
+	holds   map[string]*hold
+}
+
+// hold is a call Hold makes wait.
+type hold struct {
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
 }
 
 type memRepo struct {
@@ -67,6 +76,7 @@ func NewMemoryRegistry() *MemoryRegistry {
 		repos:   map[string]*memRepo{},
 		fail:    map[string]error{},
 		partway: map[string]error{},
+		holds:   map[string]*hold{},
 		caps:    Capabilities{Delete: Supported, Browse: Supported},
 	}
 }
@@ -104,6 +114,40 @@ func (m *MemoryRegistry) FailPartway(method string, err error) {
 	m.partway[method] = err
 }
 
+// Hold makes the next call of method, the name of a Registry method, wait
+// before it does anything until release is called or the call's context
+// ends; a call whose context ended returns its error. started is closed
+// when the call begins to wait. Tests use it to act while a job is in a
+// call, for example to cancel the job. release may be called more than
+// once.
+func (m *MemoryRegistry) Hold(method string) (started <-chan struct{}, release func()) {
+	if !slices.Contains(registryMethods, method) {
+		panic("registry: MemoryRegistry.Hold: unknown method " + method)
+	}
+	h := &hold{started: make(chan struct{}), release: make(chan struct{})}
+	m.mu.Lock()
+	m.holds[method] = h
+	m.mu.Unlock()
+	return h.started, func() { h.once.Do(func() { close(h.release) }) }
+}
+
+// wait holds a call of method that Hold asked to hold. It is called before
+// the call takes m.mu.
+func (m *MemoryRegistry) wait(ctx context.Context, method string) {
+	m.mu.Lock()
+	h := m.holds[method]
+	delete(m.holds, method)
+	m.mu.Unlock()
+	if h == nil {
+		return
+	}
+	close(h.started)
+	select {
+	case <-h.release:
+	case <-ctx.Done():
+	}
+}
+
 // Calls returns the calls received so far, oldest first.
 func (m *MemoryRegistry) Calls() []Call {
 	m.mu.Lock()
@@ -137,6 +181,7 @@ func (m *MemoryRegistry) Capabilities() Capabilities {
 }
 
 func (m *MemoryRegistry) Check(ctx context.Context) error {
+	m.wait(ctx, "Check")
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.begin(ctx, Call{Method: "Check"})
@@ -163,6 +208,7 @@ func (m *MemoryRegistry) find(ref Ref) (*memObject, error) {
 }
 
 func (m *MemoryRegistry) Stat(ctx context.Context, ref Ref) (*Object, error) {
+	m.wait(ctx, "Stat")
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.begin(ctx, Call{Method: "Stat", Repository: ref.Repository, Tag: ref.Tag, ID: ref.ID}); err != nil {
@@ -177,6 +223,7 @@ func (m *MemoryRegistry) Stat(ctx context.Context, ref Ref) (*Object, error) {
 }
 
 func (m *MemoryRegistry) Put(ctx context.Context, repository, tag string, b Bundle, log io.Writer) (*Object, error) {
+	m.wait(ctx, "Put")
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.begin(ctx, Call{Method: "Put", Repository: repository, Tag: tag}); err != nil {
@@ -255,6 +302,7 @@ func checkMemFile(name string, data []byte, hash string, limit int) error {
 }
 
 func (m *MemoryRegistry) Get(ctx context.Context, ref Ref) (*Bundle, *Object, error) {
+	m.wait(ctx, "Get")
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.begin(ctx, Call{Method: "Get", Repository: ref.Repository, Tag: ref.Tag, ID: ref.ID}); err != nil {
@@ -264,6 +312,7 @@ func (m *MemoryRegistry) Get(ctx context.Context, ref Ref) (*Bundle, *Object, er
 }
 
 func (m *MemoryRegistry) GetManifest(ctx context.Context, ref Ref) ([]byte, *Object, error) {
+	m.wait(ctx, "GetManifest")
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.begin(ctx, Call{Method: "GetManifest", Repository: ref.Repository, Tag: ref.Tag, ID: ref.ID}); err != nil {
@@ -279,6 +328,7 @@ func (m *MemoryRegistry) GetManifest(ctx context.Context, ref Ref) ([]byte, *Obj
 // Delete removes the tags that name the object first and the object last,
 // so a tag never names an object that is gone.
 func (m *MemoryRegistry) Delete(ctx context.Context, repository, id string) error {
+	m.wait(ctx, "Delete")
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.begin(ctx, Call{Method: "Delete", Repository: repository, ID: id}); err != nil {
@@ -304,6 +354,7 @@ func (m *MemoryRegistry) Delete(ctx context.Context, repository, id string) erro
 }
 
 func (m *MemoryRegistry) ListRepositories(ctx context.Context, namespace string, p Page) ([]string, string, error) {
+	m.wait(ctx, "ListRepositories")
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.begin(ctx, Call{Method: "ListRepositories", Namespace: namespace}); err != nil {
@@ -325,6 +376,7 @@ func (m *MemoryRegistry) ListRepositories(ctx context.Context, namespace string,
 }
 
 func (m *MemoryRegistry) ListTags(ctx context.Context, repository string, p Page) ([]TagInfo, string, error) {
+	m.wait(ctx, "ListTags")
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.begin(ctx, Call{Method: "ListTags", Repository: repository}); err != nil {

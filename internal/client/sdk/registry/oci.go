@@ -362,10 +362,42 @@ func (b *ociRegistry) fetchError(ctx context.Context, err error) error {
 	return b.mapError(ctx, err)
 }
 
+// deleteSupport is the table of known hosts: whether a registry host
+// deletes a manifest by digest (DELETE /v2/<repository>/manifests/<digest>).
+// There is no safe way to ask a registry without deleting something, so a
+// host is listed only once a real test has deleted a manifest there, or
+// been refused, and a host that is not listed is Unknown: the first
+// unpublish settles it for that saved registry (#718).
+//
+// No host is listed yet. The only registry tested so far is the registry:2
+// image (distribution 2.8.3), which is self-hosted, so its answer depends
+// on how each instance is set up, not on its host:
+//   - With REGISTRY_STORAGE_DELETE_ENABLED=true it answers 202 Accepted and
+//     removes the manifest and every tag that names it.
+//   - Without it, it answers every manifest DELETE, by digest or by tag,
+//     with 405 Method Not Allowed and the error code UNSUPPORTED ("The
+//     operation is unsupported.").
+//
+// distribution v3.0.0, run as a process, answers a DELETE by digest the
+// same way, deletes on and off. It differs for a DELETE by tag, which it
+// accepts (202) also with deletes off; Delete never sends one.
+//
+// ghcr.io, quay.io, docker.io and Harbor have not been tested.
+//
+// Which answers mean "not supported" is in refused, which Delete uses: a
+// 405, or the error code UNSUPPORTED with any status. Delete returns those
+// as ErrDeleteUnsupported. Any other refusal (401, 403, DENIED) is about the
+// credentials and is mapped as for every other request.
+var deleteSupport = map[string]Support{}
+
+// Capabilities looks the host up in deleteSupport. Whether a registry lists
+// repositories and tags is not known without trying.
 func (b *ociRegistry) Capabilities() Capabilities {
-	// Which hosts delete manifests is learned from real tests in #718,
-	// which adds a table of known hosts. Until then nothing is known.
-	return Capabilities{Delete: Unknown, Browse: Unknown}
+	del, ok := deleteSupport[b.host]
+	if !ok {
+		del = Unknown
+	}
+	return Capabilities{Delete: del, Browse: Unknown}
 }
 
 // Check makes an authenticated request to the registry's /v2/ endpoint.

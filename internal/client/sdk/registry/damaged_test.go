@@ -44,18 +44,11 @@ func (s *damagedSetup) open(t *testing.T, key string) (*Service, SecretStore) {
 	if err != nil {
 		t.Fatalf("OpenSecretStore: %v", err)
 	}
+	withStore := func(o *Options) { o.Secrets, o.NewRegistry = store, nil }
 	if s.svc != nil {
-		svc, err := New(Options{DB: s.svc.db, Secrets: store})
-		if err != nil {
-			t.Fatalf("New: %v", err)
-		}
-		return svc, store
+		return newTestEnvOn(t, s.svc.db, withStore).svc, store
 	}
-	svc, err := New(Options{DB: openTestDB(t), Secrets: store})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	return svc, store
+	return newTestEnv(t, withStore).svc, store
 }
 
 // damage makes two entries of the file unreadable while the key is right:

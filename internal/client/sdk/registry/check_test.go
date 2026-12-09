@@ -14,12 +14,8 @@ import (
 // newRegistry, and its secret store.
 func newCheckService(t *testing.T, newRegistry func(RegistryConfig) (Registry, error)) (*Service, *memSecrets) {
 	t.Helper()
-	secrets := newMemSecrets()
-	svc, err := New(Options{DB: openTestDB(t), Secrets: secrets, NewRegistry: newRegistry})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	return svc, secrets
+	e := newTestEnv(t, func(o *Options) { o.NewRegistry = newRegistry })
+	return e.svc, e.secrets
 }
 
 // TestCheckRegistryGoesThroughTheRegistry checks that CheckRegistry builds

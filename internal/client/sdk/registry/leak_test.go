@@ -16,6 +16,8 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+
+	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 )
 
 // TestSecretNeverLeaks runs every operation with a secret and checks that
@@ -44,14 +46,14 @@ func TestSecretNeverLeaks(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { sqlDB.Close() })
+	if err := local.Migrate(db); err != nil {
+		t.Fatalf("local.Migrate: %v", err)
+	}
 	if err := Migrate(db); err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	secrets := newMemSecrets()
-	svc, err := New(Options{DB: db, Secrets: secrets})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	e := newTestEnvOn(t, db, realRegistries)
+	svc, secrets := e.svc, e.secrets
 	ctx := context.Background()
 
 	var returned []any

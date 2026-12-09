@@ -47,14 +47,16 @@ type RegistrySummary struct {
 	HasSecret bool `json:"has_secret"`
 }
 
-// Migrate creates the client_registries table when it is missing. It is
-// idempotent.
+// Migrate creates the client_registries and client_publications tables
+// when they are missing. It is idempotent.
 func Migrate(db *gorm.DB) error {
-	if db.Migrator().HasTable(&RegistryRecord{}) {
-		return nil
-	}
-	if err := db.Migrator().CreateTable(&RegistryRecord{}); err != nil {
-		return fmt.Errorf("migrating client registry table: %w", err)
+	for _, model := range []any{&RegistryRecord{}, &Publication{}} {
+		if db.Migrator().HasTable(model) {
+			continue
+		}
+		if err := db.Migrator().CreateTable(model); err != nil {
+			return fmt.Errorf("migrating client registry tables: %w", err)
+		}
 	}
 	return nil
 }

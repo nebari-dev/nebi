@@ -38,6 +38,13 @@ const (
 	TypeUninstall Type = "uninstall"
 	// TypeDeleteFiles removes a deleted project's directory from disk.
 	TypeDeleteFiles Type = "delete_files"
+	// TypePublish sends one version of a project to one or more registries.
+	TypePublish Type = "publish"
+	// TypeUnpublish deletes a published version from a registry.
+	TypeUnpublish Type = "unpublish"
+	// TypeRegistryImport fetches a bundle from a registry and records it as
+	// the first version of a new project (and installs it when requested).
+	TypeRegistryImport Type = "registry_import"
 )
 
 // Cancellable reports whether jobs of this type can be cancelled. A file
@@ -50,7 +57,7 @@ func (t Type) Cancellable() bool {
 // Types returns every job type. The client API's spec lists the same
 // values for a job's type.
 func Types() []Type {
-	return []Type{TypeCreate, TypeCreateVersion, TypeInstall, TypeUninstall, TypeDeleteFiles}
+	return []Type{TypeCreate, TypeCreateVersion, TypeInstall, TypeUninstall, TypeDeleteFiles, TypePublish, TypeUnpublish, TypeRegistryImport}
 }
 
 // Valid reports whether t is one of Types.

@@ -108,16 +108,11 @@ func (s *Service) unpublishJob(pubID uuid.UUID) jobs.Func {
 			return s.deletePublication(ctx, pubID)
 		}
 		fmt.Fprintf(log, "unpublish failed: %s: %v\n", out.code, out.err)
-		updates := map[string]any{
-			"status":     PublicationPublished,
-			"error_code": out.code,
-			"error":      out.err.Error(),
-			"updated_at": s.db.NowFunc(),
+		db := s.db.WithContext(context.WithoutCancel(ctx))
+		row, err := findPublication(db, "id = ?", pubID)
+		if err == nil && row != nil {
+			err = recordFailure(db, *row, out.code, out.err.Error(), contextJobID(ctx))
 		}
-		if jobID, ok := jobs.IDFromContext(ctx); ok {
-			updates["job_id"] = jobID
-		}
-		err := s.db.WithContext(context.WithoutCancel(ctx)).Model(&Publication{}).Where("id = ?", pubID).Updates(updates).Error
 		if err != nil {
 			return fmt.Errorf("putting back publication %s: %w", pubID, err)
 		}

@@ -506,35 +506,67 @@ func afterFailure(row Publication) (PublicationStatus, string) {
 	return PublicationFailed, ""
 }
 
-// recordOutcome writes how a target ended on its row, with the job's ID.
-// It is written even when the job is being cancelled. A failure is written
-// as afterFailure says, with the outcome's code and error.
-func (s *Service) recordOutcome(ctx context.Context, rowID uuid.UUID, out outcome) error {
-	db := s.db.WithContext(context.WithoutCancel(ctx))
-	status, digest := out.status, out.digest
-	if out.status == PublicationFailed {
-		row, err := findPublication(db, "id = ?", rowID)
-		if err != nil {
-			return fmt.Errorf("recording the outcome of publication %s: %w", rowID, err)
-		}
-		if row != nil {
-			status, digest = afterFailure(*row)
-		}
+// recordFailure writes on a publication that its publish or unpublish
+// ended without succeeding, with code and text and, when jobID is not nil,
+// the job. A row in unpublishing goes back to published with its digest;
+// any other row, a publishing one, ends as afterFailure says. The row is
+// written only while it is still in the status it was read in, so a row
+// that changed meanwhile is left alone.
+func recordFailure(db *gorm.DB, row Publication, code, text string, jobID *uuid.UUID) error {
+	status, digest := PublicationPublished, row.Digest
+	if row.Status != PublicationUnpublishing {
+		status, digest = afterFailure(row)
 	}
 	updates := map[string]any{
 		"status":     status,
 		"digest":     digest,
-		"error_code": out.code,
-		"error":      "",
-		"updated_at": s.db.NowFunc(),
+		"error_code": code,
+		"error":      text,
+		"updated_at": db.NowFunc(),
 	}
+	if jobID != nil {
+		updates["job_id"] = *jobID
+	}
+	return db.Model(&Publication{}).Where("id = ? AND status = ?", row.ID, row.Status).Updates(updates).Error
+}
+
+// contextJobID returns the ID of the job ctx belongs to, or nil.
+func contextJobID(ctx context.Context) *uuid.UUID {
+	if id, ok := jobs.IDFromContext(ctx); ok {
+		return &id
+	}
+	return nil
+}
+
+// recordOutcome writes how a target ended on its row, with the job's ID.
+// It is written even when the job is being cancelled. A failure is written
+// by recordFailure, with the outcome's code and error.
+func (s *Service) recordOutcome(ctx context.Context, rowID uuid.UUID, out outcome) error {
+	db := s.db.WithContext(context.WithoutCancel(ctx))
+	text := ""
 	if out.err != nil {
-		updates["error"] = out.err.Error()
+		text = out.err.Error()
 	}
-	if jobID, ok := jobs.IDFromContext(ctx); ok {
-		updates["job_id"] = jobID
+	var err error
+	if out.status == PublicationFailed {
+		var row *Publication
+		row, err = findPublication(db, "id = ?", rowID)
+		if err == nil && row != nil {
+			err = recordFailure(db, *row, out.code, text, contextJobID(ctx))
+		}
+	} else {
+		updates := map[string]any{
+			"status":     out.status,
+			"digest":     out.digest,
+			"error_code": out.code,
+			"error":      text,
+			"updated_at": s.db.NowFunc(),
+		}
+		if jobID := contextJobID(ctx); jobID != nil {
+			updates["job_id"] = *jobID
+		}
+		err = db.Model(&Publication{}).Where("id = ?", rowID).Updates(updates).Error
 	}
-	err := db.Model(&Publication{}).Where("id = ?", rowID).Updates(updates).Error
 	if err != nil {
 		return fmt.Errorf("recording the outcome of publication %s: %w", rowID, err)
 	}
@@ -706,17 +738,7 @@ func (s *Service) settle(ctx context.Context, projectID *uuid.UUID) error {
 		case job != nil && job.Status == jobs.StatusFailed:
 			why = "the job ended before this target finished: " + job.Error
 		}
-		status := PublicationPublished
-		if row.Status == PublicationPublishing {
-			status, _ = afterFailure(row)
-		}
-		err := db.Model(&Publication{}).Where("id = ? AND status = ?", row.ID, row.Status).Updates(map[string]any{
-			"status":     status,
-			"error_code": code,
-			"error":      why,
-			"updated_at": db.NowFunc(),
-		}).Error
-		if err != nil {
+		if err := recordFailure(db, row, code, why, nil); err != nil {
 			return fmt.Errorf("repairing publication %s: %w", row.ID, err)
 		}
 	}

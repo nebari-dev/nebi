@@ -403,16 +403,28 @@ func (s *Service) writeImported(ctx context.Context, projectID uuid.UUID, dir st
 // free again. The files go first, so if the process stops in between the
 // record is still there for RecoverImports. It does nothing when the
 // project has no pendingImport, because the version was recorded or the
-// import was already undone.
+// import was already undone. A record whose project is gone is dropped and
+// its path left alone: the path is no longer that import's to remove.
 func (s *Service) abandonImport(ctx context.Context, projectID uuid.UUID) error {
+	db := s.db.WithContext(ctx)
 	var list []pendingImport
-	if err := s.db.WithContext(ctx).Where("project_id = ?", projectID).Limit(1).Find(&list).Error; err != nil {
+	if err := db.Where("project_id = ?", projectID).Limit(1).Find(&list).Error; err != nil {
 		return fmt.Errorf("reading the import record: %w", err)
 	}
 	if len(list) == 0 {
 		return nil
 	}
 	r := list[0]
+	var projects int64
+	if err := db.Model(&Project{}).Where("id = ?", projectID).Count(&projects).Error; err != nil {
+		return fmt.Errorf("reading the project of the import record: %w", err)
+	}
+	if projects == 0 {
+		if err := db.Delete(&pendingImport{}, "project_id = ?", projectID).Error; err != nil {
+			return fmt.Errorf("deleting the import record: %w", err)
+		}
+		return nil
+	}
 	if err := removeImported(r); err != nil {
 		return err
 	}

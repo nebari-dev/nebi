@@ -644,3 +644,41 @@ func TestDeleteDuringImportIsBusy(t *testing.T) {
 	close(release)
 	h.wait(job)
 }
+
+// Deleting a project whose import could not be undone drops the import's
+// record, so a later start does not remove the path: another project may
+// hold it by then.
+func TestDeleteProjectDropsItsImportRecord(t *testing.T) {
+	h := newHarness(t)
+	dir := filepath.Join(h.resolved(t.TempDir()), "env")
+	p := &Project{Name: "half-undone", Path: dir}
+	h.insertRow(p)
+	h.insertImportRecord(pendingImport{ProjectID: p.ID, Path: dir, CreatedRoot: dir})
+
+	if _, err := h.svc.DeleteProject(context.Background(), p.ID, DeleteProjectOptions{}); err != nil {
+		t.Fatalf("DeleteProject: %v", err)
+	}
+	h.assertImportGone(p.ID)
+}
+
+// A record whose project is gone is dropped without touching its path.
+func TestRecoverImportsLeavesThePathOfAProjectThatIsGone(t *testing.T) {
+	h := newHarness(t)
+	dir := filepath.Join(h.resolved(t.TempDir()), "env")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeVersionFiles(dir, importManifest, fakeLockFor(importManifest)); err != nil {
+		t.Fatal(err)
+	}
+	gone := uuid.New()
+	h.insertImportRecord(pendingImport{ProjectID: gone, Path: dir, CreatedRoot: dir})
+
+	if err := h.svc.RecoverImports(context.Background()); err != nil {
+		t.Fatalf("RecoverImports: %v", err)
+	}
+	if !exists(filepath.Join(dir, artifact.ManifestFile)) {
+		t.Error("the files at the path of a project that is gone were removed")
+	}
+	h.assertImportGone(gone)
+}

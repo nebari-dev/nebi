@@ -130,6 +130,12 @@ func (s *Service) DeleteProject(ctx context.Context, id uuid.UUID, opts DeletePr
 		if err := deleteProjectVersions(tx, id); err != nil {
 			return err
 		}
+		// An import that could not be undone leaves its record with the
+		// project. It must not outlive the project: RecoverImports would
+		// remove whatever is at its path by then.
+		if err := tx.Delete(&pendingImport{}, "project_id = ?", id).Error; err != nil {
+			return fmt.Errorf("deleting the import record: %w", err)
+		}
 		for _, hook := range s.deleteHooks {
 			if err := hook(tx, id); err != nil {
 				return err

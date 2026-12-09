@@ -71,7 +71,8 @@ func (s *Service) Unpublish(ctx context.Context, publicationID uuid.UUID) (*jobs
 			}
 			return err
 		}
-		return s.setJobID(ctx, []uuid.UUID{pub.ID}, job.ID)
+		s.setJobID(ctx, []uuid.UUID{pub.ID}, job.ID)
+		return nil
 	})
 	if err != nil {
 		return nil, err

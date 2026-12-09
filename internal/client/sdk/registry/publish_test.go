@@ -467,6 +467,14 @@ func TestRecoverPublications(t *testing.T) {
 	running := e.startPublish(q.ID, qv.ID, PublishTarget{RegistryID: reg.ID, Repository: "q", Tag: "v1"})
 	<-started
 
+	// A row of that project whose job ID was never recorded belongs to its
+	// active job.
+	noJobID := newPublication(q.ID, qv.ID, nil, "old.example", "q", "v1")
+	noJobID.Status = PublicationPublishing
+	if err := e.db.Create(&noJobID).Error; err != nil {
+		t.Fatal(err)
+	}
+
 	if err := e.svc.RecoverPublications(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -487,6 +495,9 @@ func TestRecoverPublications(t *testing.T) {
 	}
 	if row := e.row(q.ID, qv.ID, reg.ID); row.Status != PublicationPublishing {
 		t.Errorf("the running job's row = %+v, want it left publishing", row)
+	}
+	if got := read(noJobID.ID); got.Status != PublicationPublishing {
+		t.Errorf("a row without a job ID in a busy project = %+v, want it left publishing", got)
 	}
 	release()
 	if done := e.wait(running); done.Status != jobs.StatusCompleted {

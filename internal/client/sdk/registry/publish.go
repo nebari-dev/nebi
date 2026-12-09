@@ -209,7 +209,8 @@ func (s *Service) Publish(ctx context.Context, req PublishRequest) (*jobs.Job, e
 			}
 			return err
 		}
-		return s.setJobID(ctx, plan.rowIDs(), job.ID)
+		s.setJobID(ctx, plan.rowIDs(), job.ID)
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -402,15 +403,15 @@ func (s *Service) undoPlan(ctx context.Context, plan *publishPlan) error {
 	return nil
 }
 
-// setJobID records the job on rows it has not written yet. A row the job
-// has written already carries its ID.
-func (s *Service) setJobID(ctx context.Context, rowIDs []uuid.UUID, jobID uuid.UUID) error {
-	err := s.db.WithContext(context.WithoutCancel(ctx)).Model(&Publication{}).
+// setJobID records the job on the rows it has not written yet; a row the
+// job has written already carries its ID. It is best effort: the job is
+// running by now, so a failure is not Publish's or Unpublish's to report,
+// and the job records its ID on each row it writes. settle does not take a
+// row without a job ID for a dead job's while the project has an active
+// one.
+func (s *Service) setJobID(ctx context.Context, rowIDs []uuid.UUID, jobID uuid.UUID) {
+	_ = s.db.WithContext(context.WithoutCancel(ctx)).Model(&Publication{}).
 		Where("id IN ? AND job_id IS NULL", rowIDs).Update("job_id", jobID).Error
-	if err != nil {
-		return fmt.Errorf("recording the job on its publications: %w", err)
-	}
-	return nil
 }
 
 // outcome is how one target of a job ended.
@@ -598,6 +599,16 @@ func (s *Service) pushBundle(ctx context.Context, reg Registry, ref Ref, bundle 
 	return published(obj.ID)
 }
 
+// anyActive reports whether any of the jobs is pending or running.
+func anyActive(byID map[uuid.UUID]jobs.Job) bool {
+	for _, j := range byID {
+		if j.Active() {
+			return true
+		}
+	}
+	return false
+}
+
 // RecoverPublications repairs the rows left by jobs that no longer exist,
 // as after a restart: a row in publishing becomes failed with
 // CodeInterrupted, and a row in unpublishing goes back to published with
@@ -616,7 +627,9 @@ func (s *Service) RecoverPublications(ctx context.Context) error {
 // marks a job finished only after its body returns. So such a row was left
 // by a job that never ran (cancelled while pending), panicked, or ran in a
 // process that stopped. The caller holds s.mu, which Publish and Unpublish
-// hold from writing a row until its job ID is recorded on it.
+// hold from writing a row until its job ID is recorded on it; a row whose
+// job ID could not be recorded is left alone while the project has an
+// active job.
 func (s *Service) settle(ctx context.Context, projectID *uuid.UUID) error {
 	db := s.db.WithContext(ctx)
 	q := db.Where("status IN ?", []PublicationStatus{PublicationPublishing, PublicationUnpublishing})
@@ -646,6 +659,10 @@ func (s *Service) settle(ctx context.Context, projectID *uuid.UUID) error {
 			if j, ok := byID[*row.JobID]; ok {
 				job = &j
 			}
+		} else if anyActive(byID) {
+			// Its job could not be recorded on it (see setJobID); it is the
+			// project's active job, as a project has one at a time.
+			continue
 		}
 		if job != nil && job.Active() {
 			continue

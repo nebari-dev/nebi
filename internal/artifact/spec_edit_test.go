@@ -127,6 +127,24 @@ func TestApplySpecRefusesToDropSettings(t *testing.T) {
 	}
 }
 
+// TestApplySpecRefusesToDropPlatformTable checks that a platform written as
+// a table, which a Spec holds only by name, is not rewritten as that name:
+// pixi refuses "linux-64-cuda-12" as a plain platform.
+func TestApplySpecRefusesToDropPlatformTable(t *testing.T) {
+	in := "[workspace]\nname = \"demo\"\nchannels = [\"conda-forge\"]\nplatforms = [\"osx-arm64\", { platform = \"linux-64\", cuda = \"12\" }]\n"
+	keep := Spec{Platforms: []string{"osx-arm64", "linux-64-cuda-12"}, Channels: []string{"conda-forge"}}
+	if _, err := ApplySpec(in, keep); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("want ErrInvalid instead of dropping the platform's virtual packages, got %v", err)
+	}
+	got, err := ApplySpec(in, appliedSpec)
+	if err != nil {
+		t.Fatalf("a spec that removes the platform: %v", err)
+	}
+	if strings.Contains(got, "cuda") {
+		t.Fatalf("removed platform must be gone:\n%s", got)
+	}
+}
+
 func TestApplySpecAddsMissingDependenciesTable(t *testing.T) {
 	in := "[project]\nname = \"demo\"\nplatforms = [\"linux-64\"]\n\n\n"
 	got, err := ApplySpec(in, appliedSpec)

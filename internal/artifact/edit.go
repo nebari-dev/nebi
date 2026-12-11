@@ -180,8 +180,9 @@ func valueEnd(lines []string, i, end int, value string) int {
 //
 // A Spec holds only names and version specs. When a package or channel the
 // Spec keeps has settings it cannot express, such as a dependency's channel
-// or build, or a channel's priority, ApplySpec returns ErrInvalid instead
-// of dropping them; such a pixi.toml is edited as a raw manifest.
+// or build, a channel's priority, or a platform written as a table with
+// virtual packages, ApplySpec returns ErrInvalid instead of dropping them;
+// such a pixi.toml is edited as a raw manifest.
 //
 // The result is parsed again and checked, so a layout the line editor
 // does not understand (for example dotted keys, or dependencies written
@@ -245,8 +246,9 @@ func ApplySpec(content string, spec Spec) (string, error) {
 }
 
 // checkNothingDropped returns ErrInvalid when applying spec to content
-// would drop settings of a top-level dependency or a workspace channel that
-// the Spec keeps: any key of a dependency table other than version, or of a
+// would drop settings of a top-level dependency, a workspace platform or a
+// workspace channel that the Spec keeps: any key of a dependency table
+// other than version, a platform written as a table, or any key of a
 // channel table other than channel.
 func checkNothingDropped(content string, spec Spec) error {
 	var doc map[string]any
@@ -266,6 +268,14 @@ func checkNothingDropped(content string, spec Spec) error {
 		}
 	}
 	table, _ := workspaceTable(doc)
+	for _, p := range asList(table["platforms"]) {
+		if _, isTable := p.(map[string]any); !isTable {
+			continue
+		}
+		if name, err := platformName(p); err == nil && slices.Contains(spec.Platforms, name) {
+			return fmt.Errorf("%w: platform %q is written as a table, which a spec cannot hold; edit pixi.toml directly", ErrInvalid, name)
+		}
+	}
 	for _, c := range asList(table["channels"]) {
 		entry, ok := c.(map[string]any)
 		if !ok {

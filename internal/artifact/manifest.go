@@ -71,7 +71,11 @@ type Spec struct {
 type Manifest struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
-	// Platforms are the workspace platforms, as written.
+	// Platforms are the names of the workspace platforms, in the order
+	// written: a platform written as a string is that string, and one
+	// written as a table (a subdir with virtual packages, such as
+	// { subdir = "linux-64", cuda = "12" }) has the name pixi shows for it
+	// and pixi.lock records, linux-64-cuda-12 here. See readPlatforms.
 	Platforms []string `json:"platforms"`
 	// Channels are the workspace channels, in the order written.
 	Channels []Channel `json:"channels"`
@@ -143,8 +147,9 @@ func (p Package) VersionSpec() (string, error) {
 // of the default feature.
 //
 // A manifest is invalid (ErrInvalid) when it is not TOML, has neither a
-// [workspace] nor a [project] table, or its name, description or platforms
-// are not strings. Nothing else makes it invalid: the server checks a
+// [workspace] nor a [project] table, its name or description is not a
+// string, or its platforms are not a list of strings and platform tables
+// (see readPlatforms). Nothing else makes it invalid: the server checks a
 // pushed pixi.toml with this function and must not refuse one that pixi
 // accepts.
 func ParseManifest(content string) (*Manifest, error) {
@@ -164,18 +169,8 @@ func ParseManifest(content string) (*Manifest, error) {
 	if m.Description, err = optionalString(table, "description"); err != nil {
 		return nil, err
 	}
-	if raw, present := table["platforms"]; present {
-		list, ok := raw.([]any)
-		if !ok {
-			return nil, fmt.Errorf("%w: platforms must be a list of strings", ErrInvalid)
-		}
-		for _, item := range list {
-			s, ok := item.(string)
-			if !ok {
-				return nil, fmt.Errorf("%w: platforms must be a list of strings", ErrInvalid)
-			}
-			m.Platforms = append(m.Platforms, s)
-		}
+	if m.Platforms, err = readPlatforms(table["platforms"]); err != nil {
+		return nil, err
 	}
 	unread := newPathSet()
 	m.Channels = readChannels(table, tableKey, unread)

@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/server/api/apigen"
@@ -117,6 +119,12 @@ func TestFirstPushName(t *testing.T) {
 	ctx := ctxT(t)
 	p, v1 := h.createProject("demo", "python >=3.12")
 
+	if _, err := h.svc.Push(ctx, PushRequest{ProjectID: uuid.New()}); !errors.Is(err, local.ErrNotFound) {
+		t.Fatalf("Push of an unknown project = %v, want ErrNotFound", err)
+	}
+	if _, err := h.svc.CheckPush(ctx, PushRequest{ProjectID: uuid.New()}); !errors.Is(err, local.ErrNotFound) {
+		t.Fatalf("CheckPush of an unknown project = %v, want ErrNotFound", err)
+	}
 	if _, err := h.svc.Push(ctx, PushRequest{ProjectID: p.ID, ServerName: "Not A Name"}); !errors.Is(err, local.ErrInvalidName) {
 		t.Fatalf("Push with an invalid name = %v, want ErrInvalidName", err)
 	}

@@ -35,7 +35,7 @@ make test-pixi                               # pixi integration tests
 cd frontend && npm test                      # vitest run (single run)
 cd frontend && npm run test:watch
 
-make swagger         # regenerate API docs from server annotations into internal/swagger
+make swagger         # regenerate API docs from annotations, and the code generated from internal/server/api/openapi.yaml
 ```
 
 > **Build ordering matters.** The backend embeds `internal/frontend/dist/client` and `internal/frontend/dist/server` via `go:embed`, so the frontend must be built (or stubbed with an `index.html` in each embedded app directory) before the Go binary will compile. `make build` handles this; CI builds the frontend as a separate job and downloads the artifact before the backend job.
@@ -90,5 +90,6 @@ Two frontend invariants worth knowing (see issue #217):
 ## Conventions
 - Backend lint is `golangci-lint` (config in `.golangci.yml`); frontend lint/format is Biome (`frontend/biome.json`). CI runs `biome ci` and `go test -tags=e2e -race`.
 - After changing API handler annotations, run `make swagger` so `internal/swagger` (team server) and `internal/client/api/openapi` (client API) stay in sync.
+- The reworked team server's API is spec-first: `internal/server/api/openapi.yaml` is written by hand, and `make swagger` generates the server's strict handler interface into `internal/server/api/apigen` and the client into `internal/client/sdk/server/serverapi` with the pinned `oapi-codegen` (`OAPI_CODEGEN_VERSION` in `.github/tool-versions.env`). Edit the spec, never the generated files, and commit both. `internal/server/api/apitest` is a stand-in server for client tests.
 - The CLI, `nebi-web` and the desktop app share one data dir, so they share the database and the owner lock: `NEBI_DATA_DIR` when set, else the OS app-data dir (`~/Library/Application Support/nebi` on macOS, `%APPDATA%\nebi` on Windows, `~/.local/share/nebi` elsewhere). See `internal/datadir`, which `store.DefaultDataDir` and `boot.DataDir` both use (`internal/client` must not import `internal/store`).
 - **Breaking changes are fine.** The UX rework on `ux-rework-dev` does not have to stay backwards compatible with `main`. Don't add compatibility shims, migrations of old data, deprecated aliases or fallbacks for old behaviour, in the CLI, the APIs, the database schema or the on-disk and registry formats. Change or remove the old behaviour outright.

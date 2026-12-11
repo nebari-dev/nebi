@@ -26,6 +26,9 @@ VERSION=$(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
 COMMIT=$(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 LDFLAGS=-ldflags "-s -w -X main.Version=$(VERSION) -X main.Commit=$(COMMIT)"
 BUILDFLAGS=-trimpath
+# Runs the pinned oapi-codegen whatever is on PATH: the version is written
+# into the generated files, so another version would make them stale.
+OAPI_CODEGEN=go run github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@$(OAPI_CODEGEN_VERSION)
 
 help: ## Show this help message
 	@echo 'Usage: make [target]'
@@ -33,22 +36,27 @@ help: ## Show this help message
 	@echo 'Available targets:'
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}'
 
-install-tools: ## Install development tools (swag, air, golangci-lint)
+install-tools: ## Install development tools (swag, oapi-codegen, air, golangci-lint)
 	@echo "Installing swag..."
 	@go install github.com/swaggo/swag/cmd/swag@$(SWAG_VERSION)
+	@echo "Installing oapi-codegen..."
+	@go install github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@$(OAPI_CODEGEN_VERSION)
 	@echo "Installing air..."
 	@go install github.com/air-verse/air@$(AIR_VERSION)
 	@echo "Installing golangci-lint $(GOLANGCI_LINT_VERSION)..."
 	@curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b "$$(go env GOPATH)/bin" $(GOLANGCI_LINT_VERSION)
 	@echo "Tools installed successfully"
 
-swagger: ## Generate Swagger documentation (team server API and client API)
+swagger: ## Generate Swagger documentation and the code generated from the server API spec
 	@echo "Generating Swagger docs..."
 	@PATH="$$PATH:$$(go env GOPATH)/bin"; command -v swag >/dev/null 2>&1 || { echo "swag not found, installing..."; go install github.com/swaggo/swag/cmd/swag@$(SWAG_VERSION); }
 	@PATH="$$PATH:$$(go env GOPATH)/bin" swag init -g main.go -d cmd/nebi-server,internal/api,internal/service,internal/models,internal/limits,internal/metrics,internal/auth -o internal/swagger --packageName swagger --exclude output,cross-platform-example
 	@echo "Swagger docs generated at /internal/swagger"
 	@PATH="$$PATH:$$(go env GOPATH)/bin" swag init -g api.go -d internal/client/api,internal/client/server -o internal/client/api/openapi --packageName openapi --instanceName clientapi --exclude internal/client/api/openapi
 	@echo "Client API OpenAPI spec generated at /internal/client/api/openapi"
+	@$(OAPI_CODEGEN) -config internal/server/api/apigen/oapi-codegen.yaml internal/server/api/openapi.yaml
+	@$(OAPI_CODEGEN) -config internal/client/sdk/server/serverapi/oapi-codegen.yaml internal/server/api/openapi.yaml
+	@echo "Server API code generated at /internal/server/api/apigen and /internal/client/sdk/server/serverapi"
 
 build-frontend: ## Build frontend and copy to internal/frontend/dist
 	@echo "Building frontend..."

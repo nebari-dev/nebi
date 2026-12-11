@@ -33,7 +33,7 @@ make help           # Show all targets
 make dev            # Run with hot reload
 make build          # Build CLI, server, and local web binaries
 make test           # Run tests
-make swagger        # Generate API docs
+make swagger        # Generate API docs and the server API code
 ```
 
 ### Desktop App

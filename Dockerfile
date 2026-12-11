@@ -21,11 +21,13 @@ WORKDIR /app
 COPY go.mod go.sum ./
 RUN go mod download
 
-# Install build tools for API docs generation
+# Install build tools for API docs generation. Installing oapi-codegen here
+# caches the pinned version, which `make swagger` runs with `go run`.
 COPY .github/tool-versions.env .github/tool-versions.env
 RUN apk add --no-cache make && \
     . .github/tool-versions.env && \
-    go install github.com/swaggo/swag/cmd/swag@${SWAG_VERSION}
+    go install github.com/swaggo/swag/cmd/swag@${SWAG_VERSION} && \
+    go install github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@${OAPI_CODEGEN_VERSION}
 
 # Copy source code
 COPY . .

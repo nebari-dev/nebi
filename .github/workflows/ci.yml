@@ -146,13 +146,16 @@ jobs:
 
       # The Release workflow regenerates these docs and GoReleaser refuses a
       # dirty tree, so stale committed docs break releases. Catch the drift on
-      # the PR that causes it instead. Uses SWAG_VERSION through Makefile to
-      # match release.yml.
+      # the PR that causes it instead. Uses SWAG_VERSION and
+      # OAPI_CODEGEN_VERSION through Makefile to match release.yml. The code
+      # generated from internal/server/api/openapi.yaml is checked too, and
+      # a generated file that is new and not committed counts as stale.
       - name: Check Swagger docs are up to date
         run: |
           make swagger
-          if ! git diff --exit-code internal/swagger/ internal/client/api/openapi/; then
-            echo "::error::internal/swagger or internal/client/api/openapi is stale. Run: make swagger"
+          generated="internal/swagger/ internal/client/api/openapi/ internal/server/api/apigen/ internal/client/sdk/server/serverapi/"
+          if ! git diff --exit-code $generated || [ -n "$(git ls-files --others --exclude-standard $generated)" ]; then
+            echo "::error::Generated API code is stale (internal/swagger, internal/client/api/openapi, internal/server/api/apigen or internal/client/sdk/server/serverapi). Run: make swagger"
             exit 1
           fi
 

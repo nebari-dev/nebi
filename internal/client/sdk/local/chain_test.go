@@ -99,7 +99,7 @@ func TestVersionsStayOneChain(t *testing.T) {
 	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v2.ID})                      // copy of the latest
 	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID})                      // copy of an older version
 	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v2.ID, AllowOlderBase: true, // changed, from an older version
-		Manifest: strings.Replace(v2.Manifest, "pandas", "polars", 1)})
+		Manifest: new(strings.Replace(v2.Manifest, "pandas", "polars", 1))})
 	writeResolvable(t, p, "# resolved on version 1's files\n")
 	if _, err := h.svc.CreateResolvedVersion(ctx, p.ID, "", nil); err != nil {
 		t.Fatal(err)
@@ -161,7 +161,7 @@ func TestCreateFromAnOlderVersionIsRecordedOnTheLatest(t *testing.T) {
 	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
 	v2 := h.versions.nth(t, p.ID, 2)
 
-	changed := CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Manifest: v1.Manifest + "# changed\n"}
+	changed := CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Manifest: new(v1.Manifest + "# changed\n")}
 	if _, err := h.svc.CreateVersion(ctx, changed); !errors.Is(err, ErrOlderBase) {
 		t.Fatalf("changed, from an older version, unconfirmed: want ErrOlderBase, got %v", err)
 	}
@@ -171,7 +171,7 @@ func TestCreateFromAnOlderVersionIsRecordedOnTheLatest(t *testing.T) {
 	changed.AllowOlderBase = true
 	_, done := h.createVersion(changed)
 	v3 := h.versions.nth(t, p.ID, 3)
-	if *done.VersionID != v3.ID || *v3.BaseVersionID != v2.ID || v3.Manifest != changed.Manifest {
+	if *done.VersionID != v3.ID || *v3.BaseVersionID != v2.ID || v3.Manifest != *changed.Manifest {
 		t.Fatalf("the changed version must be version 3, on the latest version 2: %+v", v3)
 	}
 	h.pixi.mu.Lock()
@@ -214,7 +214,7 @@ func TestLatestAndOrderFollowTheChainNotTheClock(t *testing.T) {
 	for i, at := range []time.Time{start.Add(-time.Hour), start.Add(-2 * time.Hour), start.Add(-2 * time.Hour), start.Add(time.Minute)} {
 		move(at)
 		h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, AllowOlderBase: true,
-			Manifest: v1.Manifest + strings.Repeat("#\n", i+1)})
+			Manifest: new(v1.Manifest + strings.Repeat("#\n", i+1))})
 	}
 	chain := h.versions.versionsOf(t, p.ID)
 	if len(chain) != 5 {

@@ -143,7 +143,11 @@ definitions:
         example: false
         type: boolean
       manifest:
-        description: Manifest is the new pixi.toml, as it is.
+        description: |-
+          Manifest is the new pixi.toml, as it is. When the field is present
+          it must hold a pixi.toml: an empty or blank one is refused with
+          invalid_manifest, and only a request without it is an unchanged
+          copy.
         type: string
       spec:
         allOf:

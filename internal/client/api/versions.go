@@ -89,9 +89,12 @@ type CreateVersionRequest struct {
 	// Spec replaces the platforms, the channels and the [dependencies]
 	// table of the from version's pixi.toml; every other table is kept.
 	Spec *ProjectSpec `json:"spec,omitempty"`
-	// Manifest is the new pixi.toml, as it is.
-	Manifest    string `json:"manifest,omitempty"`
-	Description string `json:"description,omitempty" example:"Pinned numpy"`
+	// Manifest is the new pixi.toml, as it is. When the field is present
+	// it must hold a pixi.toml: an empty or blank one is refused with
+	// invalid_manifest, and only a request without it is an unchanged
+	// copy.
+	Manifest    *string `json:"manifest,omitempty"`
+	Description string  `json:"description,omitempty" example:"Pinned numpy"`
 	// Tags are put on the new version. A tag that is on another version is
 	// refused with tag_exists: move it with PUT /projects/{id}/tags/{tag}.
 	Tags []string `json:"tags,omitempty" example:"v2"`

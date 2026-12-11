@@ -208,17 +208,21 @@ Examples:
 
 			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
 
-			var manifest string
-			if opts.manifestFile != "" {
+			// The SDK refuses an empty pixi.toml as well; refusing it here
+			// names the file.
+			var manifest *string
+			if f.Changed("manifest") {
 				data, err := os.ReadFile(opts.manifestFile)
 				if err != nil {
 					return fmt.Errorf("unable to read --manifest: %w", err)
 				}
 
-				manifest = string(data)
-				if strings.TrimSpace(manifest) == "" {
+				text := string(data)
+				if strings.TrimSpace(text) == "" {
 					return fmt.Errorf("%w: %s is empty", local.ErrInvalidManifest, opts.manifestFile)
 				}
+
+				manifest = &text
 			}
 
 			return withHandle(cmd, "project version create", func(ctx context.Context, s handle) error {
@@ -475,7 +479,7 @@ func runProjectVersionShow(ctx context.Context, s handle, ref string, args []str
 	return nil
 }
 
-func runProjectVersionCreate(ctx context.Context, s handle, args []string, opts versionCreateOptions, manifest string) error {
+func runProjectVersionCreate(ctx context.Context, s handle, args []string, opts versionCreateOptions, manifest *string) error {
 	p, id, err := projectArg(ctx, s, args)
 	if err != nil {
 		return err

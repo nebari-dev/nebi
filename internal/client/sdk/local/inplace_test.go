@@ -30,7 +30,7 @@ func TestInPlaceSolveKeepsEditsMadeDuringTheLock(t *testing.T) {
 	h.pixi.lockGate, h.pixi.lockStarted = gate, started
 	h.pixi.mu.Unlock()
 
-	res, err := h.svc.CreateVersion(context.Background(), CreateVersionRequest{ProjectID: p.ID, FromVersionID: h.versions.versionsOf(t, p.ID)[0].ID, Manifest: pathDepManifest})
+	res, err := h.svc.CreateVersion(context.Background(), CreateVersionRequest{ProjectID: p.ID, FromVersionID: h.versions.versionsOf(t, p.ID)[0].ID, Manifest: new(pathDepManifest)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestFileWritesKeepSymlinksAndPermissions(t *testing.T) {
 	}
 
 	// An in-place solve puts the files back through the link.
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Manifest: pathDepManifest})
+	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Manifest: new(pathDepManifest)})
 	check(v1.Manifest)
 
 	// An install writes through the link.

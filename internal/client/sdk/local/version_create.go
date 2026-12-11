@@ -38,9 +38,10 @@ type CreateVersionRequest struct {
 	// At most one of Spec (structured input) or Manifest (raw pixi.toml) is set.
 	// Neither means an unchanged copy of the version named in
 	// FromVersionID: no solve, its lock is reused, and the copy becomes
-	// the latest version.
+	// the latest version. A Manifest that is set must hold a pixi.toml: an
+	// empty or blank one is ErrInvalidManifest, not an unchanged copy.
 	Spec     *artifact.Spec
-	Manifest string
+	Manifest *string
 
 	Description string
 	Tags        []string
@@ -230,10 +231,10 @@ func (s *Service) copyVersion(ctx context.Context, p *Project, from *ProjectVers
 
 // versionManifest returns the pixi.toml of the new version: the Spec
 // applied to from (the pixi.toml of the version it starts from), the raw
-// Manifest as given, or from unchanged.
+// Manifest as given, or from unchanged when neither is set.
 func versionManifest(from string, req CreateVersionRequest) (string, error) {
 	hasSpec := req.Spec != nil
-	hasManifest := strings.TrimSpace(req.Manifest) != ""
+	hasManifest := req.Manifest != nil
 	switch {
 	case hasSpec && hasManifest:
 		return "", fmt.Errorf("%w: set at most one of Spec or Manifest", ErrInvalidManifest)
@@ -247,7 +248,10 @@ func versionManifest(from string, req CreateVersionRequest) (string, error) {
 		}
 		return out, nil
 	case hasManifest:
-		parsed, err := artifact.ParseManifest(req.Manifest)
+		if strings.TrimSpace(*req.Manifest) == "" {
+			return "", fmt.Errorf("%w: the pixi.toml given is empty", ErrInvalidManifest)
+		}
+		parsed, err := artifact.ParseManifest(*req.Manifest)
 		if err != nil {
 			return "", fmt.Errorf("%w: %v", ErrInvalidManifest, err)
 		}
@@ -257,7 +261,7 @@ func versionManifest(from string, req CreateVersionRequest) (string, error) {
 		if err := parsed.Validate(); err != nil {
 			return "", fmt.Errorf("%w: %v", ErrInvalidManifest, err)
 		}
-		return req.Manifest, nil
+		return *req.Manifest, nil
 	default:
 		return from, nil
 	}

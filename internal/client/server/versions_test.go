@@ -278,7 +278,7 @@ func TestCreateVersion(t *testing.T) {
 	// A changed pixi.toml from the latest version.
 	changed := string(manifest) + "# changed\n"
 	solving := decodeResponse[api.CreatedVersion](t, e.createVersion(p.ID, mustJSON(t, api.CreateVersionRequest{
-		FromVersionID: copied.Version.ID, Manifest: changed, Description: "changed", Tags: []string{"v2"},
+		FromVersionID: copied.Version.ID, Manifest: new(changed), Description: "changed", Tags: []string{"v2"},
 	})), http.StatusAccepted)
 	if solving.Version != nil || solving.Job == nil || solving.Job.Type != string(jobs.TypeCreateVersion) || solving.Job.ProjectName != "create-me" {
 		t.Fatalf("create from a changed pixi.toml %+v, want the create_version job", solving)
@@ -306,11 +306,11 @@ func TestCreateVersion(t *testing.T) {
 
 	// An older version with changes needs allow_older_base; an unchanged
 	// copy of it does not.
-	wantError(t, e.createVersion(p.ID, mustJSON(t, api.CreateVersionRequest{FromVersionID: first, Manifest: changed + "# older\n"})),
+	wantError(t, e.createVersion(p.ID, mustJSON(t, api.CreateVersionRequest{FromVersionID: first, Manifest: new(changed + "# older\n")})),
 		http.StatusConflict, api.CodeOlderBase)
 
 	older := decodeResponse[api.CreatedVersion](t, e.createVersion(p.ID, mustJSON(t, api.CreateVersionRequest{
-		FromVersionID: first, Manifest: changed + "# older\n", AllowOlderBase: true,
+		FromVersionID: first, Manifest: new(changed + "# older\n"), AllowOlderBase: true,
 	})), http.StatusAccepted)
 	fourth := e.recordedVersion(t, older.Job.ID)
 
@@ -351,7 +351,7 @@ func TestCreateVersionInstall(t *testing.T) {
 	}
 
 	solving := decodeResponse[api.CreatedVersion](t, e.createVersion(p.ID, mustJSON(t, api.CreateVersionRequest{
-		FromVersionID: copied.Version.ID, Manifest: string(manifest) + "# new\n", Install: true,
+		FromVersionID: copied.Version.ID, Manifest: new(string(manifest) + "# new\n"), Install: true,
 	})), http.StatusAccepted)
 	second := e.recordedVersion(t, solving.Job.ID)
 
@@ -383,12 +383,16 @@ func TestCreateVersion_Errors(t *testing.T) {
 		{"no from version", `{}`, http.StatusUnprocessableEntity, api.CodeInvalidRequest},
 		{"unknown from version", `{"from_version_id": "` + strings.Repeat("0", 64) + `"}`, http.StatusNotFound, api.CodeNotFound},
 		{"from version as a tag", `{"from_version_id": "v2"}`, http.StatusNotFound, api.CodeNotFound},
-		{"older base", mustJSON(t, api.CreateVersionRequest{FromVersionID: first, Manifest: changed}), http.StatusConflict, api.CodeOlderBase},
+		{"older base", mustJSON(t, api.CreateVersionRequest{FromVersionID: first, Manifest: new(changed)}), http.StatusConflict, api.CodeOlderBase},
 		{"tag on another version", mustJSON(t, api.CreateVersionRequest{FromVersionID: second, Tags: []string{"v2"}}), http.StatusConflict, api.CodeTagExists},
 		{"reserved tag", mustJSON(t, api.CreateVersionRequest{FromVersionID: second, Tags: []string{"latest"}}), http.StatusUnprocessableEntity, api.CodeInvalidTag},
 		{"invalid tag", mustJSON(t, api.CreateVersionRequest{FromVersionID: second, Tags: []string{"-x"}}), http.StatusUnprocessableEntity, api.CodeInvalidTag},
-		{"invalid manifest", mustJSON(t, api.CreateVersionRequest{FromVersionID: second, Manifest: "[workspace"}), http.StatusUnprocessableEntity, api.CodeInvalidManifest},
-		{"spec and manifest", mustJSON(t, api.CreateVersionRequest{FromVersionID: second, Manifest: changed, Spec: spec}), http.StatusUnprocessableEntity, api.CodeInvalidManifest},
+		{"invalid manifest", `{"from_version_id": "` + second + `", "manifest": "[workspace"}`, http.StatusUnprocessableEntity, api.CodeInvalidManifest},
+		// A manifest that is given and blank is not the absent one of an
+		// unchanged copy.
+		{"empty manifest", `{"from_version_id": "` + second + `", "manifest": ""}`, http.StatusUnprocessableEntity, api.CodeInvalidManifest},
+		{"blank manifest", `{"from_version_id": "` + second + `", "manifest": " \n\t"}`, http.StatusUnprocessableEntity, api.CodeInvalidManifest},
+		{"spec and manifest", mustJSON(t, api.CreateVersionRequest{FromVersionID: second, Manifest: new(changed), Spec: spec}), http.StatusUnprocessableEntity, api.CodeInvalidManifest},
 		{"spec without platform", mustJSON(t, api.CreateVersionRequest{FromVersionID: second, Spec: &api.ProjectSpec{Channels: []string{"conda-forge"}}}), http.StatusUnprocessableEntity, api.CodeNoPlatform},
 		{"unknown field", `{"base_version_id": "` + second + `"}`, http.StatusBadRequest, api.CodeInvalidBody},
 	} {
@@ -408,7 +412,7 @@ func TestCreateVersion_Errors(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = os.WriteFile(manifestPath, manifest, 0o644) })
 
-		wantError(t, e.createVersion(p.ID, mustJSON(t, api.CreateVersionRequest{FromVersionID: second, Manifest: changed})),
+		wantError(t, e.createVersion(p.ID, mustJSON(t, api.CreateVersionRequest{FromVersionID: second, Manifest: new(changed)})),
 			http.StatusConflict, api.CodeWorkingCopyModified)
 
 		body := wantError(t, e.createVersion(p.ID, mustJSON(t, api.CreateVersionRequest{FromVersionID: second, Install: true})),
@@ -564,7 +568,7 @@ func TestSubmitRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	solve := mustJSON(t, api.CreateVersionRequest{FromVersionID: first, Manifest: string(manifest) + "# changed\n"})
+	solve := mustJSON(t, api.CreateVersionRequest{FromVersionID: first, Manifest: new(string(manifest) + "# changed\n")})
 
 	if active, err := e.opts.Jobs.RetireProject(context.Background(), p.ID); err != nil || len(active) > 0 {
 		t.Fatalf("retire: %v, %v", active, err)

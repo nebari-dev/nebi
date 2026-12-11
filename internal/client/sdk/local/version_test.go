@@ -155,7 +155,7 @@ func TestCreateVersionFromManifest(t *testing.T) {
 	h := newHarness(t)
 	p, v1 := h.newProject("raw-edit", false)
 	raw := "# by hand\n[workspace]\nname = \"raw-edit\"\nchannels = [\"conda-forge\"]\nplatforms = [\"linux-64\"]\n\n[dependencies]\nscipy = \"*\"\n"
-	_, done := h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Manifest: raw})
+	_, done := h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Manifest: &raw})
 	v2 := h.versions.versionsOf(t, p.ID)[1]
 	if v2.ID != *done.VersionID || v2.Manifest != raw {
 		t.Fatalf("the manifest must be recorded as given:\n%s", v2.Manifest)
@@ -233,10 +233,14 @@ func TestCreateVersionValidation(t *testing.T) {
 		{"unknown project", CreateVersionRequest{ProjectID: uuid.New(), FromVersionID: v1.ID}, ErrNotFound},
 		{"no base", CreateVersionRequest{ProjectID: p.ID}, ErrInvalidRequest},
 		{"base of another project", CreateVersionRequest{ProjectID: p.ID, FromVersionID: otherV1.ID}, ErrNotFound},
-		{"spec and manifest", CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec(), Manifest: "[workspace]\n"}, ErrInvalidManifest},
+		{"spec and manifest", CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec(), Manifest: new("[workspace]\n")}, ErrInvalidManifest},
 		{"spec without platform", CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: &artifact.Spec{Channels: []string{"conda-forge"}}}, ErrNoPlatform},
-		{"manifest without platform", CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Manifest: "[workspace]\nchannels = []\n"}, ErrNoPlatform},
-		{"unparsable manifest", CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Manifest: "[workspace\n"}, ErrInvalidManifest},
+		{"manifest without platform", CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Manifest: new("[workspace]\nchannels = []\n")}, ErrNoPlatform},
+		{"unparsable manifest", CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Manifest: new("[workspace\n")}, ErrInvalidManifest},
+		// A manifest that is set must hold a pixi.toml: an empty or blank
+		// one is not the unchanged copy of no manifest.
+		{"empty manifest", CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Manifest: new("")}, ErrInvalidManifest},
+		{"blank manifest", CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Manifest: new(" \n\t")}, ErrInvalidManifest},
 		{"reserved tag", CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec(), Tags: []string{"latest"}}, ErrInvalidTag},
 		{"sha tag", CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec(), Tags: []string{"sha-abc"}}, ErrInvalidTag},
 		{"bad tag", CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec(), Tags: []string{"a b"}}, ErrInvalidTag},
@@ -461,7 +465,7 @@ func TestCreateVersionWithPathDependencies(t *testing.T) {
 	p, v1 := h.newProject("editable", true)
 	origManifest := readFile(t, filepath.Join(p.Path, artifact.ManifestFile))
 
-	_, done := h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Manifest: pathDepManifest})
+	_, done := h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Manifest: new(pathDepManifest)})
 	h.pixi.mu.Lock()
 	lockDir, lockInput := h.pixi.lockCalls[1], h.pixi.lockInputs[1]
 	h.pixi.mu.Unlock()
@@ -490,7 +494,7 @@ func TestCreateVersionRestoresFilesOnFailure(t *testing.T) {
 	h.pixi.mu.Lock()
 	h.pixi.lockErr = errors.New("cannot solve")
 	h.pixi.mu.Unlock()
-	res, err := h.svc.CreateVersion(context.Background(), CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Manifest: pathDepManifest})
+	res, err := h.svc.CreateVersion(context.Background(), CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Manifest: new(pathDepManifest)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -509,14 +513,14 @@ func TestCreateVersionRefusesUnsavedEdits(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(p.Path, artifact.ManifestFile), []byte(pathDepManifest+"# wip\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, err := h.svc.CreateVersion(context.Background(), CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Manifest: pathDepManifest})
+	_, err := h.svc.CreateVersion(context.Background(), CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Manifest: new(pathDepManifest)})
 	if !errors.Is(err, ErrWorkingCopyModified) {
 		t.Fatalf("want ErrWorkingCopyModified, got %v", err)
 	}
 	if err := os.RemoveAll(p.Path); err != nil {
 		t.Fatal(err)
 	}
-	_, err = h.svc.CreateVersion(context.Background(), CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Manifest: pathDepManifest})
+	_, err = h.svc.CreateVersion(context.Background(), CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Manifest: new(pathDepManifest)})
 	if !errors.Is(err, ErrWorkingCopyMissing) {
 		t.Fatalf("want ErrWorkingCopyMissing, got %v", err)
 	}
@@ -1273,7 +1277,7 @@ func TestCreateResolvedVersionHoldsOffNewJobsUntilRecorded(t *testing.T) {
 	// CreateResolvedVersion checks the files.
 	createDone := make(chan *CreateVersionResult, 1)
 	go func() {
-		res, err := h.svc.CreateVersion(ctx, CreateVersionRequest{ProjectID: p.ID, FromVersionID: v2.ID, AllowOlderBase: true, Manifest: pathDepManifest})
+		res, err := h.svc.CreateVersion(ctx, CreateVersionRequest{ProjectID: p.ID, FromVersionID: v2.ID, AllowOlderBase: true, Manifest: new(pathDepManifest)})
 		if err != nil {
 			t.Errorf("CreateVersion: %v", err)
 		}

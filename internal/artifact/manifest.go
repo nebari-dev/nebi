@@ -40,6 +40,105 @@ const (
 // cannot be parsed, rendered or edited.
 var ErrInvalid = errors.New("invalid pixi.toml")
 
+// MaxManifestSize is the largest pixi.toml, in bytes, that the functions
+// of this package parse: a larger one is invalid (ErrInvalid) before it is
+// read. Real manifests are a few KiB. The bound is there because the
+// server parses pushed manifests, and the TOML decoder's time grows with
+// the square of the number of keys in one table.
+const MaxManifestSize = 256 << 10
+
+// maxManifestNesting is the deepest nesting of arrays and inline tables a
+// parsed pixi.toml may have. pixi 0.82.1 and 0.86.0 refuse anything nested
+// deeper than 128 arrays, and the TOML decoder recurses once per level, so
+// a deeper manifest is refused before it is decoded.
+const maxManifestNesting = 128
+
+// decodeManifest decodes a pixi.toml after checking it against
+// MaxManifestSize and maxManifestNesting. Every function of the package
+// that parses a pixi.toml goes through it.
+func decodeManifest(content string) (map[string]any, error) {
+	if len(content) > MaxManifestSize {
+		return nil, fmt.Errorf("%w: it is %d bytes, more than the %d KiB (MaxManifestSize) nebi reads", ErrInvalid, len(content), MaxManifestSize>>10)
+	}
+	if depth := tomlNesting(content); depth > maxManifestNesting {
+		return nil, fmt.Errorf("%w: arrays and inline tables are nested %d deep, more than the %d pixi reads", ErrInvalid, depth, maxManifestNesting)
+	}
+	var doc map[string]any
+	if err := toml.Unmarshal([]byte(content), &doc); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	return doc, nil
+}
+
+// tomlNesting returns the deepest nesting of brackets and braces in a TOML
+// document, outside strings and comments. It stops counting past
+// maxManifestNesting. It does not check the syntax: a document it
+// miscounts is one the decoder refuses anyway.
+func tomlNesting(content string) int {
+	depth, deepest := 0, 0
+	for i := 0; i < len(content); i++ {
+		switch c := content[i]; c {
+		case '#':
+			for i < len(content) && content[i] != '\n' {
+				i++
+			}
+		case '"', '\'':
+			i = stringEnd(content, i)
+		case '[', '{':
+			depth++
+			if depth > deepest {
+				deepest = depth
+				if deepest > maxManifestNesting {
+					return deepest
+				}
+			}
+		case ']', '}':
+			if depth > 0 {
+				depth--
+			}
+		}
+	}
+	return deepest
+}
+
+// stringEnd returns the index of the last byte of the TOML string that
+// starts at content[start], a quote: a basic or literal string, or a
+// multi-line one (three quotes). An unterminated string
+// runs to the end of the line, or of the document when it is multi-line.
+func stringEnd(content string, start int) int {
+	q := content[start]
+	if strings.HasPrefix(content[start:], strings.Repeat(string(q), 3)) {
+		delim := content[start : start+3]
+		for i := start + 3; i < len(content); i++ {
+			if q == '"' && content[i] == '\\' {
+				i++
+				continue
+			}
+			if strings.HasPrefix(content[i:], delim) {
+				end := i + 2
+				// Up to two quotes right before the delimiter belong to
+				// the string: """a""""" is a"".
+				for n := 0; n < 2 && end+1 < len(content) && content[end+1] == q; n++ {
+					end++
+				}
+				return end
+			}
+		}
+		return len(content) - 1
+	}
+	for i := start + 1; i < len(content); i++ {
+		switch content[i] {
+		case '\\':
+			if q == '"' {
+				i++
+			}
+		case q, '\n':
+			return i
+		}
+	}
+	return len(content) - 1
+}
+
 // Package is one dependency of a Spec. Operator and Constraint together form
 // the version spec: Operator ">=" and Constraint "1.26" give ">=1.26". An
 // empty Operator uses Constraint as written (e.g. "1.2.*" or ">=1,<2"); both
@@ -153,16 +252,15 @@ func (p Package) VersionSpec() (string, error) {
 // pushed pixi.toml with this function and must not refuse one that pixi
 // accepts.
 func ParseManifest(content string) (*Manifest, error) {
-	var doc map[string]any
-	if err := toml.Unmarshal([]byte(content), &doc); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
+	doc, err := decodeManifest(content)
+	if err != nil {
+		return nil, err
 	}
 	tableKey, table, ok := workspaceTableKey(doc)
 	if !ok {
 		return nil, fmt.Errorf("%w: missing [workspace] table", ErrInvalid)
 	}
 	m := &Manifest{Platforms: []string{}}
-	var err error
 	if m.Name, err = optionalString(table, "name"); err != nil {
 		return nil, err
 	}

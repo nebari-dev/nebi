@@ -5,8 +5,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-
-	"github.com/pelletier/go-toml/v2"
 )
 
 var (
@@ -251,9 +249,9 @@ func ApplySpec(content string, spec Spec) (string, error) {
 // other than version, a platform written as a table, or any key of a
 // channel table other than channel.
 func checkNothingDropped(content string, spec Spec) error {
-	var doc map[string]any
-	if err := toml.Unmarshal([]byte(content), &doc); err != nil {
-		return fmt.Errorf("%w: %v", ErrInvalid, err)
+	doc, err := decodeManifest(content)
+	if err != nil {
+		return err
 	}
 	deps, _ := doc["dependencies"].(map[string]any)
 	for _, pkg := range spec.Packages {
@@ -315,9 +313,9 @@ func extraKey(value any, allowed string) string {
 // checkSpecApplied parses out and checks that its workspace channels and
 // platforms and its top-level dependencies are exactly spec's.
 func checkSpecApplied(out string, spec Spec) error {
-	var doc map[string]any
-	if err := toml.Unmarshal([]byte(out), &doc); err != nil {
-		return fmt.Errorf("%w: could not apply the spec: %v", ErrInvalid, err)
+	doc, err := decodeManifest(out)
+	if err != nil {
+		return fmt.Errorf("could not apply the spec: %w", err)
 	}
 	failed := fmt.Errorf("%w: could not apply the spec to this pixi.toml layout", ErrInvalid)
 	table, ok := workspaceTable(doc)

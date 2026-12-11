@@ -1281,7 +1281,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Removes the tag. The version it was on stays. latest is not stored and cannot be deleted. The delete makes no server call.",
+                "description": "Removes the tag. The version it was on stays. latest is not stored and cannot be deleted. The delete makes no server call.\n\nWith version_id, the tag is deleted only when it is on that version, checked in the same transaction as the delete: a client that read where the tag is, and wants that tag removed from that version, is never made to remove it from a version another client moved it to since. A tag on another version is then not_found, and stays.",
                 "produces": [
                     "application/json"
                 ],
@@ -1304,6 +1304,12 @@ const docTemplateclientapi = `{
                         "name": "tag",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Full ID of the version the tag must be on",
+                        "name": "version_id",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -1323,7 +1329,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "404": {
-                        "description": "not_found: the project or the tag",
+                        "description": "not_found: the project or the tag, or with version_id, the tag is not on that version",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }

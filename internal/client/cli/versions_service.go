@@ -70,6 +70,6 @@ func (s *service) SetTag(ctx context.Context, req local.SetTagRequest) (api.Proj
 	return api.ProjectTag{Name: t.Name, VersionID: t.VersionID}, nil
 }
 
-func (s *service) DeleteTag(ctx context.Context, projectID uuid.UUID, name string) error {
-	return s.sdk.DeleteTag(ctx, projectID, name)
+func (s *service) DeleteTag(ctx context.Context, req local.DeleteTagRequest) error {
+	return s.sdk.DeleteTag(ctx, req)
 }

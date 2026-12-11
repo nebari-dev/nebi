@@ -33,6 +33,7 @@ type versions interface {
 	// SetTag puts a tag on the version with the full ID req.VersionID, or
 	// moves it there with req.Move.
 	SetTag(ctx context.Context, req local.SetTagRequest) (api.ProjectTag, error)
-	// DeleteTag removes a tag of the project.
-	DeleteTag(ctx context.Context, projectID uuid.UUID, name string) error
+	// DeleteTag removes the tag req.Name of the project; with
+	// req.VersionID, only when the tag is on that version.
+	DeleteTag(ctx context.Context, req local.DeleteTagRequest) error
 }

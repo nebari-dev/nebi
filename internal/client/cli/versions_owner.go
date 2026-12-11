@@ -40,6 +40,6 @@ func (o *ownerAPI) SetTag(ctx context.Context, req local.SetTagRequest) (api.Pro
 	return o.c.SetTag(ctx, req.ProjectID, req.Name, api.SetTagRequest{VersionID: req.VersionID, Move: req.Move})
 }
 
-func (o *ownerAPI) DeleteTag(ctx context.Context, projectID uuid.UUID, name string) error {
-	return o.c.DeleteTag(ctx, projectID, name)
+func (o *ownerAPI) DeleteTag(ctx context.Context, req local.DeleteTagRequest) error {
+	return o.c.DeleteTag(ctx, req.ProjectID, req.Name, req.VersionID)
 }

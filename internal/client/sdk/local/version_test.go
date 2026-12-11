@@ -1447,8 +1447,26 @@ func TestTags(t *testing.T) {
 		t.Fatalf("the same tag name in another project: %v", err)
 	}
 
+	// A delete that names the version the tag must be on refuses, and
+	// keeps the tag, when it is on another version.
+	for _, other := range []string{v1.ID, strings.Repeat("0", 64)} {
+		err := h.svc.DeleteTag(ctx, DeleteTagRequest{ProjectID: p.ID, Name: "prod", VersionID: other})
+		if !errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), `tag "prod" is not on version `+ShortID(other)+" of project tagged") {
+			t.Fatalf("deleting a tag from a version it is not on: want ErrNotFound, got %v", err)
+		}
+	}
+	if v, err := h.svc.ResolveVersion(ctx, p.ID, "prod"); err != nil || v.ID != v2.ID {
+		t.Fatalf("a refused delete must keep the tag: %v, %v", v, err)
+	}
+	if err := h.svc.DeleteTag(ctx, DeleteTagRequest{ProjectID: p.ID, Name: "prod", VersionID: v2.ID}); err != nil {
+		t.Fatalf("deleting a tag from its own version: %v", err)
+	}
+	if _, err := h.svc.SetTag(ctx, SetTagRequest{ProjectID: p.ID, Name: "prod", VersionID: v2.ID}); err != nil {
+		t.Fatal(err)
+	}
+
 	// Deleting a tag keeps its version.
-	if err := h.svc.DeleteTag(ctx, p.ID, "prod"); err != nil {
+	if err := h.svc.DeleteTag(ctx, DeleteTagRequest{ProjectID: p.ID, Name: "prod"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.svc.ResolveVersion(ctx, p.ID, "prod"); !errors.Is(err, ErrNotFound) {
@@ -1457,10 +1475,10 @@ func TestTags(t *testing.T) {
 	if n := len(h.versions.versionsOf(t, p.ID)); n != 2 {
 		t.Fatalf("deleting a tag must keep the version, %d versions", n)
 	}
-	if err := h.svc.DeleteTag(ctx, p.ID, "prod"); !errors.Is(err, ErrNotFound) {
+	if err := h.svc.DeleteTag(ctx, DeleteTagRequest{ProjectID: p.ID, Name: "prod"}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("deleting a missing tag: want ErrNotFound, got %v", err)
 	}
-	if err := h.svc.DeleteTag(ctx, p.ID, "latest"); !errors.Is(err, ErrInvalidTag) {
+	if err := h.svc.DeleteTag(ctx, DeleteTagRequest{ProjectID: p.ID, Name: "latest"}); !errors.Is(err, ErrInvalidTag) {
 		t.Fatalf("deleting latest: want ErrInvalidTag, got %v", err)
 	}
 	if _, ok := h.versions.tagsOf(t, q.ID)["prod"]; !ok {

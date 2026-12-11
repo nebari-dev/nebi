@@ -584,6 +584,23 @@ func TestTags(t *testing.T) {
 		t.Errorf("moved = %+v, want it on %s", moved, second)
 	}
 
+	// A delete with version_id refuses, and keeps the tag, when the tag is
+	// on another version.
+	body := wantError(t, do(e.h, http.MethodDelete, tagURL(p.ID, "stable")+"?version_id="+first), http.StatusNotFound, api.CodeNotFound)
+	if want := `tag "stable" is not on version ` + local.ShortID(first) + " of project tags"; !strings.Contains(body.Message, want) {
+		t.Errorf("message %q, want %q", body.Message, want)
+	}
+
+	if got := decodeResponse[api.ProjectTag](t, do(e.h, http.MethodGet, tagURL(p.ID, "stable")), http.StatusOK); got.VersionID != second {
+		t.Fatalf("a refused delete moved or removed the tag: %+v", got)
+	}
+
+	if rec := do(e.h, http.MethodDelete, tagURL(p.ID, "stable")+"?version_id="+second); rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
+		t.Fatalf("delete with version_id = %d %s", rec.Code, rec.Body)
+	}
+
+	decodeResponse[api.ProjectTag](t, put("stable", `{"version_id": "`+second+`"}`), http.StatusOK)
+
 	if rec := do(e.h, http.MethodDelete, tagURL(p.ID, "stable")); rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
 		t.Fatalf("delete = %d %s", rec.Code, rec.Body)
 	}

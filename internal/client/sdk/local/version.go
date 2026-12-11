@@ -602,25 +602,45 @@ func ValidateTagDelete(name string) error {
 	return nil
 }
 
+// DeleteTagRequest removes a tag.
+type DeleteTagRequest struct {
+	ProjectID uuid.UUID
+	Name      string
+	// VersionID, when set, is the full ID of the version the tag must be
+	// on. It is checked in the transaction that deletes the tag, so a tag
+	// another process moved since the caller read it is not deleted from
+	// the version it is on now.
+	VersionID string
+}
+
 // DeleteTag removes a tag. The version it pointed at stays. "latest" is not
-// stored and cannot be deleted (see ValidateTagDelete).
-func (s *Service) DeleteTag(ctx context.Context, projectID uuid.UUID, name string) error {
-	if err := ValidateTagDelete(name); err != nil {
+// stored and cannot be deleted (see ValidateTagDelete). It returns
+// ErrNotFound when the tag does not exist, or when req.VersionID is set and
+// the tag is on another version; the tag then stays.
+func (s *Service) DeleteTag(ctx context.Context, req DeleteTagRequest) error {
+	if err := ValidateTagDelete(req.Name); err != nil {
 		return err
 	}
 	return s.versionTx(ctx, func(tx *gorm.DB) error {
-		p, err := projectIn(tx, projectID)
+		p, err := projectIn(tx, req.ProjectID)
 		if err != nil {
 			return err
 		}
-		res := tx.Where("project_id = ? AND name = ?", projectID, name).Delete(&ProjectTag{})
+		q := tx.Where("project_id = ? AND name = ?", req.ProjectID, req.Name)
+		if req.VersionID != "" {
+			q = q.Where("version_id = ?", req.VersionID)
+		}
+		res := q.Delete(&ProjectTag{})
 		if res.Error != nil {
-			return fmt.Errorf("deleting tag %q: %w", name, res.Error)
+			return fmt.Errorf("deleting tag %q: %w", req.Name, res.Error)
 		}
-		if res.RowsAffected == 0 {
-			return fmt.Errorf("%w: tag %q of project %s", ErrNotFound, name, p.Name)
+		if res.RowsAffected > 0 {
+			return nil
 		}
-		return nil
+		if req.VersionID != "" {
+			return fmt.Errorf("%w: tag %q is not on version %s of project %s", ErrNotFound, req.Name, ShortID(req.VersionID), p.Name)
+		}
+		return fmt.Errorf("%w: tag %q of project %s", ErrNotFound, req.Name, p.Name)
 	})
 }
 

@@ -317,15 +317,18 @@ func (s *server) tagSet(w http.ResponseWriter, r *http.Request) error {
 //
 //	@Summary		Delete a tag
 //	@Description	Removes the tag. The version it was on stays. latest is not stored and cannot be deleted. The delete makes no server call.
+//	@Description
+//	@Description	With version_id, the tag is deleted only when it is on that version, checked in the same transaction as the delete: a client that read where the tag is, and wants that tag removed from that version, is never made to remove it from a version another client moved it to since. A tag on another version is then not_found, and stays.
 //	@Tags			versions
 //	@Produce		json
 //	@Security		SessionToken
-//	@Param			id	path	string	true	"Project ID"	format(uuid)
-//	@Param			tag	path	string	true	"Tag"
+//	@Param			id			path	string	true	"Project ID"	format(uuid)
+//	@Param			tag			path	string	true	"Tag"
+//	@Param			version_id	query	string	false	"Full ID of the version the tag must be on"
 //	@Success		204
 //	@Failure		401	{object}	api.ErrorResponse
 //	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
-//	@Failure		404	{object}	api.ErrorResponse	"not_found: the project or the tag"
+//	@Failure		404	{object}	api.ErrorResponse	"not_found: the project or the tag, or with version_id, the tag is not on that version"
 //	@Failure		422	{object}	api.ErrorResponse	"invalid_tag: latest"
 //	@Router			/projects/{id}/tags/{tag} [delete]
 func (s *server) tagDelete(w http.ResponseWriter, r *http.Request) error {
@@ -333,7 +336,9 @@ func (s *server) tagDelete(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := s.opts.Service.DeleteTag(r.Context(), id, r.PathValue("tag")); err != nil {
+	if err := s.opts.Service.DeleteTag(r.Context(), local.DeleteTagRequest{
+		ProjectID: id, Name: r.PathValue("tag"), VersionID: r.URL.Query().Get("version_id"),
+	}); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)

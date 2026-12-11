@@ -645,7 +645,10 @@ func runProjectVersionTag(ctx context.Context, s handle, ref string, args, add, 
 
 	for _, c := range changes {
 		if c.remove {
-			if err := s.DeleteTag(ctx, id, c.name); err != nil {
+			// The delete names the version, so a tag another process
+			// moved since the list was read is not removed from where it
+			// is now.
+			if err := s.DeleteTag(ctx, local.DeleteTagRequest{ProjectID: id, Name: c.name, VersionID: v.ID}); err != nil {
 				return err
 			}
 

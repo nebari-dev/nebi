@@ -71,8 +71,14 @@ func (c *Client) SetTag(ctx context.Context, projectID uuid.UUID, name string, r
 	return out, err
 }
 
-// DeleteTag calls DELETE /projects/{id}/tags/{tag}.
-func (c *Client) DeleteTag(ctx context.Context, projectID uuid.UUID, name string) error {
-	_, err := c.doJSON(ctx, http.MethodDelete, tagPath(projectID, name), nil, nil)
+// DeleteTag calls DELETE /projects/{id}/tags/{tag}, with the query
+// parameter version_id when versionID is not empty.
+func (c *Client) DeleteTag(ctx context.Context, projectID uuid.UUID, name, versionID string) error {
+	path := tagPath(projectID, name)
+	if versionID != "" {
+		path += "?" + url.Values{"version_id": {versionID}}.Encode()
+	}
+
+	_, err := c.doJSON(ctx, http.MethodDelete, path, nil, nil)
 	return err
 }

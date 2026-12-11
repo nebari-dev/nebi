@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -486,5 +488,68 @@ func TestCodeErrorsCoverVersionCodes(t *testing.T) {
 		if err := error(&APIError{Code: code}); !errors.Is(err, target) {
 			t.Errorf("code %s does not match %v", code, target)
 		}
+	}
+}
+
+// moveBeforeDelete is a handle that moves a tag to another version just
+// before each tag delete, as another process could between the tag
+// command's check and its delete.
+type moveBeforeDelete struct {
+	handle
+	move local.SetTagRequest
+}
+
+func (m moveBeforeDelete) DeleteTag(ctx context.Context, req local.DeleteTagRequest) error {
+	if _, err := m.SetTag(ctx, m.move); err != nil {
+		return err
+	}
+
+	return m.handle.DeleteTag(ctx, req)
+}
+
+// TestVersionTagRemoveChecksTheVersion: --remove deletes the tag only when
+// it is still on the version the command names, checked in the delete
+// itself, so a tag another process moved after the command read it stays
+// where it is now. On both paths.
+func TestVersionTagRemoveChecksTheVersion(t *testing.T) {
+	for _, routed := range []bool{false, true} {
+		t.Run(map[bool]string{false: "in process", true: "routed"}[routed], func(t *testing.T) {
+			dataDir := setupCLI(t)
+			if routed {
+				startOwnerHelper(t)
+			}
+
+			p := createDemo(t, "demo")
+			first := *p.LatestVersionID
+			mustRun(t, "project", "version", "create", "demo", "--from", "latest")
+			mustRun(t, "project", "version", "tag", first, "demo", "--add", "stable")
+			second := listVersionsJSON(t, "demo")[0].ID
+
+			s, err := openHandle(t.Context(), io.Discard)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if _, isOwner := s.(*ownerAPI); isOwner != routed {
+				t.Fatalf("handle %T, want routed %v (data directory %s)", s, routed, dataDir)
+			}
+
+			id := uuid.MustParse(p.ID)
+			moving := moveBeforeDelete{handle: s, move: local.SetTagRequest{ProjectID: id, Name: "stable", VersionID: second, Move: true}}
+			err = runProjectVersionTag(t.Context(), moving, first, []string{"demo"}, nil, []string{"stable"}, false)
+
+			if cerr := s.close(); cerr != nil {
+				t.Fatal(cerr)
+			}
+
+			want := `tag "stable" is not on version ` + local.ShortID(first) + " of project demo"
+			if !errors.Is(err, local.ErrNotFound) || !strings.Contains(err.Error(), want) {
+				t.Fatalf("error %v, want ErrNotFound with %q", err, want)
+			}
+
+			if got := listVersionsJSON(t, "demo")[0]; got.ID != second || !slices.Contains(got.Tags, "stable") {
+				t.Errorf("latest version %+v, want the moved tag stable to stay on it", got)
+			}
+		})
 	}
 }

@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -175,5 +176,43 @@ func TestServerSignInCtrlCAfterApproval(t *testing.T) {
 
 	if results[false] != results[true] {
 		t.Errorf("the paths differ:\nin process: %+v\nrouted:     %+v", results[false], results[true])
+	}
+}
+
+// TestSignInRefusesUnsafePage: a page or a code from the identity
+// provider that is not safe to print or open is neither printed nor
+// opened, and the sign-in is cancelled, whichever path started it.
+func TestSignInRefusesUnsafePage(t *testing.T) {
+	setupCLI(t)
+	info := api.ServerInfo{URL: "https://nebi.example.com", Auth: api.ServerAuthSignIn}
+
+	for _, started := range []api.SignIn{
+		{VerificationURI: "file:///Applications/Calculator.app", UserCode: "ABCD"},
+		{VerificationURI: "https://idp.example.com/device", VerificationURIComplete: "-a Calculator", UserCode: "ABCD"},
+		{VerificationURI: "https://idp.example.com/device", UserCode: "AB\x1b[2JCD"},
+		{VerificationURI: "https://idp.example.com/device", UserCode: "ABCD "},
+	} {
+		f := newFakeSignIn()
+		started.ID = uuid.NewString()
+		f.start = func(context.Context) (api.SignIn, error) { return started, nil }
+		cancelled := false
+		f.cancel = func(context.Context) error { cancelled = true; return nil }
+		openBrowser = func(page string) error {
+			t.Errorf("opened %q", page)
+			return nil
+		}
+
+		restore, printed := captureFile(t, &os.Stderr)
+		_, err := signIn(t.Context(), f, info)
+		restore()
+		out := <-printed
+
+		if !errors.Is(err, sdkserver.ErrUnsupportedServer) || !cancelled {
+			t.Errorf("%+v: %v, cancelled %v; want ErrUnsupportedServer and a cancel", started, err, cancelled)
+		}
+
+		if out != "" {
+			t.Errorf("%+v: printed %q", started, out)
+		}
 	}
 }

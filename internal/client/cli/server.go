@@ -278,6 +278,18 @@ func signIn(ctx context.Context, s serverConnection, info api.ServerInfo) (api.S
 		page = started.VerificationURI
 	}
 
+	// The SDK refuses a page or a code that is unsafe to print or open, in
+	// this process and in the app. Both come from the identity provider,
+	// so they are checked again before they are printed.
+	if code := started.UserCode; checkPage(page) != nil || !printableASCII(code, true) || strings.TrimSpace(code) != code {
+		cancelCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ownerProbeTimeout)
+		defer cancel()
+
+		_ = s.CancelSignIn(cancelCtx, id)
+
+		return api.ServerConnection{}, fmt.Errorf("%w: the identity provider sent a page or a code that is not safe to show", sdkserver.ErrUnsupportedServer)
+	}
+
 	fmt.Fprintf(os.Stderr, "To sign in to %s, open this page in a browser:\n\n  %s\n\nand check that it shows the code %s\n\n", info.URL, page, started.UserCode)
 	// The page is printed either way: a browser that does not open, or
 	// opens on another screen, is no error.

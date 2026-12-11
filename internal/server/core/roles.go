@@ -2,11 +2,11 @@ package core
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // rank orders the roles: Owner above Can edit above Can view. An unknown
@@ -72,32 +72,55 @@ func (s *Service) Authorize(ctx context.Context, caller Caller, projectID uuid.U
 // authorize is Authorize on db, which may be a transaction's (t.DB): a
 // first push runs it as the first check inside the transaction of its
 // conditional write.
+//
+// The project and the caller's role on it are read in one statement, so
+// that a project deleted during the check is ErrNotFound and never
+// ErrForbidden, as it could be if the role were read after the project
+// and the delete committed in between: a client tells a deleted project
+// from one that is no longer shared by that difference
+// (https://github.com/nebari-dev/nebi/issues/734, assumption 54).
 func authorize(db *gorm.DB, caller Caller, projectID uuid.UUID, need Role) (*Project, Role, error) {
 	if !need.Valid() {
 		return nil, "", fmt.Errorf("core: authorize for an unknown role %q", need)
 	}
-	var p Project
-	if err := db.Take(&p, "id = ?", projectID).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, "", fmt.Errorf("project %s: %w", projectID, ErrNotFound)
-		}
-		return nil, "", err
-	}
+	var row visibleRow
+	query := forKeyShare(db).Table("projects")
 	if caller.Admin {
-		return &p, RoleOwner, nil
+		query = query.Select(fmt.Sprintf("projects.*, %d AS role_rank", RoleOwner.rank()))
+	} else {
+		rank := sharesOfUser(db, caller.User.ID).
+			Where("project_shares.project_id = projects.id").
+			Select("COALESCE(MAX(" + roleRankSQL + "), 0)")
+		query = query.Select("projects.*, (?) AS role_rank", rank)
 	}
-	var rank int
-	if err := sharesOfUser(db, caller.User.ID).
-		Where("project_shares.project_id = ?", projectID).
-		Select("COALESCE(MAX(" + roleRankSQL + "), 0)").
-		Scan(&rank).Error; err != nil {
-		return nil, "", err
+	res := query.Where("projects.id = ?", projectID).Limit(1).Scan(&row)
+	if res.Error != nil {
+		return nil, "", res.Error
 	}
+	if res.RowsAffected == 0 {
+		return nil, "", fmt.Errorf("project %s: %w", projectID, ErrNotFound)
+	}
+	p, rank := row.Project, row.RoleRank
 	role := roleOfRank(rank)
 	if rank < need.rank() {
 		return nil, "", fmt.Errorf("project %s: role %q, need %q: %w", projectID, role, need, ErrForbidden)
 	}
 	return &p, role, nil
+}
+
+// forKeyShare makes the read of a project's row in authorize hold the
+// row, on Postgres, until the transaction it runs in ends (FOR KEY
+// SHARE). The lock does not stop another write to the project, such as a
+// push that moves its latest version, but it stops DeleteProject, which
+// locks the row FOR UPDATE: a delete waits for a write to the project
+// that has passed its role check, and a write waits for a delete and then
+// finds no row. Outside a transaction the lock ends with the read. SQLite
+// needs no lock: its write transactions run one at a time (see Open).
+func forKeyShare(db *gorm.DB) *gorm.DB {
+	if db.Dialector.Name() == string(DriverPostgres) {
+		return db.Clauses(clause.Locking{Strength: "KEY SHARE"})
+	}
+	return db
 }
 
 // VisibleProject is a project a caller can view, with the caller's role on
@@ -113,8 +136,8 @@ const projectsList = "projects"
 // VisibleProjects returns a page of the projects the caller can view, with
 // the caller's role on each, in name order and then ID order. For an
 // admin it is every project, with RoleOwner. It is one query.
-// https://github.com/nebari-dev/nebi/issues/734 adds each project's latest
-// version and its owners (projectOwners) to build its list.
+// ListProjects adds each project's owners, latest version and version
+// count to it.
 func (s *Service) VisibleProjects(ctx context.Context, caller Caller, req PageRequest) (Page[VisibleProject], error) {
 	return visibleProjects(s.db.WithContext(ctx), caller, req)
 }
@@ -177,8 +200,8 @@ func byteSort(db *gorm.DB, column string) string {
 // projectOwners returns, for each of the projects, the users who were
 // given Owner on it, in username order. A project with no owner has no
 // entry. It does not check the caller: it is for a function that has
-// already checked the projects, such as the list of
-// https://github.com/nebari-dev/nebi/issues/734 over visibleProjects.
+// already checked the projects, such as ListProjects over
+// visibleProjects.
 func projectOwners(db *gorm.DB, projectIDs []uuid.UUID) (map[uuid.UUID][]UserRef, error) {
 	out := map[uuid.UUID][]UserRef{}
 	if len(projectIDs) == 0 {

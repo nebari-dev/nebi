@@ -6,7 +6,10 @@
 // https://github.com/nebari-dev/nebi/issues/733 specifies them, a
 // project's line of versions with the line rule (CreateProject,
 // PushVersion, ListVersions, GetVersion), its tags (ListTags, SetTag,
-// RemoveTag) and its publication records.
+// RemoveTag) and its publication records, and, as
+// https://github.com/nebari-dev/nebi/issues/734 specifies them, the
+// project list and the delete of a project (ListProjects, GetProject,
+// DeleteProject).
 //
 // Every function of core that reads or changes a project takes the Caller
 // and checks the caller's role first; nowayaround_test.go enforces it for

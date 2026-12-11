@@ -670,3 +670,42 @@ func TestDeleteProjectConcurrentWrites(t *testing.T) {
 		}
 	})
 }
+
+// TestWritesWaitForADelete checks the lock behind
+// TestDeleteProjectConcurrentWrites on Postgres: while a transaction holds
+// a project's row as DeleteProject does, a write to the project waits for
+// it, and a read does not.
+func TestWritesWaitForADelete(t *testing.T) {
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		t.Parallel()
+		if d.Options.Driver != core.DriverPostgres {
+			t.Skip("SQLite has no row locks: its write transactions run one at a time")
+		}
+		f := newProjects(t, d)
+		line := f.lines["alpha"]
+		holder := f.db.Begin()
+		if err := holder.Exec("SELECT id FROM projects WHERE id = ? FOR UPDATE", f.alpha.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		defer holder.Rollback()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := f.svc.GetProject(ctx, f.viewer, f.alpha.ID); err != nil {
+			t.Errorf("a read while the row is held: %v", err)
+		}
+		if _, err := f.svc.ListVersions(ctx, f.viewer, f.alpha.ID, core.ListVersionsRequest{}); err != nil {
+			t.Errorf("a version list while the row is held: %v", err)
+		}
+
+		short, cancelShort := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancelShort()
+		if _, err := f.svc.SetTag(short, f.ada, f.alpha.ID, core.SetTagRequest{Name: "stable", VersionID: line[0].ID}); err == nil {
+			t.Error("a tag write did not wait for the held row")
+		}
+		holder.Rollback()
+		if _, err := f.svc.SetTag(context.Background(), f.ada, f.alpha.ID, core.SetTagRequest{Name: "stable", VersionID: line[0].ID}); err != nil {
+			t.Errorf("a tag write after the row is free: %v", err)
+		}
+	})
+}

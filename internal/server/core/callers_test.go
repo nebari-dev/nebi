@@ -2,12 +2,16 @@ package core_test
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -595,6 +599,98 @@ func TestSignInIdentityIsExact(t *testing.T) {
 			if again := signIn(t, svc, c).User; again.ID != u.ID {
 				t.Errorf("issuer %q, subject %q: a second sign-in made another user", c.Issuer, c.Subject)
 			}
+		}
+	})
+}
+
+// TestSignInBoundsClaims checks the limits on claims, the same on both
+// drivers: an issuer or a subject over its limit refuses the sign-in, a
+// username over its limit is cut, an email or an avatar URL over its limit
+// is dropped, and a group name over its limit is left out while the other
+// groups apply. On Postgres a value long enough for its index would
+// otherwise fail every sign-in of the user, or of every member of the
+// group.
+func TestSignInBoundsClaims(t *testing.T) {
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		t.Parallel()
+		svc, db := d.Service(t, core.Options{})
+		ctx := context.Background()
+		// Random, so Postgres cannot compress it under its index limit, as
+		// it would a repeated letter.
+		b := make([]byte, 10<<10)
+		_, _ = rand.Read(b)
+		huge := hex.EncodeToString(b)
+
+		for _, c := range []core.Claims{
+			{Issuer: issuer, Subject: huge},
+			{Issuer: issuer, Subject: strings.Repeat("s", core.MaxSubjectBytes+1)},
+			{Issuer: issuer, Subject: "s\x00"},
+			{Issuer: issuer, Subject: "s\xff"},
+			{Issuer: "https://" + huge, Subject: "s-1"},
+			{Issuer: strings.Repeat("i", core.MaxIssuerBytes+1), Subject: "s-1"},
+		} {
+			if _, err := svc.SignIn(ctx, c); !errors.Is(err, core.ErrInvalidClaims) {
+				t.Errorf("issuer of %d bytes, subject of %d bytes: %v, want ErrInvalidClaims", len(c.Issuer), len(c.Subject), err)
+			}
+		}
+		if n := count(t, db, &core.User{}); n != 0 {
+			t.Fatalf("refused tokens wrote %d users", n)
+		}
+		atLimit := core.Claims{Issuer: strings.Repeat("i", core.MaxIssuerBytes), Subject: strings.Repeat("s", core.MaxSubjectBytes)}
+		if u := signIn(t, svc, atLimit).User; u.Username != atLimit.Subject {
+			t.Errorf("issuer and subject at the limit: %+v", u)
+		}
+
+		// A long username is cut, at a character boundary, the same way on
+		// every sign-in, and a second identity with it gets a suffix.
+		long := claims("s-long", huge)
+		u := signIn(t, svc, long).User
+		if u.Username != huge[:core.MaxUsernameBytes] {
+			t.Errorf("a long username became %d bytes", len(u.Username))
+		}
+		n := len(entries(t, db))
+		if again := signIn(t, svc, long).User; again.Username != u.Username || len(entries(t, db)) != n {
+			t.Errorf("signing in again changed the username to %d bytes", len(again.Username))
+		}
+		if other := signIn(t, svc, claims("s-long-2", huge)).User; other.Username != u.Username+"-"+core.IdentitySuffix(issuer, "s-long-2") {
+			t.Errorf("a second long username: %q", other.Username)
+		}
+		wide := signIn(t, svc, claims("s-wide", strings.Repeat("é", core.MaxUsernameBytes))).User
+		if !utf8.ValidString(wide.Username) || len(wide.Username) > core.MaxUsernameBytes || len(wide.Username) < core.MaxUsernameBytes-1 {
+			t.Errorf("a long username of two-byte characters became %q", wide.Username)
+		}
+		if u := signIn(t, svc, claims("s-nul", "a\x00b")).User; u.Username != "s-nul" {
+			t.Errorf("a username with a NUL became %q", u.Username)
+		}
+
+		// An email or an avatar URL over the limit is dropped, not cut.
+		e := signIn(t, svc, core.Claims{
+			Issuer: issuer, Subject: "s-mail", EmailVerified: true,
+			Email:   strings.Repeat("m", core.MaxEmailBytes-len("@example.com")+1) + "@example.com",
+			Picture: "https://img/" + strings.Repeat("p", core.MaxAvatarURLBytes),
+		}).User
+		if e.Email != "" || e.AvatarURL != "" {
+			t.Errorf("long email and avatar URL kept: %d and %d bytes", len(e.Email), len(e.AvatarURL))
+		}
+		okMail := strings.Repeat("m", core.MaxEmailBytes-len("@example.com")) + "@example.com"
+		okPicture := "https://img/" + strings.Repeat("p", core.MaxAvatarURLBytes-len("https://img/"))
+		e = signIn(t, svc, core.Claims{Issuer: issuer, Subject: "s-mail", EmailVerified: true, Email: okMail, Picture: okPicture}).User
+		if e.Email != okMail || e.AvatarURL != okPicture {
+			t.Errorf("email and avatar URL at the limit dropped: %+v", e)
+		}
+
+		// A group name over the limit is left out, never cut into another
+		// group's name, and does not lock out its members.
+		longGroup := "data" + strings.Repeat("x", core.MaxGroupNameBytes)
+		okGroup := strings.Repeat("g", core.MaxGroupNameBytes)
+		for _, sub := range []string{"s-g1", "s-g2"} {
+			u := signIn(t, svc, claims(sub, sub, "ml", longGroup, huge, "bad\x00name", okGroup))
+			if got := groupsOf(t, db, u.User.ID); !slices.Equal(got, []string{okGroup, "ml"}) {
+				t.Errorf("%s: groups %d long, want ml and the group at the limit", sub, len(got))
+			}
+		}
+		if n := count(t, db, &core.Group{}, "name LIKE ?", "data%"); n != 0 {
+			t.Errorf("%d groups made from a long group name", n)
 		}
 	})
 }

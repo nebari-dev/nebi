@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -24,6 +25,13 @@ const AnonymousUsername = "anonymous"
 // Claims are the claims of a verified access token that core reads. The
 // HTTP layer verifies the token and fills them in; core never sees the
 // token. The name claim is not read.
+//
+// SignIn bounds each claim before it writes anything, the same on both
+// drivers, with the Max*Bytes limits below. A value that is too long, has
+// a NUL byte or is not valid UTF-8 is handled as each limit says: Postgres
+// refuses the last two, and an index row of a few KB, so without the
+// limits a long username, group name or identity would fail every
+// sign-in on Postgres and work on SQLite.
 type Claims struct {
 	Issuer            string   // iss
 	Subject           string   // sub
@@ -33,6 +41,35 @@ type Claims struct {
 	Picture           string   // picture
 	Groups            []string // groups
 }
+
+// The limits on claims, in bytes. Each is well under Postgres's limit on
+// an index row (about 2700 bytes); a username can grow by a suffix of up
+// to 17 bytes.
+const (
+	// MaxIssuerBytes and MaxSubjectBytes bound the issuer and the subject.
+	// An identity is never cut, so SignIn refuses a longer one with
+	// ErrInvalidClaims. OpenID Connect caps sub at 255 ASCII characters.
+	MaxIssuerBytes  = 1024
+	MaxSubjectBytes = 255
+	// MaxUsernameBytes bounds preferred_username, after it is lowercased.
+	// A longer one is cut to it at a character boundary: a username is a
+	// name to show, not an identity, and a cut one that is taken gets a
+	// suffix like any other. One with a NUL byte or that is not valid
+	// UTF-8 is dropped, and the subject is the username.
+	MaxUsernameBytes = 255
+	// MaxEmailBytes bounds the email, as RFC 5321 does. A longer one is
+	// dropped, and the user has no email: a cut address would be someone
+	// else's.
+	MaxEmailBytes = 254
+	// MaxAvatarURLBytes bounds the picture. A longer one is dropped: a cut
+	// URL points nowhere.
+	MaxAvatarURLBytes = 2048
+	// MaxGroupNameBytes bounds each group name, after a leading "/" is
+	// dropped. A longer one is left out of the user's groups and the
+	// other groups apply, so one bad group name does not lock out its
+	// members. It is never cut, which could make it another group's name.
+	MaxGroupNameBytes = 1024
+)
 
 // Caller is who a request runs as.
 type Caller struct {
@@ -64,14 +101,16 @@ func (u User) Ref() UserRef { return UserRef{ID: u.ID, Username: u.Username} }
 // end with one user. Parallel sign-ins of one user are applied one at a
 // time, so the user's row and group rows end equal to the claims of one of
 // them, never a mix. It returns ErrInvalidClaims when the issuer or the
-// subject is empty or only whitespace.
+// subject is empty or only whitespace, or does not fit the limits of
+// Claims.
 func (s *Service) SignIn(ctx context.Context, claims Claims) (Caller, error) {
 	if s.authDisabled {
 		return Caller{}, errors.New("core: SignIn on a server with authentication disabled: use Anonymous")
 	}
 	c := normalizeClaims(claims)
-	if strings.TrimSpace(c.Issuer) == "" || strings.TrimSpace(c.Subject) == "" {
-		return Caller{}, ErrInvalidClaims
+	if !validIdentityPart(c.Issuer, MaxIssuerBytes) || !validIdentityPart(c.Subject, MaxSubjectBytes) {
+		return Caller{}, fmt.Errorf("%w: the issuer and the subject must be valid UTF-8 with no NUL byte, not blank, and at most %d and %d bytes",
+			ErrInvalidClaims, MaxIssuerBytes, MaxSubjectBytes)
 	}
 	var user User
 	err := s.transactRetrying(ctx, func(t tx) error {
@@ -172,29 +211,71 @@ func (s *Service) isAdmin(groupNames []string) bool {
 
 // normalizeClaims trims the claims other than the issuer and the subject,
 // lowercases the username and the email, drops an email that is not
-// verified, and normalizes, sorts and deduplicates the groups. The issuer
-// and the subject are kept exactly as the token gives them: an identity is
-// matched on them, so two subjects that differ in any byte are two
-// identities.
+// verified, normalizes, sorts and deduplicates the groups, and applies the
+// limits of Claims other than those of the issuer and the subject, which
+// SignIn checks. The issuer and the subject are kept exactly as the token
+// gives them: an identity is matched on them, so two subjects that differ
+// in any byte are two identities.
 func normalizeClaims(c Claims) Claims {
 	out := Claims{
 		Issuer:            c.Issuer,
 		Subject:           c.Subject,
-		PreferredUsername: strings.ToLower(strings.TrimSpace(c.PreferredUsername)),
+		PreferredUsername: boundUsername(strings.TrimSpace(c.PreferredUsername)),
 		EmailVerified:     c.EmailVerified,
-		Picture:           strings.TrimSpace(c.Picture),
+		Picture:           fitOrDrop(strings.TrimSpace(c.Picture), MaxAvatarURLBytes),
 	}
 	if c.EmailVerified {
-		out.Email = strings.ToLower(strings.TrimSpace(c.Email))
+		email := strings.TrimSpace(c.Email)
+		if storable(email) {
+			out.Email = fitOrDrop(strings.ToLower(email), MaxEmailBytes)
+		}
 	}
 	for _, g := range c.Groups {
-		if g = normalizeGroupName(g); g != "" {
+		if g = normalizeGroupName(g); g != "" && fitOrDrop(g, MaxGroupNameBytes) != "" {
 			out.Groups = append(out.Groups, g)
 		}
 	}
 	slices.Sort(out.Groups)
 	out.Groups = slices.Compact(out.Groups)
 	return out
+}
+
+// storable says whether both drivers store s as it is: it is valid UTF-8
+// and has no NUL byte, which Postgres refuses in text and SQLite keeps.
+func storable(s string) bool {
+	return utf8.ValidString(s) && !strings.ContainsRune(s, 0)
+}
+
+// validIdentityPart says whether s can be an issuer or a subject: not
+// blank, storable and at most limit bytes. It is never changed to fit.
+func validIdentityPart(s string, limit int) bool {
+	return strings.TrimSpace(s) != "" && len(s) <= limit && storable(s)
+}
+
+// fitOrDrop is s when it is storable and at most limit bytes, else "".
+func fitOrDrop(s string, limit int) string {
+	if len(s) > limit || !storable(s) {
+		return ""
+	}
+	return s
+}
+
+// boundUsername lowercases a trimmed preferred_username and cuts it to
+// MaxUsernameBytes at a character boundary. One that is not storable is
+// dropped.
+func boundUsername(s string) string {
+	if !storable(s) {
+		return ""
+	}
+	s = strings.ToLower(s)
+	if len(s) <= MaxUsernameBytes {
+		return s
+	}
+	cut := MaxUsernameBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return strings.TrimSpace(s[:cut])
 }
 
 // usernameBase is the username a token asks for: its preferred_username,
@@ -210,7 +291,8 @@ func usernameBase(c Claims) string {
 	if c.PreferredUsername != "" {
 		return c.PreferredUsername
 	}
-	return strings.ToLower(strings.TrimSpace(c.Subject))
+	// Bounded as a preferred_username is: lowercasing can make it longer.
+	return boundUsername(strings.TrimSpace(c.Subject))
 }
 
 // identitySuffix is the suffix of a username that is taken: the first 12

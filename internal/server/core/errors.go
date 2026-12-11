@@ -23,8 +23,9 @@ var (
 	// (assumption 19 of https://github.com/nebari-dev/nebi/issues/737).
 	ErrGroupOwner = errors.New("only a user can be given Owner, not a group")
 	// ErrInvalidClaims: the verified claims of a token cannot name a user,
-	// because the issuer or the subject is empty. A 401 unauthorized.
-	ErrInvalidClaims = errors.New("the token has no issuer or no subject")
+	// because the issuer or the subject is empty or does not fit the limits
+	// of Claims. A 401 unauthorized.
+	ErrInvalidClaims = errors.New("the token has no valid issuer or subject")
 	// ErrOldServerDatabase is returned by Migrate for a database that has
 	// the old team server's tables. The reworked server needs a new, empty
 	// database: nothing is migrated from the old one (assumptions 10 and 18

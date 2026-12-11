@@ -80,6 +80,20 @@ func RegistryKey(registryID uuid.UUID) string {
 	return registryNamespace + "/" + registryID.String()
 }
 
+// serverNamespace is the namespace of a server connection's tokens.
+const serverNamespace = "server"
+
+// ServerAccessKey is the key of a server connection's access token.
+func ServerAccessKey(connectionID uuid.UUID) string {
+	return serverNamespace + "/" + connectionID.String() + "/access"
+}
+
+// ServerRefreshKey is the key of a server connection's refresh token. Only
+// a connection that signed in has one.
+func ServerRefreshKey(connectionID uuid.UUID) string {
+	return serverNamespace + "/" + connectionID.String() + "/refresh"
+}
+
 // checkKey refuses a key that is not <namespace>/<name>. The error names
 // the key, which is never a secret.
 func checkKey(key string) error {

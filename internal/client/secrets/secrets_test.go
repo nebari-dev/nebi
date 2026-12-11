@@ -23,7 +23,7 @@ var errBroken = errors.New("secret store is broken")
 // connection's token, so that the stores are run with keys of both shapes.
 func newKey(server bool) string {
 	if server {
-		return "server/" + uuid.NewString() + "/access"
+		return ServerAccessKey(uuid.New())
 	}
 	return RegistryKey(uuid.New())
 }
@@ -271,5 +271,22 @@ func TestNoStoreRefusesToStore(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
 		t.Fatalf("a machine with no store wrote to the data directory: %v", entries)
+	}
+}
+
+// TestServerKeys pins the keys of a server connection's tokens, which name
+// the entries in the keyring and the additional data of the encrypted file.
+func TestServerKeys(t *testing.T) {
+	id := uuid.MustParse("3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b")
+	if got, want := ServerAccessKey(id), "server/3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b/access"; got != want {
+		t.Errorf("ServerAccessKey = %q, want %q", got, want)
+	}
+	if got, want := ServerRefreshKey(id), "server/3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b/refresh"; got != want {
+		t.Errorf("ServerRefreshKey = %q, want %q", got, want)
+	}
+	for _, key := range []string{ServerAccessKey(id), ServerRefreshKey(id)} {
+		if err := checkKey(key); err != nil {
+			t.Errorf("checkKey(%q) = %v", key, err)
+		}
 	}
 }

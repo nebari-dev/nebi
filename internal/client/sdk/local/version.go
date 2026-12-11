@@ -23,7 +23,7 @@ type VersionOrigin string
 const (
 	OriginCreated  VersionOrigin = "created"  // CreateProject and CreateVersion, solved by nebi
 	OriginResolved VersionOrigin = "resolved" // CreateResolvedVersion, solved outside nebi
-	OriginPulled   VersionOrigin = "pulled"   // written by sdk/remote on pull
+	OriginPulled   VersionOrigin = "pulled"   // pulled from a server by sdk/server, see RecordPulledVersion
 	OriginRegistry VersionOrigin = "registry" // ImportProject from a registry, by sdk/registry
 )
 
@@ -58,7 +58,8 @@ func (e EnvironmentSpecification) Hash() string {
 type ProjectVersion struct {
 	// ID is the version's identity on every machine: the hash of its
 	// specification, base, author and creation time (see
-	// artifact.VersionID), computed once when the version is recorded. The
+	// artifact.VersionID), computed once by the machine that made the
+	// version, and computed again here when a pulled version is recorded. The
 	// key is (ID, ProjectID): the hash does not cover the project, so the
 	// same version can be in two local projects linked to one server
 	// project.
@@ -72,8 +73,9 @@ type ProjectVersion struct {
 	//
 	// The unique index on the project and the base keeps the chain from
 	// forking. SQLite does not compare NULLs in a unique index, so it does
-	// not stop a second version with no base; recordVersion gives a
-	// version no base only when the project has no version yet.
+	// not stop a second version with no base; recordVersion and
+	// recordPulled give a version no base only when the project has no
+	// version yet.
 	BaseVersionID *string `gorm:"type:text;uniqueIndex:idx_client_version_base,priority:2" json:"base_version_id,omitempty"`
 
 	// EnvironmentSpecification is the version's pixi.toml and pixi.lock,
@@ -209,13 +211,13 @@ type recordVersionRequest struct {
 }
 
 // versionTx runs fn in a transaction while holding the lock that
-// serializes every version write in this process. recordVersion reads the
-// project's latest version and records the new one on it, so two writers
-// must not interleave between that read and the commit: both would record
-// on the same base, and the unique index on the base would refuse the
-// second. Callers of recordVersion go through here. Other processes write
-// through the job runner of the one process that owns the data directory
-// (see jobs.Owner).
+// serializes every version write in this process. recordVersion and
+// recordPulled read the project's latest version and record the new one on
+// it, so two writers must not interleave between that read and the commit:
+// both would record on the same base, and the unique index on the base
+// would refuse the second. Callers of both go through here. Other processes
+// write through the job runner of the one process that owns the data
+// directory (see jobs.Owner).
 func (s *Service) versionTx(ctx context.Context, fn func(tx *gorm.DB) error) error {
 	s.versionMu.Lock()
 	defer s.versionMu.Unlock()
@@ -225,9 +227,14 @@ func (s *Service) versionTx(ctx context.Context, fn func(tx *gorm.DB) error) err
 // recordVersion validates the tags, records the new version on the
 // project's latest version (a project with no versions gets a first
 // version with no base), sets CreatedAt from the clock, computes
-// ContentHash and the ID, and inserts the version and its tags in tx. It
-// is the only code that writes client_project_versions. Call it inside
-// versionTx.
+// ContentHash and the ID, and inserts the version and its tags in tx. Call
+// it inside versionTx.
+//
+// It is one of exactly two functions that write client_project_versions,
+// both through insertVersion: recordVersion for a version made on this
+// machine, and recordPulled (RecordPulledVersion) for one that keeps the ID
+// and creation time it was given by a server. No other code inserts a
+// version row, and none updates one.
 //
 // Every call records a new version, even when another version of the
 // project has the same content.
@@ -236,26 +243,16 @@ func (s *Service) recordVersion(tx *gorm.DB, req recordVersionRequest) (*Project
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(req.Manifest) == "" {
-		return nil, fmt.Errorf("%w: a version needs a pixi.toml", ErrInvalidManifest)
-	}
-	// Every version is complete: without a lock it could not be installed
-	// as recorded.
-	if strings.TrimSpace(req.Lock) == "" {
-		return nil, fmt.Errorf("%w: a version needs a pixi.lock", ErrInvalidRequest)
+	if err := checkComplete(req.EnvironmentSpecification); err != nil {
+		return nil, err
 	}
 	switch req.Origin {
 	case OriginCreated, OriginResolved, OriginPulled, OriginRegistry:
 	default:
 		return nil, fmt.Errorf("unknown version origin %q", req.Origin)
 	}
-
-	var projects int64
-	if err := tx.Model(&Project{}).Where("id = ?", req.ProjectID).Count(&projects).Error; err != nil {
-		return nil, fmt.Errorf("checking project %s: %w", req.ProjectID, err)
-	}
-	if projects == 0 {
-		return nil, fmt.Errorf("%w: project %s", ErrNotFound, req.ProjectID)
+	if err := checkProjectExists(tx, req.ProjectID); err != nil {
+		return nil, err
 	}
 	// The base is read here, in the transaction that inserts the version,
 	// so it is the latest version at the moment of the write. Only a
@@ -291,15 +288,49 @@ func (s *Service) recordVersion(tx *gorm.DB, req recordVersionRequest) (*Project
 		Description:              req.Description,
 		CreatedAt:                createdAt,
 	}
-	if err := tx.Create(v).Error; err != nil {
-		return nil, fmt.Errorf("inserting version %s: %w", ShortID(v.ID), err)
-	}
-	for _, name := range tags {
-		if err := tx.Create(&ProjectTag{ProjectID: req.ProjectID, Name: name, VersionID: v.ID}).Error; err != nil {
-			return nil, fmt.Errorf("tagging version %s %q: %w", ShortID(v.ID), name, err)
-		}
+	if err := insertVersion(tx, v, tags); err != nil {
+		return nil, err
 	}
 	return v, nil
+}
+
+// insertVersion inserts v and tags on it in tx. recordVersion and
+// recordPulled are its only callers; see recordVersion.
+func insertVersion(tx *gorm.DB, v *ProjectVersion, tags []string) error {
+	if err := tx.Create(v).Error; err != nil {
+		return fmt.Errorf("inserting version %s: %w", ShortID(v.ID), err)
+	}
+	for _, name := range tags {
+		if err := tx.Create(&ProjectTag{ProjectID: v.ProjectID, Name: name, VersionID: v.ID}).Error; err != nil {
+			return fmt.Errorf("tagging version %s %q: %w", ShortID(v.ID), name, err)
+		}
+	}
+	return nil
+}
+
+// checkComplete refuses a version without a pixi.toml or a pixi.lock.
+// Every version is complete: without a lock it could not be installed as
+// recorded.
+func checkComplete(spec EnvironmentSpecification) error {
+	if strings.TrimSpace(spec.Manifest) == "" {
+		return fmt.Errorf("%w: a version needs a pixi.toml", ErrInvalidManifest)
+	}
+	if strings.TrimSpace(spec.Lock) == "" {
+		return fmt.Errorf("%w: a version needs a pixi.lock", ErrInvalidRequest)
+	}
+	return nil
+}
+
+// checkProjectExists returns ErrNotFound when the project has no row.
+func checkProjectExists(tx *gorm.DB, projectID uuid.UUID) error {
+	var projects int64
+	if err := tx.Model(&Project{}).Where("id = ?", projectID).Count(&projects).Error; err != nil {
+		return fmt.Errorf("checking project %s: %w", projectID, err)
+	}
+	if projects == 0 {
+		return fmt.Errorf("%w: project %s", ErrNotFound, projectID)
+	}
+	return nil
 }
 
 // tagsFree returns ErrTagExists when one of names already points at a

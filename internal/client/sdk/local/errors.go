@@ -100,6 +100,16 @@ var (
 	// DeleteVersionRequest.ForgetPublications is false. The returned error is
 	// a *VersionPublishedError carrying the publications.
 	ErrVersionPublished = errors.New("version is published")
+	// ErrVersionIDMismatch: a version given with its ID, such as a pulled
+	// one, does not hash to that ID (artifact.VersionID over its base,
+	// files, author and creation time), or its content hash does not match
+	// its files. Its files or fields were changed on the way.
+	ErrVersionIDMismatch = errors.New("version ID does not match the version")
+	// ErrBaseNotLatest: a pulled version is not based on the project's
+	// latest version: it has another base, no base on a project that has
+	// versions, or a base on a project that has none. A pull can only make
+	// the project's chain longer.
+	ErrBaseNotLatest = errors.New("version is not based on the project's latest version")
 )
 
 // BusyError is returned by DeleteProject, CreateResolvedVersion,

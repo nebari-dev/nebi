@@ -64,6 +64,9 @@ var (
 	ErrOlderBase = errors.New("the version to create from is not the latest version")
 	// ErrTagExists: the tag is on another version and Move is false.
 	ErrTagExists = errors.New("tag is already on another version")
+	// ErrTagChanged: ChangeTag found the tag somewhere other than where
+	// the caller read it: another call set, moved or removed it since.
+	ErrTagChanged = errors.New("tag is not where it was read")
 	// ErrLockStale: the pixi.lock given to CreateResolvedVersion doesn't
 	// match pixi.toml on disk, or is missing.
 	ErrLockStale = errors.New("pixi.lock is out of date")

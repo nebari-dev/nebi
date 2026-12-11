@@ -49,12 +49,86 @@ security:
   - bearerAuth: []
 
 tags:
+  - name: system
+    description: Whether the server is up, what it is, and this spec.
   - name: auth
     description: How the server authenticates, and who the caller is.
   - name: projects
     description: Projects on the server.
+  - name: admin
+    description: What only a server admin may do.
 
 paths:
+  /health:
+    get:
+      tags: [system]
+      operationId: getHealth
+      summary: Whether the server is up
+      description: |
+        Answers 200 when the server's database answers, for a load balancer
+        or an orchestrator to probe. It does not ask the identity provider.
+        Needs no token.
+
+        Refusals:
+        - 503 `database_unavailable`: the database does not answer.
+      security: []
+      responses:
+        "200":
+          description: The server and its database answer.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DatabaseUnavailable"
+        default:
+          $ref: "#/components/responses/UnexpectedError"
+
+  /version:
+    get:
+      tags: [system]
+      operationId: getVersion
+      summary: What the server is
+      description: |
+        Returns the server's build and the version of this API it serves.
+        A client calls it before it has any credentials, so it needs no
+        token.
+      security: []
+      responses:
+        "200":
+          description: The server's build and API version.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Version"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        default:
+          $ref: "#/components/responses/UnexpectedError"
+
+  /openapi.yaml:
+    get:
+      tags: [system]
+      operationId: getOpenAPISpec
+      summary: This spec
+      description: |
+        Returns this document, byte for byte: the spec the server's handlers
+        were generated from. Needs no token.
+      security: []
+      responses:
+        "200":
+          description: The spec.
+          content:
+            application/yaml:
+              schema:
+                type: string
+        "500":
+          $ref: "#/components/responses/InternalError"
+        default:
+          $ref: "#/components/responses/UnexpectedError"
+
   /auth/config:
     get:
       tags: [auth]
@@ -249,6 +323,51 @@ paths:
         default:
           $ref: "#/components/responses/UnexpectedError"
 
+  /admin/audit-log:
+    get:
+      tags: [admin]
+      operationId: listAuditEntries
+      summary: Read the audit log
+      description: |
+        Returns the audit log a page at a time, newest first: one entry for
+        every change to the server's data, written in the transaction of the
+        change. Reads are not in it. Entries are never changed or deleted.
+
+        Needs a server admin.
+
+        Refusals:
+        - 401 `unauthorized`: the token is missing, expired, malformed or not
+          from the server's identity provider.
+        - 403 `forbidden`: the caller is not a server admin.
+        - 422 `invalid_parameter`: `limit` is out of range, or `cursor` was
+          not issued by this server for the audit log.
+        - 503 `identity_provider_unavailable`: the server has not reached its
+          identity provider yet.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of the audit log.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditLog"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/InvalidParameter"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/IdentityProviderUnavailable"
+        default:
+          $ref: "#/components/responses/UnexpectedError"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -334,6 +453,8 @@ components:
           `WWW-Authenticate: Bearer`.
         - `identity_provider_unavailable` (503): the server has not reached
           its identity provider yet.
+        - `database_unavailable` (503): the server's database does not
+          answer.
         - `forbidden` (403): the caller's role on the project is too low, or
           the caller is not an admin.
         - `not_found` (404): nothing has that ID, or the path is not a route.
@@ -348,6 +469,7 @@ components:
       enum:
         - unauthorized
         - identity_provider_unavailable
+        - database_unavailable
         - forbidden
         - not_found
         - method_not_allowed
@@ -362,6 +484,50 @@ components:
       description: |
         The `cursor` of the next page. Empty on the last page. Opaque to the
         client.
+
+    Health:
+      type: object
+      description: The server and its database answer.
+      required: [status]
+      properties:
+        status:
+          type: string
+          description: Always `ok`.
+          enum:
+            - ok
+
+    Version:
+      type: object
+      description: The server's build and the version of this API it serves.
+      required: [version, commit, go_version, os, arch, api_version]
+      properties:
+        version:
+          type: string
+          description: The server's release, or `dev` for a build that is not one.
+          example: v0.15.0
+        commit:
+          type: string
+          description: The commit the server was built from. Empty when unknown.
+        go_version:
+          type: string
+          description: The Go version the server was built with.
+          example: go1.26.0
+        os:
+          type: string
+          description: The operating system the server runs on, as Go names it.
+          example: linux
+        arch:
+          type: string
+          description: The architecture the server runs on, as Go names it.
+          example: amd64
+        api_version:
+          type: string
+          description: |
+            The version of this API the server serves, as major.minor: the
+            spec's `info.version`. The minor version is raised when endpoints
+            are added, the major version when an endpoint changes in a way
+            an older client cannot read.
+          example: "1.0"
 
     AuthType:
       type: string
@@ -503,6 +669,62 @@ components:
           format: date-time
           description: When the project was created, by its first push.
 
+    AuditEntry:
+      type: object
+      description: One entry of the audit log.
+      required: [id, at, actor, action, target_kind, target_id, target_name, details]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The entry's ID.
+        at:
+          type: string
+          format: date-time
+          description: When the change was made, by the server's clock.
+        actor:
+          $ref: "#/components/schemas/UserRef"
+        action:
+          type: string
+          description: |
+            What was done, as `<kind>.<verb>`, such as `user.create`,
+            `group.member_add` or `project.delete`. Later versions of the
+            server add actions; a client shows one it does not know as it is.
+          example: user.create
+        target_kind:
+          type: string
+          description: What the entry is about, such as `user`, `group` or `project`.
+          example: user
+        target_id:
+          type: string
+          description: The ID of what the entry is about.
+        target_name:
+          type: string
+          description: |
+            The name of what the entry is about, when the entry was written.
+            The target may no longer exist. Empty when it has no name.
+        details:
+          type: object
+          description: |
+            What changed: the IDs and names involved and, for a change, the
+            old and the new value of each field, as `{"old": ..., "new":
+            ...}`. Never a token or a manifest. `{}` when there is nothing to
+            add.
+          additionalProperties: true
+
+    AuditLog:
+      type: object
+      description: One page of the audit log.
+      required: [entries, next_cursor]
+      properties:
+        entries:
+          type: array
+          description: The entries of this page, newest first. Never null.
+          items:
+            $ref: "#/components/schemas/AuditEntry"
+        next_cursor:
+          $ref: "#/components/schemas/NextCursor"
+
     ProjectList:
       type: object
       description: One page of the projects the caller can view.
@@ -595,6 +817,12 @@ components:
       description: |
         503 `identity_provider_unavailable`. The server has not reached its
         identity provider yet.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    DatabaseUnavailable:
+      description: 503 `database_unavailable`. The server's database does not answer.
       content:
         application/json:
           schema:

@@ -46,14 +46,42 @@ var ErrNotImplemented = errors.New("the operation is not implemented by the stan
 // apigen.GetProject404JSONResponse, or its default response with any
 // status.
 type Stub struct {
-	GetAuthConfigFunc  func(context.Context, apigen.GetAuthConfigRequestObject) (apigen.GetAuthConfigResponseObject, error)
-	GetCurrentUserFunc func(context.Context, apigen.GetCurrentUserRequestObject) (apigen.GetCurrentUserResponseObject, error)
-	ListProjectsFunc   func(context.Context, apigen.ListProjectsRequestObject) (apigen.ListProjectsResponseObject, error)
-	GetProjectFunc     func(context.Context, apigen.GetProjectRequestObject) (apigen.GetProjectResponseObject, error)
-	DeleteProjectFunc  func(context.Context, apigen.DeleteProjectRequestObject) (apigen.DeleteProjectResponseObject, error)
+	GetHealthFunc        func(context.Context, apigen.GetHealthRequestObject) (apigen.GetHealthResponseObject, error)
+	GetVersionFunc       func(context.Context, apigen.GetVersionRequestObject) (apigen.GetVersionResponseObject, error)
+	GetOpenAPISpecFunc   func(context.Context, apigen.GetOpenAPISpecRequestObject) (apigen.GetOpenAPISpecResponseObject, error)
+	GetAuthConfigFunc    func(context.Context, apigen.GetAuthConfigRequestObject) (apigen.GetAuthConfigResponseObject, error)
+	GetCurrentUserFunc   func(context.Context, apigen.GetCurrentUserRequestObject) (apigen.GetCurrentUserResponseObject, error)
+	ListAuditEntriesFunc func(context.Context, apigen.ListAuditEntriesRequestObject) (apigen.ListAuditEntriesResponseObject, error)
+	ListProjectsFunc     func(context.Context, apigen.ListProjectsRequestObject) (apigen.ListProjectsResponseObject, error)
+	GetProjectFunc       func(context.Context, apigen.GetProjectRequestObject) (apigen.GetProjectResponseObject, error)
+	DeleteProjectFunc    func(context.Context, apigen.DeleteProjectRequestObject) (apigen.DeleteProjectResponseObject, error)
 }
 
 var _ apigen.StrictServerInterface = (*Stub)(nil)
+
+// GetHealth implements apigen.StrictServerInterface.
+func (s *Stub) GetHealth(ctx context.Context, req apigen.GetHealthRequestObject) (apigen.GetHealthResponseObject, error) {
+	if s.GetHealthFunc == nil {
+		return nil, ErrNotImplemented
+	}
+	return s.GetHealthFunc(ctx, req)
+}
+
+// GetVersion implements apigen.StrictServerInterface.
+func (s *Stub) GetVersion(ctx context.Context, req apigen.GetVersionRequestObject) (apigen.GetVersionResponseObject, error) {
+	if s.GetVersionFunc == nil {
+		return nil, ErrNotImplemented
+	}
+	return s.GetVersionFunc(ctx, req)
+}
+
+// GetOpenAPISpec implements apigen.StrictServerInterface.
+func (s *Stub) GetOpenAPISpec(ctx context.Context, req apigen.GetOpenAPISpecRequestObject) (apigen.GetOpenAPISpecResponseObject, error) {
+	if s.GetOpenAPISpecFunc == nil {
+		return nil, ErrNotImplemented
+	}
+	return s.GetOpenAPISpecFunc(ctx, req)
+}
 
 // GetAuthConfig implements apigen.StrictServerInterface.
 func (s *Stub) GetAuthConfig(ctx context.Context, req apigen.GetAuthConfigRequestObject) (apigen.GetAuthConfigResponseObject, error) {
@@ -69,6 +97,14 @@ func (s *Stub) GetCurrentUser(ctx context.Context, req apigen.GetCurrentUserRequ
 		return nil, ErrNotImplemented
 	}
 	return s.GetCurrentUserFunc(ctx, req)
+}
+
+// ListAuditEntries implements apigen.StrictServerInterface.
+func (s *Stub) ListAuditEntries(ctx context.Context, req apigen.ListAuditEntriesRequestObject) (apigen.ListAuditEntriesResponseObject, error) {
+	if s.ListAuditEntriesFunc == nil {
+		return nil, ErrNotImplemented
+	}
+	return s.ListAuditEntriesFunc(ctx, req)
 }
 
 // ListProjects implements apigen.StrictServerInterface.

@@ -2,19 +2,24 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/getkin/kin-openapi/openapi3"
 )
 
 // publicOperations are the operations that need no token
-// (https://github.com/nebari-dev/nebi/issues/737, "Router and middleware").
-// health, version and the spec itself join them when they are added.
+// (https://github.com/nebari-dev/nebi/issues/737, "Router and middleware"):
+// health, version, the spec itself and auth/config.
 var publicOperations = map[string]bool{
-	"getAuthConfig": true,
+	"getHealth":      true,
+	"getVersion":     true,
+	"getOpenAPISpec": true,
+	"getAuthConfig":  true,
 }
 
 var operationIDStyle = regexp.MustCompile(`^[a-z][a-zA-Z0-9]*$`)
@@ -147,6 +152,67 @@ func TestSpecErrorCodes(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("ErrorBody.%s is not required", want)
+		}
+	}
+}
+
+// TestSpecUsersInResponses checks acceptance criterion "Users in
+// responses" of https://github.com/nebari-dev/nebi/issues/737: every user
+// in a response body is a UserRef, and no response but GET /auth/me holds
+// an email. It walks every schema a response can reach, so a schema added
+// later is checked without being listed.
+func TestSpecUsersInResponses(t *testing.T) {
+	doc := loadSpec(t)
+	const userRef = "#/components/schemas/UserRef"
+	for path, item := range doc.Paths.Map() {
+		for method, op := range item.Operations() {
+			for status, resp := range op.Responses.Map() {
+				for _, media := range resp.Value.Content {
+					if media.Schema == nil {
+						continue
+					}
+					where := fmt.Sprintf("%s %s %s", method, path, status)
+					self := op.OperationID == "getCurrentUser" && status == "200"
+					walkSchema(media.Schema, map[*openapi3.Schema]bool{}, func(name string, prop *openapi3.SchemaRef) {
+						switch {
+						case name == "email" && !self:
+							t.Errorf("%s: a response holds an email; only GET /auth/me may", where)
+						case (strings.HasSuffix(name, "_by") || name == "actor") && prop.Ref != userRef:
+							t.Errorf("%s: %s names a user and is not a UserRef", where, name)
+						case name == "owners" && (prop.Value.Items == nil || prop.Value.Items.Ref != userRef):
+							t.Errorf("%s: owners is not a list of UserRef", where)
+						}
+					}, func(ref string, s *openapi3.Schema) {
+						if _, ok := s.Properties["username"]; ok && ref != userRef && !self {
+							t.Errorf("%s: schema %q has a username and is not UserRef", where, ref)
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+// walkSchema calls prop for every property and visit for every schema
+// reachable from ref, each once.
+func walkSchema(ref *openapi3.SchemaRef, seen map[*openapi3.Schema]bool, prop func(string, *openapi3.SchemaRef), visit func(string, *openapi3.Schema)) {
+	if ref == nil || ref.Value == nil || seen[ref.Value] {
+		return
+	}
+	s := ref.Value
+	seen[s] = true
+	visit(ref.Ref, s)
+	for name, p := range s.Properties {
+		prop(name, p)
+		walkSchema(p, seen, prop, visit)
+	}
+	walkSchema(s.Items, seen, prop, visit)
+	if s.AdditionalProperties.Schema != nil {
+		walkSchema(s.AdditionalProperties.Schema, seen, prop, visit)
+	}
+	for _, list := range [][]*openapi3.SchemaRef{s.AllOf, s.AnyOf, s.OneOf} {
+		for _, r := range list {
+			walkSchema(r, seen, prop, visit)
 		}
 	}
 }

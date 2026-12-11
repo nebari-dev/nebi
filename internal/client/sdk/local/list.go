@@ -22,9 +22,13 @@ const (
 	// StateLockFailed: the project has no versions because the create job
 	// failed or was cancelled (or did not survive a restart). JobID is that
 	// job, when known. An import that fails removes its project, so a
-	// project being imported reports it only for a moment: after its job
-	// ended without running and before ImportProject's clean-up, or after a
-	// restart until RecoverImports runs.
+	// project being imported reports it only while that removal is still
+	// to happen: after its job ended without running and before
+	// ImportProject's clean-up, after a restart until RecoverImports runs,
+	// or when the removal itself failed, until it is deleted or
+	// RecoverImports runs at the next start. Such a project reads as
+	// lock_failed also when its import had recorded versions, and every
+	// write to it but DeleteProject is refused (see BusyError).
 	StateLockFailed State = "lock_failed"
 	// StateInstalling: an install is pending or running.
 	StateInstalling State = "installing"
@@ -319,7 +323,11 @@ func (s *Service) describe(ctx context.Context, p *Project, projectJobs []jobs.J
 	if err != nil {
 		return nil, fmt.Errorf("reading versions of %s: %w", p.Name, err)
 	}
-	state, jobID := deriveState(info.Count, projectJobs, p.InstalledVersionID != nil, p.InstallingVersionID != nil, envInstalled(p.Path))
+	unfinished, err := importUnfinished(s.db.WithContext(ctx), p.ID)
+	if err != nil {
+		return nil, err
+	}
+	state, jobID := deriveState(info.Count, unfinished, projectJobs, p.InstalledVersionID != nil, p.InstallingVersionID != nil, envInstalled(p.Path))
 
 	var size *int64
 	if bytes, _, ok := s.sizes.get(p.ID); ok {
@@ -349,14 +357,19 @@ func envInstalled(dir string) bool {
 	return err == nil && info.IsDir()
 }
 
-// deriveState computes a project's State from its version count, its jobs
-// (oldest first), whether InstalledVersionID is set (hasInstalledVersion),
-// whether InstallingVersionID is set (installUnfinished) and whether
-// .pixi/envs exists (envOnDisk), and returns the job the state refers to.
+// deriveState computes a project's State from its version count, whether
+// it has a pendingImport record (importUnfinished), its jobs (oldest
+// first), whether InstalledVersionID is set (hasInstalledVersion), whether
+// InstallingVersionID is set (installUnfinished) and whether .pixi/envs
+// exists (envOnDisk), and returns the job the state refers to.
 //
 // An active (pending or running) create job wins, and so does an import
 // job (see creatingJob), which plays the create job's part for a project
-// made by ImportProject. A project with no versions is lock_failed. An active install or uninstall comes next; then
+// made by ImportProject. A project with no versions is lock_failed, and so
+// is one whose import has not ended with no import job active: the import
+// failed or was interrupted and was not undone, and the project is not
+// usable, although an import of a line may have recorded versions (see
+// checkNotImporting). An active install or uninstall comes next; then
 // a failed or cancelled last install wins over what is on disk, because
 // pixi can leave a partial .pixi/envs behind when it stops early. An
 // install or uninstall cancelled while pending never ran pixi, so it is
@@ -371,12 +384,12 @@ func envInstalled(dir string) bool {
 // when both hasInstalledVersion and envOnDisk hold: InstalledVersionID,
 // set only after an install succeeds, is what tells a real install apart
 // from a .pixi/envs created by running pixi outside nebi.
-func deriveState(versionCount int, projectJobs []jobs.Job, hasInstalledVersion, installUnfinished, envOnDisk bool) (State, *uuid.UUID) {
+func deriveState(versionCount int, importUnfinished bool, projectJobs []jobs.Job, hasInstalledVersion, installUnfinished, envOnDisk bool) (State, *uuid.UUID) {
 	create := latestJob(projectJobs, func(j jobs.Job) bool { return creatingJob(j.Type) })
 	if create != nil && create.Active() {
 		return StateCreating, &create.ID
 	}
-	if versionCount == 0 {
+	if versionCount == 0 || importUnfinished {
 		if create != nil {
 			return StateLockFailed, &create.ID
 		}

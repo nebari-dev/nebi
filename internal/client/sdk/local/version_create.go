@@ -115,13 +115,18 @@ type CreateVersionResult struct {
 // Besides the errors in #661's table, CreateVersion returns
 // ErrInvalidRequest when FromVersionID is not set, ErrWorkingCopyModified
 // (#682) as above, and ErrWorkingCopyMissing when Install is asked for and
-// the project directory is gone.
+// the project directory is gone. While the project's import has not ended
+// it refuses with a *BusyError, whichever way the version would be made
+// (see checkNotImporting).
 func (s *Service) CreateVersion(ctx context.Context, req CreateVersionRequest) (*CreateVersionResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	p, err := s.loadProject(ctx, req.ProjectID)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.checkNotImporting(ctx, p.ID); err != nil {
 		return nil, err
 	}
 	tags, err := checkTags(req.Tags)
@@ -758,8 +763,8 @@ func writeFileAtomic(path, content string) error {
 // of the check is ErrLockCheckFailed, and files that changed while they
 // were checked ErrWorkingCopyChanged. It refuses with a
 // *BusyError while a job for the project is pending or running, since jobs
-// write these files, and holds off new jobs for the project until the
-// version is recorded.
+// write these files, or while its import has not ended, and holds off new
+// jobs for the project until the version is recorded.
 //
 // The version's origin is resolved and, like every new version, it is
 // recorded on the project's latest version, also when the files in the
@@ -776,6 +781,9 @@ func (s *Service) CreateResolvedVersion(ctx context.Context, projectID uuid.UUID
 
 	p, err := s.loadProject(ctx, projectID)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.checkNotImporting(ctx, p.ID); err != nil {
 		return nil, err
 	}
 	tags, err = checkTags(tags)

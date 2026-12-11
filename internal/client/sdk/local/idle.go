@@ -16,7 +16,8 @@ import (
 // One that submits a job uses SubmitWhenIdle.
 //
 // It returns ErrNotFound when the project does not exist and a *BusyError
-// while a job for it is pending or running, without calling fn; otherwise
+// while a job for it is pending or running or its import has not ended
+// (see checkNotImporting), without calling fn; otherwise
 // it returns what fn returns. The checks and fn run under the lock that
 // every operation here that submits a job holds, so no job can be submitted
 // for the project between the check and what fn does. fn must not call the
@@ -26,6 +27,9 @@ func (s *Service) WhenIdle(ctx context.Context, projectID uuid.UUID, fn func() e
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, err := s.loadProject(ctx, projectID); err != nil {
+		return err
+	}
+	if err := s.checkNotImporting(ctx, projectID); err != nil {
 		return err
 	}
 	if err := s.checkIdle(ctx, projectID); err != nil {

@@ -546,13 +546,17 @@ type SetTagRequest struct {
 // SetTag creates a tag on a version of the project, or moves an existing
 // one when req.Move is set. Setting a tag on the version it already points
 // at changes nothing. Tags are local to this machine. It returns
-// ErrInvalidRequest when req.VersionID is not set.
+// ErrInvalidRequest when req.VersionID is not set, and a *BusyError while
+// the project's import has not ended (see checkNotImporting).
 func (s *Service) SetTag(ctx context.Context, req SetTagRequest) (*ProjectTag, error) {
 	if err := ValidateTagName(req.Name); err != nil {
 		return nil, err
 	}
 	if req.VersionID == "" {
 		return nil, fmt.Errorf("%w: a version ID is required", ErrInvalidRequest)
+	}
+	if err := s.checkNotImporting(ctx, req.ProjectID); err != nil {
+		return nil, err
 	}
 	var out ProjectTag
 	err := s.versionTx(ctx, func(tx *gorm.DB) error {
@@ -617,9 +621,14 @@ type DeleteTagRequest struct {
 // DeleteTag removes a tag. The version it pointed at stays. "latest" is not
 // stored and cannot be deleted (see ValidateTagDelete). It returns
 // ErrNotFound when the tag does not exist, or when req.VersionID is set and
-// the tag is on another version; the tag then stays.
+// the tag is on another version; the tag then stays. It refuses with a
+// *BusyError while the project's import has not ended (see
+// checkNotImporting).
 func (s *Service) DeleteTag(ctx context.Context, req DeleteTagRequest) error {
 	if err := ValidateTagDelete(req.Name); err != nil {
+		return err
+	}
+	if err := s.checkNotImporting(ctx, req.ProjectID); err != nil {
 		return err
 	}
 	return s.versionTx(ctx, func(tx *gorm.DB) error {

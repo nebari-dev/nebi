@@ -138,12 +138,29 @@ var (
 // project's running job). It matches ErrProjectBusy
 // with errors.Is. For CreateResolvedVersion it is an addition to #661's
 // error table; the client API maps it to 409, as for delete.
+//
+// Every call that writes to an existing project, DeleteProject excepted,
+// also returns it, with ImportUnfinished set, while the project's import
+// has not ended, also when no job is active (see checkNotImporting):
+// CreateVersion, CreateResolvedVersion, SetTag, DeleteTag, DeleteVersion,
+// DeleteVersions, RecordPulledVersion, RebaseVersions, InstallVersion,
+// Uninstall, RenameProject, WhenIdle and SubmitWhenIdle.
 type BusyError struct {
 	ProjectID uuid.UUID
 	JobIDs    []uuid.UUID
+	// ImportUnfinished is set when the project is being imported: it has an
+	// import whose last transaction has not committed. Its import job is
+	// then among JobIDs; when JobIDs is empty, the import failed or was
+	// interrupted and was not undone. Such a project reads as
+	// StateLockFailed, can only be deleted, and RecoverImports removes it
+	// at the next start.
+	ImportUnfinished bool
 }
 
 func (e *BusyError) Error() string {
+	if e.ImportUnfinished && len(e.JobIDs) == 0 {
+		return fmt.Sprintf("%v: project %s: its import did not finish and was not undone; delete the project, or start nebi again to undo the import", ErrProjectBusy, e.ProjectID)
+	}
 	ids := make([]string, len(e.JobIDs))
 	for i, id := range e.JobIDs {
 		ids[i] = id.String()

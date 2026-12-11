@@ -235,7 +235,8 @@ func (s *Service) deleteHead(tx *gorm.DB, p *Project, req DeleteVersionsRequest,
 // project at a time, so no other job of the project runs meanwhile. This is
 // how jobs such as a pull, a rebase or a reset to the server write versions.
 // Called from anywhere else, it refuses with a *BusyError while a job of the
-// project is pending or running, and holds the lock every job submission
+// project is pending or running or its import has not ended (see
+// checkNotImporting), and holds the lock every job submission
 // holds until fn returns, so no job can start for the project in between.
 // It returns ErrNotFound for an unknown project.
 //
@@ -268,6 +269,9 @@ func (s *Service) exclusiveVersionTx(ctx context.Context, projectID uuid.UUID, f
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, err := s.loadProject(ctx, projectID); err != nil {
+		return err
+	}
+	if err := s.checkNotImporting(ctx, projectID); err != nil {
 		return err
 	}
 	if err := s.checkIdle(ctx, projectID); err != nil {

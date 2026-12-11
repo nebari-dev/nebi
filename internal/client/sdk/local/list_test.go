@@ -103,7 +103,7 @@ func TestDeriveState(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, gotJob := deriveState(c.versions, c.jobs, c.recorded, false, c.onDisk)
+			got, gotJob := deriveState(c.versions, false, c.jobs, c.recorded, false, c.onDisk)
 			if got != c.want {
 				t.Fatalf("state = %s, want %s", got, c.want)
 			}
@@ -151,7 +151,7 @@ func TestDeriveStateUnfinishedInstall(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, gotJob := deriveState(1, c.jobs, false, true, c.onDisk)
+			got, gotJob := deriveState(1, false, c.jobs, false, true, c.onDisk)
 			if got != c.want {
 				t.Fatalf("state = %s, want %s", got, c.want)
 			}

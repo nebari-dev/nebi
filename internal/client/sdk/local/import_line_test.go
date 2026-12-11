@@ -546,7 +546,7 @@ func TestServerImportIsCreating(t *testing.T) {
 
 	started := time.Now()
 	running := jobs.Job{ID: uuid.New(), Type: jobs.TypeServerImport, Status: jobs.StatusRunning, Stage: StageFetch, StartedAt: &started}
-	if got, gotJob := deriveState(1, []jobs.Job{running}, false, false, false); got != StateCreating || gotJob == nil || *gotJob != running.ID {
+	if got, gotJob := deriveState(1, false, []jobs.Job{running}, false, false, false); got != StateCreating || gotJob == nil || *gotJob != running.ID {
 		t.Errorf("deriveState with a running server_import = %s %v", got, gotJob)
 	}
 }

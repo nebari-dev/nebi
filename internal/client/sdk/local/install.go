@@ -35,7 +35,8 @@ type InstallRequest struct {
 //     the project has none.
 //  2. It refuses with a *BusyError (errors.Is ErrProjectBusy) while a job
 //     for the project is pending or running, so a second click cannot
-//     queue a duplicate install.
+//     queue a duplicate install, and while the project's import has not
+//     ended (see checkNotImporting).
 //  3. The install overwrites pixi.toml and pixi.lock in the project
 //     directory, so unless req.Force is set it refuses with
 //     ErrWorkingCopyModified when they hold changes that are in no recorded
@@ -61,6 +62,9 @@ func (s *Service) InstallVersion(ctx context.Context, req InstallRequest) (*jobs
 
 	p, err := s.loadProject(ctx, req.ProjectID)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.checkNotImporting(ctx, p.ID); err != nil {
 		return nil, err
 	}
 	v, err := s.versionToInstall(ctx, p, req.VersionID)
@@ -116,7 +120,8 @@ func (s *Service) versionToInstall(ctx context.Context, p *Project, id *string) 
 // Uninstall removes a project's environment and returns the uninstall job.
 //
 // It refuses with a *BusyError (errors.Is ErrProjectBusy) while a job for
-// the project is pending or running, and returns ErrNotInstalled when
+// the project is pending or running or its import has not ended (see
+// checkNotImporting), and returns ErrNotInstalled when
 // there is nothing to remove: no InstalledVersionID, no
 // InstallingVersionID and no .pixi/envs. An environment left behind by a
 // failed install, which has no InstalledVersionID, is removed, and a
@@ -132,6 +137,9 @@ func (s *Service) Uninstall(ctx context.Context, projectID uuid.UUID) (*jobs.Job
 
 	p, err := s.loadProject(ctx, projectID)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.checkNotImporting(ctx, p.ID); err != nil {
 		return nil, err
 	}
 	if err := s.checkIdle(ctx, p.ID); err != nil {

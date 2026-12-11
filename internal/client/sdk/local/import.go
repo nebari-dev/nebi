@@ -154,6 +154,52 @@ type pendingImport struct {
 
 func (pendingImport) TableName() string { return "client_pending_imports" }
 
+// checkNotImporting refuses a write to a project that has a pendingImport
+// record: one being imported, or one whose import failed or was
+// interrupted and was not undone (it reads as StateLockFailed). Until the
+// import has ended, the import job is the project's only writer: it
+// records the versions through FetchLine's record and ends the import with
+// one transaction, and a failure or RecoverImports removes the project
+// with everything recorded for it. A write from elsewhere would break the
+// line the import is recording, or be removed with the project.
+//
+// It returns a *BusyError with ImportUnfinished set, naming the project's
+// pending and running jobs, which are the import job while it runs and
+// none once it has ended. A call from the body of the project's running
+// job, which is then the import job, goes through, as in
+// exclusiveVersionTx. DeleteProject does not call it.
+//
+// A pendingImport record is only ever written with a new project row, so
+// a project that passes the check can never fail it later: the check need
+// not run in the transaction of the write.
+func (s *Service) checkNotImporting(ctx context.Context, projectID uuid.UUID) error {
+	unfinished, err := importUnfinished(s.db.WithContext(ctx), projectID)
+	if err != nil || !unfinished {
+		return err
+	}
+	inJob, err := s.inRunningJob(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	if inJob {
+		return nil
+	}
+	active, err := s.activeJobIDs(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	return &BusyError{ProjectID: projectID, JobIDs: active, ImportUnfinished: true}
+}
+
+// importUnfinished reports whether the project has a pendingImport record.
+func importUnfinished(db *gorm.DB, projectID uuid.UUID) (bool, error) {
+	var records int64
+	if err := db.Model(&pendingImport{}).Where("project_id = ?", projectID).Count(&records).Error; err != nil {
+		return false, fmt.Errorf("reading the import record of project %s: %w", projectID, err)
+	}
+	return records > 0, nil
+}
+
 // ImportProject reserves a new project and submits an import job that
 // records its versions from files fetched elsewhere, and returns the
 // project and that job. It is how sdk/registry imports a bundle (Fetch,
@@ -187,6 +233,11 @@ func (pendingImport) TableName() string { return "client_pending_imports" }
 //     as its VersionID. With req.Install it then installs that version
 //     with the install step.
 //
+// Until the import has ended, the project reads as creating while the job
+// is active, and every write to it from outside the import job, but
+// DeleteProject, is refused with a *BusyError (see checkNotImporting), so
+// what the import records is the line it was given and nothing else.
+//
 // A failed or cancelled import leaves nothing behind, unlike a failed
 // create: the versions and tags recorded for it, the files it wrote, the
 // directory when it created it, and the project row are removed, so the
@@ -195,7 +246,10 @@ func (pendingImport) TableName() string { return "client_pending_imports" }
 // watchImport), and an import a crash interrupted, which RecoverImports
 // undoes at the next start. An install that fails after the import has
 // ended keeps the project, in StateInstallFailed, as a create with install
-// does.
+// does. When the undo itself fails, the project stays, with its
+// pendingImport record: it reads as StateLockFailed, refuses every write
+// but DeleteProject, and RecoverImports retries the undo at the next
+// start.
 //
 // It returns ErrInvalidRequest when JobType is not an import job type, or
 // when the request has neither or both of Fetch and FetchLine, or the
@@ -483,9 +537,10 @@ type recordLine struct {
 
 // record records pv on the version recorded before it (see recordPulled).
 // The import job is the project's running job, which the runner runs
-// alone for the project, so no BusyError check is needed, unlike in
-// RecordPulledVersion; versionTx still serializes it with every other
-// version write.
+// alone for the project, and checkNotImporting refuses every other write
+// to the project until the import has ended, so no BusyError check is
+// needed, unlike in RecordPulledVersion; versionTx still serializes it
+// with every other version write.
 func (l *recordLine) record(pv PulledVersion) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()

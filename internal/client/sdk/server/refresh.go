@@ -1,0 +1,389 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+
+	"github.com/nebari-dev/nebi/internal/artifact"
+	"github.com/nebari-dev/nebi/internal/client/sdk/local"
+	"github.com/nebari-dev/nebi/internal/client/sdk/server/serverapi"
+	"github.com/nebari-dev/nebi/internal/contenthash"
+)
+
+// pageLimit is the size of the pages a refresh asks for: the most the
+// spec allows, so a long line takes as few requests as it can.
+const pageLimit = 500
+
+// Refresh reads the server's line, tags and publication records of the
+// project's link to the connected server, updates this machine's copy, and
+// returns the project's sync state (see GetSync).
+//
+// The line is read after the last version of the copy when the server's
+// line continues it, and whole when it does not; every list is read to its
+// last page. Then the copy is updated in one transaction: the line, where
+// the server has each tag (with the tags both sides have on the same
+// version recorded as agreed), and the publication records. A refresh that
+// fails before that transaction changes nothing in the copy.
+//
+// Then it fetches the pixi.toml and pixi.lock of each server version that
+// is not on this machine and has none in the copy yet, the first first,
+// one request and one transaction each, checking each version's ID against
+// its files before storing them. A version whose files do not match fails
+// the refresh with ErrVersionRejected. What was stored stays, and the next
+// refresh fetches the rest.
+//
+// It returns ErrNotConnected, ErrAuthExpired and ErrUnreachable from the
+// connection, local.ErrNotFound for an unknown project, ErrNotLinked when
+// the project has no link on the connected server, and
+// ErrServerProjectGone or ErrForbidden when the server answers that the
+// project does not exist or that the user cannot view it; the link is then
+// marked gone or denied and the copy kept. Another refusal of the server
+// is a *ServerError. It writes no file.
+func (s *Service) Refresh(ctx context.Context, projectID uuid.UUID) (*ProjectSync, error) {
+	if s.local == nil {
+		return nil, errNoLocal
+	}
+	c, err := s.connected(ctx)
+	if err != nil {
+		return nil, err
+	}
+	link, err := s.activeLink(ctx, c, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.refreshLink(ctx, c, link); err != nil {
+		return nil, err
+	}
+	return s.GetSync(ctx, projectID)
+}
+
+// activeLink returns the project's link to the server of c, the client
+// for the stored connection. It returns local.ErrNotFound for an unknown
+// project and ErrNotLinked when the project has no such link.
+func (s *Service) activeLink(ctx context.Context, c *apiClient, projectID uuid.UUID) (*ProjectLink, error) {
+	db := s.db.WithContext(ctx)
+	var projects int64
+	if err := db.Model(&local.Project{}).Where("id = ?", projectID).Count(&projects).Error; err != nil {
+		return nil, fmt.Errorf("checking project %s: %w", projectID, err)
+	}
+	if projects == 0 {
+		return nil, fmt.Errorf("%w: project %s", local.ErrNotFound, projectID)
+	}
+	link, err := linkOn(db, projectID, c.conn.URL)
+	if err != nil {
+		return nil, err
+	}
+	if link == nil {
+		return nil, fmt.Errorf("%w: %s", ErrNotLinked, c.host)
+	}
+	return link, nil
+}
+
+// serverRead is what a refresh read from the server, before it updates
+// the copy.
+type serverRead struct {
+	// after is the version of the copy the versions follow; nil when the
+	// whole line was read.
+	after    *string
+	versions []ServerVersion
+	tags     map[string]string
+	pubs     []ServerPublication
+}
+
+// refreshLink is Refresh for one link, with c the client for its server.
+func (s *Service) refreshLink(ctx context.Context, c *apiClient, link *ProjectLink) error {
+	line, err := copyLine(s.db.WithContext(ctx), link.ID)
+	if err != nil {
+		return err
+	}
+	read, err := s.readServer(ctx, c, link, line)
+	if err != nil {
+		return s.linkError(ctx, link, err)
+	}
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		current, err := linkByID(tx, link.ID)
+		if err != nil {
+			return err
+		}
+		if current == nil {
+			return fmt.Errorf("%w: the link was removed during the refresh", ErrNotLinked)
+		}
+		*link = *current
+		if _, err := applyLine(tx, link, read.after, read.versions); err != nil {
+			return err
+		}
+		if err := clearLocalFiles(tx, link.ProjectID); err != nil {
+			return err
+		}
+		if err := replaceTags(tx, link, read.tags); err != nil {
+			return err
+		}
+		if err := replacePublications(tx, link.ID, read.pubs); err != nil {
+			return err
+		}
+		return markRead(tx, link, s.now())
+	})
+	if err != nil {
+		return err
+	}
+	return s.linkError(ctx, link, s.fetchFiles(ctx, c, link))
+}
+
+// readServer reads the line, the tags and the publication records of the
+// link's server project, every page of each. line is the copy of the line.
+func (s *Service) readServer(ctx context.Context, c *apiClient, link *ProjectLink, line []ServerVersion) (*serverRead, error) {
+	read := &serverRead{}
+	if len(line) > 0 {
+		last := line[len(line)-1].ID
+		versions, err := s.readVersions(ctx, c, link.ServerProjectID, &last)
+		switch {
+		case err == nil:
+			read.after, read.versions = &last, versions
+		case !isUnknownAfter(err):
+			return nil, err
+		}
+	}
+	if read.after == nil {
+		// The copy is empty, or the server's line does not continue it.
+		versions, err := s.readVersions(ctx, c, link.ServerProjectID, nil)
+		if err != nil {
+			return nil, err
+		}
+		read.versions = versions
+	}
+	var err error
+	if read.tags, err = s.readTags(ctx, c, link.ServerProjectID); err != nil {
+		return nil, err
+	}
+	if read.pubs, err = s.readPublications(ctx, c, link.ServerProjectID); err != nil {
+		return nil, err
+	}
+	return read, nil
+}
+
+// readVersions reads the server project's line after the version after,
+// or whole when after is nil, every page of it.
+func (s *Service) readVersions(ctx context.Context, c *apiClient, serverProjectID string, after *string) ([]ServerVersion, error) {
+	var out []ServerVersion
+	err := pages(c, func(cursor *string) (string, error) {
+		limit := pageLimit
+		resp, err := c.api.ListVersionsWithResponse(ctx, serverProjectID, &serverapi.ListVersionsParams{After: after, Limit: &limit, Cursor: cursor})
+		list, err := decoded(c, resp, err, func() *serverapi.VersionList { return resp.JSON200 })
+		if err != nil {
+			return "", err
+		}
+		for _, v := range list.Versions {
+			out = append(out, serverVersionOf(v))
+		}
+		return list.NextCursor, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if after != nil && len(out) > 0 && !sameID(out[0].BaseVersionID, after) {
+		return nil, fmt.Errorf("%w: %s listed version %s after %s, and it is not based on it",
+			ErrUnsupportedServer, c.host, local.ShortID(out[0].ID), local.ShortID(*after))
+	}
+	return out, nil
+}
+
+// readTags reads the server project's tags, every page, by name.
+func (s *Service) readTags(ctx context.Context, c *apiClient, serverProjectID string) (map[string]string, error) {
+	out := make(map[string]string)
+	err := pages(c, func(cursor *string) (string, error) {
+		limit := pageLimit
+		resp, err := c.api.ListTagsWithResponse(ctx, serverProjectID, &serverapi.ListTagsParams{Limit: &limit, Cursor: cursor})
+		list, err := decoded(c, resp, err, func() *serverapi.TagList { return resp.JSON200 })
+		if err != nil {
+			return "", err
+		}
+		for _, t := range list.Tags {
+			out[t.Name] = t.VersionID
+		}
+		return list.NextCursor, nil
+	})
+	return out, err
+}
+
+// readPublications reads the server project's publication records, every
+// page.
+func (s *Service) readPublications(ctx context.Context, c *apiClient, serverProjectID string) ([]ServerPublication, error) {
+	var out []ServerPublication
+	err := pages(c, func(cursor *string) (string, error) {
+		limit := pageLimit
+		resp, err := c.api.ListPublicationsWithResponse(ctx, serverProjectID, &serverapi.ListPublicationsParams{Limit: &limit, Cursor: cursor})
+		list, err := decoded(c, resp, err, func() *serverapi.PublicationList { return resp.JSON200 })
+		if err != nil {
+			return "", err
+		}
+		for _, p := range list.Publications {
+			out = append(out, serverPublicationOf(p))
+		}
+		return list.NextCursor, nil
+	})
+	return out, err
+}
+
+// pages calls read for each page of a list, starting with no cursor and
+// then with each next cursor read returns, until one is empty. A server
+// that returns the cursor it was given would page forever: that is
+// ErrUnsupportedServer.
+func pages(c *apiClient, read func(cursor *string) (string, error)) error {
+	var cursor *string
+	for {
+		next, err := read(cursor)
+		if err != nil {
+			return err
+		}
+		if next == "" {
+			return nil
+		}
+		if cursor != nil && *cursor == next {
+			return fmt.Errorf("%w: %s returned the same page cursor twice", ErrUnsupportedServer, c.host)
+		}
+		cursor = &next
+	}
+}
+
+// isUnknownAfter reports whether err is the server's answer that the
+// `after` of a version list is not in the project's line: a 422
+// invalid_parameter naming the parameter after (or naming none). The copy
+// is then not a prefix of the server's line.
+func isUnknownAfter(err error) bool {
+	var se *ServerError
+	if !errors.As(err, &se) || se.Status != http.StatusUnprocessableEntity || se.Code != string(serverapi.ErrorCodeInvalidParameter) {
+		return false
+	}
+	param, _ := se.Details["parameter"].(string)
+	return param == "" || param == "after"
+}
+
+// fetchFiles fetches and stores the files of each version of the copy of
+// the link's line that is not on this machine and has none yet, the first
+// first, one request and one transaction each.
+func (s *Service) fetchFiles(ctx context.Context, c *apiClient, link *ProjectLink) error {
+	db := s.db.WithContext(ctx)
+	line, err := copyLine(db, link.ID)
+	if err != nil {
+		return err
+	}
+	var withFiles, here []string
+	if err := db.Model(&ServerVersion{}).Where("link_id = ? AND manifest <> ''", link.ID).Pluck("id", &withFiles).Error; err != nil {
+		return fmt.Errorf("reading the copy of the server's line: %w", err)
+	}
+	if err := db.Model(&local.ProjectVersion{}).Where("project_id = ?", link.ProjectID).Pluck("id", &here).Error; err != nil {
+		return fmt.Errorf("reading the project's versions: %w", err)
+	}
+	skip := make(map[string]bool, len(withFiles)+len(here))
+	for _, id := range append(withFiles, here...) {
+		skip[id] = true
+	}
+	for _, sv := range line {
+		if skip[sv.ID] {
+			continue
+		}
+		resp, err := c.api.GetVersionWithResponse(ctx, link.ServerProjectID, sv.ID)
+		got, err := decoded(c, resp, err, func() *serverapi.VersionWithFiles { return resp.JSON200 })
+		if err != nil {
+			return err
+		}
+		if err := checkFiles(sv, got); err != nil {
+			return err
+		}
+		err = db.Transaction(func(tx *gorm.DB) error {
+			return storeFiles(tx, link.ID, sv.ID, got.Manifest, got.Lock)
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkFiles checks the files the server returned for sv, a version of the
+// copy, against its ID and content hash.
+func checkFiles(sv ServerVersion, got *serverapi.VersionWithFiles) error {
+	if got.ID != sv.ID {
+		return fmt.Errorf("%w: the server answered version %s for %s", ErrVersionRejected, local.ShortID(got.ID), local.ShortID(sv.ID))
+	}
+	if strings.TrimSpace(got.Manifest) == "" || strings.TrimSpace(got.Lock) == "" {
+		return fmt.Errorf("%w: server version %s has no pixi.toml or no pixi.lock", ErrVersionRejected, local.ShortID(sv.ID))
+	}
+	want := artifact.VersionID(artifact.VersionInputs{
+		Base:      sv.BaseVersionID,
+		Manifest:  got.Manifest,
+		Lock:      got.Lock,
+		Author:    sv.Author,
+		CreatedAt: sv.CreatedAt,
+	})
+	if want != sv.ID {
+		return fmt.Errorf("%w: server version %s: its base, files, author and creation time hash to %s", ErrVersionRejected, local.ShortID(sv.ID), local.ShortID(want))
+	}
+	if hash := contenthash.Hash(got.Manifest, got.Lock); hash != sv.ContentHash {
+		return fmt.Errorf("%w: server version %s: its files hash to %s, not %s", ErrVersionRejected, local.ShortID(sv.ID), hash, sv.ContentHash)
+	}
+	return nil
+}
+
+// linkError turns the server's answer that the link's project does not
+// exist, or that the user cannot view it, into ErrServerProjectGone or
+// ErrForbidden, and marks the link gone or denied. A 404 that names a
+// version (VersionNotFoundDetails) is about the version, not the project,
+// and is returned as it is, as is every other error.
+func (s *Service) linkError(ctx context.Context, link *ProjectLink, err error) error {
+	var se *ServerError
+	if err == nil || !errors.As(err, &se) {
+		return err
+	}
+	var status string
+	switch {
+	case se.Status == http.StatusNotFound && se.Code == string(serverapi.ErrorCodeNotFound) && se.Details["version_id"] == nil:
+		status, err = linkGone, fmt.Errorf("%w: %s", ErrServerProjectGone, se.Host)
+	case se.Status == http.StatusForbidden && se.Code == string(serverapi.ErrorCodeForbidden):
+		status, err = linkDenied, fmt.Errorf("%w: %s", ErrForbidden, se.Host)
+	default:
+		return err
+	}
+	// Bookkeeping, as the connection's state is: it is written when the
+	// caller's context has ended.
+	if merr := markLink(s.db.WithContext(context.WithoutCancel(ctx)), link.ID, status, s.now()); merr != nil {
+		return errors.Join(err, merr)
+	}
+	return err
+}
+
+// serverVersionOf is the copy's row for a version the server returned,
+// without its link and files.
+func serverVersionOf(v serverapi.Version) ServerVersion {
+	return ServerVersion{
+		ID:            v.ID,
+		BaseVersionID: v.BaseVersionID,
+		ContentHash:   v.ContentHash,
+		Author:        v.Author,
+		Description:   v.Description,
+		CreatedAt:     v.CreatedAt.UTC().Truncate(time.Microsecond),
+		PushedBy:      v.PushedBy.Username,
+		PushedAt:      v.PushedAt.UTC(),
+	}
+}
+
+// serverPublicationOf is the copy's row for a record the server returned,
+// without its link.
+func serverPublicationOf(p serverapi.Publication) ServerPublication {
+	return ServerPublication{
+		Host:       p.Host,
+		Repository: p.Repository,
+		Tag:        p.Tag,
+		VersionID:  p.VersionID,
+		Digest:     p.Digest,
+		ReportedBy: p.ReportedBy.Username,
+		ReportedAt: p.ReportedAt.UTC(),
+	}
+}

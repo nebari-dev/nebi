@@ -1,9 +1,13 @@
 // Package server is the client SDK for the nebi server this machine is
 // connected to (https://github.com/nebari-dev/nebi/issues/734): the one
-// connection, its tokens and every call the client makes to a nebi server.
-// Later parts add the copy of the server project list, import from a
-// server, and the links, push and pull of
-// https://github.com/nebari-dev/nebi/issues/733.
+// connection, its tokens and every call the client makes to a nebi server;
+// and what this machine knows about the server projects its local projects
+// are linked to (https://github.com/nebari-dev/nebi/issues/733): the links,
+// the copy of each server's line with its tags and publication records,
+// the refresh that updates the copy, and the sync state and tag state
+// computed from it (link.go, refresh.go, sync.go). Later parts add the copy
+// of the server project list, import from a server, and push, pull and
+// rebase.
 //
 // Every call to a nebi server goes through the client generated from
 // internal/server/api/openapi.yaml, in the subpackage serverapi, over an
@@ -98,10 +102,10 @@ func (c *Connection) SignedInAs() string {
 	return c.Username
 }
 
-// Migrate creates the client_server_connections table when it is missing.
-// It is idempotent.
+// Migrate creates the tables of the connection, the links and the copies
+// of the servers' lines when they are missing. It is idempotent.
 func Migrate(db *gorm.DB) error {
-	for _, model := range []any{&Connection{}} {
+	for _, model := range []any{&Connection{}, &ProjectLink{}, &ServerVersion{}, &ServerTag{}, &ServerPublication{}} {
 		if db.Migrator().HasTable(model) {
 			continue
 		}
@@ -115,10 +119,11 @@ func Migrate(db *gorm.DB) error {
 // Options configures a Service. DB and Secrets are required.
 type Options struct {
 	DB *gorm.DB
-	// Local is the project SDK over the same database. An import creates
-	// its project through it. Nothing in the connection needs it, so it
-	// may be nil until the parts that import are built. sdk/local does not
-	// import this package.
+	// Local is the project SDK over the same database. The sync state
+	// reads the project's versions through it, and an import creates its
+	// project through it. Nothing in the connection needs it, so a service
+	// that only connects may leave it nil; GetSync, ListVersions and
+	// Refresh then fail. sdk/local does not import this package.
 	Local *local.Service
 	// Secrets keeps the connection's tokens, under secrets.ServerAccessKey
 	// and secrets.ServerRefreshKey of the connection's ID. The composition
@@ -136,6 +141,21 @@ type Options struct {
 	HTTPClient *http.Client
 	// Now is the clock. Nil uses time.Now.
 	Now func() time.Time
+	// Publications returns the project's publications that are in state
+	// "published" on this machine. The composition roots fill it from
+	// sdk/registry, so this package does not import that package. Nil
+	// means the machine has none.
+	Publications func(ctx context.Context, projectID uuid.UUID) ([]PublishedRef, error)
+}
+
+// PublishedRef is one reference a version is published under on this
+// machine.
+type PublishedRef struct {
+	VersionID  string
+	Host       string
+	Repository string
+	Tag        string
+	Digest     string
 }
 
 // DefaultHTTPTimeout is the limit on a whole request, the reading of its
@@ -176,6 +196,8 @@ type Service struct {
 	// providerHTTP is for the calls to an identity provider.
 	providerHTTP *http.Client
 	now          func() time.Time
+	// publications is Options.Publications.
+	publications func(ctx context.Context, projectID uuid.UUID) ([]PublishedRef, error)
 
 	// maxResponseBytes caps the body of every response from a server.
 	maxResponseBytes int64
@@ -244,6 +266,7 @@ func New(opts Options) (*Service, error) {
 		http:             &serverClient,
 		providerHTTP:     &providerClient,
 		now:              now,
+		publications:     opts.Publications,
 		maxResponseBytes: defaultMaxResponseBytes,
 		connMu:           newCtxMutex(),
 		credMu:           newCtxMutex(),

@@ -16,10 +16,12 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/glebarez/sqlite"
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
 	"github.com/nebari-dev/nebi/internal/auth/authtest"
+	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/secrets"
 	"github.com/nebari-dev/nebi/internal/server/api/apigen"
 	"github.com/nebari-dev/nebi/internal/server/api/apitest"
@@ -32,7 +34,8 @@ const testClientID = "nebi"
 var alice = authtest.Identity{Subject: "sub-alice", Username: "alice", Email: "alice@example.com", EmailVerified: true}
 
 // openTestDB opens a fresh SQLite file database, as setup.OpenDatabase
-// opens the client database, with this package's tables.
+// opens the client database, with the tables of sdk/local and of this
+// package.
 func openTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "nebi.db")
@@ -47,6 +50,9 @@ func openTestDB(t *testing.T) *gorm.DB {
 		t.Fatalf("sql db: %v", err)
 	}
 	t.Cleanup(func() { sqlDB.Close() })
+	if err := local.Migrate(db); err != nil {
+		t.Fatalf("migrate sdk/local: %v", err)
+	}
 	if err := Migrate(db); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
@@ -171,6 +177,11 @@ type harness struct {
 	clock *clock
 	net   *network
 	svc   *Service
+	// local and publications are the Options.Local and
+	// Options.Publications of the services newService builds; see
+	// newLinkHarness.
+	local        *local.Service
+	publications func(ctx context.Context, projectID uuid.UUID) ([]PublishedRef, error)
 }
 
 func newHarness(t *testing.T) *harness {
@@ -189,10 +200,12 @@ func newHarnessWithStore(t *testing.T, kind string) *harness {
 func (h *harness) newService() *Service {
 	h.t.Helper()
 	svc, err := New(Options{
-		DB:         h.db,
-		Secrets:    h.store,
-		HTTPClient: &http.Client{Transport: h.net, Timeout: 20 * time.Second},
-		Now:        h.clock.Now,
+		DB:           h.db,
+		Local:        h.local,
+		Secrets:      h.store,
+		HTTPClient:   &http.Client{Transport: h.net, Timeout: 20 * time.Second},
+		Now:          h.clock.Now,
+		Publications: h.publications,
 	})
 	if err != nil {
 		h.t.Fatal(err)

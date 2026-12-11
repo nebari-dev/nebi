@@ -50,6 +50,19 @@ var (
 	// ErrSignInApproved: CancelSignIn came too late. The sign-in was
 	// approved and its connection is stored, and kept.
 	ErrSignInApproved = errors.New("the sign-in was already approved, and the connection is stored")
+
+	// ErrNotLinked: the project has no link on the connected server.
+	ErrNotLinked = errors.New("the project is not linked to a project on the connected server")
+	// ErrServerProjectGone: the linked project no longer exists on the
+	// server. The link is kept and marked gone; removing it is up to the
+	// user.
+	ErrServerProjectGone = errors.New("the linked project no longer exists on the server")
+	// ErrForbidden: the signed-in user cannot view or edit the server
+	// project. A refresh marks the link denied.
+	ErrForbidden = errors.New("the signed-in user has no access to the project on the server")
+	// ErrVersionRejected: the server refused a version's IDs, creation time
+	// or files, or a version read from the server does not match its ID.
+	ErrVersionRejected = errors.New("a version was rejected")
 )
 
 // ServerError is an answer of the server with a status of 400 or more that

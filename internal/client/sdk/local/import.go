@@ -84,8 +84,11 @@ type ImportRequest struct {
 	// import job, calls record once for each version, oldest first, as the
 	// version arrives, and returns the ID of the version whose files go
 	// into the project directory: one of the versions it recorded. It
-	// writes its progress to log. An error, from it or returned to it by
-	// record, fails the import and becomes the job's error, wrapped.
+	// writes its progress to log. An error from it fails the import and
+	// becomes the job's error, wrapped. So does the first error record
+	// returns to it, whatever FetchLine does with it: the import fails with
+	// that error even when FetchLine returns nil, and joined with what
+	// FetchLine returns when that does not wrap it.
 	//
 	// record records one version as it was given, with origin pulled, as
 	// RecordPulledVersion does, in a transaction of its own, so neither
@@ -95,8 +98,9 @@ type ImportRequest struct {
 	// (ErrVersionIDMismatch), one that is not based on the version
 	// recorded before it, or that has a base when it is the first
 	// (ErrBaseNotLatest), one that lacks a file (ErrInvalidManifest,
-	// ErrInvalidRequest), any call once ctx is done (ctx's error), and any
-	// call after FetchLine has returned (ErrInvalidRequest). Calls are
+	// ErrInvalidRequest), any call once ctx is done (ctx's error), any
+	// call after it has returned an error (that first error, wrapped), and
+	// any call after FetchLine has returned (ErrInvalidRequest). Calls are
 	// serialized.
 	FetchLine func(ctx context.Context, log io.Writer, record func(PulledVersion) error) (checkout string, err error)
 	// Completed, when set, runs inside the transaction that ends an import
@@ -488,7 +492,12 @@ func (s *Service) importLine(ctx context.Context, projectID uuid.UUID, dir strin
 		defer line.close()
 		return req.FetchLine(ctx, log, line.record)
 	}()
-	ids := line.recorded()
+	ids, recordErr := line.recorded()
+	// The first error record returned fails the import, also when FetchLine
+	// went on without it.
+	if recordErr != nil && !errors.Is(err, recordErr) {
+		err = errors.Join(recordErr, err)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -532,6 +541,7 @@ type recordLine struct {
 
 	mu     sync.Mutex
 	ids    []string
+	err    error // the first error record returned
 	closed bool
 }
 
@@ -547,6 +557,19 @@ func (l *recordLine) record(pv PulledVersion) error {
 	if l.closed {
 		return fmt.Errorf("%w: version %s was given after FetchLine returned", ErrInvalidRequest, ShortID(pv.ID))
 	}
+	if l.err != nil {
+		return fmt.Errorf("version %s was given after the line failed: %w", ShortID(pv.ID), l.err)
+	}
+	err := l.recordOne(pv)
+	if err != nil {
+		l.err = err
+	}
+	return err
+}
+
+// recordOne is record once the line is known to be open and not failed.
+// Call it with l.mu held.
+func (l *recordLine) recordOne(pv PulledVersion) error {
 	if err := l.ctx.Err(); err != nil {
 		return err
 	}
@@ -573,11 +596,12 @@ func (l *recordLine) close() {
 	l.closed = true
 }
 
-// recorded returns the IDs recorded, oldest first.
-func (l *recordLine) recorded() []string {
+// recorded returns the IDs recorded, oldest first, and the first error
+// record returned.
+func (l *recordLine) recorded() ([]string, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return slices.Clone(l.ids)
+	return slices.Clone(l.ids), l.err
 }
 
 // checkOutImported writes the files of the imported version to write into

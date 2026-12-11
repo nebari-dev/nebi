@@ -288,6 +288,8 @@ func TestImportLineFailureLeavesNothing(t *testing.T) {
 
 	tampered := slices.Clone(line)
 	tampered[1].Lock += "# changed on the way\n"
+	tamperedLast := line[2]
+	tamperedLast.Lock += "# changed on the way\n"
 	skipped := []PulledVersion{line[0], line[2]}
 	withBase := slices.Clone(line[1:])
 	stale := pulledOn(&line[2].ID, "stale", "alice", time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC))
@@ -315,6 +317,12 @@ func TestImportLineFailureLeavesNothing(t *testing.T) {
 		}, want: errFetch.Error()},
 		{name: "after the last version", fetch: (&lineFetch{line: line, err: errFetch}).fetch, want: errFetch.Error()},
 		{name: "a version that does not match its ID", fetch: (&lineFetch{line: tampered, checkout: line[2].ID}).fetch, want: ErrVersionIDMismatch.Error()},
+		{name: "a record error FetchLine ignores", fetch: func(_ context.Context, _ io.Writer, record func(PulledVersion) error) (string, error) {
+			for _, pv := range []PulledVersion{line[0], line[1], tamperedLast} {
+				_ = record(pv)
+			}
+			return line[1].ID, nil
+		}, want: ErrVersionIDMismatch.Error()},
 		{name: "a version whose base was not recorded", fetch: (&lineFetch{line: skipped, checkout: line[2].ID}).fetch, want: ErrBaseNotLatest.Error()},
 		{name: "a first version with a base", fetch: (&lineFetch{line: withBase, checkout: line[2].ID}).fetch, want: ErrBaseNotLatest.Error()},
 		{name: "an empty line", fetch: (&lineFetch{checkout: line[0].ID}).fetch, want: ErrNoVersions.Error()},
@@ -831,5 +839,43 @@ func TestImportLineAgain(t *testing.T) {
 		for _, pv := range line {
 			h.wantPulled(p, pv)
 		}
+	}
+}
+
+// The first error record returns fails the import, also when FetchLine
+// does not return it, and every later call to record is refused with it,
+// so a line with a version missing in the middle is never recorded.
+func TestImportLineKeepsTheFirstRecordError(t *testing.T) {
+	h := newHarness(t)
+	line := serverLine(3)
+	tampered := line[1]
+	tampered.Lock += "# changed on the way\n"
+	var later []error
+	req := lineRequest("from-server", func(_ context.Context, _ io.Writer, record func(PulledVersion) error) (string, error) {
+		if err := record(line[0]); err != nil {
+			return "", err
+		}
+		if err := record(tampered); !errors.Is(err, ErrVersionIDMismatch) {
+			return "", fmt.Errorf("record(tampered) = %v, want ErrVersionIDMismatch", err)
+		}
+		// The genuine version would chain on the first one, but the line
+		// has already failed.
+		for _, pv := range line[1:] {
+			later = append(later, record(pv))
+		}
+		return line[0].ID, nil
+	})
+	p, job := h.mustImport(req)
+	if job.Status != jobs.StatusFailed || !strings.Contains(job.Error, ErrVersionIDMismatch.Error()) {
+		t.Fatalf("job = %s %q, want failed with %q", job.Status, job.Error, ErrVersionIDMismatch)
+	}
+	for i, err := range later {
+		if !errors.Is(err, ErrVersionIDMismatch) {
+			t.Errorf("record after the error, call %d: %v, want the first error", i+1, err)
+		}
+	}
+	h.assertLineGone(p.ID)
+	if n := len(h.versions.inserts()); n != 1 {
+		t.Errorf("%d versions inserted, want only the first", n)
 	}
 }

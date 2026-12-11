@@ -10,12 +10,24 @@ import (
 	"testing"
 )
 
+// serviceMethodsWithoutCaller are the exported methods of Service that
+// take no Caller, each with the reason it needs none. Every other exported
+// method of Service must take one. An entry is a decision: add one only
+// for a method that cannot read or change a project.
+var serviceMethodsWithoutCaller = map[string]string{
+	"SignIn":     "it makes the Caller, from the claims of a verified token",
+	"LoadCaller": "it makes the Caller, from the ID of a user whose token SignIn has applied",
+	"Anonymous":  "it makes the Caller of a server with authentication disabled",
+}
+
 // TestNoWayAround checks acceptance criterion "No way around" of
-// https://github.com/nebari-dev/nebi/issues/737: every exported function
-// or method of core that takes a project ID also takes a Caller, so no
-// function reads or changes a project without the role check. It reads
-// the package's source, so a function a later part adds is checked
-// without being listed here.
+// https://github.com/nebari-dev/nebi/issues/737: every exported method of
+// Service takes a Caller, except those in serviceMethodsWithoutCaller, so
+// no method reads or changes a project without the role check, whatever
+// its parameters are called. Every other exported function or method of
+// core that takes a project ID also takes a Caller. It reads the package's
+// source, so a function a later part adds is checked without being listed
+// here.
 func TestNoWayAround(t *testing.T) {
 	paths, err := filepath.Glob("*.go")
 	if err != nil {
@@ -36,8 +48,12 @@ func TestNoWayAround(t *testing.T) {
 	if len(files) == 0 {
 		t.Fatal("no source files")
 	}
-	for _, v := range projectFuncsWithoutCaller(files) {
-		t.Errorf("%s takes a project ID and no Caller: it must take the caller and check its role first", v)
+	missing, stale := funcsWithoutCaller(files, serviceMethodsWithoutCaller)
+	for _, v := range missing {
+		t.Errorf("%s takes no Caller: it must take the caller and check its role first, or be listed in serviceMethodsWithoutCaller with the reason it needs none", v)
+	}
+	for _, v := range stale {
+		t.Errorf("serviceMethodsWithoutCaller lists %s, which is not an exported method of Service without a Caller: remove it", v)
 	}
 }
 
@@ -50,40 +66,59 @@ type Project struct{ ID string }
 type PushRequest struct{ ProjectID uuid.UUID; Files []string }
 type Wrapper struct{ Req PushRequest }
 type Service struct{}
+type Other struct{}
 type hidden struct{}
 
 func (s *Service) Good(ctx context.Context, caller Caller, projectID uuid.UUID) error
 func (s *Service) GoodPointer(c *Caller, p Project) error
+func (s Service) ByValue(ctx context.Context, c Caller) error
+func (s *Service) Allowed(ctx context.Context, userID uuid.UUID) error
+func (s *Service) AllowedWithCaller(ctx context.Context, c Caller) error
 func (s *Service) NoProject(ctx context.Context, userID uuid.UUID) error
+func (s *Service) Delete(ctx context.Context, id uuid.UUID) error
+func (s *Service) Rename(ctx context.Context, name string) error
+func (s Service) Close() error
 func (s *Service) unexported(projectID uuid.UUID) error
 func (h hidden) Exported(projectID uuid.UUID) error
 func (s *Service) ByID(ctx context.Context, projectID uuid.UUID) error
-func (s *Service) ByIDs(projectIDs []uuid.UUID) error
-func (s *Service) ByName(ctx context.Context, project string) error
 func (s *Service) ByStruct(req PushRequest) error
-func (s *Service) ByNestedStruct(w *Wrapper) error
-func (s *Service) ByProject(p *Project) error
-func (s *Service) Grouped(a, projectID uuid.UUID) error
+func (o Other) ByNestedStruct(w *Wrapper) error
+func (o *Other) ByProject(p *Project) error
+func (o Other) ByName(ctx context.Context, project string) error
+func (o Other) NoProject(id uuid.UUID) error
 func Delete(id uuid.UUID, project Project) error
+func Open(dsn string) error
 `
 	f, err := parser.ParseFile(token.NewFileSet(), "src.go", src, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := projectFuncsWithoutCaller([]*ast.File{f})
-	want := []string{"Delete", "Service.ByID", "Service.ByIDs", "Service.ByName", "Service.ByNestedStruct", "Service.ByProject", "Service.ByStruct", "Service.Grouped"}
-	if !slices.Equal(got, want) {
-		t.Errorf("found %v, want %v", got, want)
+	allowed := map[string]string{"Allowed": "a reason", "AllowedWithCaller": "a reason", "Gone": "a reason"}
+	missing, stale := funcsWithoutCaller([]*ast.File{f}, allowed)
+	want := []string{
+		"Delete", "Other.ByName", "Other.ByNestedStruct", "Other.ByProject",
+		"Service.ByID", "Service.ByStruct", "Service.Close", "Service.Delete", "Service.NoProject", "Service.Rename",
+	}
+	if !slices.Equal(missing, want) {
+		t.Errorf("found %v, want %v", missing, want)
+	}
+	if want := []string{"AllowedWithCaller", "Gone"}; !slices.Equal(stale, want) {
+		t.Errorf("stale %v, want %v", stale, want)
 	}
 }
 
-// projectFuncsWithoutCaller returns, sorted, the exported functions and
-// the exported methods of exported types that take a project ID and no
-// Caller. A parameter takes a project ID when its name contains "project"
-// and its type is an ID (uuid.UUID, a string, or a pointer or slice of
-// one), or when its type is Project or a struct of the package with a
-// field that does, at any depth.
-func projectFuncsWithoutCaller(files []*ast.File) []string {
+// funcsWithoutCaller returns, sorted, what takes no Caller and must:
+//
+//   - every exported method of Service whose name is not in allowed;
+//   - every other exported function, and exported method of an exported
+//     type, that takes a project ID. A parameter takes a project ID when
+//     its name contains "project" and its type is an ID (uuid.UUID, a
+//     string, or a pointer or slice of one), or when its type is Project
+//     or a struct of the package with a field that does, at any depth.
+//
+// It also returns, sorted, the names in allowed that are not an exported
+// method of Service without a Caller.
+func funcsWithoutCaller(files []*ast.File, allowed map[string]string) (missing, stale []string) {
 	structs := map[string]*ast.StructType{}
 	for _, f := range files {
 		ast.Inspect(f, func(n ast.Node) bool {
@@ -148,14 +183,14 @@ func projectFuncsWithoutCaller(files []*ast.File) []string {
 		return ok && id.Name == "Caller"
 	}
 
-	var out []string
+	withoutCaller := map[string]bool{} // exported methods of Service
 	for _, f := range files {
 		for _, decl := range f.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || !fn.Name.IsExported() {
 				continue
 			}
-			name := fn.Name.Name
+			name, recvType := fn.Name.Name, ""
 			if fn.Recv != nil {
 				recv := fn.Recv.List[0].Type
 				if s, ok := recv.(*ast.StarExpr); ok {
@@ -168,7 +203,7 @@ func projectFuncsWithoutCaller(files []*ast.File) []string {
 				if !ok || !id.IsExported() {
 					continue
 				}
-				name = id.Name + "." + name
+				recvType = id.Name
 			}
 			takesProject, takesCaller := false, false
 			for _, field := range fn.Type.Params.List {
@@ -185,11 +220,26 @@ func projectFuncsWithoutCaller(files []*ast.File) []string {
 					}
 				}
 			}
-			if takesProject && !takesCaller {
-				out = append(out, name)
+			switch {
+			case takesCaller:
+			case recvType == "Service":
+				withoutCaller[name] = true
+				if _, ok := allowed[name]; !ok {
+					missing = append(missing, "Service."+name)
+				}
+			case takesProject && recvType != "":
+				missing = append(missing, recvType+"."+name)
+			case takesProject:
+				missing = append(missing, name)
 			}
 		}
 	}
-	slices.Sort(out)
-	return out
+	for name := range allowed {
+		if !withoutCaller[name] {
+			stale = append(stale, name)
+		}
+	}
+	slices.Sort(missing)
+	slices.Sort(stale)
+	return missing, stale
 }

@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -206,6 +207,7 @@ func New(opts Options) (*Service, error) {
 	serverClient, providerClient := *base, *base
 	serverClient.CheckRedirect = refuseRedirect
 	providerClient.CheckRedirect = providerRedirect
+	providerClient.Transport = cappedTransport{next: base.Transport, max: maxProviderResponseBytes}
 	now := opts.Now
 	if now == nil {
 		now = time.Now
@@ -228,12 +230,40 @@ func New(opts Options) (*Service, error) {
 	return s, nil
 }
 
+// cappedTransport caps the body of every response at max bytes. A read
+// past it fails with errResponseTooLarge. The responses from a nebi
+// server are capped by the doer instead, which knows the server's host.
+type cappedTransport struct {
+	// next sends the request; nil is http.DefaultTransport.
+	next http.RoundTripper
+	max  int64
+}
+
+func (t cappedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	next := t.next
+	if next == nil {
+		next = http.DefaultTransport
+	}
+	resp, err := next.RoundTrip(r)
+	if err != nil {
+		return nil, err
+	}
+	resp.Body = &limitedBody{rc: resp.Body, left: t.max, host: strings.ToLower(r.URL.Host)}
+	return resp, nil
+}
+
 // refuseRedirect makes a redirect the answer to a call to a nebi server.
 // The API has no redirects, and Go would send the Authorization header on
 // to the same host on another port or scheme, and to a subdomain. The
 // answer, a status below 400 that is not a success, is
 // ErrUnsupportedServer (see apiClient.check).
 func refuseRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+// maxProviderResponseBytes caps the body of a response from an identity
+// provider: a discovery document, a device authorization or tokens, a few
+// KiB each. The issuer is whatever the auth/config of the URL the user
+// typed names, so its answers are capped as a server's are.
+const maxProviderResponseBytes = 1 << 20
 
 // maxProviderRedirects is how many redirects a GET to an identity provider
 // follows, as many as Go follows by default.

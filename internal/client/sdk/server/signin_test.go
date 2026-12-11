@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -303,6 +304,50 @@ func TestSignInExpired(t *testing.T) {
 	}
 	_, err = h.svc.WaitSignIn(ctx, signIn.ID)
 	mustErr(t, err, ErrSignInExpired)
+	h.assertNothingStored()
+}
+
+// TestProviderResponseSizeLimit: a response of the identity provider over
+// the limit is refused, also a discovery document that is valid JSON.
+func TestProviderResponseSizeLimit(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	ctx := ctxT(t)
+	padding := strings.Repeat(" ", maxProviderResponseBytes)
+	var idp *httptest.Server
+	idp = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"issuer":                        idp.URL,
+				"authorization_endpoint":        idp.URL + "/auth",
+				"token_endpoint":                idp.URL + "/token",
+				"device_authorization_endpoint": idp.URL + "/device",
+				"jwks_uri":                      idp.URL + "/keys",
+			})
+			_, _ = w.Write([]byte(padding))
+		case "/device":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"device_code": "dc", "user_code": "CODE", "verification_uri": idp.URL + "/activate",
+				"expires_in": 600, "interval": 1,
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(idp.Close)
+	srv := apitest.NewServer(t, &apitest.Stub{
+		GetAuthConfigFunc: func(context.Context, apigen.GetAuthConfigRequestObject) (apigen.GetAuthConfigResponseObject, error) {
+			return apigen.GetAuthConfig200JSONResponse{Type: apigen.AuthTypeOIDC, IssuerURL: idp.URL, ClientID: testClientID}, nil
+		},
+	})
+
+	signIn, err := h.svc.StartSignIn(ctx, srv.URL)
+	if err == nil {
+		_ = h.svc.CancelSignIn(ctx, signIn.ID)
+	}
+	mustErr(t, err, ErrUnsupportedServer)
 	h.assertNothingStored()
 }
 

@@ -1,11 +1,5 @@
 package api
 
-import (
-	"context"
-
-	"github.com/nebari-dev/nebi/internal/server/api/apigen"
-)
-
 // notBuilt answers the operations that are in openapi.yaml and not built
 // yet with a 501 not_implemented, after authenticating them like any other
 // route (assumption 28 of https://github.com/nebari-dev/nebi/issues/737).
@@ -17,19 +11,6 @@ import (
 // build an operation listed here, add its method on *handlers in a file of
 // its own and delete it here: TestNotBuilt fails while both exist, and
 // checks that exactly the methods here answer 501.
+//
+// Every operation of the spec is built, so it has no method now.
 type notBuilt struct{}
-
-// ListProjects is built by the server part of https://github.com/nebari-dev/nebi/issues/734.
-func (notBuilt) ListProjects(context.Context, apigen.ListProjectsRequestObject) (apigen.ListProjectsResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// GetProject is built by the server part of https://github.com/nebari-dev/nebi/issues/734.
-func (notBuilt) GetProject(context.Context, apigen.GetProjectRequestObject) (apigen.GetProjectResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// DeleteProject is built by the server part of https://github.com/nebari-dev/nebi/issues/734.
-func (notBuilt) DeleteProject(context.Context, apigen.DeleteProjectRequestObject) (apigen.DeleteProjectResponseObject, error) {
-	return nil, errNotImplemented
-}

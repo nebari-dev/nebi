@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	"github.com/nebari-dev/nebi/internal/client/secrets"
@@ -319,6 +320,56 @@ func TestConnectReplaces(t *testing.T) {
 	}
 	if h.store.Len() != 0 || emptied.Load() != 1 {
 		t.Errorf("after replacing: %d secrets, copy emptied %d times", h.store.Len(), emptied.Load())
+	}
+}
+
+// TestOldTokensDeletedLater: a replace whose old tokens cannot be deleted
+// still succeeds, and the deletion is tried again at the next connect or
+// disconnect.
+func TestOldTokensDeletedLater(t *testing.T) {
+	t.Parallel()
+	ts := newTestServer(t, apigen.AuthTypeOIDC)
+	none := newTestServer(t, apigen.AuthTypeNone)
+
+	for _, next := range []string{"disconnect", "connect"} {
+		t.Run(next, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			ctx := ctxT(t)
+			first, err := h.svc.Connect(ctx, ConnectRequest{URL: ts.URL(), Token: ts.idp.Token(alice)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.store.FailDelete(errStoreBroken)
+			second, err := h.svc.Connect(ctx, ConnectRequest{URL: ts.URL(), Token: ts.idp.Token(alice)})
+			if err != nil {
+				t.Fatalf("a replace whose old tokens cannot be deleted: %v", err)
+			}
+			if _, ok := h.store.Stored(secrets.ServerAccessKey(first.ID)); !ok {
+				t.Fatal("the store deleted a token while it fails")
+			}
+			h.store.FailDelete(nil)
+
+			switch next {
+			case "disconnect":
+				if err := h.svc.Disconnect(ctx); err != nil {
+					t.Fatal(err)
+				}
+				h.assertNothingStored()
+			case "connect":
+				if _, err := h.svc.Connect(ctx, ConnectRequest{URL: none.URL()}); err != nil {
+					t.Fatal(err)
+				}
+				for _, id := range []uuid.UUID{first.ID, second.ID} {
+					if _, ok := h.store.Stored(secrets.ServerAccessKey(id)); ok {
+						t.Errorf("the token of connection %s is still stored", id)
+					}
+				}
+				if n := h.store.Len(); n != 0 {
+					t.Errorf("%d secrets stored after the next connect, want none", n)
+				}
+			}
+		})
 	}
 }
 

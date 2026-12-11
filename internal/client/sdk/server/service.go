@@ -150,6 +150,10 @@ type Service struct {
 	// its tokens: connecting, a sign-in that stores its connection, and
 	// disconnecting.
 	connMu ctxMutex
+	// orphans are the IDs of connections that are not stored and whose
+	// tokens the secret store could not delete. connMu guards it; the next
+	// Connect, sign-in or Disconnect of this process deletes them.
+	orphans map[uuid.UUID]bool
 
 	// credMu guards cred, the credentials in memory, and retired. It is
 	// never held across a network call: a refresh runs without it, and
@@ -205,6 +209,7 @@ func New(opts Options) (*Service, error) {
 		connMu:           newCtxMutex(),
 		credMu:           newCtxMutex(),
 		retired:          map[uuid.UUID]bool{},
+		orphans:          map[uuid.UUID]bool{},
 	}
 	s.emptyProjects = s.emptyProjectCopy
 	s.refreshProjects = s.refreshProjectsAfterConnect

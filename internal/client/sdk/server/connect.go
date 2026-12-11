@@ -207,13 +207,19 @@ func (s *Service) checkSecretStore() error {
 // nothing is kept; if the row cannot be written, the tokens are deleted.
 // The old connection's tokens are deleted after the new connection is
 // stored, and after its credentials are retired in memory, so that a
-// refresh of them that is in flight cannot save them again: a failure to
-// delete them does not fail the connect.
+// refresh of them that is in flight cannot save them again. A failure to
+// delete them does not fail the connect: the new connection works. The
+// deletion is tried again at the next Connect, sign-in or Disconnect of
+// this process (see deleteOrphansLocked). Tokens that are still not
+// deleted when the process ends stay in the secret store under the ID of a
+// connection that no longer exists: nothing reads them again, and nothing
+// deletes them, because the store cannot list its keys.
 func (s *Service) storeConnection(ctx context.Context, conn *Connection, cred *credentials, from *pendingSignIn) error {
 	if err := s.connMu.lock(ctx); err != nil {
 		return err
 	}
 	defer s.connMu.unlock()
+	s.deleteOrphansLocked()
 	if from != nil && !s.isPendingSignIn(from) {
 		return fmt.Errorf("%w: it was cancelled, or replaced by a newer sign-in, a connect or a disconnect", ErrSignInNotFound)
 	}
@@ -239,6 +245,7 @@ func (s *Service) storeConnection(ctx context.Context, conn *Connection, cred *c
 		err = fmt.Errorf("storing the server connection: %w", err)
 		if conn.Auth != AuthNone {
 			if delErr := s.deleteTokens(conn.ID); delErr != nil {
+				s.orphans[conn.ID] = true
 				err = errors.Join(err, delErr)
 			}
 		}
@@ -261,7 +268,9 @@ func (s *Service) storeConnection(ctx context.Context, conn *Connection, cred *c
 	s.credMu.unlock()
 	for _, o := range old {
 		if o.Auth != AuthNone {
-			_ = s.deleteTokens(o.ID)
+			if err := s.deleteTokens(o.ID); err != nil {
+				s.orphans[o.ID] = true
+			}
 		}
 	}
 	if from == nil {
@@ -271,7 +280,7 @@ func (s *Service) storeConnection(ctx context.Context, conn *Connection, cred *c
 }
 
 // putTokens stores cred's access token, and its refresh token when it has
-// one. If either cannot be stored, neither is kept.
+// one. If either cannot be stored, neither is kept. s.connMu must be held.
 func (s *Service) putTokens(id uuid.UUID, cred *credentials) error {
 	err := s.secrets.Set(secrets.ServerAccessKey(id), cred.access)
 	if err == nil && cred.refresh != "" {
@@ -282,9 +291,21 @@ func (s *Service) putTokens(id uuid.UUID, cred *credentials) error {
 	}
 	err = secretStoreError("storing", err)
 	if delErr := s.deleteTokens(id); delErr != nil {
+		s.orphans[id] = true
 		err = errors.Join(err, delErr)
 	}
 	return err
+}
+
+// deleteOrphansLocked tries again to delete the tokens of connections that
+// are no longer stored, and forgets each one it deletes. s.connMu must be
+// held.
+func (s *Service) deleteOrphansLocked() {
+	for id := range s.orphans {
+		if s.deleteTokens(id) == nil {
+			delete(s.orphans, id)
+		}
+	}
 }
 
 // deleteTokens deletes both tokens of the connection with id. Deleting one
@@ -362,6 +383,7 @@ func (s *Service) Disconnect(ctx context.Context) error {
 		return err
 	}
 	defer s.connMu.unlock()
+	s.deleteOrphansLocked()
 	conn, err := readConnection(s.db.WithContext(ctx))
 	if err != nil {
 		return err

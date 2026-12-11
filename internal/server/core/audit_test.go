@@ -325,3 +325,39 @@ func TestAuditLogPaging(t *testing.T) {
 		}
 	})
 }
+
+// TestWriteAuditKeySpellings checks that the guard on detail keys
+// normalizes a key before it checks it, so the common spellings of a
+// token, a header or a manifest file are refused too, at any depth, and
+// that the keys core writes pass.
+func TestWriteAuditKeySpellings(t *testing.T) {
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		t.Parallel()
+		svc, db := d.Service(t, core.Options{})
+		actor := uuid.New()
+		for _, key := range []string{
+			"pixi.toml", "pixi.lock", "Pixi-Lock", "PIXI TOML", "Access Token", "id-token", "refresh.token",
+			"Bearer", "bearer_value", "Authorization", "AUTHORIZATION_HEADER", "jwt", "id-JWT", "Secret Key", "pass-word", "PixiLock", "accessToken",
+		} {
+			for _, details := range []core.Details{
+				{key: "x"},
+				{"files": map[string]any{key: "x"}},
+				{"files": []any{map[string]any{key: "x"}}},
+			} {
+				if err := core.WriteAudit(svc, actor, core.ActionVersionPush, core.TargetProject, "p", "n", details); err == nil {
+					t.Errorf("details %v were written", details)
+				}
+			}
+		}
+		if n := len(entries(t, db)); n != 0 {
+			t.Fatalf("%d refused entries were written", n)
+		}
+		ok := core.Details{
+			"user_id": "u", "username": "ada", "email": "a@example.com", "avatar_url": "https://img",
+			"issuer": issuer, "subject": "s", "name": "g", "built_in": true, "tag": "v1", "version": core.Change{Old: "a", New: "b"},
+		}
+		if err := core.WriteAudit(svc, actor, core.ActionVersionPush, core.TargetProject, "p", "n", ok); err != nil {
+			t.Errorf("the keys core writes were refused: %v", err)
+		}
+	})
+}

@@ -104,10 +104,24 @@ type Change struct {
 	New any `json:"new"`
 }
 
-// forbiddenDetailWords are words no key of an entry's details may contain:
-// an entry never holds a token or a manifest. It is a guard against a
-// mistake, not a proof.
-var forbiddenDetailWords = []string{"token", "manifest", "pixi_toml", "pixi_lock", "secret", "password"}
+// forbiddenDetailWords are words no key of an entry's details may contain,
+// once normalizeDetailKey has made it lowercase with no separators: an
+// entry never holds a token or a manifest. It is a guard against a
+// mistake, not a proof, and values are not checked.
+var forbiddenDetailWords = []string{
+	"token", "bearer", "authorization", "jwt", "secret", "password",
+	"manifest", "pixitoml", "pixilock",
+}
+
+// detailKeySeparators removes ".", "-", "_" and " " from a detail key.
+var detailKeySeparators = strings.NewReplacer(".", "", "-", "", "_", "", " ", "")
+
+// normalizeDetailKey is k lowercased with ".", "-", "_" and " " removed, so
+// "pixi.lock", "Pixi-Lock", "pixi_lock", "pixi lock" and "PixiLock" are
+// all "pixilock".
+func normalizeDetailKey(k string) string {
+	return detailKeySeparators.Replace(strings.ToLower(k))
+}
 
 // writeAudit writes one audit entry in t, the transaction of the change it
 // records, so that if it fails the change rolls back with it. It is the
@@ -147,7 +161,7 @@ func writeAudit(t tx, actor uuid.UUID, action Action, target auditTarget, detail
 }
 
 // forbiddenDetailKey returns the first key, at any depth of the JSON
-// object raw, that contains a forbidden word, or "".
+// object raw, that contains a forbidden word once normalized, or "".
 func forbiddenDetailKey(raw []byte) string {
 	var v any
 	if err := json.Unmarshal(raw, &v); err != nil {
@@ -158,9 +172,9 @@ func forbiddenDetailKey(raw []byte) string {
 		switch v := v.(type) {
 		case map[string]any:
 			for k, inner := range v {
-				lk := strings.ToLower(k)
+				nk := normalizeDetailKey(k)
 				for _, w := range forbiddenDetailWords {
-					if strings.Contains(lk, w) {
+					if strings.Contains(nk, w) {
 						return k
 					}
 				}

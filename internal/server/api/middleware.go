@@ -89,10 +89,16 @@ func (s *Server) recoverPanics(next http.Handler) http.Handler {
 // body_too_large, without reading it: at once when its Content-Length is
 // over the limit, and otherwise when a handler reads past the limit, which
 // http.MaxBytesReader stops.
+//
+// A request refused at once never reaches logRequests, which comes after
+// this middleware in the design's order, so its log line is written here,
+// in the same shape. It has no user ID, as authentication has not run.
 func (s *Server) limitBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.ContentLength > s.bodyLimit {
+			start := time.Now()
 			s.errors.write(w, r, errBodyTooLarge)
+			s.logRequest(r, http.StatusRequestEntityTooLarge, start, "")
 			return
 		}
 		if r.Body != nil && r.Body != http.NoBody {
@@ -128,17 +134,23 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 			case status == 0:
 				status = http.StatusOK
 			}
-			s.logger.LogAttrs(r.Context(), slog.LevelInfo, "request",
-				slog.String("method", r.Method),
-				slog.String("path", r.URL.Path),
-				slog.Int("status", status),
-				slog.Duration("duration", time.Since(start)),
-				slog.String("user_id", info.userID),
-			)
+			s.logRequest(r, status, start, info.userID)
 		}()
 		next.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), requestLogKey{}, info)))
 		completed = true
 	})
+}
+
+// logRequest writes the log line of a request that started at start and
+// was answered with status.
+func (s *Server) logRequest(r *http.Request, status int, start time.Time, userID string) {
+	s.logger.LogAttrs(r.Context(), slog.LevelInfo, "request",
+		slog.String("method", r.Method),
+		slog.String("path", r.URL.Path),
+		slog.Int("status", status),
+		slog.Duration("duration", time.Since(start)),
+		slog.String("user_id", userID),
+	)
 }
 
 // setSecurityHeaders sets the headers every response has.

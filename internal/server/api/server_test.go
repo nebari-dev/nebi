@@ -279,10 +279,25 @@ func TestBodyLimit(t *testing.T) {
 	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
 		t.Parallel()
 		srv := servertest.Start(t, d, servertest.Options{BodyLimit: 1024})
-		// The limit comes before authentication and routing.
+		// The limit comes before authentication and routing, and each
+		// refusal has its request log line.
 		for _, path := range []string{"/auth/me", "/auth/config", "/nope"} {
 			req := newRequest(t, http.MethodPost, srv.BaseURL+path, "", strings.NewReader(strings.Repeat("x", 1025)))
 			wantError(t, "POST "+path, send(t, srv, req), http.StatusRequestEntityTooLarge, apigen.ErrorCodeBodyTooLarge)
+			var logged int
+			for l := range strings.Lines(srv.Logs()) {
+				var m map[string]any
+				if err := json.Unmarshal([]byte(l), &m); err != nil {
+					t.Fatal(err)
+				}
+				if m["msg"] == "request" && m["method"] == "POST" && m["path"] == "/api/v1"+path &&
+					m["status"] == float64(http.StatusRequestEntityTooLarge) {
+					logged++
+				}
+			}
+			if logged != 1 {
+				t.Errorf("POST %s: %d request log lines with status 413, want 1:\n%s", path, logged, srv.Logs())
+			}
 		}
 		// A body within the limit is no refusal of its own.
 		req := newRequest(t, http.MethodGet, srv.BaseURL+"/auth/config", "", strings.NewReader(strings.Repeat("x", 1024)))

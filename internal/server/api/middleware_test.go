@@ -181,9 +181,14 @@ func TestLimitBody(t *testing.T) {
 	})
 
 	t.Run("Content-Length over the limit", func(t *testing.T) {
+		s, logs := bareServer(limit)
+		readAll := s.limitBody(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			t.Error("the handler ran")
+		}))
 		body := &countingReader{r: strings.NewReader(strings.Repeat("a", 10*limit))}
-		req := httptest.NewRequest(http.MethodPost, "/", body)
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/things?cursor=the-query-string", body)
 		req.ContentLength = 10 * limit
+		req.Header.Set("Authorization", "Bearer the-token")
 		rec := httptest.NewRecorder()
 		readAll.ServeHTTP(rec, req)
 		if rec.Code != http.StatusRequestEntityTooLarge {
@@ -194,6 +199,29 @@ func TestLimitBody(t *testing.T) {
 		}
 		if body.read != 0 {
 			t.Errorf("read %d bytes of a body refused by its Content-Length", body.read)
+		}
+		// The log middleware comes after this one and never sees the
+		// request: the line is written here, in the shape logRequests
+		// writes.
+		lines := logLines(t, logs.String())
+		if len(lines) != 1 {
+			t.Fatalf("%d log lines, want 1: %s", len(lines), logs.String())
+		}
+		for key, want := range map[string]any{
+			"msg": "request", "level": "INFO", "method": "POST", "path": "/api/v1/things",
+			"status": float64(http.StatusRequestEntityTooLarge), "user_id": "",
+		} {
+			if lines[0][key] != want {
+				t.Errorf("%s = %v, want %v", key, lines[0][key], want)
+			}
+		}
+		if _, ok := lines[0]["duration"]; !ok {
+			t.Error("no duration")
+		}
+		for _, secret := range []string{"the-query-string", "the-token"} {
+			if strings.Contains(logs.String(), secret) {
+				t.Errorf("the log line holds %q", secret)
+			}
 		}
 	})
 

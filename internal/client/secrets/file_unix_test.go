@@ -1,6 +1,6 @@
 //go:build unix
 
-package registry
+package secrets
 
 import (
 	"errors"
@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"golang.org/x/sys/unix"
 )
 
@@ -32,7 +31,7 @@ func within(t *testing.T, what string, op func() error) error {
 // TestSecretsFileMustBeARegularFile puts other things where the secrets
 // file goes. None is read, waited on or followed.
 func TestSecretsFileMustBeARegularFile(t *testing.T) {
-	id := uuid.New()
+	id := newKey(false)
 	good := t.TempDir()
 	if err := newTestFileStore(t, good, testSecretsKey).Set(id, "s3cret"); err != nil {
 		t.Fatal(err)
@@ -108,7 +107,7 @@ func TestLockFileIsOpenedSafely(t *testing.T) {
 		if err := os.Chmod(lock, 0o666); err != nil { // past the umask
 			t.Fatal(err)
 		}
-		if err := newTestFileStore(t, dir, testSecretsKey).Set(uuid.New(), "x"); err != nil {
+		if err := newTestFileStore(t, dir, testSecretsKey).Set(newKey(false), "x"); err != nil {
 			t.Fatalf("Set: %v", err)
 		}
 		checkMode(t, lock)
@@ -119,7 +118,7 @@ func TestLockFileIsOpenedSafely(t *testing.T) {
 		if err := os.WriteFile(lock, nil, 0o400); err != nil {
 			t.Fatal(err)
 		}
-		if err := newTestFileStore(t, dir, testSecretsKey).Set(uuid.New(), "x"); err != nil {
+		if err := newTestFileStore(t, dir, testSecretsKey).Set(newKey(false), "x"); err != nil {
 			t.Fatalf("Set: %v", err)
 		}
 		checkMode(t, lock)
@@ -131,7 +130,7 @@ func TestLockFileIsOpenedSafely(t *testing.T) {
 			t.Fatal(err)
 		}
 		store := newTestFileStore(t, dir, testSecretsKey)
-		if err := within(t, "Set", func() error { return store.Set(uuid.New(), "x") }); !errors.Is(err, ErrSecretStore) {
+		if err := within(t, "Set", func() error { return store.Set(newKey(false), "x") }); !errors.Is(err, ErrSecretStore) {
 			t.Fatalf("Set: got %v, want ErrSecretStore", err)
 		}
 		if _, err := os.Lstat(outside); !errors.Is(err, os.ErrNotExist) {
@@ -147,7 +146,7 @@ func TestLockFileIsOpenedSafely(t *testing.T) {
 			t.Fatal(err)
 		}
 		store := newTestFileStore(t, dir, testSecretsKey)
-		if err := within(t, "Set", func() error { return store.Set(uuid.New(), "x") }); !errors.Is(err, ErrSecretStore) {
+		if err := within(t, "Set", func() error { return store.Set(newKey(false), "x") }); !errors.Is(err, ErrSecretStore) {
 			t.Fatalf("Set: got %v, want ErrSecretStore", err)
 		}
 	})

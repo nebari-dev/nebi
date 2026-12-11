@@ -1,4 +1,4 @@
-package registry
+package secrets
 
 import (
 	"bytes"
@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/nebari-dev/nebi/internal/crypto"
 )
 
@@ -74,18 +73,18 @@ func isStoreError(err error) bool {
 func TestEncryptedFileStore(t *testing.T) {
 	dir := t.TempDir()
 	store := newTestFileStore(t, dir, testSecretsKey)
-	if store.Kind() != SecretStoreEncryptedFile || SecretStoreEncryptedFile != "encrypted_file" {
+	if store.Kind() != KindEncryptedFile || KindEncryptedFile != "encrypted_file" {
 		t.Fatalf("Kind: got %q, want encrypted_file", store.Kind())
 	}
-	testSecretStore(t, store)
+	testStore(t, store)
 
 	// Secrets survive a new store over the same directory with the same
 	// key, including an empty one and one that is not text.
-	secrets := map[uuid.UUID]string{
-		uuid.New(): "persisted",
-		uuid.New(): "",
-		uuid.New(): "tok\x00\xff\n with spaces and é",
-		uuid.New(): strings.Repeat("long-token-", 500),
+	secrets := map[string]string{
+		newKey(false): "persisted",
+		newKey(true):  "",
+		newKey(false): "tok\x00\xff\n with spaces and é",
+		newKey(true):  strings.Repeat("long-token-", 500),
 	}
 	for id, secret := range secrets {
 		if err := store.Set(id, secret); err != nil {
@@ -106,7 +105,7 @@ func TestEncryptedFileIsPrivate(t *testing.T) {
 	}
 	dir := t.TempDir()
 	store := newTestFileStore(t, dir, testSecretsKey)
-	if err := store.Set(uuid.New(), "x"); err != nil {
+	if err := store.Set(newKey(false), "x"); err != nil {
 		t.Fatalf("Set: %v", err)
 	}
 	checkMode(t, filepath.Join(dir, secretsFileName))
@@ -116,7 +115,7 @@ func TestEncryptedFileIsPrivate(t *testing.T) {
 	if err := os.Chmod(filepath.Join(dir, secretsFileName), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Set(uuid.New(), "y"); err != nil {
+	if err := store.Set(newKey(false), "y"); err != nil {
 		t.Fatalf("Set: %v", err)
 	}
 	checkMode(t, filepath.Join(dir, secretsFileName))
@@ -137,8 +136,8 @@ func TestEncryptedFileHoldsNoPlaintext(t *testing.T) {
 	const secret = "pa55-leak-canary-7f3a"
 	dir := t.TempDir()
 	store := newTestFileStore(t, dir, testSecretsKey)
-	a, b := uuid.New(), uuid.New()
-	for id, s := range map[uuid.UUID]string{a: secret, b: secret + "-second"} {
+	a, b := newKey(false), newKey(false)
+	for id, s := range map[string]string{a: secret, b: secret + "-second"} {
 		if err := store.Set(id, s); err != nil {
 			t.Fatalf("Set: %v", err)
 		}
@@ -187,7 +186,7 @@ func TestEncryptedFileHoldsNoPlaintext(t *testing.T) {
 		t.Fatalf("unexpected layout: %+v", file)
 	}
 	for id, sealed := range file.Secrets {
-		if id != a.String() || !strings.HasPrefix(sealed, "enc:v1:") {
+		if id != entryName(a) || !strings.HasPrefix(sealed, "enc:v1:") {
 			t.Fatalf("entry %q is %q, want the sealed secret of %s", id, sealed, a)
 		}
 	}
@@ -274,7 +273,7 @@ func TestDerivedKeyIsThisStoresOwn(t *testing.T) {
 
 	// A file whose values a server sealed from the same root secret.
 	dir := t.TempDir()
-	id := uuid.New()
+	id := newKey(false)
 	check, err := crypto.EncryptField(checkValue, servers)
 	if err != nil {
 		t.Fatal(err)
@@ -283,7 +282,7 @@ func TestDerivedKeyIsThisStoresOwn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeSecretsFile(t, dir, secretsFile{Version: 1, Check: check, Secrets: map[string]string{id.String(): sealed}})
+	writeSecretsFile(t, dir, secretsFile{Version: 1, Check: check, Secrets: map[string]string{entryName(id): sealed}})
 	store := newTestFileStore(t, dir, testSecretsKey)
 	if got, err := store.Get(id); !errors.Is(err, ErrSecretKey) || got != "" {
 		t.Fatalf("Get of a server-sealed file: got %q, %v; want ErrSecretKey", got, err)
@@ -300,7 +299,7 @@ func TestDerivedKeyIsThisStoresOwn(t *testing.T) {
 
 func TestWrongKeyIsDetectedAndNothingIsOverwritten(t *testing.T) {
 	dir := t.TempDir()
-	id := uuid.New()
+	id := newKey(false)
 	if err := newTestFileStore(t, dir, testSecretsKey).Set(id, "s3cret"); err != nil {
 		t.Fatalf("Set: %v", err)
 	}
@@ -310,19 +309,19 @@ func TestWrongKeyIsDetectedAndNothingIsOverwritten(t *testing.T) {
 	if got, err := wrong.Get(id); !errors.Is(err, ErrSecretKey) || got != "" {
 		t.Errorf("Get with another key: got %q, %v; want ErrSecretKey", got, err)
 	}
-	if got, err := wrong.Get(uuid.New()); !errors.Is(err, ErrSecretKey) || got != "" {
+	if got, err := wrong.Get(newKey(false)); !errors.Is(err, ErrSecretKey) || got != "" {
 		t.Errorf("Get of a missing secret with another key: got %q, %v; want ErrSecretKey", got, err)
 	}
 	if err := wrong.Set(id, "new"); !errors.Is(err, ErrSecretKey) {
 		t.Errorf("Set with another key: got %v, want ErrSecretKey", err)
 	}
-	if err := wrong.Set(uuid.New(), "new"); !errors.Is(err, ErrSecretKey) {
+	if err := wrong.Set(newKey(false), "new"); !errors.Is(err, ErrSecretKey) {
 		t.Errorf("Set of a new secret with another key: got %v, want ErrSecretKey", err)
 	}
 	if err := wrong.Delete(id); !errors.Is(err, ErrSecretKey) {
 		t.Errorf("Delete with another key: got %v, want ErrSecretKey", err)
 	}
-	if err := wrong.Delete(uuid.New()); !errors.Is(err, ErrSecretKey) {
+	if err := wrong.Delete(newKey(false)); !errors.Is(err, ErrSecretKey) {
 		t.Errorf("Delete of a missing secret with another key: got %v, want ErrSecretKey", err)
 	}
 	if after, _ := readSecretsFile(t, dir); !bytes.Equal(before, after) {
@@ -342,8 +341,8 @@ func TestWrongKeyIsDetectedAndNothingIsOverwritten(t *testing.T) {
 func TestDamagedFileFailsClosed(t *testing.T) {
 	dir := t.TempDir()
 	store := newTestFileStore(t, dir, testSecretsKey)
-	a, b := uuid.New(), uuid.New()
-	want := map[uuid.UUID]string{a: "secret-of-a", b: "secret-of-b"}
+	a, b := newKey(false), newKey(false)
+	want := map[string]string{a: "secret-of-a", b: "secret-of-b"}
 	for id, secret := range want {
 		if err := store.Set(id, secret); err != nil {
 			t.Fatalf("Set: %v", err)
@@ -360,7 +359,7 @@ func TestDamagedFileFailsClosed(t *testing.T) {
 		return i, i + len(value)
 	}
 	checkFrom, checkTo := span(file.Check)
-	aFrom, aTo := span(file.Secrets[a.String()])
+	aFrom, aTo := span(file.Secrets[entryName(a)])
 
 	check := func(what string, data []byte, inCheck, inA bool) {
 		t.Helper()
@@ -381,7 +380,7 @@ func TestDamagedFileFailsClosed(t *testing.T) {
 			}
 		}
 		if inCheck {
-			if err := store.Set(uuid.New(), "new"); !isStoreError(err) {
+			if err := store.Set(newKey(false), "new"); !isStoreError(err) {
 				t.Fatalf("%s: Set gave %v, want a typed error", what, err)
 			}
 			if err := store.Delete(a); !isStoreError(err) {
@@ -423,7 +422,7 @@ func TestDamagedFileFailsClosed(t *testing.T) {
 func TestSealedValuesCannotBeMoved(t *testing.T) {
 	dir := t.TempDir()
 	store := newTestFileStore(t, dir, testSecretsKey)
-	a, b := uuid.New(), uuid.New()
+	a, b := newKey(false), newKey(true)
 	if err := store.Set(a, "secret-of-a"); err != nil {
 		t.Fatal(err)
 	}
@@ -431,37 +430,37 @@ func TestSealedValuesCannotBeMoved(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, file := readSecretsFile(t, dir)
-	sealedA, sealedB := file.Secrets[a.String()], file.Secrets[b.String()]
+	sealedA, sealedB := file.Secrets[entryName(a)], file.Secrets[entryName(b)]
 
-	t.Run("one registry's secret under another", func(t *testing.T) {
-		writeSecretsFile(t, dir, secretsFile{Version: 1, Check: file.Check, Secrets: map[string]string{a.String(): sealedB, b.String(): sealedA}})
-		for _, id := range []uuid.UUID{a, b} {
+	t.Run("one key's secret under another", func(t *testing.T) {
+		writeSecretsFile(t, dir, secretsFile{Version: 1, Check: file.Check, Secrets: map[string]string{entryName(a): sealedB, entryName(b): sealedA}})
+		for _, id := range []string{a, b} {
 			if got, err := store.Get(id); !errors.Is(err, ErrSecretStore) || got != "" {
 				t.Fatalf("Get: got %q, %v; want ErrSecretStore", got, err)
 			}
 		}
 	})
-	t.Run("a secret under a new registry", func(t *testing.T) {
-		c := uuid.New()
-		writeSecretsFile(t, dir, secretsFile{Version: 1, Check: file.Check, Secrets: map[string]string{c.String(): sealedA}})
+	t.Run("a secret under a new key", func(t *testing.T) {
+		c := newKey(false)
+		writeSecretsFile(t, dir, secretsFile{Version: 1, Check: file.Check, Secrets: map[string]string{entryName(c): sealedA}})
 		if got, err := store.Get(c); !errors.Is(err, ErrSecretStore) || got != "" {
 			t.Fatalf("Get: got %q, %v; want ErrSecretStore", got, err)
 		}
 	})
 	t.Run("the check value as a secret", func(t *testing.T) {
-		writeSecretsFile(t, dir, secretsFile{Version: 1, Check: file.Check, Secrets: map[string]string{a.String(): file.Check}})
+		writeSecretsFile(t, dir, secretsFile{Version: 1, Check: file.Check, Secrets: map[string]string{entryName(a): file.Check}})
 		if got, err := store.Get(a); !errors.Is(err, ErrSecretStore) || got != "" {
 			t.Fatalf("Get: got %q, %v; want ErrSecretStore", got, err)
 		}
 	})
 	t.Run("a secret as the check value", func(t *testing.T) {
-		writeSecretsFile(t, dir, secretsFile{Version: 1, Check: sealedA, Secrets: map[string]string{a.String(): sealedA}})
+		writeSecretsFile(t, dir, secretsFile{Version: 1, Check: sealedA, Secrets: map[string]string{entryName(a): sealedA}})
 		if got, err := store.Get(a); !errors.Is(err, ErrSecretKey) || got != "" {
 			t.Fatalf("Get: got %q, %v; want ErrSecretKey", got, err)
 		}
 	})
 	t.Run("a value sealed without its place", func(t *testing.T) {
-		writeSecretsFile(t, dir, secretsFile{Version: 1, Check: file.Check, Secrets: map[string]string{a.String(): store.seal("", "secret-of-a")}})
+		writeSecretsFile(t, dir, secretsFile{Version: 1, Check: file.Check, Secrets: map[string]string{entryName(a): store.seal("", "secret-of-a")}})
 		if got, err := store.Get(a); !errors.Is(err, ErrSecretStore) || got != "" {
 			t.Fatalf("Get: got %q, %v; want ErrSecretStore", got, err)
 		}
@@ -472,60 +471,61 @@ func TestSealedValuesCannotBeMoved(t *testing.T) {
 // clear. None is read as a secret, and none is written over.
 func TestPlaintextIsNeverRead(t *testing.T) {
 	const plain = "plain-secret"
-	id := uuid.New()
+	id := newKey(false)
+	name := entryName(id)
 	valid := newTestFileStore(t, t.TempDir(), testSecretsKey)
 	check := valid.seal(checkAAD, checkValue)
 	sealed := valid.seal(secretAAD(id), plain)
 	b64 := base64.StdEncoding.EncodeToString([]byte(plain))
 
 	files := map[string]string{
-		"a map of plaintext secrets":        fmt.Sprintf(`{%q: %q}`, id, plain),
-		"a plaintext value":                 fmt.Sprintf(`{"version":1,"check":%q,"secrets":{%q:%q}}`, check, id, plain),
-		"a base64 value without the prefix": fmt.Sprintf(`{"version":1,"check":%q,"secrets":{%q:%q}}`, check, id, b64),
-		"base64 plaintext with the prefix":  fmt.Sprintf(`{"version":1,"check":%q,"secrets":{%q:%q}}`, check, id, "enc:v1:"+b64),
-		"another format version":            fmt.Sprintf(`{"version":1,"check":%q,"secrets":{%q:%q}}`, check, id, "enc:v0:"+strings.TrimPrefix(sealed, "enc:v1:")),
-		"an empty value":                    fmt.Sprintf(`{"version":1,"check":%q,"secrets":{%q:""}}`, check, id),
-		"a plaintext check value":           fmt.Sprintf(`{"version":1,"check":%q,"secrets":{%q:%q}}`, checkValue, id, sealed),
-		"a check value of another text":     fmt.Sprintf(`{"version":1,"check":%q,"secrets":{%q:%q}}`, valid.seal(checkAAD, "another text"), id, sealed),
-		"no check value":                    fmt.Sprintf(`{"version":1,"secrets":{%q:%q}}`, id, sealed),
-		"an empty check value":              fmt.Sprintf(`{"version":1,"check":"","secrets":{%q:%q}}`, id, sealed),
-		"version 0":                         fmt.Sprintf(`{"version":0,"check":%q,"secrets":{%q:%q}}`, check, id, sealed),
-		"version 2":                         fmt.Sprintf(`{"version":2,"check":%q,"secrets":{%q:%q}}`, check, id, sealed),
-		"no version":                        fmt.Sprintf(`{"check":%q,"secrets":{%q:%q}}`, check, id, sealed),
-		"an unknown field":                  fmt.Sprintf(`{"version":1,"check":%q,"secrets":{%q:%q},"plaintext":true}`, check, id, sealed),
-		"a second document":                 fmt.Sprintf(`{"version":1,"check":%q,"secrets":{%q:%q}} {}`, check, id, sealed),
-		"a line break in a value":           fmt.Sprintf(`{"version":1,"check":%q,"secrets":{%q:%q}}`, check, id, sealed[:20]+"\n"+sealed[20:]),
-		"padding bits set":                  fmt.Sprintf(`{"version":1,"check":%q,"secrets":{%q:%q}}`, check, id, loosePadding(t, sealed)),
+		"a map of plaintext secrets":        fmt.Sprintf(`{%q: %q}`, name, plain),
+		"a plaintext value":                 fmt.Sprintf(`{"version":1,"check":%q,"secrets":{%q:%q}}`, check, name, plain),
+		"a base64 value without the prefix": fmt.Sprintf(`{"version":1,"check":%q,"secrets":{%q:%q}}`, check, name, b64),
+		"base64 plaintext with the prefix":  fmt.Sprintf(`{"version":1,"check":%q,"secrets":{%q:%q}}`, check, name, "enc:v1:"+b64),
+		"another format version":            fmt.Sprintf(`{"version":1,"check":%q,"secrets":{%q:%q}}`, check, name, "enc:v0:"+strings.TrimPrefix(sealed, "enc:v1:")),
+		"an empty value":                    fmt.Sprintf(`{"version":1,"check":%q,"secrets":{%q:""}}`, check, name),
+		"a plaintext check value":           fmt.Sprintf(`{"version":1,"check":%q,"secrets":{%q:%q}}`, checkValue, name, sealed),
+		"a check value of another text":     fmt.Sprintf(`{"version":1,"check":%q,"secrets":{%q:%q}}`, valid.seal(checkAAD, "another text"), name, sealed),
+		"no check value":                    fmt.Sprintf(`{"version":1,"secrets":{%q:%q}}`, name, sealed),
+		"an empty check value":              fmt.Sprintf(`{"version":1,"check":"","secrets":{%q:%q}}`, name, sealed),
+		"version 0":                         fmt.Sprintf(`{"version":0,"check":%q,"secrets":{%q:%q}}`, check, name, sealed),
+		"version 2":                         fmt.Sprintf(`{"version":2,"check":%q,"secrets":{%q:%q}}`, check, name, sealed),
+		"no version":                        fmt.Sprintf(`{"check":%q,"secrets":{%q:%q}}`, check, name, sealed),
+		"an unknown field":                  fmt.Sprintf(`{"version":1,"check":%q,"secrets":{%q:%q},"plaintext":true}`, check, name, sealed),
+		"a second document":                 fmt.Sprintf(`{"version":1,"check":%q,"secrets":{%q:%q}} {}`, check, name, sealed),
+		"a line break in a value":           fmt.Sprintf(`{"version":1,"check":%q,"secrets":{%q:%q}}`, check, name, sealed[:20]+"\n"+sealed[20:]),
+		"padding bits set":                  fmt.Sprintf(`{"version":1,"check":%q,"secrets":{%q:%q}}`, check, name, loosePadding(t, sealed)),
 		"null":                              `null`,
 		"an empty file":                     ``,
 		"not JSON":                          plain,
 	}
-	for name, content := range files {
+	for what, content := range files {
 		dir := t.TempDir()
 		writeRawSecretsFile(t, dir, []byte(content))
 		store := newTestFileStore(t, dir, testSecretsKey)
 		got, err := store.Get(id)
 		if !isStoreError(err) || got != "" {
-			t.Errorf("%s: Get gave %q, %v; want a typed error and no value", name, got, err)
+			t.Errorf("%s: Get gave %q, %v; want a typed error and no value", what, got, err)
 		}
 		if err != nil && strings.Contains(err.Error(), plain) {
-			t.Errorf("%s: the error contains the secret: %v", name, err)
+			t.Errorf("%s: the error contains the secret: %v", what, err)
 		}
 	}
 
 	// A file that cannot be read as this store's is not written over.
-	for _, name := range []string{"a map of plaintext secrets", "a plaintext check value", "version 2", "null", "an empty file"} {
+	for _, what := range []string{"a map of plaintext secrets", "a plaintext check value", "version 2", "null", "an empty file"} {
 		dir := t.TempDir()
-		writeRawSecretsFile(t, dir, []byte(files[name]))
+		writeRawSecretsFile(t, dir, []byte(files[what]))
 		store := newTestFileStore(t, dir, testSecretsKey)
-		if err := store.Set(uuid.New(), "new"); !isStoreError(err) {
-			t.Errorf("%s: Set gave %v, want a typed error", name, err)
+		if err := store.Set(newKey(false), "new"); !isStoreError(err) {
+			t.Errorf("%s: Set gave %v, want a typed error", what, err)
 		}
 		if err := store.Delete(id); !isStoreError(err) {
-			t.Errorf("%s: Delete gave %v, want a typed error", name, err)
+			t.Errorf("%s: Delete gave %v, want a typed error", what, err)
 		}
-		if now, _ := os.ReadFile(filepath.Join(dir, secretsFileName)); string(now) != files[name] {
-			t.Errorf("%s: a write replaced the file", name)
+		if now, _ := os.ReadFile(filepath.Join(dir, secretsFileName)); string(now) != files[what] {
+			t.Errorf("%s: a write replaced the file", what)
 		}
 	}
 }
@@ -552,7 +552,7 @@ func loosePadding(t *testing.T, sealed string) string {
 func TestNonceIsFreshForEverySeal(t *testing.T) {
 	dir := t.TempDir()
 	store := newTestFileStore(t, dir, testSecretsKey)
-	id := uuid.New()
+	id := newKey(false)
 
 	nonce := func(sealed string) string {
 		t.Helper()
@@ -563,7 +563,7 @@ func TestNonceIsFreshForEverySeal(t *testing.T) {
 		return string(raw[:12])
 	}
 
-	// Sealing the same secret for the same registry many times.
+	// Sealing the same secret for the same key many times.
 	seen := map[string]bool{}
 	values := map[string]bool{}
 	for range 20000 {
@@ -586,7 +586,7 @@ func TestNonceIsFreshForEverySeal(t *testing.T) {
 			t.Fatalf("Set: %v", err)
 		}
 		_, file := readSecretsFile(t, dir)
-		for _, sealed := range []string{file.Check, file.Secrets[id.String()]} {
+		for _, sealed := range []string{file.Check, file.Secrets[entryName(id)]} {
 			seen[nonce(sealed)] = true
 		}
 	}
@@ -606,7 +606,7 @@ func TestTwoStoresOnOneFileLoseNothing(t *testing.T) {
 	}
 	const writers, perWriter = 4, 15
 	type entry struct {
-		id      uuid.UUID
+		id      string
 		secret  string
 		deleted bool
 	}
@@ -620,7 +620,7 @@ func TestTwoStoresOnOneFileLoseNothing(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				for i := range perWriter {
-					e := entry{id: uuid.New(), secret: fmt.Sprintf("secret-%d-%d-%d", s, w, i), deleted: i%3 == 0}
+					e := entry{id: newKey(false), secret: fmt.Sprintf("secret-%d-%d-%d", s, w, i), deleted: i%3 == 0}
 					if err := store.Set(e.id, e.secret); err != nil {
 						errs <- fmt.Errorf("Set: %w", err)
 					}
@@ -669,10 +669,10 @@ func TestTwoStoresOnOneFileLoseNothing(t *testing.T) {
 func TestMissingSecretsWriteNothing(t *testing.T) {
 	dir := t.TempDir()
 	store := newTestFileStore(t, dir, testSecretsKey)
-	if _, err := store.Get(uuid.New()); !errors.Is(err, ErrNoSecret) {
+	if _, err := store.Get(newKey(false)); !errors.Is(err, ErrNoSecret) {
 		t.Fatalf("Get: got %v, want ErrNoSecret", err)
 	}
-	if err := store.Delete(uuid.New()); err != nil {
+	if err := store.Delete(newKey(false)); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
@@ -680,7 +680,7 @@ func TestMissingSecretsWriteNothing(t *testing.T) {
 	}
 
 	// Deleting the last secret keeps the file, with its check value.
-	id := uuid.New()
+	id := newKey(false)
 	if err := store.Set(id, "x"); err != nil {
 		t.Fatal(err)
 	}
@@ -698,7 +698,7 @@ func TestMissingSecretsWriteNothing(t *testing.T) {
 func TestStoreReportsAnUnwritableDirectory(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing")
 	store := newTestFileStore(t, missing, testSecretsKey)
-	if err := store.Set(uuid.New(), "x"); !errors.Is(err, ErrSecretStore) {
+	if err := store.Set(newKey(false), "x"); !errors.Is(err, ErrSecretStore) {
 		t.Fatalf("Set in a missing directory: got %v, want ErrSecretStore", err)
 	}
 	if _, err := os.Stat(missing); !errors.Is(err, os.ErrNotExist) {
@@ -718,7 +718,7 @@ func TestStoreDoesNotPrintKeyMaterial(t *testing.T) {
 	var out []string
 	// reflect's Elem is the store itself, not a pointer to it, without
 	// copying its mutex.
-	for _, v := range []any{store, reflect.ValueOf(store).Elem(), SecretStore(store), []SecretStore{store}} {
+	for _, v := range []any{store, reflect.ValueOf(store).Elem(), Store(store), []Store{store}} {
 		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%d", "%x", "%q"} {
 			out = append(out, fmt.Sprintf(verb, v))
 		}
@@ -751,7 +751,7 @@ func TestStoreDoesNotPrintKeyMaterial(t *testing.T) {
 func TestLockWaitIsBounded(t *testing.T) {
 	dir := t.TempDir()
 	store := newTestFileStore(t, dir, testSecretsKey)
-	id := uuid.New()
+	id := newKey(false)
 	if err := store.Set(id, "old"); err != nil {
 		t.Fatal(err)
 	}
@@ -803,7 +803,7 @@ func TestLockWaitIsBounded(t *testing.T) {
 func TestLeftoverTemporaryFilesAreRemoved(t *testing.T) {
 	dir := t.TempDir()
 	store := newTestFileStore(t, dir, testSecretsKey)
-	if err := store.Set(uuid.New(), "x"); err != nil {
+	if err := store.Set(newKey(false), "x"); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"." + secretsFileName + "-123", "." + secretsFileName + "-456"} {
@@ -815,7 +815,7 @@ func TestLeftoverTemporaryFilesAreRemoved(t *testing.T) {
 	if err := os.WriteFile(unrelated, []byte("db"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Set(uuid.New(), "y"); err != nil {
+	if err := store.Set(newKey(false), "y"); err != nil {
 		t.Fatal(err)
 	}
 	entries, err := os.ReadDir(dir)

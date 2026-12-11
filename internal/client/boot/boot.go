@@ -20,10 +20,9 @@
 //  5. It opens nebi-client.db in the data directory, creating it if
 //     missing, and runs local.Migrate and registry.Migrate.
 //  6. It builds the job runner, the PixiRunner, the local.Service, the
-//     registry secret store (setup.OpenSecretStore) and the
-//     registry.Service. A NEBI_SECRETS_KEY that cannot be used is logged
-//     and does not stop the start: the registry requests that need a
-//     secret report it.
+//     secret store (setup.OpenSecretStore) and the registry.Service. A
+//     NEBI_SECRETS_KEY that cannot be used is logged and does not stop the
+//     start: the registry requests that need a secret report it.
 //  7. It runs RecoverDeletes, RecoverInPlaceSolves, RecoverImports and
 //     RecoverPublications. A CLI command that takes the owner lock runs
 //     them too (internal/client/cli), RecoverPublications only once it
@@ -276,14 +275,14 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 	}); err != nil {
 		return nil, err
 	}
-	secrets, keyErr := setup.OpenSecretStore(owner.Dir())
+	secretStore, keyErr := setup.OpenSecretStore(owner.Dir())
 	if keyErr != nil {
 		opts.Logger.Warn("registry passwords cannot be read or saved until "+setup.EnvSecretsKey+" is fixed", "error", keyErr)
 	}
 	if inst.regs, err = registry.New(registry.Options{
 		DB:      inst.db,
 		Local:   inst.svc,
-		Secrets: secrets,
+		Secrets: secretStore,
 	}); err != nil {
 		return nil, err
 	}

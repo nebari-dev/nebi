@@ -1,12 +1,11 @@
 // Package setup is what every client entry point does before it builds the
 // SDK: it finds the data directory, the projects directory and pixi, opens
-// the client database and the registry secret store. internal/client/boot,
-// for nebi-web and the desktop app, and internal/client/cli both use it, so
-// the settings stay in one place.
+// the client database and the secret store. internal/client/boot, for
+// nebi-web and the desktop app, and internal/client/cli both use it, so the
+// settings stay in one place.
 //
-// It is a leaf: it imports no other part of the client than the registry
-// SDK, whose secret store it opens, and what that imports (the project SDK
-// and the job runner). The CLI must not depend on the client
+// It is a leaf: it imports no other part of the client than the secret
+// store (internal/client/secrets). The CLI must not depend on the client
 // API's server, the UI or the composition roots, and boot imports all of
 // them, so what the CLI shares with boot lives here (see imports_test.go,
 // here and in internal/client/cli).

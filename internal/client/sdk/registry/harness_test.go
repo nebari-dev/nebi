@@ -23,6 +23,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/artifact"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
+	"github.com/nebari-dev/nebi/internal/client/secrets"
 )
 
 func TestMain(m *testing.M) {
@@ -146,7 +147,7 @@ type testEnv struct {
 	local       *local.Service
 	runner      *jobs.Memory
 	pixi        *fakePixi
-	secrets     *memSecrets
+	secrets     *secrets.MemoryStore
 	projectsDir string
 
 	mu sync.Mutex
@@ -172,7 +173,7 @@ func newTestEnvOn(t *testing.T, db *gorm.DB, mods ...func(*Options)) *testEnv {
 		db:          db,
 		runner:      jobs.NewMemory(jobs.Options{}),
 		pixi:        &fakePixi{},
-		secrets:     newMemSecrets(),
+		secrets:     secrets.NewMemoryStore(secrets.KindKeyring),
 		projectsDir: filepath.Join(t.TempDir(), "projects"),
 		registries:  map[string]*MemoryRegistry{},
 	}
@@ -294,74 +295,6 @@ func (e *testEnv) addRegistry(req AddRegistryRequest) *RegistrySummary {
 	return reg
 }
 
-// memSecrets is an in-memory SecretStore whose writes can be made to fail.
-type memSecrets struct {
-	mu        sync.Mutex
-	secrets   map[uuid.UUID]string
-	setErr    error
-	getErr    error
-	deleteErr error
-	// during, when set, runs at the start of every Set and Delete.
-	during func()
-}
-
-func newMemSecrets() *memSecrets { return &memSecrets{secrets: map[uuid.UUID]string{}} }
-
-func (m *memSecrets) Set(id uuid.UUID, secret string) error {
-	if m.during != nil {
-		m.during()
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.setErr != nil {
-		return m.setErr
-	}
-	m.secrets[id] = secret
-	return nil
-}
-
-func (m *memSecrets) Get(id uuid.UUID) (string, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.getErr != nil {
-		return "", m.getErr
-	}
-	s, ok := m.secrets[id]
-	if !ok {
-		return "", ErrNoSecret
-	}
-	return s, nil
-}
-
-func (m *memSecrets) Delete(id uuid.UUID) error {
-	if m.during != nil {
-		m.during()
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.deleteErr != nil {
-		return m.deleteErr
-	}
-	delete(m.secrets, id)
-	return nil
-}
-
-func (m *memSecrets) Kind() string { return "memory" }
-
-// stored returns the secret kept for id, and whether there is one.
-func (m *memSecrets) stored(id uuid.UUID) (string, bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	s, ok := m.secrets[id]
-	return s, ok
-}
-
-func (m *memSecrets) count() int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return len(m.secrets)
-}
-
 var errBroken = errors.New("secret store is broken")
 
 // realRegistries makes a testEnv's Service build its registries with the
@@ -370,7 +303,7 @@ func realRegistries(o *Options) { o.NewRegistry = nil }
 
 // newTestService returns a Service over a fresh database and an in-memory
 // secret store. Its registries are real ones; see realRegistries.
-func newTestService(t *testing.T) (*Service, *memSecrets, *gorm.DB) {
+func newTestService(t *testing.T) (*Service, *secrets.MemoryStore, *gorm.DB) {
 	t.Helper()
 	e := newTestEnv(t, realRegistries)
 	return e.svc, e.secrets, e.db
@@ -412,7 +345,7 @@ func (t *commitFailingTx) Commit() error {
 
 // newCommitFailingService returns a Service whose transactions fail at
 // commit once pool.fail is set.
-func newCommitFailingService(t *testing.T) (*Service, *memSecrets, *commitFailingPool) {
+func newCommitFailingService(t *testing.T) (*Service, *secrets.MemoryStore, *commitFailingPool) {
 	t.Helper()
 	sqlDB, err := openTestDB(t).DB()
 	if err != nil {

@@ -29,6 +29,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
+	"github.com/nebari-dev/nebi/internal/client/secrets"
 )
 
 // Client calls the job endpoints of an owner's client API.
@@ -89,9 +90,9 @@ var codeErrors = map[string][]error{
 	api.CodeWorkingCopyMissing:       {local.ErrWorkingCopyMissing},
 	api.CodeNotInstalled:             {local.ErrNotInstalled},
 	api.CodeInvalidRegistry:          {registry.ErrInvalidRegistry},
-	api.CodeSecretStoreUnavailable:   {registry.ErrSecretStore},
-	api.CodeSecretStoreNotConfigured: {registry.ErrNoSecretStore},
-	api.CodeSecretKeyInvalid:         {registry.ErrSecretKey},
+	api.CodeSecretStoreUnavailable:   {secrets.ErrSecretStore},
+	api.CodeSecretStoreNotConfigured: {secrets.ErrNoSecretStore},
+	api.CodeSecretKeyInvalid:         {secrets.ErrSecretKey},
 	api.CodeRegistryAuthFailed:       {registry.ErrAuthFailed},
 	api.CodeRegistryUnreachable:      {registry.ErrUnreachable},
 	api.CodeInvalidReference:         {registry.ErrInvalidReference},

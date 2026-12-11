@@ -16,6 +16,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
+	"github.com/nebari-dev/nebi/internal/client/secrets"
 )
 
 // pubEnv serves the client API with a registry SDK whose registries are
@@ -30,7 +31,7 @@ type pubEnv struct {
 func newPubEnv(t *testing.T) *pubEnv {
 	t.Helper()
 	e := &pubEnv{mems: map[string]*registry.MemoryRegistry{}}
-	opts := testOptionsFull(t, jobs.Options{}, fakePixi{}, newMemSecrets(registry.SecretStoreKeyring),
+	opts := testOptionsFull(t, jobs.Options{}, fakePixi{}, secrets.NewMemoryStore(secrets.KindKeyring),
 		func(cfg registry.RegistryConfig) (registry.Registry, error) { return e.mem(cfg.Host), nil })
 	e.jobEnv = jobEnv{opts: opts, h: newHandler(t, opts)}
 	return e

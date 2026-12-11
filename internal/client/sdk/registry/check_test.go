@@ -8,11 +8,13 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/nebari-dev/nebi/internal/client/secrets"
 )
 
 // newCheckService returns a Service whose registries are built by
 // newRegistry, and its secret store.
-func newCheckService(t *testing.T, newRegistry func(RegistryConfig) (Registry, error)) (*Service, *memSecrets) {
+func newCheckService(t *testing.T, newRegistry func(RegistryConfig) (Registry, error)) (*Service, *secrets.MemoryStore) {
 	t.Helper()
 	e := newTestEnv(t, func(o *Options) { o.NewRegistry = newRegistry })
 	return e.svc, e.secrets
@@ -74,7 +76,7 @@ func TestCheckRegistryGoesThroughTheRegistry(t *testing.T) {
 		if !errors.Is(err, checkErr) {
 			t.Errorf("Check failed with %v: CheckRegistry gave %v", checkErr, err)
 		}
-		for _, other := range []error{ErrAuthFailed, ErrUnreachable, ErrNotFound, ErrSecretStore} {
+		for _, other := range []error{ErrAuthFailed, ErrUnreachable, ErrNotFound, secrets.ErrSecretStore} {
 			if other != checkErr && errors.Is(err, other) {
 				t.Errorf("Check failed with %v: CheckRegistry also reports %v", checkErr, other)
 			}
@@ -89,7 +91,7 @@ func TestCheckRegistryWithoutARegistry(t *testing.T) {
 	mem := NewMemoryRegistry()
 	built := 0
 	var buildErr error
-	svc, secrets := newCheckService(t, func(RegistryConfig) (Registry, error) {
+	svc, secretStore := newCheckService(t, func(RegistryConfig) (Registry, error) {
 		built++
 		if buildErr != nil {
 			return nil, buildErr
@@ -105,15 +107,15 @@ func TestCheckRegistryWithoutARegistry(t *testing.T) {
 	if err := svc.CheckRegistry(ctx, uuid.New()); !errors.Is(err, ErrNotFound) {
 		t.Errorf("CheckRegistry of an unknown registry: got %v, want ErrNotFound", err)
 	}
-	secrets.getErr = errBroken
-	if err := svc.CheckRegistry(ctx, r.ID); !errors.Is(err, ErrSecretStore) {
-		t.Errorf("CheckRegistry with a failing secret store: got %v, want ErrSecretStore", err)
+	secretStore.FailGet(errBroken)
+	if err := svc.CheckRegistry(ctx, r.ID); !errors.Is(err, secrets.ErrSecretStore) {
+		t.Errorf("CheckRegistry with a failing secret store: got %v, want secrets.ErrSecretStore", err)
 	}
-	secrets.getErr = fmt.Errorf("%w: damaged (%w)", ErrSecretStore, errSecretUnreadable)
-	if err := svc.CheckRegistry(ctx, r.ID); !errors.Is(err, ErrSecretStore) {
-		t.Errorf("CheckRegistry with a secret that cannot be read: got %v, want ErrSecretStore", err)
+	secretStore.FailGet(fmt.Errorf("%w: damaged (%w)", secrets.ErrSecretStore, secrets.ErrSecretUnreadable))
+	if err := svc.CheckRegistry(ctx, r.ID); !errors.Is(err, secrets.ErrSecretStore) {
+		t.Errorf("CheckRegistry with a secret that cannot be read: got %v, want secrets.ErrSecretStore", err)
 	}
-	secrets.getErr = nil
+	secretStore.FailGet(nil)
 	if built != 0 {
 		t.Fatalf("a registry was built %d times without its record and secret", built)
 	}

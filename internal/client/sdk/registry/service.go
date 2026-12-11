@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
+	"github.com/nebari-dev/nebi/internal/client/secrets"
 	"gorm.io/gorm"
 )
 
@@ -24,10 +25,11 @@ type Options struct {
 	// (local.Service.SubmitWhenIdle), the one its busy check reads.
 	// sdk/local does not import this package.
 	Local *local.Service
-	// Secrets keeps registry passwords and tokens. The composition roots
-	// read NEBI_SECRETS_KEY and pass OpenSecretStore's result; tests pass
-	// an in-memory one.
-	Secrets SecretStore
+	// Secrets keeps registry passwords and tokens, each under
+	// secrets.RegistryKey of its registry. The composition roots read
+	// NEBI_SECRETS_KEY and pass the store secrets.OpenLazily opens; tests
+	// pass a secrets.MemoryStore.
+	Secrets secrets.Store
 	// NewRegistry builds the Registry for a saved registry. Nil means the
 	// package's NewRegistry. Tests pass one that returns the in-memory
 	// registry.
@@ -38,7 +40,7 @@ type Options struct {
 type Service struct {
 	db          *gorm.DB
 	local       *local.Service
-	secrets     SecretStore
+	secrets     secrets.Store
 	newRegistry func(RegistryConfig) (Registry, error)
 
 	// mu serializes the operations that write registries, so the checks
@@ -216,26 +218,26 @@ func writeError(action, name string, err error) error {
 }
 
 // secretStoreError wraps an error from the secret store. It names the
-// registry, never the secret. ErrNoSecretStore and ErrSecretKey are not
-// failures of a store to read or write, so they are not also made
-// ErrSecretStore.
+// registry, never the secret. secrets.ErrNoSecretStore and
+// secrets.ErrSecretKey are not failures of a store to read or write, so
+// they are not also made secrets.ErrSecretStore.
 func secretStoreError(action string, registryID uuid.UUID, err error) error {
-	if errors.Is(err, ErrNoSecretStore) || errors.Is(err, ErrSecretKey) {
+	if errors.Is(err, secrets.ErrNoSecretStore) || errors.Is(err, secrets.ErrSecretKey) {
 		return fmt.Errorf("%s the secret of registry %s: %w", action, registryID, err)
 	}
-	return fmt.Errorf("%w: %s the secret of registry %s: %w", ErrSecretStore, action, registryID, err)
+	return fmt.Errorf("%w: %s the secret of registry %s: %w", secrets.ErrSecretStore, action, registryID, err)
 }
 
 // putSecret stores secret for the registry, or deletes the stored one when
 // secret is empty.
 func (s *Service) putSecret(registryID uuid.UUID, secret string) error {
 	if secret == "" {
-		if err := s.secrets.Delete(registryID); err != nil {
+		if err := s.secrets.Delete(secrets.RegistryKey(registryID)); err != nil {
 			return secretStoreError("deleting", registryID, err)
 		}
 		return nil
 	}
-	if err := s.secrets.Set(registryID, secret); err != nil {
+	if err := s.secrets.Set(secrets.RegistryKey(registryID), secret); err != nil {
 		return secretStoreError("storing", registryID, err)
 	}
 	return nil
@@ -244,7 +246,7 @@ func (s *Service) putSecret(registryID uuid.UUID, secret string) error {
 // restoreSecret puts back the registry's previous secret ("" for none)
 // after the row write that followed a secret change failed with err. A
 // failure to put it back is joined to err, so the caller sees
-// ErrSecretStore too.
+// secrets.ErrSecretStore too.
 func (s *Service) restoreSecret(err error, registryID uuid.UUID, prev string) error {
 	if restoreErr := s.putSecret(registryID, prev); restoreErr != nil {
 		return errors.Join(err, restoreErr)
@@ -254,7 +256,7 @@ func (s *Service) restoreSecret(err error, registryID uuid.UUID, prev string) er
 
 // AddRegistry adds a registry and stores its secret. If the secret cannot
 // be stored, the registry is not kept and the store's error is returned:
-// ErrSecretStore, ErrNoSecretStore or ErrSecretKey.
+// secrets.ErrSecretStore, secrets.ErrNoSecretStore or secrets.ErrSecretKey.
 func (s *Service) AddRegistry(ctx context.Context, req AddRegistryRequest) (*RegistrySummary, error) {
 	name := strings.TrimSpace(req.Name)
 	if err := validateName(name); err != nil {
@@ -468,7 +470,7 @@ func (s *Service) UpdateRegistry(ctx context.Context, req UpdateRegistryRequest)
 //
 // The secret is deleted from the store in use. One saved while
 // NEBI_SECRETS_KEY was set differently is in the other store and stays
-// there; see OpenSecretStore.
+// there; see secrets.Open.
 func (s *Service) RemoveRegistry(ctx context.Context, id uuid.UUID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -580,8 +582,8 @@ func getRegistry(db *gorm.DB, id uuid.UUID) (*RegistryRecord, error) {
 
 // secret returns the registry's stored secret, or "" when none is stored.
 func (s *Service) secret(id uuid.UUID) (string, error) {
-	secret, err := s.secrets.Get(id)
-	if errors.Is(err, ErrNoSecret) {
+	secret, err := s.secrets.Get(secrets.RegistryKey(id))
+	if errors.Is(err, secrets.ErrNoSecret) {
 		return "", nil
 	}
 	if err != nil {
@@ -595,7 +597,7 @@ func (s *Service) secret(id uuid.UUID) (string, error) {
 // wrong key is never that, so nothing can be removed or written over with
 // a key the store was not written with.
 func entryUnreadable(err error) bool {
-	return errors.Is(err, errSecretUnreadable) && !errors.Is(err, ErrSecretKey)
+	return errors.Is(err, secrets.ErrSecretUnreadable) && !errors.Is(err, secrets.ErrSecretKey)
 }
 
 // summarize does not need the secret itself, only whether there is one. A

@@ -24,6 +24,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
+	"github.com/nebari-dev/nebi/internal/client/secrets"
 	"github.com/nebari-dev/nebi/internal/client/server"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -74,11 +75,11 @@ func newOwner(t *testing.T) owner {
 		t.Fatal(err)
 	}
 	t.Cleanup(svc.Close)
-	secrets, err := registry.OpenSecretStore(t.TempDir(), "")
+	secretStore, err := secrets.Open(t.TempDir(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	regs, err := registry.New(registry.Options{DB: db, Local: svc, Secrets: secrets})
+	regs, err := registry.New(registry.Options{DB: db, Local: svc, Secrets: secretStore})
 	if err != nil {
 		t.Fatal(err)
 	}

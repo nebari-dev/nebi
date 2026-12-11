@@ -1,4 +1,4 @@
-package registry
+package secrets
 
 import (
 	"bytes"
@@ -18,8 +18,6 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/google/uuid"
 )
 
 const (
@@ -33,7 +31,7 @@ const (
 	secretsFileVersion = 1
 
 	// maxSecretsFileBytes is the largest secrets file that is read. It is
-	// far more than any number of registries needs, and keeps a file that
+	// far more than any number of secrets needs, and keeps a file that
 	// is not this store's from being read into memory without end.
 	maxSecretsFileBytes = 16 << 20
 
@@ -54,16 +52,34 @@ const (
 
 	// checkAAD and checkValue are the additional data and the plaintext of
 	// the file's check value, which tells whether the file was written
-	// with the current key.
+	// with the current key. They date from when the file held registry
+	// secrets only, and cannot change without making every file unreadable.
 	checkAAD   = secretKeyInfo + "/check"
 	checkValue = "nebi registry secrets"
 )
 
-// secretAAD is the additional data a registry's secret is sealed with. It
-// ties the sealed value to this store and this registry, so a value moved
-// to another registry's entry, or to the check value, does not open.
-func secretAAD(registryID uuid.UUID) string {
-	return secretKeyInfo + "/registry/" + registryID.String()
+// secretAAD is the additional data the secret of key is sealed with. It
+// ties the sealed value to this store and this key, so a value moved to
+// another key's entry, or to the check value, does not open. For a
+// registry it is nebi/v1/client-secrets/registry/<registry id>, as it has
+// been from the start. The key cannot be "check": it has no "/".
+func secretAAD(key string) string {
+	return secretKeyInfo + "/" + key
+}
+
+// entryName is the name of the entry of key in the file's secrets map.
+// The file was first written when it held registry secrets only, and named
+// each by the registry ID alone, so registry/<id> keeps the name <id> and
+// the secrets saved then are still found. Every other key is its own name.
+//
+// No two keys share a name: a name without "/" comes only from
+// registry/<name>, and every other key, being <namespace>/<name>, has a
+// "/" in its name.
+func entryName(key string) string {
+	if name, ok := strings.CutPrefix(key, registryNamespace+"/"); ok && !strings.Contains(name, "/") {
+		return name
+	}
+	return key
 }
 
 // secretsFile is the layout of registry-secrets.json.
@@ -71,7 +87,7 @@ type secretsFile struct {
 	Version int `json:"version"`
 	// Check is checkValue, sealed.
 	Check string `json:"check"`
-	// Secrets holds each registry's sealed secret under its ID.
+	// Secrets holds each sealed secret under the entryName of its key.
 	Secrets map[string]string `json:"secrets"`
 }
 
@@ -124,7 +140,7 @@ func deriveSecretsKey(key string) ([]byte, error) {
 // NEBI_SECRETS_KEY. It does not read or write the file.
 func newEncryptedFileStore(dataDir, key string) (*encryptedFileStore, error) {
 	if dataDir == "" {
-		return nil, errors.New("registry: the secret store needs the data directory")
+		return nil, errors.New("secret store: the encrypted file needs the data directory")
 	}
 	derived, err := deriveSecretsKey(key)
 	if err != nil {
@@ -155,7 +171,7 @@ func (f *encryptedFileStore) String() string { return "encrypted secret file " +
 // GoString is String, for %#v.
 func (f *encryptedFileStore) GoString() string { return f.String() }
 
-func (f *encryptedFileStore) Kind() string { return SecretStoreEncryptedFile }
+func (f *encryptedFileStore) Kind() string { return KindEncryptedFile }
 
 // seal encrypts plaintext with a fresh nonce and ties it to aad.
 func (f *encryptedFileStore) seal(aad, plaintext string) string {
@@ -382,16 +398,22 @@ func (f *encryptedFileStore) update(change func(*secretsFile) bool) error {
 	return f.write(file)
 }
 
-func (f *encryptedFileStore) Set(registryID uuid.UUID, secret string) error {
+func (f *encryptedFileStore) Set(key, secret string) error {
+	if err := checkKey(key); err != nil {
+		return err
+	}
 	return f.update(func(file *secretsFile) bool {
-		file.Secrets[registryID.String()] = f.seal(secretAAD(registryID), secret)
+		file.Secrets[entryName(key)] = f.seal(secretAAD(key), secret)
 		return true
 	})
 }
 
 // Get reads without the lock: a write replaces the file in one step, so a
 // reader sees a whole file.
-func (f *encryptedFileStore) Get(registryID uuid.UUID) (string, error) {
+func (f *encryptedFileStore) Get(key string) (string, error) {
+	if err := checkKey(key); err != nil {
+		return "", err
+	}
 	file, err := f.read()
 	if err != nil {
 		return "", err
@@ -399,20 +421,23 @@ func (f *encryptedFileStore) Get(registryID uuid.UUID) (string, error) {
 	if file == nil {
 		return "", ErrNoSecret
 	}
-	sealed, ok := file.Secrets[registryID.String()]
+	sealed, ok := file.Secrets[entryName(key)]
 	if !ok {
 		return "", ErrNoSecret
 	}
-	secret, err := f.open(secretAAD(registryID), sealed)
+	secret, err := f.open(secretAAD(key), sealed)
 	if err != nil {
 		// The key is right, or read would have failed: it is this entry
-		// that is damaged, or was moved here from another registry.
-		return "", fmt.Errorf("%w (%w)", f.damaged(fmt.Sprintf("the secret of registry %s does not open", registryID)), errSecretUnreadable)
+		// that is damaged, or was moved here from another key's.
+		return "", fmt.Errorf("%w (%w)", f.damaged(fmt.Sprintf("the secret %s does not open", key)), ErrSecretUnreadable)
 	}
 	return secret, nil
 }
 
-func (f *encryptedFileStore) Delete(registryID uuid.UUID) error {
+func (f *encryptedFileStore) Delete(key string) error {
+	if err := checkKey(key); err != nil {
+		return err
+	}
 	// Look first, so that deleting a secret that is not there creates
 	// neither file. The key is still checked when there is a file.
 	file, err := f.read()
@@ -422,14 +447,15 @@ func (f *encryptedFileStore) Delete(registryID uuid.UUID) error {
 	if file == nil {
 		return nil
 	}
-	if _, ok := file.Secrets[registryID.String()]; !ok {
+	name := entryName(key)
+	if _, ok := file.Secrets[name]; !ok {
 		return nil
 	}
 	return f.update(func(file *secretsFile) bool {
-		if _, ok := file.Secrets[registryID.String()]; !ok {
+		if _, ok := file.Secrets[name]; !ok {
 			return false
 		}
-		delete(file.Secrets, registryID.String())
+		delete(file.Secrets, name)
 		return true
 	})
 }

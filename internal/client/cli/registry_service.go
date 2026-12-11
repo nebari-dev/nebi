@@ -27,9 +27,9 @@ func (s *service) registrySDK() (*registry.Service, error) {
 		return s.regs, nil
 	}
 
-	secrets, _ := setup.OpenSecretStore(s.owner.Dir())
+	secretStore, _ := setup.OpenSecretStore(s.owner.Dir())
 
-	regs, err := registry.New(registry.Options{DB: s.db, Local: s.sdk, Secrets: secrets})
+	regs, err := registry.New(registry.Options{DB: s.db, Local: s.sdk, Secrets: secretStore})
 	if err != nil {
 		return nil, err
 	}

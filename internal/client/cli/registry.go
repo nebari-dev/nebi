@@ -15,6 +15,7 @@ import (
 
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
+	"github.com/nebari-dev/nebi/internal/client/secrets"
 	"github.com/nebari-dev/nebi/internal/client/setup"
 )
 
@@ -451,7 +452,7 @@ func runRegistryCheck(ctx context.Context, s registries, name string) error {
 // withSecretStoreHint says how to save a password on a machine with no
 // secret store. The SDK's error already names NEBI_SECRETS_KEY.
 func withSecretStoreHint(err error) error {
-	if !errors.Is(err, registry.ErrNoSecretStore) {
+	if !errors.Is(err, secrets.ErrNoSecretStore) {
 		return err
 	}
 

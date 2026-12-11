@@ -21,6 +21,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
+	"github.com/nebari-dev/nebi/internal/client/secrets"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
@@ -51,13 +52,13 @@ func testOptionsWith(t *testing.T, runnerOpts jobs.Options) Options {
 // testOptionsWithPixi is testOptionsWith with pixi as the Service's runner.
 func testOptionsWithPixi(t *testing.T, runnerOpts jobs.Options, pixi local.PixiRunner) Options {
 	t.Helper()
-	return testOptionsFull(t, runnerOpts, pixi, newMemSecrets(registry.SecretStoreKeyring), nil)
+	return testOptionsFull(t, runnerOpts, pixi, secrets.NewMemoryStore(secrets.KindKeyring), nil)
 }
 
 // testOptionsFull is testOptionsWithPixi with the registry SDK's secret
 // store and NewRegistry. A nil newRegistry means the SDK's own.
 func testOptionsFull(t *testing.T, runnerOpts jobs.Options, pixi local.PixiRunner,
-	secrets registry.SecretStore, newRegistry func(registry.RegistryConfig) (registry.Registry, error)) Options {
+	secretStore secrets.Store, newRegistry func(registry.RegistryConfig) (registry.Registry, error)) Options {
 	t.Helper()
 	// Opened as setup.OpenDatabase opens the client database: a publish
 	// job writes its rows while the request that started it still writes,
@@ -87,7 +88,7 @@ func testOptionsFull(t *testing.T, runnerOpts jobs.Options, pixi local.PixiRunne
 		t.Fatal(err)
 	}
 	t.Cleanup(svc.Close)
-	regs, err := registry.New(registry.Options{DB: db, Local: svc, Secrets: secrets, NewRegistry: newRegistry})
+	regs, err := registry.New(registry.Options{DB: db, Local: svc, Secrets: secretStore, NewRegistry: newRegistry})
 	if err != nil {
 		t.Fatal(err)
 	}

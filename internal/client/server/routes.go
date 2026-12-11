@@ -7,6 +7,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
+	"github.com/nebari-dev/nebi/internal/client/secrets"
 )
 
 // routes registers every route of the client API, relative to Prefix. A
@@ -88,9 +89,9 @@ var errorTable = []errorMapping{
 	// The two errors the user fixes by setting NEBI_SECRETS_KEY come before
 	// ErrSecretStore: a failed write that could not be undone joins the
 	// store's error to the first one, and the key is what to fix.
-	{Err: registry.ErrNoSecretStore, Status: http.StatusConflict, Code: api.CodeSecretStoreNotConfigured},
-	{Err: registry.ErrSecretKey, Status: http.StatusConflict, Code: api.CodeSecretKeyInvalid},
-	{Err: registry.ErrSecretStore, Status: http.StatusInternalServerError, Code: api.CodeSecretStoreUnavailable},
+	{Err: secrets.ErrNoSecretStore, Status: http.StatusConflict, Code: api.CodeSecretStoreNotConfigured},
+	{Err: secrets.ErrSecretKey, Status: http.StatusConflict, Code: api.CodeSecretKeyInvalid},
+	{Err: secrets.ErrSecretStore, Status: http.StatusInternalServerError, Code: api.CodeSecretStoreUnavailable},
 	// A registry that refuses the credentials is a 409, not a 401: a 401
 	// means the caller's session token is bad.
 	{Err: registry.ErrAuthFailed, Status: http.StatusConflict, Code: api.CodeRegistryAuthFailed},

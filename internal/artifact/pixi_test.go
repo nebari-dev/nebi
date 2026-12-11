@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -62,6 +63,34 @@ func TestRealPixiLoadsTestManifests(t *testing.T) {
 		} {
 			if _, out, ok := pixiPlatformList(t, pixi, manifest); !ok {
 				t.Errorf("%s does not load %s:\n%s", pixi, name, out)
+			}
+		}
+	}
+}
+
+// TestRealPixiPlatformNames checks the platform names ParseManifest gives
+// against the ones pixi shows, and that pixi refuses what ParseManifest
+// refuses. A case pixi refuses only because it spells the subdir key
+// subdir, which pixi 0.82.1 does not know, is run again with platform.
+func TestRealPixiPlatformNames(t *testing.T) {
+	for _, pixi := range testPixis(t) {
+		for _, c := range platformTableCases {
+			manifest := platformsManifest(c.platforms)
+			got, out, ok := pixiPlatformList(t, pixi, manifest)
+			if !ok && strings.Contains(out, "'subdir' was not expected") {
+				got, out, ok = pixiPlatformList(t, pixi, strings.ReplaceAll(manifest, "subdir =", "platform ="))
+			}
+			if !ok {
+				t.Errorf("%s refuses %s:\n%s", pixi, c.platforms, out)
+				continue
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("%s names %s %q, want %q", pixi, c.platforms, got, c.want)
+			}
+		}
+		for _, platforms := range refusedPlatforms {
+			if _, _, ok := pixiPlatformList(t, pixi, platformsManifest(platforms)); ok {
+				t.Errorf("%s loads %s, which ParseManifest refuses", pixi, platforms)
 			}
 		}
 	}

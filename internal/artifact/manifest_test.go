@@ -144,45 +144,53 @@ func TestParseManifest(t *testing.T) {
 	}
 }
 
+// platformTableCases are platforms values that write some platforms as
+// tables, and the names pixi 0.82.1 and 0.86.0 show for them with
+// `pixi workspace platform list` (TestRealPixiPlatformNames checks them;
+// 0.82.1 takes platform where 0.86.0 also takes subdir).
+var platformTableCases = []struct {
+	platforms string
+	want      []string
+}{
+	{`["osx-arm64", { platform = "linux-64", cuda = "12" }]`, []string{"osx-arm64", "linux-64-cuda-12"}},
+	{`[{ name = "gpu", platform = "linux-64", cuda = "12" }]`, []string{"gpu"}},
+	{`[{ name = "Gpu-1", platform = "linux-64", cuda = "12" }, "linux-64"]`, []string{"Gpu-1", "linux-64"}},
+	{`[{ name = "linux-64" }]`, []string{"linux-64"}},
+	{`[{ platform = "linux-64" }]`, []string{"linux-64"}},
+	{`[{ subdir = "linux-64", cuda = { driver = "12.0", arch = "8.6" } }]`, []string{"linux-64-cuda-12-0-cuda-arch-8-6"}},
+	{`[{ platform = "linux-64", cuda = { driver = "12.0" }, __foo = "1" }]`, []string{"linux-64-cuda-12-0-foo-1"}},
+	{`[{ platform = "linux-64", cuda = { driver = "12.0", arch = "8.6" }, amdgpu = true }]`, []string{"linux-64-cuda-12-0-amdgpu-0-cuda-arch-8-6"}},
+	{
+		`[{ platform = "osx-arm64", macos = "14.0" }, { platform = "linux-64", amdgpu = "gfx90a" }, { platform = "linux-64", amdgpu = true }]`,
+		[]string{"osx-arm64-macos-14-0", "linux-64-amdgpu-0-amdgpu-arch-9-0-10", "linux-64-amdgpu-0"},
+	},
+	{
+		`[{ subdir = "linux-64", amdgpu = "gfx1100" }, { platform = "linux-64", amdgpu = "gfx90a", cuda = "12" }, { platform = "linux-aarch64", archspec = "armv8.2a", cuda = "12.8" }]`,
+		[]string{"linux-64-amdgpu-0-amdgpu-arch-11-0-0", "linux-64-cuda-12-amdgpu-0-amdgpu-arch-9-0-10", "linux-aarch64-cuda-12-8-archspec-armv8-2a"},
+	},
+	{`[{ platform = "osx-arm64", macos = "11.0" }, { platform = "osx-arm64", osx = "15" }]`, []string{"osx-arm64-macos-11-0", "osx-arm64-macos-15"}},
+	{`[{ platform = "win-64", windows = "10.0.1" }, { platform = "linux-64", linux = "6.1" }]`, []string{"win-64-windows-10-0-1", "linux-64-linux-6-1"}},
+	{`[{ platform = "linux-64", cuda = "12", windows = "10", __zz = "1", __aa = "2" }]`, []string{"linux-64-cuda-12-windows-10-aa-2-zz-1"}},
+	{
+		`[{ platform = "linux-64", cuda = "12.00" }, { platform = "linux-64", cuda = "012.0.0" }, { platform = "linux-64", cuda = "12.1a" }]`,
+		[]string{"linux-64-cuda-12-0", "linux-64-cuda-12-0-0", "linux-64-cuda-12-1a"},
+	},
+	{
+		`[{ platform = "linux-64", cuda = "1.01a" }, { platform = "linux-64", cuda = "12.1A" }, { platform = "linux-64", cuda = "1!2.0" }, { platform = "linux-64", cuda = "2.0+abc" }, { platform = "linux-64", cuda = "2.0_1" }, { platform = "linux-64", __foo = "01=x_y" }, { platform = "linux-64", __foo = "3=0" }]`,
+		[]string{"linux-64-cuda-1-1a", "linux-64-cuda-12-1a", "linux-64-cuda-1-2-0", "linux-64-cuda-2-0-abc", "linux-64-cuda-2-0-1", "linux-64-foo-1-x-y", "linux-64-foo-3"},
+	},
+}
+
+// platformsManifest is a manifest with the given platforms value.
+func platformsManifest(platforms string) string {
+	return "[workspace]\nname = \"x\"\nchannels = [\"conda-forge\"]\nplatforms = " + platforms + "\n"
+}
+
 // TestParseManifestPlatformTables checks the names ParseManifest gives the
-// platforms of a manifest that writes some as tables. Each want is what
-// `pixi workspace platform list` shows for the same platforms value with
-// pixi 0.82.1 and 0.86.0 (the subdir key is 0.86.0 only; 0.82.1 takes
-// platform).
+// platforms of a manifest that writes some as tables.
 func TestParseManifestPlatformTables(t *testing.T) {
-	for _, c := range []struct {
-		platforms string
-		want      []string
-	}{
-		{`["osx-arm64", { platform = "linux-64", cuda = "12" }]`, []string{"osx-arm64", "linux-64-cuda-12"}},
-		{`[{ name = "gpu", platform = "linux-64", cuda = "12" }]`, []string{"gpu"}},
-		{`[{ name = "Gpu-1", platform = "linux-64", cuda = "12" }, "linux-64"]`, []string{"Gpu-1", "linux-64"}},
-		{`[{ name = "linux-64" }]`, []string{"linux-64"}},
-		{`[{ platform = "linux-64" }]`, []string{"linux-64"}},
-		{`[{ subdir = "linux-64", cuda = { driver = "12.0", arch = "8.6" } }]`, []string{"linux-64-cuda-12-0-cuda-arch-8-6"}},
-		{`[{ platform = "linux-64", cuda = { driver = "12.0" }, __foo = "1" }]`, []string{"linux-64-cuda-12-0-foo-1"}},
-		{`[{ platform = "linux-64", cuda = { driver = "12.0", arch = "8.6" }, amdgpu = true }]`, []string{"linux-64-cuda-12-0-amdgpu-0-cuda-arch-8-6"}},
-		{
-			`[{ platform = "osx-arm64", macos = "14.0" }, { platform = "linux-64", amdgpu = "gfx90a" }, { platform = "linux-64", amdgpu = true }]`,
-			[]string{"osx-arm64-macos-14-0", "linux-64-amdgpu-0-amdgpu-arch-9-0-10", "linux-64-amdgpu-0"},
-		},
-		{
-			`[{ subdir = "linux-64", amdgpu = "gfx1100" }, { platform = "linux-64", amdgpu = "gfx90a", cuda = "12" }, { platform = "linux-aarch64", archspec = "armv8.2a", cuda = "12.8" }]`,
-			[]string{"linux-64-amdgpu-0-amdgpu-arch-11-0-0", "linux-64-cuda-12-amdgpu-0-amdgpu-arch-9-0-10", "linux-aarch64-cuda-12-8-archspec-armv8-2a"},
-		},
-		{`[{ platform = "osx-arm64", macos = "11.0" }, { platform = "osx-arm64", osx = "15" }]`, []string{"osx-arm64-macos-11-0", "osx-arm64-macos-15"}},
-		{`[{ platform = "win-64", windows = "10.0.1" }, { platform = "linux-64", linux = "6.1" }]`, []string{"win-64-windows-10-0-1", "linux-64-linux-6-1"}},
-		{`[{ platform = "linux-64", cuda = "12", windows = "10", __zz = "1", __aa = "2" }]`, []string{"linux-64-cuda-12-windows-10-aa-2-zz-1"}},
-		{
-			`[{ platform = "linux-64", cuda = "12.00" }, { platform = "linux-64", cuda = "012.0.0" }, { platform = "linux-64", cuda = "12.1a" }]`,
-			[]string{"linux-64-cuda-12-0", "linux-64-cuda-12-0-0", "linux-64-cuda-12-1a"},
-		},
-		{
-			`[{ platform = "linux-64", cuda = "1.01a" }, { platform = "linux-64", cuda = "12.1A" }, { platform = "linux-64", cuda = "1!2.0" }, { platform = "linux-64", cuda = "2.0+abc" }, { platform = "linux-64", cuda = "2.0_1" }, { platform = "linux-64", __foo = "01=x_y" }, { platform = "linux-64", __foo = "3=0" }]`,
-			[]string{"linux-64-cuda-1-1a", "linux-64-cuda-12-1a", "linux-64-cuda-1-2-0", "linux-64-cuda-2-0-abc", "linux-64-cuda-2-0-1", "linux-64-foo-1-x-y", "linux-64-foo-3"},
-		},
-	} {
-		m, err := ParseManifest("[workspace]\nname = \"x\"\nchannels = [\"conda-forge\"]\nplatforms = " + c.platforms + "\n")
+	for _, c := range platformTableCases {
+		m, err := ParseManifest(platformsManifest(c.platforms))
 		if err != nil {
 			t.Errorf("%s: %v", c.platforms, err)
 			continue
@@ -196,22 +204,26 @@ func TestParseManifestPlatformTables(t *testing.T) {
 	}
 }
 
+// refusedPlatforms are platforms values that make a manifest invalid.
+// pixi 0.82.1 and 0.86.0 refuse each too (TestRealPixiPlatformNames).
+var refusedPlatforms = []string{
+	`"linux-64"`,
+	`[1]`,
+	`[{}]`,
+	`[{ cuda = "12" }]`,
+	`[{ name = 1 }]`,
+	`[{ platform = 1 }]`,
+	`[{ platform = "linux-64", cuda = 12 }]`,
+	`[{ platform = "linux-64", cuda = { arch = "8.6" } }]`,
+	`[{ platform = "linux-64", glibc = true }]`,
+	`[{ platform = "linux-64", __foo = 1 }]`,
+}
+
 // TestParseManifestRefusesPlatformsPixiRefuses checks the platform entries
-// that make a manifest invalid. pixi 0.82.1 and 0.86.0 refuse each too.
+// that make a manifest invalid.
 func TestParseManifestRefusesPlatformsPixiRefuses(t *testing.T) {
-	for _, platforms := range []string{
-		`"linux-64"`,
-		`[1]`,
-		`[{}]`,
-		`[{ cuda = "12" }]`,
-		`[{ name = 1 }]`,
-		`[{ platform = 1 }]`,
-		`[{ platform = "linux-64", cuda = 12 }]`,
-		`[{ platform = "linux-64", cuda = { arch = "8.6" } }]`,
-		`[{ platform = "linux-64", glibc = true }]`,
-		`[{ platform = "linux-64", __foo = 1 }]`,
-	} {
-		_, err := ParseManifest("[workspace]\nname = \"x\"\nchannels = [\"conda-forge\"]\nplatforms = " + platforms + "\n")
+	for _, platforms := range refusedPlatforms {
+		_, err := ParseManifest(platformsManifest(platforms))
 		if !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s: want ErrInvalid, got %v", platforms, err)
 		}

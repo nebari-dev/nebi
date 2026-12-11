@@ -19,7 +19,9 @@ const (
 	KindPyPI  PackageKind = "pypi"
 )
 
-// Channel is one of the workspace channels.
+// Channel is one of the workspace channels. A channel table can set more
+// than a Channel holds (exclude-newer): ParseManifest then names the
+// channel list in UnreadTables.
 type Channel struct {
 	// Name is the channel as written: a name such as "conda-forge" or a
 	// URL.
@@ -113,7 +115,11 @@ func (r Requirement) key() requirementKey {
 // readChannels returns the workspace channels. A channel list or an entry
 // it cannot read (not a list, or an entry that is neither a string nor a
 // table with a string channel) adds "<table>.channels" to unread; pixi
-// refuses such a manifest, but ParseManifest leaves that to pixi.
+// refuses such a manifest, but ParseManifest leaves that to pixi. So does
+// a channel table that sets anything Channel does not hold: exclude-newer
+// (which pixi 0.82.1 and 0.86.0 take next to channel and priority), a
+// priority that is not an integer, or a key a later pixi adds. The channel
+// is still listed by name.
 func readChannels(table map[string]any, tableKey string, unread pathSet) []Channel {
 	channels := []Channel{}
 	raw, present := table["channels"]
@@ -136,8 +142,14 @@ func readChannels(table map[string]any, tableKey string, unread pathSet) []Chann
 				continue
 			}
 			c := Channel{Name: name}
-			if p, ok := v["priority"].(int64); ok {
-				c.Priority = &p
+			for key, value := range v {
+				switch p, isInt := value.(int64); {
+				case key == "channel":
+				case key == "priority" && isInt:
+					c.Priority = &p
+				default:
+					unread.add(tableKey, "channels")
+				}
 			}
 			channels = append(channels, c)
 		default:
@@ -395,7 +407,8 @@ var workspaceKeysRead = map[string]bool{"name": true, "description": true, "plat
 //   - What ParseManifest could not read is listed by its own path: a
 //     dependency entry it cannot read (dependencies.numpy), a dependency
 //     table that is not a table (dependencies), or a channel list or
-//     channel it cannot read (workspace.channels).
+//     channel it cannot read, or a channel table setting Channel does not
+//     hold, such as exclude-newer (workspace.channels).
 //
 // Top-level keys that are not tables, such as "$schema", are not listed.
 // The list is the same for the same manifest, whatever the order of its

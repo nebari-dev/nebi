@@ -252,6 +252,10 @@ func TestParseManifestLeavesChannelsToPixi(t *testing.T) {
 		"channels not a list":   {"[workspace]\nchannels = \"conda-forge\"\nplatforms = [\"linux-64\"]\n", []Channel{}, []string{"workspace.channels"}},
 		"channel table no name": {"[workspace]\nchannels = [{ priority = 1 }, \"conda-forge\"]\nplatforms = [\"linux-64\"]\n", []Channel{{Name: "conda-forge"}}, []string{"workspace.channels"}},
 		"channel not a string":  {"[project]\nchannels = [3]\nplatforms = [\"linux-64\"]\n", []Channel{}, []string{"project.channels"}},
+		// pixi 0.82.1 and 0.86.0 take exclude-newer in a channel table.
+		"channel exclude-newer": {"[workspace]\nchannels = [{ channel = \"conda-forge\", priority = 1, exclude-newer = \"2024-01-01\" }]\nplatforms = [\"linux-64\"]\n", []Channel{{Name: "conda-forge", Priority: &one}}, []string{"workspace.channels"}},
+		"priority not an int":   {"[workspace]\nchannels = [{ channel = \"conda-forge\", priority = 1.5 }]\nplatforms = [\"linux-64\"]\n", []Channel{{Name: "conda-forge"}}, []string{"workspace.channels"}},
+		"unknown channel key":   {"[workspace]\nchannels = [\"bioconda\", { channel = \"conda-forge\", later = true }]\nplatforms = [\"linux-64\"]\n", []Channel{{Name: "bioconda"}, {Name: "conda-forge"}}, []string{"workspace.channels"}},
 	} {
 		m, err := ParseManifest(c.content)
 		if err != nil {

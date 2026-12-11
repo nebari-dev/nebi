@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -15,6 +16,9 @@ import (
 
 // OIDCAuthenticator provides generic OIDC authentication
 type OIDCAuthenticator struct {
+	groupsClaim string
+	adminGroups []string
+
 	provider  *oidc.Provider
 	config    *oauth2.Config
 	verifier  *oidc.IDTokenVerifier
@@ -25,6 +29,9 @@ type OIDCAuthenticator struct {
 
 // OIDCConfig holds OIDC configuration
 type OIDCConfig struct {
+	GroupsClaim string
+	AdminGroups string
+
 	IssuerURL    string
 	DiscoveryURL string
 	ClientID     string
@@ -40,7 +47,7 @@ type oidcLoginClaims struct {
 	PreferredUsername string   `json:"preferred_username"`
 	Sub               string   `json:"sub"`
 	Picture           string   `json:"picture"`
-	Groups            []string `json:"groups"`
+	Groups            []string `json:"-"`
 }
 
 // NewOIDCAuthenticator creates a new OIDC authenticator
@@ -99,6 +106,9 @@ func NewOIDCAuthenticator(ctx context.Context, cfg OIDCConfig, db *gorm.DB, jwtS
 	}
 
 	return &OIDCAuthenticator{
+		groupsClaim: cfg.GroupsClaim,
+		adminGroups: parseAdminGroups(cfg.AdminGroups),
+
 		provider:  provider,
 		config:    oauth2Config,
 		verifier:  verifier,
@@ -143,8 +153,14 @@ func (a *OIDCAuthenticator) HandleCallback(ctx context.Context, code string) (*L
 	}
 
 	// Extract claims
-	var claims oidcLoginClaims
-	if err := idToken.Claims(&claims); err != nil {
+
+	var raw json.RawMessage
+	if err := idToken.Claims(&raw); err != nil {
+		return nil, fmt.Errorf("read verified claims: %w", err)
+	}
+
+	claims, err := decodeOIDCLoginClaims(raw, a.groupsClaim)
+	if err != nil {
 		logIdentityProviderAuthFailure(authReconciliationOIDCGroups, err)
 		return nil, fmt.Errorf("failed to parse claims: %w", err)
 	}
@@ -180,6 +196,14 @@ func (a *OIDCAuthenticator) loginWithVerifiedClaims(issuer, tokenSubject string,
 		return nil, fmt.Errorf("sync oidc groups: %w", err)
 	}
 
+	if len(a.adminGroups) > 0 {
+		if err := a.basicAuth.syncProxyAdminRole(
+			user.ID, claims.Groups, a.adminGroups,
+		); err != nil {
+			return nil, fmt.Errorf("sync OIDC admin role: %w", err)
+		}
+	}
+
 	// Generate JWT token using existing system
 	token, err := a.basicAuth.generateReconciledToken(user)
 	if err != nil {
@@ -196,4 +220,29 @@ func (a *OIDCAuthenticator) loginWithVerifiedClaims(issuer, tokenSubject string,
 // findOrCreateUser finds an existing federated user or creates a new one.
 func (a *OIDCAuthenticator) findOrCreateUser(claims federatedUserClaims) (*models.User, error) {
 	return findOrCreateFederatedUser(a.db, claims)
+}
+
+// decodeOIDCLoginClaims decodes claims from an already verified ID token.
+func decodeOIDCLoginClaims(raw []byte, groupClaim string) (oidcLoginClaims, error) {
+	var claims oidcLoginClaims
+	if err := json.Unmarshal(raw, &claims); err != nil {
+		return claims, err
+	}
+
+	if groupClaim == "" {
+		groupClaim = "groups"
+	}
+
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return claims, err
+	}
+
+	if value, ok := fields[groupClaim]; ok {
+		if err := json.Unmarshal(value, &claims.Groups); err != nil {
+			return claims, fmt.Errorf("invalid OIDC group claim %q: %w", groupClaim, err)
+		}
+	}
+
+	return claims, nil
 }

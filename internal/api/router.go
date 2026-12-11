@@ -104,6 +104,9 @@ func NewRouter(cfg *config.Config, db *gorm.DB, q queue.Queue, exec executor.Exe
 		// Initialize OIDC if configured
 		if cfg.Auth.OIDCIssuerURL != "" && cfg.Auth.OIDCClientID != "" {
 			oidcCfg := auth.OIDCConfig{
+				GroupsClaim: cfg.Auth.OIDCGroupsClaim,
+				AdminGroups: cfg.Auth.OIDCAdminGroups,
+
 				IssuerURL:    cfg.Auth.OIDCIssuerURL,
 				DiscoveryURL: cfg.Auth.OIDCDiscoveryURL,
 				ClientID:     cfg.Auth.OIDCClientID,

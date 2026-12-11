@@ -396,8 +396,13 @@ func TestPublicationErrors(t *testing.T) {
 
 	t.Run("project busy", func(t *testing.T) {
 		h := newHold()
-		defer close(h.release)
 		j := e.submit(t, p.ID, jobs.TypeInstall, h.body)
+		// The job must be over before the next subtest, or its unpublish
+		// is refused as busy too.
+		defer func() {
+			close(h.release)
+			e.wait(t, j.ID)
+		}()
 		h.waitStarted(t)
 		for _, req := range []struct{ method, path, body string }{
 			{http.MethodPost, publish, publishBody(target(b, "team/demo", "one"))},

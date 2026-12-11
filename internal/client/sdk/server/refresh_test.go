@@ -357,3 +357,31 @@ func TestTwoProjectsLinkedToOneServerProject(t *testing.T) {
 		t.Fatalf("delete of an unpushed version of the second project: %v", err)
 	}
 }
+
+// TestRefreshProxyErrorsDoNotMarkTheLink: a 404 or a 403 that is not in
+// the server's error shape (a proxy's page) fails the refresh with a
+// *ServerError and leaves the link ok: it says nothing about the project.
+func TestRefreshProxyErrorsDoNotMarkTheLink(t *testing.T) {
+	t.Parallel()
+	for _, status := range []int{http.StatusNotFound, http.StatusForbidden} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			t.Parallel()
+			h := newLinkHarness(t)
+			p, _, _ := h.linkedProject("demo")
+			h.ts.answer(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/html")
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte("<html><body>proxy says no</body></html>"))
+			})
+			_, err := h.svc.Refresh(ctxT(t), p.ID)
+			h.ts.answer(nil)
+			var se *ServerError
+			if !errors.As(err, &se) || se.Status != status || errors.Is(err, ErrServerProjectGone) || errors.Is(err, ErrForbidden) {
+				t.Fatalf("Refresh: %v", err)
+			}
+			if ps := h.sync(p.ID); ps.Link.Status != linkOK || ps.State != StateInSync {
+				t.Fatalf("after a proxy's %d: %+v", status, ps)
+			}
+		})
+	}
+}

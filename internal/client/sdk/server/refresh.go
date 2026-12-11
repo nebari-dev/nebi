@@ -483,12 +483,19 @@ func checkFiles(sv ServerVersion, got *serverapi.VersionWithFiles) error {
 
 // linkError turns the server's answer that the link's project does not
 // exist, or that the user cannot view it, into ErrServerProjectGone or
-// ErrForbidden, and marks the link gone or denied. A 404 that names a
-// version (VersionNotFoundDetails) is about the version, not the project,
-// and is returned as it is, as is every other error.
+// ErrForbidden, and marks the link gone or denied. Only an answer in the
+// server's error shape with that code counts: a 404 or a 403 from a proxy
+// in front of the server says nothing about the project. A 404 that names
+// a version (VersionNotFoundDetails) is about the version, not the
+// project, and is returned as it is, as is every other error.
+//
+// Pass it only the errors of reads, which need Can view. A 403 on a write
+// (a push, a tag or a record) says that the user cannot edit the project,
+// and they may still view it: that is not denied, and the caller returns
+// the error without marking the link.
 func (s *Service) linkError(ctx context.Context, link *ProjectLink, err error) error {
 	var se *ServerError
-	if err == nil || !errors.As(err, &se) {
+	if err == nil || !errors.As(err, &se) || !se.fromBody {
 		return err
 	}
 	var status string

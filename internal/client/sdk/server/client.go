@@ -156,8 +156,10 @@ func (c *apiClient) check(resp response, err error) error {
 	case status < 400:
 		return fmt.Errorf("%w: %s answered %d", ErrUnsupportedServer, c.host, status)
 	}
-	code, details := errorCode(status, resp.GetBody())
-	return &ServerError{Host: c.host, Status: status, Code: code, Details: details}
+	if e, ok := parseErrorBody(resp.GetBody()); ok {
+		return &ServerError{Host: c.host, Status: status, Code: string(e.Error.Code), Details: e.Error.Details, fromBody: true}
+	}
+	return &ServerError{Host: c.host, Status: status, Code: string(statusCodes[status])}
 }
 
 // decoded is check for a call whose success has a JSON body: get returns
@@ -207,15 +209,6 @@ var statusCodes = map[int]serverapi.ErrorCode{
 	http.StatusUnprocessableEntity:   serverapi.ErrorCodeInvalidParameter,
 	http.StatusInternalServerError:   serverapi.ErrorCodeInternalError,
 	http.StatusNotImplemented:        serverapi.ErrorCodeNotImplemented,
-}
-
-// errorCode returns the code and details of an error body in the server's
-// shape, or the code status stands for and no details.
-func errorCode(status int, body []byte) (string, map[string]any) {
-	if e, ok := parseErrorBody(body); ok {
-		return string(e.Error.Code), e.Error.Details
-	}
-	return string(statusCodes[status]), nil
 }
 
 // parseErrorBody reads body as the server's error shape, which has a code.

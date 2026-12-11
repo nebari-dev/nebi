@@ -185,6 +185,9 @@ type ServerError struct {
 	// Details are the error's details from the server's body. Empty when
 	// the body is not the server's error shape.
 	Details map[string]any
+	// fromBody is true when Code came from a body in the server's error
+	// shape, false when it stands for the status (a proxy's page, say).
+	fromBody bool
 }
 
 // Error names the host, the status and the code. It does not repeat the

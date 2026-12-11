@@ -3,6 +3,8 @@ package artifact
 import (
 	"errors"
 	"fmt"
+	"io"
+	"math"
 	"path"
 	"slices"
 	"sort"
@@ -21,8 +23,10 @@ import (
 var SupportedLockVersions = []int{6, 7}
 
 // ErrInvalidLock is wrapped by every error that reports a pixi.lock that
-// is not YAML, has no integer version, or does not have the layout of its
-// version.
+// is not one YAML document, has no integer version, does not have the
+// layout of its version, records a size that is not a whole number of
+// bytes, or whose sizes for one environment and platform add up past the
+// int64 maximum.
 var ErrInvalidLock = errors.New("invalid pixi.lock")
 
 // ErrUnsupportedLockVersion is matched (errors.Is) by a LockVersionError.
@@ -150,9 +154,43 @@ type (
 		Subdir      string    `yaml:"subdir"`
 		Channel     yaml.Node `yaml:"channel"`
 		Index       string    `yaml:"index"`
-		Size        *int64    `yaml:"size"`
+		Size        lockSize  `yaml:"size"`
 	}
 )
+
+// lockInt returns the value of a YAML integer: a scalar the YAML core
+// schema resolves to !!int. A float (1.9), a string ("7"), null and a
+// number out of range are not one; decoding into an int would read null as
+// 0 and 1.9 as 1.
+func lockInt(n yaml.Node) (int64, bool) {
+	if n.Kind != yaml.ScalarNode || n.ShortTag() != "!!int" {
+		return 0, false
+	}
+	var v int64
+	if err := n.Decode(&v); err != nil {
+		return 0, false
+	}
+	return v, true
+}
+
+// lockSize is the size of a package entry: nil when the entry records
+// none (no size key, or null). Decoding refuses a size that is not an
+// integer of zero or more, so a lock with one is invalid whatever the
+// platform filter.
+type lockSize struct{ value *int64 }
+
+func (s *lockSize) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode && n.ShortTag() == "!!null" {
+		s.value = nil
+		return nil
+	}
+	v, ok := lockInt(*n)
+	if !ok || v < 0 {
+		return fmt.Errorf("line %d: size %q is not a whole number of bytes", n.Line, n.Value)
+	}
+	s.value = &v
+	return nil
+}
 
 // selectorKey returns the kind and location of a selector or package
 // entry, or false when it has none or more than one.
@@ -185,16 +223,26 @@ func selectorKey(conda, condaSource, pypi *string) (string, bool) {
 // lookups per package.
 func ReadLock(content, platform string) (*Lock, error) {
 	var header rawLockHeader
-	if err := yaml.Unmarshal([]byte(content), &header); err != nil {
+	dec := yaml.NewDecoder(strings.NewReader(content))
+	if err := dec.Decode(&header); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("%w: the file is empty", ErrInvalidLock)
+		}
 		return nil, fmt.Errorf("%w: %v", ErrInvalidLock, err)
+	}
+	// pixi reads one YAML document and refuses a file with more.
+	var next yaml.Node
+	if err := dec.Decode(&next); !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("%w: the file holds more than one YAML document", ErrInvalidLock)
 	}
 	if header.Version.Kind == 0 {
 		return nil, fmt.Errorf("%w: no version field", ErrInvalidLock)
 	}
-	var version int
-	if header.Version.Kind != yaml.ScalarNode || header.Version.Decode(&version) != nil {
+	v, ok := lockInt(header.Version)
+	if !ok || v < math.MinInt32 || v > math.MaxInt32 {
 		return nil, fmt.Errorf("%w: the version field is not an integer", ErrInvalidLock)
 	}
+	version := int(v)
 	if !slices.Contains(SupportedLockVersions, version) {
 		return nil, &LockVersionError{Version: version}
 	}
@@ -308,9 +356,14 @@ func readPlatform(version int, envName, platformName string, env rawEnvironment,
 			}
 		}
 		pp.Packages = append(pp.Packages, pkg)
-		if pkg.Size == nil {
+		switch {
+		case pkg.Size == nil:
 			pp.UnknownSizes++
-		} else {
+		case *pkg.Size > math.MaxInt64-pp.DownloadSize:
+			// No real environment comes near 8 EiB: a lock that adds up
+			// past it is damaged or made up, so it is not read.
+			return PlatformPackages{}, fmt.Errorf("%w: environment %q, platform %q: the package sizes add up to more than %d bytes", ErrInvalidLock, envName, platformName, int64(math.MaxInt64))
+		default:
 			pp.DownloadSize += *pkg.Size
 		}
 	}
@@ -381,18 +434,18 @@ func resolvePackage(version int, p rawPackage, env rawEnvironment) (ResolvedPack
 		if err != nil {
 			return ResolvedPackage{}, err
 		}
-		return ResolvedPackage{Name: name, Version: ver, Build: build, Kind: KindConda, Channel: channel, Location: *p.Conda, Size: p.Size}, nil
+		return ResolvedPackage{Name: name, Version: ver, Build: build, Kind: KindConda, Channel: channel, Location: *p.Conda, Size: p.Size.value}, nil
 	case p.CondaSource != nil:
 		name, location, ok := parseSourceIdentifier(*p.CondaSource)
 		if !ok {
 			return ResolvedPackage{}, fmt.Errorf("conda source package %q is not of the form name[hash] @ location", *p.CondaSource)
 		}
-		return ResolvedPackage{Name: name, Version: p.Version, Build: p.Build, Kind: KindConda, Location: location, Size: p.Size}, nil
+		return ResolvedPackage{Name: name, Version: p.Version, Build: p.Build, Kind: KindConda, Location: location, Size: p.Size.value}, nil
 	default:
 		if p.Name == "" {
 			return ResolvedPackage{}, fmt.Errorf("PyPI package %s has no name", *p.PyPI)
 		}
-		return ResolvedPackage{Name: p.Name, Version: p.Version, Kind: KindPyPI, Index: pypiIndex(version, p, env), Location: *p.PyPI, Size: p.Size}, nil
+		return ResolvedPackage{Name: p.Name, Version: p.Version, Kind: KindPyPI, Index: pypiIndex(version, p, env), Location: *p.PyPI, Size: p.Size.value}, nil
 	}
 }
 

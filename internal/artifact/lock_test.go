@@ -289,6 +289,16 @@ func TestReadLockInvalid(t *testing.T) {
 		"bad source identifier":   "version: 7\nenvironments:\n  default:\n    packages:\n      linux-64:\n      - conda_source: pkg\npackages:\n- conda_source: pkg\n",
 		"channel not a string":    "version: 7\nenvironments:\n  default:\n    packages:\n      linux-64:\n      - conda: https://c.org/ch/linux-64/a-1-b.conda\npackages:\n- conda: https://c.org/ch/linux-64/a-1-b.conda\n  channel: [x]\n",
 		"size not a number":       "version: 7\nenvironments: {}\npackages:\n- conda: https://c.org/ch/linux-64/a-1-b.conda\n  size: big\n",
+		"size negative":           "version: 7\nenvironments: {}\npackages:\n- conda: https://c.org/ch/linux-64/a-1-b.conda\n  size: -1\n",
+		"size not whole":          "version: 7\nenvironments: {}\npackages:\n- conda: https://c.org/ch/linux-64/a-1-b.conda\n  size: 1.9\n",
+		"size past int64":         "version: 7\nenvironments: {}\npackages:\n- conda: https://c.org/ch/linux-64/a-1-b.conda\n  size: 9223372036854775808\n",
+		"version null":            "version: null\nenvironments: {}\n",
+		"version empty":           "version:\nenvironments: {}\n",
+		"version a float":         "version: 7.0\nenvironments: {}\n",
+		"version a string":        "version: '7'\nenvironments: {}\n",
+		"two documents":           "version: 7\nenvironments: {}\npackages: []\n---\nversion: 7\nenvironments: {}\npackages: []\n",
+		"empty second document":   "version: 7\nenvironments: {}\npackages: []\n---\n",
+		"sizes add up past int64": "version: 7\nenvironments:\n  default:\n    packages:\n      linux-64:\n      - conda: https://c.org/ch/linux-64/a-1-b.conda\n      - conda: https://c.org/ch/linux-64/c-1-b.conda\npackages:\n- conda: https://c.org/ch/linux-64/a-1-b.conda\n  size: 9223372036854775807\n- conda: https://c.org/ch/linux-64/c-1-b.conda\n  size: 1\n",
 		"ambiguous format 6 path": "version: 6\nenvironments:\n  default:\n    packages:\n      linux-64:\n      - conda: .\npackages:\n- conda: .\n  name: a\n  version: '1'\n  build: b\n- conda: .\n  name: c\n  version: '1'\n  build: b\n",
 	} {
 		lock, err := ReadLock(content, "")

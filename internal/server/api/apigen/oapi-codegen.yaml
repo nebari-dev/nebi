@@ -1,0 +1,26 @@
+# Generates the server side of internal/server/api/openapi.yaml: the models,
+# the net/http (Go 1.22 ServeMux) routing and the strict handler interface
+# that internal/server/api implements. Run `make swagger`, never by hand.
+# yaml-language-server: $schema=https://raw.githubusercontent.com/oapi-codegen/oapi-codegen/v2.9.0/configuration-schema.json
+package: apigen
+output: internal/server/api/apigen/apigen.gen.go
+generate:
+  models: true
+  std-http-server: true
+  strict-server: true
+# The spec refers to no other document.
+allow-remote-refs-from: []
+compatibility:
+  # Enum constants are always prefixed with their type (ErrorCodeNotFound,
+  # RoleOwner), so a value added later never renames an existing one.
+  always-prefix-enum-values: true
+output-options:
+  name-normalizer: ToCamelCaseWithInitialisms
+  additional-initialisms: [OIDC]
+  type-mapping:
+    string:
+      formats:
+        # IDs are documented as UUIDs, and kept as strings in Go: a handler
+        # decides how a malformed one is refused.
+        uuid:
+          type: string

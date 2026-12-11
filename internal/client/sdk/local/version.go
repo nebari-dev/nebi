@@ -57,10 +57,11 @@ func (e EnvironmentSpecification) Hash() string {
 // that one row.
 type ProjectVersion struct {
 	// ID is the version's identity on every machine: the hash of its
-	// specification, base, author and creation time (see newVersionID),
-	// computed once when the version is recorded. The key is (ID,
-	// ProjectID): the hash does not cover the project, so the same version
-	// can be in two local projects linked to one server project.
+	// specification, base, author and creation time (see
+	// artifact.VersionID), computed once when the version is recorded. The
+	// key is (ID, ProjectID): the hash does not cover the project, so the
+	// same version can be in two local projects linked to one server
+	// project.
 	ID        string    `gorm:"type:text;primaryKey" json:"id"`
 	ProjectID uuid.UUID `gorm:"type:text;primaryKey;uniqueIndex:idx_client_version_base,priority:1" json:"project_id"`
 
@@ -274,7 +275,13 @@ func (s *Service) recordVersion(tx *gorm.DB, req recordVersionRequest) (*Project
 
 	createdAt := s.now().UTC().Truncate(time.Microsecond)
 	v := &ProjectVersion{
-		ID:                       newVersionID(base, req.EnvironmentSpecification, req.Author, createdAt),
+		ID: artifact.VersionID(artifact.VersionInputs{
+			Base:      base,
+			Manifest:  req.Manifest,
+			Lock:      req.Lock,
+			Author:    req.Author,
+			CreatedAt: createdAt,
+		}),
 		ProjectID:                req.ProjectID,
 		BaseVersionID:            base,
 		EnvironmentSpecification: req.EnvironmentSpecification,

@@ -1,13 +1,9 @@
 package local
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"regexp"
-	"strconv"
 	"strings"
-	"time"
 
 	"gorm.io/gorm"
 )
@@ -19,26 +15,6 @@ const ShortIDLength = 7
 const minPrefixLength = 4
 
 var idPrefixPattern = regexp.MustCompile(`^[0-9a-f]{1,64}$`)
-
-// newVersionID computes the ID of a version: the SHA-256, in hex, of its
-// base version ID, pixi.toml, pixi.lock, author and creation time in Unix
-// microseconds. Like a git commit, it covers history as well as content,
-// so an unchanged copy of an older version gets an ID of its own. It is
-// called once, when the version is recorded, and the ID is stored; nothing
-// recomputes it from a stored row.
-func newVersionID(base *string, spec EnvironmentSpecification, author string, createdAt time.Time) string {
-	baseID := ""
-	if base != nil {
-		baseID = *base
-	}
-	h := sha256.New()
-	// Each field is length-prefixed, so no two different inputs encode to
-	// the same bytes.
-	for _, f := range []string{baseID, spec.Manifest, spec.Lock, author, strconv.FormatInt(createdAt.UnixMicro(), 10)} {
-		fmt.Fprintf(h, "%d:%s", len(f), f)
-	}
-	return hex.EncodeToString(h.Sum(nil))
-}
 
 // ShortID is the first ShortIDLength characters of a version ID.
 func ShortID(id string) string {

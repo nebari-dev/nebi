@@ -1,12 +1,17 @@
-// Package artifact reads and writes pixi.toml manifests.
+// Package artifact holds what the client and the team server compute from
+// a version's files. It has no database and no network, and imports
+// nothing under internal/client, so the server can use it too.
 //
-// It holds the subset the local project SDK needs to create a project
-// (issue #660) and a new version of one (issue #661): a structured Spec and
-// its renderer, a manifest parser, a helper that sets [workspace].name and
-// [workspace].description in a raw manifest, and a helper that applies a
-// Spec to an existing manifest. The editors leave the rest of the file as
-// the user wrote it. Full form round-trip and validation of pixi.toml is
-// tracked separately.
+// It reads and writes pixi.toml manifests: the subset the local project
+// SDK needs to create a project (issue #660) and a new version of one
+// (issue #661), a structured Spec and its renderer, a manifest parser, a
+// helper that sets [workspace].name and [workspace].description in a raw
+// manifest, and a helper that applies a Spec to an existing manifest. The
+// editors leave the rest of the file as the user wrote it. Full form
+// round-trip and validation of pixi.toml is tracked separately.
+//
+// It also computes the version hash, VersionID, which the client records
+// and the server checks (issue #733).
 package artifact
 
 import (

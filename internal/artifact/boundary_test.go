@@ -6,11 +6,12 @@ import (
 	"testing"
 )
 
-// TestNoClientDatabaseOrNetwork keeps the package usable by the team
-// server, which computes the same version hash: it must not import
-// anything under internal/client, and must reach no database and no
-// network.
-func TestNoClientDatabaseOrNetwork(t *testing.T) {
+// TestNoNebiPackageDatabaseOrNetwork keeps the package usable by both the
+// client and the team server, which compute the same version hash and
+// parse the same manifests: it must import no other nebi package (nothing
+// under internal/client or internal/server in particular), and must reach
+// no database and no network.
+func TestNoNebiPackageDatabaseOrNetwork(t *testing.T) {
 	gobin, err := exec.LookPath("go")
 	if err != nil {
 		t.Skip("needs the go tool")
@@ -19,12 +20,33 @@ func TestNoClientDatabaseOrNetwork(t *testing.T) {
 	if err != nil {
 		t.Fatalf("go list: %v", err)
 	}
-	forbidden := []string{"github.com/nebari-dev/nebi/internal/client", "database/sql", "net", "gorm.io/"}
-	for _, dep := range strings.Fields(string(out)) {
+	const self = "github.com/nebari-dev/nebi/internal/artifact"
+	forbidden := []string{"github.com/nebari-dev/nebi/", "database/sql", "net", "gorm.io/"}
+	if bad := forbiddenDeps(strings.Fields(string(out)), self, forbidden); len(bad) > 0 {
+		t.Errorf("internal/artifact depends on %s", strings.Join(bad, ", "))
+	}
+	// The rule itself: a dependency on the client or the server is caught.
+	for _, dep := range []string{"github.com/nebari-dev/nebi/internal/client/sdk", "github.com/nebari-dev/nebi/internal/server/core", "net/http"} {
+		if len(forbiddenDeps([]string{self, dep}, self, forbidden)) != 1 {
+			t.Errorf("%s is not caught", dep)
+		}
+	}
+}
+
+// forbiddenDeps returns the dependencies, other than self, that are one of
+// forbidden or under one of them.
+func forbiddenDeps(deps []string, self string, forbidden []string) []string {
+	var bad []string
+	for _, dep := range deps {
+		if dep == self {
+			continue
+		}
 		for _, f := range forbidden {
-			if dep == f || strings.HasPrefix(dep, strings.TrimSuffix(f, "/")+"/") {
-				t.Errorf("internal/artifact depends on %s", dep)
+			if dep == strings.TrimSuffix(f, "/") || strings.HasPrefix(dep, strings.TrimSuffix(f, "/")+"/") {
+				bad = append(bad, dep)
+				break
 			}
 		}
 	}
+	return bad
 }

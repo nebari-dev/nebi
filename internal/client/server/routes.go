@@ -31,6 +31,8 @@ func (s *server) routes(r *router) {
 	r.handle(http.MethodPatch, "/projects/{id}", s.projectRename)
 	r.handle(http.MethodDelete, "/projects/{id}", s.projectDelete)
 
+	r.handle(http.MethodGet, "/projects/{id}/versions/{version}", s.versionGet)
+
 	r.handle(http.MethodGet, "/registries", s.registryList)
 	r.handle(http.MethodPost, "/registries", s.registryAdd)
 	r.handle(http.MethodGet, "/registries/{id}", s.registryGet)

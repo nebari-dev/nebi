@@ -147,3 +147,23 @@ func PublicationList(pubs []registry.Publication) api.PublicationList {
 	}
 	return out
 }
+
+// Version returns v as the body of GET /projects/{id}/versions/{version}.
+func Version(v *local.ProjectVersionSummary) api.Version {
+	tags := v.Tags
+	if tags == nil {
+		tags = []string{}
+	}
+	return api.Version{
+		ID:            v.ID,
+		ProjectID:     v.ProjectID.String(),
+		BaseVersionID: v.BaseVersionID,
+		ContentHash:   v.ContentHash,
+		Origin:        string(v.Origin),
+		Author:        v.Author,
+		Description:   v.Description,
+		Tags:          tags,
+		Installed:     v.Installed,
+		CreatedAt:     v.CreatedAt,
+	}
+}

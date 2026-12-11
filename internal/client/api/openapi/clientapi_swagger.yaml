@@ -737,11 +737,70 @@ definitions:
         example: octocat
         type: string
     type: object
+  api.Version:
+    properties:
+      author:
+        example: me
+        type: string
+      base_version_id:
+        description: |-
+          BaseVersionID is the version this one was created from. Null only
+          for the first version of a project.
+        example: 4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4
+        type: string
+      content_hash:
+        description: |-
+          ContentHash is the hash of the version's pixi.toml and pixi.lock: two
+          versions with the same content hash are the same environment.
+        example: sha-3a7bd3e2360a
+        type: string
+      created_at:
+        example: "2026-11-30T10:00:00Z"
+        type: string
+      description:
+        example: Pinned numpy
+        type: string
+      id:
+        description: |-
+          ID is the version's identity on every machine: its hash, 64
+          lowercase hex characters. Output shows its first 7 characters.
+        example: 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
+        type: string
+      installed:
+        description: |-
+          Installed reports whether the version is the one installed in the
+          project directory.
+        example: false
+        type: boolean
+      origin:
+        description: Origin is how the version entered this machine's history.
+        enum:
+        - created
+        - resolved
+        - pulled
+        - registry
+        example: created
+        type: string
+      project_id:
+        example: 1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50
+        format: uuid
+        type: string
+      tags:
+        description: |-
+          Tags are the version's tags, with latest first on the newest version
+          and the others by name.
+        example:
+        - latest
+        - v1
+        items:
+          type: string
+        type: array
+    type: object
   api.VersionResponse:
     properties:
       client_api_version:
         description: ClientAPIVersion is the version of this API, as major.minor.
-        example: "2.1"
+        example: "2.2"
         type: string
       commit:
         description: Commit is the git commit it was built from, when known.
@@ -764,7 +823,7 @@ info:
     /version needs the session token, as a bearer token or as the session cookie the
     sign-in URL sets.
   title: Nebi client API
-  version: "2.1"
+  version: "2.2"
 paths:
   /capabilities:
     get:
@@ -1480,6 +1539,59 @@ paths:
       summary: Get the publish defaults of a version
       tags:
       - publications
+  /projects/{id}/versions/{version}:
+    get:
+      description: 'Returns one version of the project, without its pixi.toml and
+        pixi.lock: its full ID, base, content hash, origin, author, description, tags
+        and whether it is installed. version is latest, a tag, a full version ID or
+        a unique prefix of one, in that order, so a tag that looks like a prefix names
+        its own version. A client that names a version by a tag, latest or a prefix
+        reads its full ID here.'
+      parameters:
+      - description: Project ID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 'Version: latest, a tag, a full version ID or a unique prefix
+          of at least 4 characters'
+        in: path
+        name: version
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.Version'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: 'not_found: the project, or no version or tag matches version'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: 'ambiguous_version: the prefix matches several versions'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: 'invalid_request: the prefix is shorter than 4 characters'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Get a version of a project
+      tags:
+      - versions
   /projects/default-path:
     get:
       description: Returns the directory a project named name gets when it is created

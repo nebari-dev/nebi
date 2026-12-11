@@ -1195,6 +1195,78 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "/projects/{id}/versions/{version}": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Returns one version of the project, without its pixi.toml and pixi.lock: its full ID, base, content hash, origin, author, description, tags and whether it is installed. version is latest, a tag, a full version ID or a unique prefix of one, in that order, so a tag that looks like a prefix names its own version. A client that names a version by a tag, latest or a prefix reads its full ID here.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "versions"
+                ],
+                "summary": "Get a version of a project",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Version: latest, a tag, a full version ID or a unique prefix of at least 4 characters",
+                        "name": "version",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.Version"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: the project, or no version or tag matches version",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "ambiguous_version: the prefix matches several versions",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_request: the prefix is shorter than 4 characters",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/publications/{id}": {
             "delete": {
                 "security": [
@@ -2836,13 +2908,77 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "api.Version": {
+            "type": "object",
+            "properties": {
+                "author": {
+                    "type": "string",
+                    "example": "me"
+                },
+                "base_version_id": {
+                    "description": "BaseVersionID is the version this one was created from. Null only\nfor the first version of a project.",
+                    "type": "string",
+                    "example": "4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4"
+                },
+                "content_hash": {
+                    "description": "ContentHash is the hash of the version's pixi.toml and pixi.lock: two\nversions with the same content hash are the same environment.",
+                    "type": "string",
+                    "example": "sha-3a7bd3e2360a"
+                },
+                "created_at": {
+                    "type": "string",
+                    "example": "2026-11-30T10:00:00Z"
+                },
+                "description": {
+                    "type": "string",
+                    "example": "Pinned numpy"
+                },
+                "id": {
+                    "description": "ID is the version's identity on every machine: its hash, 64\nlowercase hex characters. Output shows its first 7 characters.",
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+                },
+                "installed": {
+                    "description": "Installed reports whether the version is the one installed in the\nproject directory.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "origin": {
+                    "description": "Origin is how the version entered this machine's history.",
+                    "type": "string",
+                    "enum": [
+                        "created",
+                        "resolved",
+                        "pulled",
+                        "registry"
+                    ],
+                    "example": "created"
+                },
+                "project_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50"
+                },
+                "tags": {
+                    "description": "Tags are the version's tags, with latest first on the newest version\nand the others by name.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "latest",
+                        "v1"
+                    ]
+                }
+            }
+        },
         "api.VersionResponse": {
             "type": "object",
             "properties": {
                 "client_api_version": {
                     "description": "ClientAPIVersion is the version of this API, as major.minor.",
                     "type": "string",
-                    "example": "2.1"
+                    "example": "2.2"
                 },
                 "commit": {
                     "description": "Commit is the git commit it was built from, when known.",
@@ -2874,7 +3010,7 @@ const docTemplateclientapi = `{
 
 // SwaggerInfoclientapi holds exported Swagger Info so clients can modify it
 var SwaggerInfoclientapi = &swag.Spec{
-	Version:          "2.1",
+	Version:          "2.2",
 	Host:             "",
 	BasePath:         "/api/v1",
 	Schemes:          []string{},

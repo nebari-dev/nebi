@@ -134,6 +134,116 @@ func TestCancelSignIn(t *testing.T) {
 	h.assertNothingStored()
 }
 
+// TestConnectAndDisconnectDropPendingSignIn: a successful Connect, and a
+// Disconnect, drop a pending sign-in, so approving its code later stores
+// nothing and does not replace the connection the user chose.
+func TestConnectAndDisconnectDropPendingSignIn(t *testing.T) {
+	t.Parallel()
+	ts := newTestServer(t, apigen.AuthTypeOIDC)
+	none := newTestServer(t, apigen.AuthTypeNone)
+
+	t.Run("connect, then disconnect", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		ctx := ctxT(t)
+		signIn, err := h.svc.StartSignIn(ctx, ts.URL())
+		if err != nil {
+			t.Fatal(err)
+		}
+		waited := make(chan error, 1)
+		go func() {
+			_, err := h.svc.WaitSignIn(ctx, signIn.ID)
+			waited <- err
+		}()
+		if _, err := h.svc.Connect(ctx, ConnectRequest{URL: none.URL()}); err != nil {
+			t.Fatal(err)
+		}
+		mustErr(t, wait(t, waited, "the waiter to be released"), ErrSignInNotFound)
+		if err := h.svc.Disconnect(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := ts.idp.ApproveDevice(signIn.UserCode, alice); err != nil {
+			t.Fatal(err)
+		}
+		_, err = h.svc.WaitSignIn(ctx, signIn.ID)
+		mustErr(t, err, ErrSignInNotFound)
+		time.Sleep(1500 * time.Millisecond) // longer than one poll interval
+		h.assertNothingStored()
+	})
+
+	t.Run("connect with a token", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		ctx := ctxT(t)
+		signIn, err := h.svc.StartSignIn(ctx, ts.URL())
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn, err := h.svc.Connect(ctx, ConnectRequest{URL: ts.URL(), Token: ts.idp.Token(alice)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ts.idp.ApproveDevice(signIn.UserCode, alice); err != nil {
+			t.Fatal(err)
+		}
+		_, err = h.svc.WaitSignIn(ctx, signIn.ID)
+		mustErr(t, err, ErrSignInNotFound)
+		time.Sleep(1500 * time.Millisecond)
+		if row := h.row(); row.ID != conn.ID || row.Auth != AuthToken {
+			t.Errorf("the token connection was replaced: %+v", row)
+		}
+		if h.store.Len() != 1 {
+			t.Errorf("%d secrets stored, want the token connection's only", h.store.Len())
+		}
+	})
+
+	t.Run("disconnect", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		ctx := ctxT(t)
+		if _, err := h.svc.Connect(ctx, ConnectRequest{URL: ts.URL(), Token: ts.idp.Token(alice)}); err != nil {
+			t.Fatal(err)
+		}
+		signIn, err := h.svc.StartSignIn(ctx, ts.URL())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := h.svc.Disconnect(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := ts.idp.ApproveDevice(signIn.UserCode, alice); err != nil {
+			t.Fatal(err)
+		}
+		_, err = h.svc.WaitSignIn(ctx, signIn.ID)
+		mustErr(t, err, ErrSignInNotFound)
+		time.Sleep(1500 * time.Millisecond)
+		h.assertNothingStored()
+	})
+
+	// A failed Connect keeps the pending sign-in.
+	t.Run("failed connect", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		ctx := ctxT(t)
+		signIn, err := h.svc.StartSignIn(ctx, ts.URL())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = h.svc.Connect(ctx, ConnectRequest{URL: closedURL(t)})
+		mustErr(t, err, ErrUnreachable)
+		if err := ts.idp.ApproveDevice(signIn.UserCode, alice); err != nil {
+			t.Fatal(err)
+		}
+		conn, err := h.svc.WaitSignIn(ctx, signIn.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if h.row().ID != conn.ID {
+			t.Error("the sign-in did not store its connection")
+		}
+	})
+}
+
 func TestSignInDenied(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)

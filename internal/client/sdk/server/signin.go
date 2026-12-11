@@ -47,11 +47,12 @@ func (p *pendingSignIn) finish(conn *Connection, err error) {
 	})
 }
 
-// drop ends a sign-in that was cancelled or replaced. A caller waiting for
-// it gets ErrSignInNotFound.
+// drop ends a sign-in that was cancelled, or replaced by a newer sign-in,
+// a connect or a disconnect. A caller waiting for it gets
+// ErrSignInNotFound.
 func (p *pendingSignIn) drop() {
 	p.cancel()
-	p.finish(nil, fmt.Errorf("%w: it was cancelled or replaced by a newer sign-in", ErrSignInNotFound))
+	p.finish(nil, fmt.Errorf("%w: it was cancelled, or replaced by a newer sign-in, a connect or a disconnect", ErrSignInNotFound))
 }
 
 // result returns the outcome of a finished sign-in, with a connection the
@@ -70,8 +71,10 @@ func (p *pendingSignIn) result() (*Connection, error) {
 // in a browser; WaitSignIn waits for that and stores the connection.
 //
 // There is one pending sign-in at a time: starting one drops the previous
-// one. Nothing is stored until the sign-in is approved and the server
-// accepts the token.
+// one, and so do a successful Connect and Disconnect, so a code approved
+// after the user chose another connection, or none, stores nothing.
+// Nothing is stored until the sign-in is approved and the server accepts
+// the token.
 //
 // It returns ErrInvalidURL, ErrUnreachable, ErrUnsupportedServer,
 // ErrAuthNotSupported (the server has authentication disabled) and
@@ -147,13 +150,14 @@ func (s *Service) runSignIn(ctx context.Context, p *pendingSignIn, u serverURL, 
 		p.finish(nil, providerError(ctx, cfg.IssuerURL, err))
 		return
 	}
-	conn, err := s.completeSignIn(ctx, u, cfg, oauthCfg, tok)
+	conn, err := s.completeSignIn(ctx, p, u, cfg, oauthCfg, tok)
 	p.finish(conn, err)
 }
 
-// completeSignIn checks the token of an approved sign-in with the server
-// and stores the connection, in place of the stored one.
-func (s *Service) completeSignIn(ctx context.Context, u serverURL, cfg *serverapi.AuthConfig, oauthCfg *oauth2.Config, tok *oauth2.Token) (*Connection, error) {
+// completeSignIn checks the token of an approved sign-in p with the server
+// and stores the connection, in place of the stored one, unless p was
+// dropped meanwhile.
+func (s *Service) completeSignIn(ctx context.Context, p *pendingSignIn, u serverURL, cfg *serverapi.AuthConfig, oauthCfg *oauth2.Config, tok *oauth2.Token) (*Connection, error) {
 	if tok.AccessToken == "" {
 		return nil, fmt.Errorf("%w: the identity provider of %s issued no access token", ErrUnsupportedServer, u.Host())
 	}
@@ -179,7 +183,7 @@ func (s *Service) completeSignIn(ctx context.Context, u serverURL, cfg *serverap
 		VerifiedAt:  now,
 	}
 	cred := &credentials{access: tok.AccessToken, refresh: tok.RefreshToken, oauth: oauthCfg}
-	if err := s.storeConnection(ctx, conn, cred); err != nil {
+	if err := s.storeConnection(ctx, conn, cred, p); err != nil {
 		return nil, err
 	}
 	return s.afterConnect(ctx, conn), nil
@@ -190,8 +194,8 @@ func (s *Service) completeSignIn(ctx context.Context, u serverURL, cfg *serverap
 // When ctx ends first it returns ctx's error and the sign-in stays
 // pending, so a caller can wait again; a ctx that has already ended
 // returns the outcome when there is one, so it can be used to ask without
-// waiting. A finished sign-in keeps its outcome until another one starts
-// or it is cancelled.
+// waiting. A finished sign-in keeps its outcome until another one starts,
+// it is cancelled, or a connect or a disconnect succeeds.
 //
 // It returns ErrSignInNotFound, ErrSignInDenied, ErrSignInExpired, and
 // what Connect returns when the server refuses the token or it cannot be
@@ -228,6 +232,26 @@ func (s *Service) CancelSignIn(_ context.Context, id uuid.UUID) error {
 	s.signInMu.Unlock()
 	p.drop()
 	return nil
+}
+
+// dropSignIn drops the pending sign-in, if there is one. A caller waiting
+// for it gets ErrSignInNotFound, and an approval of its code stores
+// nothing.
+func (s *Service) dropSignIn() {
+	s.signInMu.Lock()
+	p := s.signIn
+	s.signIn = nil
+	s.signInMu.Unlock()
+	if p != nil {
+		p.drop()
+	}
+}
+
+// isPendingSignIn reports whether p is still the pending sign-in.
+func (s *Service) isPendingSignIn(p *pendingSignIn) bool {
+	s.signInMu.Lock()
+	defer s.signInMu.Unlock()
+	return s.signIn == p
 }
 
 func (s *Service) pendingSignIn(id uuid.UUID) *pendingSignIn {

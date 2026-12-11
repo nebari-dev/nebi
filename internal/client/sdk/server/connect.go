@@ -126,7 +126,8 @@ func (r ConnectRequest) LogValue() slog.Value { return slog.StringValue(r.String
 // token, and only then stores the token and the connection.
 //
 // A stored connection is replaced only when this succeeds, and its tokens
-// are deleted after the new connection is stored. The copy of the server
+// are deleted after the new connection is stored. A successful connect
+// drops a pending sign-in. The copy of the server
 // project list is emptied with it, and refreshed afterwards; a failed
 // refresh does not fail the connect.
 //
@@ -174,7 +175,7 @@ func (s *Service) Connect(ctx context.Context, req ConnectRequest) (*Connection,
 		conn.Username, conn.Email = user.Username, user.Email
 		conn.TokenExpiry = jwtExpiry(req.Token)
 	}
-	if err := s.storeConnection(ctx, conn, &credentials{access: req.Token}); err != nil {
+	if err := s.storeConnection(ctx, conn, &credentials{access: req.Token}, nil); err != nil {
 		return nil, err
 	}
 	return s.afterConnect(ctx, conn), nil
@@ -193,6 +194,12 @@ func (s *Service) checkSecretStore() error {
 // storeConnection stores conn, and cred's tokens unless conn.Auth is
 // AuthNone, in place of the stored connection.
 //
+// from is the sign-in that got the tokens, nil for Connect. A sign-in that
+// is no longer the pending one (it was cancelled, or replaced by a newer
+// sign-in, a connect or a disconnect) stores nothing and returns
+// ErrSignInNotFound. A connect drops the pending sign-in once it has
+// stored its connection.
+//
 // The tokens are written first, outside any transaction, so the database
 // is not locked while the secret store waits, for example for the user to
 // unlock the keyring. Then one transaction replaces the row and empties
@@ -202,11 +209,14 @@ func (s *Service) checkSecretStore() error {
 // stored, and after its credentials are retired in memory, so that a
 // refresh of them that is in flight cannot save them again: a failure to
 // delete them does not fail the connect.
-func (s *Service) storeConnection(ctx context.Context, conn *Connection, cred *credentials) error {
+func (s *Service) storeConnection(ctx context.Context, conn *Connection, cred *credentials, from *pendingSignIn) error {
 	if err := s.connMu.lock(ctx); err != nil {
 		return err
 	}
 	defer s.connMu.unlock()
+	if from != nil && !s.isPendingSignIn(from) {
+		return fmt.Errorf("%w: it was cancelled, or replaced by a newer sign-in, a connect or a disconnect", ErrSignInNotFound)
+	}
 	if conn.Auth != AuthNone {
 		if err := s.putTokens(conn.ID, cred); err != nil {
 			return err
@@ -253,6 +263,9 @@ func (s *Service) storeConnection(ctx context.Context, conn *Connection, cred *c
 		if o.Auth != AuthNone {
 			_ = s.deleteTokens(o.ID)
 		}
+	}
+	if from == nil {
+		s.dropSignIn()
 	}
 	return nil
 }
@@ -334,9 +347,10 @@ func (s *Service) Verify(ctx context.Context) (*Connection, error) {
 }
 
 // Disconnect removes the connection, its tokens and the copy of the server
-// project list. It never contacts the server and revokes nothing at the
-// identity provider. Projects, their versions and their links are not
-// touched. It returns ErrNotConnected when there is no connection.
+// project list, and drops a pending sign-in. It never contacts the server
+// and revokes nothing at the identity provider. Projects, their versions
+// and their links are not touched. It returns ErrNotConnected when there
+// is no connection.
 //
 // The tokens are deleted first: if the secret store cannot delete them,
 // the connection is kept and the store's error is returned, so that a
@@ -381,6 +395,7 @@ func (s *Service) Disconnect(ctx context.Context) error {
 	s.credMu.lockAlways()
 	s.retired[conn.ID] = true
 	s.credMu.unlock()
+	s.dropSignIn()
 	return nil
 }
 

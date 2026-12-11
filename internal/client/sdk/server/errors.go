@@ -40,7 +40,8 @@ var (
 	// signs in again.
 	ErrAuthExpired = errors.New("the server credentials have expired: sign in again")
 	// ErrSignInNotFound: no pending sign-in has that ID. A sign-in that was
-	// cancelled, or dropped by a newer one, is not found either.
+	// cancelled, or dropped by a newer one or by a successful connect or
+	// disconnect, is not found either.
 	ErrSignInNotFound = errors.New("no pending sign-in has that ID")
 	// ErrSignInDenied: the user refused the sign-in.
 	ErrSignInDenied = errors.New("the sign-in was refused")

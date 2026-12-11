@@ -133,7 +133,8 @@ func NewRouter(cfg *config.Config, db *gorm.DB, q queue.Queue, exec executor.Exe
 	// Set this based on configuration, not initialization success, so the
 	// frontend knows about the gateway even while OIDC retries in background.
 	oidcConfigured := cfg.Auth.OIDCIssuerURL != "" && cfg.Auth.OIDCClientID != ""
-	if oidcConfigured {
+	handlers.LogoutURL = ""
+	if oidcConfigured && !cfg.Auth.OIDCNativeLogin {
 		handlers.LogoutURL = basePath + "/logout"
 	}
 

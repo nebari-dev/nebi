@@ -1,7 +1,8 @@
-// Package cli holds the client CLI: the nebi command and its project and
-// registry commands, Wait, which follows a job to its end in this process's runner
-// or behind an owner's client API (issue #681), and Client, the small
-// client of the job, project and registry endpoints the commands need.
+// Package cli holds the client CLI: the nebi command and its project,
+// registry and server commands, Wait, which follows a job to its end in
+// this process's runner or behind an owner's client API (issue #681), and
+// Client, the small client of the job, project, registry and server
+// endpoints the commands need.
 //
 // The package reads the client API's contract from internal/client/api. It
 // must not import the API's server (internal/client/server), the
@@ -29,6 +30,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
+	sdkserver "github.com/nebari-dev/nebi/internal/client/sdk/server"
 	"github.com/nebari-dev/nebi/internal/client/secrets"
 )
 
@@ -65,12 +67,13 @@ type APIError struct {
 
 func (e *APIError) Error() string { return e.Message }
 
-// codeErrors maps the codes of the job, project and registry errors to the
-// runner and SDK errors the server's error table maps to them. A code that
-// several SDKs share, such as not_found, matches each of their errors: the
-// command that got it knows which resource it asked for. It holds the
-// codes of the routes Client calls: a route added to Client adds its codes
-// here.
+// codeErrors maps the codes of the job, project, registry and server
+// connection errors to the runner and SDK errors the server's error table
+// maps to them. A code that several SDKs share, such as not_found, matches
+// each of their errors: the command that got it knows which resource it
+// asked for. It holds the codes of the routes Client calls: a route added
+// to Client adds its codes here. server_error names no typed error:
+// APIError.As gives its *sdkserver.ServerError.
 var codeErrors = map[string][]error{
 	api.CodeUnknownJob:               {jobs.ErrUnknownJob},
 	api.CodeNotCancellable:           {jobs.ErrNotCancellable},
@@ -115,11 +118,45 @@ var codeErrors = map[string][]error{
 	api.CodeBundleTooLarge:    {registry.ErrBundleTooLarge},
 	api.CodeBundleCorrupt:     {registry.ErrBundleCorrupt},
 	api.CodeBrowseUnsupported: {registry.ErrBrowseUnsupported},
+
+	api.CodeNotConnected:           {sdkserver.ErrNotConnected},
+	api.CodeInvalidServerURL:       {sdkserver.ErrInvalidURL},
+	api.CodeServerUnreachable:      {sdkserver.ErrUnreachable},
+	api.CodeUnsupportedServer:      {sdkserver.ErrUnsupportedServer},
+	api.CodeServerAuthRequired:     {sdkserver.ErrAuthRequired},
+	api.CodeServerAuthNotSupported: {sdkserver.ErrAuthNotSupported},
+	api.CodeServerAuthFailed:       {sdkserver.ErrAuthFailed},
+	api.CodeServerAuthExpired:      {sdkserver.ErrAuthExpired},
+	api.CodeSignInNotFound:         {sdkserver.ErrSignInNotFound},
+	api.CodeSignInDenied:           {sdkserver.ErrSignInDenied},
+	api.CodeSignInExpired:          {sdkserver.ErrSignInExpired},
 }
 
 // Is reports whether target is a runner or SDK error for e's code.
 func (e *APIError) Is(target error) bool {
 	return slices.Contains(codeErrors[e.Code], target)
+}
+
+// As sets target, a **sdkserver.ServerError, to the server's answer that
+// the details of server_error and unsupported_server name, so a caller
+// finds it with errors.As on either path. It reports false for any other
+// target, and when the details name no answer.
+func (e *APIError) As(target any) bool {
+	t, ok := target.(**sdkserver.ServerError)
+	if !ok || (e.Code != api.CodeServerError && e.Code != api.CodeUnsupportedServer) {
+		return false
+	}
+
+	host, okHost := e.Details["host"].(string)
+	status, okStatus := e.Details["status"].(float64)
+	code, _ := e.Details["server_code"].(string)
+	if !okHost || !okStatus {
+		return false
+	}
+
+	*t = &sdkserver.ServerError{Host: host, Status: int(status), Code: code}
+
+	return true
 }
 
 func (c *Client) do(ctx context.Context, method, path string, header http.Header, body io.Reader) (*http.Response, error) {

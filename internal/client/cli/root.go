@@ -28,12 +28,13 @@ Environment variables:
   NEBI_DATA_DIR      Override the data directory
   NEBI_PROJECTS_DIR  Directory for new projects when no path is given (default: ~/nebi-projects)
   NEBI_PIXI_PATH     Path to the pixi binary to use
-  NEBI_SECRETS_KEY   Keep registry passwords in a file in the data directory, encrypted with this
-                     key of at least 32 characters, instead of the OS keyring`,
+  NEBI_SECRETS_KEY   Keep registry passwords and server tokens in a file in the data directory,
+                     encrypted with this key of at least 32 characters, instead of the OS keyring`,
 	}
 
 	rootCmd.AddCommand(newProjectCmd())
 	rootCmd.AddCommand(newRegistryCmd())
+	rootCmd.AddCommand(newServerCmd())
 	rootCmd.AddCommand(newPublishCmd())
 	rootCmd.AddCommand(newUnpublishCmd())
 	rootCmd.AddCommand(newImportCmd())

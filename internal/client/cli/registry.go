@@ -460,9 +460,32 @@ func withSecretStoreHint(err error) error {
 		"'openssl rand -base64 32', where nebi and the nebi app run, or give no password", err, setup.EnvSecretsKey)
 }
 
-// maxPasswordBytes bounds what --password-stdin reads: a password or token
-// is far shorter, and a file piped in by mistake is not read whole.
+// maxPasswordBytes bounds what --password-stdin and --token-stdin read: a
+// password or token is far shorter, and a file piped in by mistake is not
+// read whole.
 const maxPasswordBytes = 64 << 10
+
+// readSecretStdin reads a secret from stdin to its end, for the flag
+// that asks for it, such as --password-stdin, and drops one trailing line
+// break, as from echo. Nothing on stdin is an error. what names the
+// secret in the errors, which never hold it.
+func readSecretStdin(stdin io.Reader, flag, what string) (string, error) {
+	data, err := io.ReadAll(io.LimitReader(stdin, maxPasswordBytes+1))
+	if err != nil {
+		return "", fmt.Errorf("reading the %s from stdin: %w", what, err)
+	}
+
+	if len(data) > maxPasswordBytes {
+		return "", fmt.Errorf("%s: the input is over %d bytes", flag, maxPasswordBytes)
+	}
+
+	secret := strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r")
+	if secret == "" {
+		return "", fmt.Errorf("%s: there is no %s on stdin", flag, what)
+	}
+
+	return secret, nil
+}
 
 // readPasswordNoEcho reads a line from the terminal r without echoing it.
 // Tests replace it.
@@ -488,18 +511,9 @@ var readPasswordNoEcho = func(r io.Reader) (string, error) {
 //   - Otherwise there is none.
 func readPassword(stdin io.Reader, fromStdin, ask bool, prompt string) (string, bool, error) {
 	if fromStdin {
-		data, err := io.ReadAll(io.LimitReader(stdin, maxPasswordBytes+1))
+		password, err := readSecretStdin(stdin, "--password-stdin", "password")
 		if err != nil {
-			return "", false, fmt.Errorf("reading the password from stdin: %w", err)
-		}
-
-		if len(data) > maxPasswordBytes {
-			return "", false, fmt.Errorf("--password-stdin: the input is over %d bytes", maxPasswordBytes)
-		}
-
-		password := strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r")
-		if password == "" {
-			return "", false, errors.New("--password-stdin: there is no password on stdin")
+			return "", false, err
 		}
 
 		return password, true, nil

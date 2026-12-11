@@ -32,6 +32,7 @@ import (
 type handle interface {
 	projects
 	registries
+	serverConnection
 	publications
 	imports
 	jobActions
@@ -264,7 +265,8 @@ func parseAPIVersion(v string) (major, minor int, ok bool) {
 
 // ownerAPI sends a command's actions to the owner's client API. The jobs
 // they start run in the owner and keep running if this command exits. Its
-// registry actions are in registry_owner.go.
+// registry actions are in registry_owner.go, its server connection actions
+// in server_owner.go.
 type ownerAPI struct {
 	c *Client
 }

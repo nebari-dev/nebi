@@ -33,13 +33,16 @@ import (
 // the owner lock for NEBI_DATA_DIR, serves the client API on loopback with
 // fakePixi, publishes its address and token, prints "ready", and exits when
 // stdin closes. ownerHelperAPIEnv overrides the client API version it
-// publishes, ownerHelperNoKeyringEnv gives it no OS keyring, and
-// ownerHelperGateEnv gives it a gatedPixi on the gate directory it names.
+// publishes, ownerHelperNoKeyringEnv gives it no OS keyring,
+// ownerHelperGateEnv gives it a gatedPixi on the gate directory it names,
+// and ownerHelperLogEnv names a file it writes its client API log to, at
+// debug level.
 const (
 	ownerHelperEnv          = "NEBI_TEST_CLI_OWNER_HELPER"
 	ownerHelperAPIEnv       = "NEBI_TEST_CLI_OWNER_API_VERSION"
 	ownerHelperNoKeyringEnv = "NEBI_TEST_CLI_OWNER_NO_KEYRING"
 	ownerHelperGateEnv      = "NEBI_TEST_CLI_OWNER_GATE_DIR"
+	ownerHelperLogEnv       = "NEBI_TEST_CLI_OWNER_LOG"
 	ownerHelperToken        = "helper-token"
 )
 
@@ -199,8 +202,22 @@ func runOwnerHelper() error {
 		return err
 	}
 
+	logOut := io.Discard
+	if path := os.Getenv(ownerHelperLogEnv); path != "" {
+		f, err := os.Create(path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+
+		logOut = f
+	}
+
+	logger := slog.New(slog.NewTextHandler(logOut, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	slog.SetDefault(logger)
+
 	h, err := server.New(server.Options{Service: svc, Jobs: runner, Registries: regs, Server: conn,
-		Version: server.VersionInfo{NebiVersion: "test"}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+		Version: server.VersionInfo{NebiVersion: "test"}, Logger: logger})
 	if err != nil {
 		return err
 	}
@@ -219,7 +236,7 @@ func runOwnerHelper() error {
 			return
 		}
 		h.ServeHTTP(w, r)
-	}), ReadHeaderTimeout: 10 * time.Second}
+	}), ReadHeaderTimeout: 10 * time.Second, ErrorLog: slog.NewLogLogger(logger.Handler(), slog.LevelWarn)}
 	go func() { _ = srv.Serve(ln) }()
 	defer srv.Close()
 

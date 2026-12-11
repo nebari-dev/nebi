@@ -1,0 +1,147 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/nebari-dev/nebi/internal/client/api"
+	"github.com/nebari-dev/nebi/internal/client/apiconv"
+	sdkserver "github.com/nebari-dev/nebi/internal/client/sdk/server"
+)
+
+// serverSDK returns the server SDK over the service's database, project
+// SDK and secret store, built the first time a command needs it, as boot
+// builds it for the app.
+//
+// The SDK's HTTP client is its default, with a timeout, as in the app.
+func (s *service) serverSDK() (*sdkserver.Service, error) {
+	if s.conn != nil {
+		return s.conn, nil
+	}
+
+	conn, err := sdkserver.New(sdkserver.Options{DB: s.db, Local: s.sdk, Secrets: s.secretStore()})
+	if err != nil {
+		return nil, err
+	}
+
+	s.conn = conn
+
+	return conn, nil
+}
+
+func (s *service) ProbeServer(ctx context.Context, url string) (api.ServerInfo, error) {
+	conn, err := s.serverSDK()
+	if err != nil {
+		return api.ServerInfo{}, err
+	}
+
+	info, err := conn.Probe(ctx, url)
+	if err != nil {
+		return api.ServerInfo{}, err
+	}
+
+	return apiconv.ServerInfo(info), nil
+}
+
+func (s *service) ConnectServer(ctx context.Context, url, token string) (api.ServerConnection, error) {
+	conn, err := s.serverSDK()
+	if err != nil {
+		return api.ServerConnection{}, err
+	}
+
+	c, err := conn.Connect(ctx, sdkserver.ConnectRequest{URL: url, Token: token})
+	if err != nil {
+		return api.ServerConnection{}, err
+	}
+
+	return apiconv.ServerConnection(c), nil
+}
+
+func (s *service) StartSignIn(ctx context.Context, url string) (api.SignIn, error) {
+	conn, err := s.serverSDK()
+	if err != nil {
+		return api.SignIn{}, err
+	}
+
+	signIn, err := conn.StartSignIn(ctx, url)
+	if err != nil {
+		return api.SignIn{}, err
+	}
+
+	return apiconv.SignIn(signIn), nil
+}
+
+// WaitSignIn waits as GET /server/sign-ins/{id}?wait= does in the app.
+func (s *service) WaitSignIn(ctx context.Context, id uuid.UUID, wait time.Duration) (api.SignInStatus, error) {
+	conn, err := s.serverSDK()
+	if err != nil {
+		return api.SignInStatus{}, err
+	}
+
+	waitCtx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+
+	c, err := conn.WaitSignIn(waitCtx, id)
+	if err != nil {
+		if ctx.Err() == nil && waitCtx.Err() != nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)) {
+			return apiconv.SignInStatus(nil), nil
+		}
+
+		return api.SignInStatus{}, err
+	}
+
+	return apiconv.SignInStatus(c), nil
+}
+
+func (s *service) CancelSignIn(ctx context.Context, id uuid.UUID) error {
+	conn, err := s.serverSDK()
+	if err != nil {
+		return err
+	}
+
+	return conn.CancelSignIn(ctx, id)
+}
+
+func (s *service) GetServer(ctx context.Context) (api.ServerStatus, error) {
+	conn, err := s.serverSDK()
+	if err != nil {
+		return api.ServerStatus{}, err
+	}
+
+	c, err := conn.GetConnection(ctx)
+	if errors.Is(err, sdkserver.ErrNotConnected) {
+		c, err = nil, nil
+	}
+
+	if err != nil {
+		return api.ServerStatus{}, err
+	}
+
+	return apiconv.ServerStatus(c, conn.SecretStoreKind()), nil
+}
+
+func (s *service) VerifyServer(ctx context.Context) (api.ServerConnection, error) {
+	conn, err := s.serverSDK()
+	if err != nil {
+		return api.ServerConnection{}, err
+	}
+
+	c, err := conn.Verify(ctx)
+	if err != nil {
+		return api.ServerConnection{}, err
+	}
+
+	return apiconv.ServerConnection(c), nil
+}
+
+func (s *service) DisconnectServer(ctx context.Context) error {
+	conn, err := s.serverSDK()
+	if err != nil {
+		return err
+	}
+
+	return conn.Disconnect(ctx)
+}

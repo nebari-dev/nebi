@@ -17,6 +17,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
 	sdkserver "github.com/nebari-dev/nebi/internal/client/sdk/server"
+	"github.com/nebari-dev/nebi/internal/client/secrets"
 	"github.com/nebari-dev/nebi/internal/client/setup"
 )
 
@@ -33,12 +34,18 @@ var newPixiRunner = func(ctx context.Context, path string) (local.PixiRunner, er
 // service runs a command's actions in this process, with the SDKs, while
 // this process holds the owner lock. It is the handle of a command that
 // took the lock (see openHandle). Its registry actions are in
-// registry_service.go.
+// registry_service.go, its server connection actions in
+// server_service.go.
 type service struct {
 	sdk *local.Service
 
 	// regs is the registry SDK, nil until registrySDK builds it.
 	regs *registry.Service
+	// conn is the server SDK, nil until serverSDK builds it.
+	conn *sdkserver.Service
+	// secrets is the secret store the two share, nil until secretStore
+	// opens it.
+	secrets secrets.Store
 
 	// What sdk needs, kept so close can shut it down in order.
 	owner  *jobs.Owner
@@ -60,11 +67,11 @@ type service struct {
 // imports_test.go).
 //
 // TODO: the order of the steps here and in close still mirrors boot.Start
-// and boot's closeRunner and closeStore by hand, and so does the registry
-// SDK: registry.Migrate, the DeleteHooks, VersionDeleteChecks and
+// and boot's closeRunner and closeStore by hand, and so do the registry and
+// server SDKs: their Migrate, the DeleteHooks, VersionDeleteChecks and
 // VersionHooks, and the secret store from setup.OpenSecretStore
-// (registrySDK). If they drift apart, move the runner and service setup
-// into setup as well.
+// (registrySDK, serverSDK, secretStore). If they drift apart, move the
+// runner and service setup into setup as well.
 func newService(ctx context.Context, owner *jobs.Owner) (_ *service, err error) {
 	s := &service{owner: owner}
 	defer func() {
@@ -182,6 +189,20 @@ func (s *service) DeleteProject(ctx context.Context, id uuid.UUID, opts local.De
 	out := apiconv.Job(*j, "")
 
 	return &out, nil
+}
+
+// secretStore returns the secret store of the data directory, opened the
+// first time an SDK needs it, as boot opens it once for both SDKs.
+//
+// A NEBI_SECRETS_KEY that cannot be used does not fail here. As in the app,
+// the actions that need a secret return its error (see
+// setup.OpenSecretStore), so a command fails the same way on either path.
+func (s *service) secretStore() secrets.Store {
+	if s.secrets == nil {
+		s.secrets, _ = setup.OpenSecretStore(s.owner.Dir())
+	}
+
+	return s.secrets
 }
 
 // jobSource is this process's runner: Ctrl-C cancels its jobs, which

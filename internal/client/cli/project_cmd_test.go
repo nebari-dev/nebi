@@ -45,6 +45,11 @@ func setupCLI(t *testing.T) string {
 	newPixiRunner = func(context.Context, string) (local.PixiRunner, error) { return fakePixi{}, nil }
 	t.Cleanup(func() { newPixiRunner = orig })
 
+	// No test opens a browser. A test that follows a sign-in sets its own.
+	origBrowser := openBrowser
+	openBrowser = func(string) error { return errNoBrowser }
+	t.Cleanup(func() { openBrowser = origBrowser })
+
 	return dataDir
 }
 

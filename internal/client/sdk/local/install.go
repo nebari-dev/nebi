@@ -96,8 +96,9 @@ func (s *Service) versionToInstall(ctx context.Context, p *Project, id *string) 
 	}
 	if p.LastInstalledVersionID != nil {
 		v, err := versionByID(db, p.ID, *p.LastInstalledVersionID)
-		// Versions are only deleted with their project, so the last
-		// installed one is always there; fall back to the latest anyway.
+		// DeleteVersion clears the pointer with the version it names, so
+		// the last installed one is always there; fall back to the latest
+		// anyway.
 		if !errors.Is(err, ErrNotFound) {
 			return v, err
 		}

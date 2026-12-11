@@ -39,7 +39,8 @@ type Project struct {
 	// LastInstalledVersionID is the version most recently installed with
 	// success. It is kept when the project is uninstalled, so the projects
 	// list can offer to install it again. installStep sets it together with
-	// InstalledVersionID; nothing else writes it.
+	// InstalledVersionID, and DeleteVersion clears it when it deletes the
+	// version it names; nothing else writes it.
 	LastInstalledVersionID *string `gorm:"type:text" json:"last_installed_version_id,omitempty"`
 
 	// InstallingVersionID is the version an install started and has not
@@ -56,6 +57,8 @@ type Project struct {
 	// wrote, or the last resolved version. It is not a base: every new
 	// version is recorded on the latest version. An in-place solve puts
 	// the files back, and an uninstall keeps them, so neither changes it.
+	// DeleteVersion clears it when it deletes the version it names, and
+	// leaves the files.
 	WorkingCopyVersionID *string `gorm:"type:text" json:"working_copy_version_id,omitempty"`
 
 	CreatedAt time.Time `json:"created_at"`

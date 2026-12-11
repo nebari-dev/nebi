@@ -80,11 +80,32 @@ var (
 	// ErrNotInstalled: Uninstall found nothing to remove: no installed
 	// version, no failed install and no .pixi/envs.
 	ErrNotInstalled = errors.New("project is not installed")
+	// ErrVersionNotHead: DeleteVersion was asked for a version that another
+	// version is based on. Delete the newest first.
+	ErrVersionNotHead = errors.New("another version is based on this version")
+	// ErrVersionInstalled: DeleteVersion was asked for the installed
+	// version, or for the version an install started and did not finish
+	// (Project.InstallingVersionID). Uninstall it first.
+	ErrVersionInstalled = errors.New("version is installed")
+	// ErrOnlyVersion: DeleteVersion was asked for the project's only
+	// version.
+	ErrOnlyVersion = errors.New("version is the project's only version")
+	// ErrVersionOnServer: a VersionDeleteCheck refused the delete because
+	// the version is in the server's line of one of the project's links.
+	// The automatic pull would bring it back. sdk/server declares the check
+	// and wraps this error with detail.
+	ErrVersionOnServer = errors.New("version is on the server")
+	// ErrVersionPublished: a VersionDeleteCheck refused the delete because
+	// the version has publication records and
+	// DeleteVersionRequest.ForgetPublications is false. The returned error is
+	// a *VersionPublishedError carrying the publications.
+	ErrVersionPublished = errors.New("version is published")
 )
 
 // BusyError is returned by DeleteProject, CreateResolvedVersion,
-// InstallVersion and Uninstall while jobs for the project are pending or
-// running. It matches ErrProjectBusy
+// InstallVersion, Uninstall and DeleteVersion while jobs for the project are
+// pending or running (DeleteVersion only when it is not called from the
+// project's running job). It matches ErrProjectBusy
 // with errors.Is. For CreateResolvedVersion it is an addition to #661's
 // error table; the client API maps it to 409, as for delete.
 type BusyError struct {
@@ -122,3 +143,47 @@ func (e *WorkingCopyModifiedError) Error() string {
 
 // Unwrap makes errors.Is(err, ErrWorkingCopyModified) true.
 func (e *WorkingCopyModifiedError) Unwrap() error { return ErrWorkingCopyModified }
+
+// VersionPublication is one publication record of a version: the reference
+// it was published under. sdk/registry owns the records; this is the copy a
+// VersionDeleteCheck puts in a *VersionPublishedError, so this package needs
+// no import of sdk/registry.
+type VersionPublication struct {
+	// ID is the publication record's ID.
+	ID         uuid.UUID `json:"id"`
+	Host       string    `json:"host"`
+	Repository string    `json:"repository"`
+	Tag        string    `json:"tag"`
+	// Digest is the registry's ID of the published object, for OCI the
+	// manifest digest.
+	Digest string `json:"digest,omitempty"`
+	// Status is the record's status, such as "published".
+	Status string `json:"status"`
+}
+
+// Reference returns host/repository:tag.
+func (p VersionPublication) Reference() string {
+	return p.Host + "/" + p.Repository + ":" + p.Tag
+}
+
+// VersionPublishedError is the ErrVersionPublished of a delete: the version
+// has publication records, and the request did not set ForgetPublications.
+// It matches ErrVersionPublished with errors.Is, and carries the records so
+// a client can name them and ask whether to unpublish first.
+type VersionPublishedError struct {
+	ProjectID    uuid.UUID
+	VersionID    string
+	Publications []VersionPublication
+}
+
+func (e *VersionPublishedError) Error() string {
+	refs := make([]string, len(e.Publications))
+	for i, p := range e.Publications {
+		refs[i] = p.Reference()
+	}
+	return fmt.Sprintf("%v: version %s is published as %s; unpublish it first, or forget its publications to delete it and keep what is in the registry",
+		ErrVersionPublished, ShortID(e.VersionID), strings.Join(refs, ", "))
+}
+
+// Unwrap makes errors.Is(err, ErrVersionPublished) true.
+func (e *VersionPublishedError) Unwrap() error { return ErrVersionPublished }

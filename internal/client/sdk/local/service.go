@@ -1,8 +1,8 @@
 // Package local is the client SDK for projects on this machine: the local
 // Project data model and its create, list, get, rename and delete
 // operations (issue #660), and the immutable versions and movable tags of a
-// project with their create, read and tag operations (issue #661), and the
-// install and uninstall of a version (issue #682).
+// project with their create, read, tag and delete operations (issue #661),
+// and the install and uninstall of a version (issue #682).
 // Everything here runs on the user's machine; the server is never
 // contacted, and a project exists on a server only after it is pushed.
 //
@@ -147,6 +147,19 @@ type Options struct {
 	// DeleteHooks run inside DeleteProject's transaction, after the
 	// project's versions are deleted.
 	DeleteHooks []DeleteHook
+
+	// VersionDeleteChecks run inside DeleteVersion's transaction, in
+	// order, before anything is deleted. The first error refuses the
+	// delete and is returned as it is. This is how the other parts of the
+	// client refuse to delete a version they know something about: a
+	// version on a server (ErrVersionOnServer) or a published one
+	// (ErrVersionPublished).
+	VersionDeleteChecks []VersionDeleteCheck
+
+	// VersionHooks run inside the transaction that removes a version, so
+	// what they write is committed with it or not at all. DeleteVersion
+	// runs them after the version is deleted, with an empty new ID.
+	VersionHooks []VersionHook
 }
 
 // Service is the local project SDK. Call Close when done with it.
@@ -158,7 +171,11 @@ type Service struct {
 	dataDir     string
 	sizeTTL     time.Duration
 	deleteHooks []DeleteHook
-	author      string
+	// versionChecks and versionHooks are Options.VersionDeleteChecks and
+	// Options.VersionHooks.
+	versionChecks []VersionDeleteCheck
+	versionHooks  []VersionHook
+	author        string
 
 	// mu serializes the operations that write project rows, so the
 	// checks they run and the writes they make cannot interleave.
@@ -198,19 +215,21 @@ func New(opts Options) (*Service, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Service{
-		db:          opts.DB,
-		jobs:        opts.Jobs,
-		pixi:        opts.Pixi,
-		projectsDir: opts.ProjectsDir,
-		dataDir:     opts.DataDir,
-		sizeTTL:     ttl,
-		deleteHooks: opts.DeleteHooks,
-		author:      versionAuthor(opts.Author),
-		sizes:       newSizeCache(),
-		measureDir:  measureDir,
-		now:         time.Now,
-		bgCtx:       ctx,
-		bgCancel:    cancel,
+		db:            opts.DB,
+		jobs:          opts.Jobs,
+		pixi:          opts.Pixi,
+		projectsDir:   opts.ProjectsDir,
+		dataDir:       opts.DataDir,
+		sizeTTL:       ttl,
+		deleteHooks:   opts.DeleteHooks,
+		versionChecks: opts.VersionDeleteChecks,
+		versionHooks:  opts.VersionHooks,
+		author:        versionAuthor(opts.Author),
+		sizes:         newSizeCache(),
+		measureDir:    measureDir,
+		now:           time.Now,
+		bgCtx:         ctx,
+		bgCancel:      cancel,
 	}, nil
 }
 

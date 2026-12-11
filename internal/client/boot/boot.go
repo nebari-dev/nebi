@@ -266,9 +266,10 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 	}
 	step("database")
 
-	// 6. The runner, pixi and the SDKs. A project's publications go in
-	// the transaction that deletes the project, and a version's in the
-	// one that deletes it, which a published version needs confirmed.
+	// 6. The runner, pixi and the SDKs. A project's publications and
+	// server links go in the transaction that deletes the project, and a
+	// version's publications in the one that deletes it, which a published
+	// version needs confirmed. A version on a server is not deleted.
 	inst.runner = jobs.NewMemory(jobs.Options{})
 	pixi, err := newPixiRunner(ctx, opts.PixiPath)
 	if err != nil {
@@ -280,9 +281,9 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 		Pixi:                pixi,
 		DataDir:             owner.Dir(),
 		ProjectsDir:         opts.ProjectsDir,
-		DeleteHooks:         []local.DeleteHook{registry.DeletePublications},
-		VersionDeleteChecks: []local.VersionDeleteCheck{registry.CheckVersionDelete},
-		VersionHooks:        []local.VersionHook{registry.MovePublications},
+		DeleteHooks:         []local.DeleteHook{registry.DeletePublications, sdkserver.DeleteLinks},
+		VersionDeleteChecks: []local.VersionDeleteCheck{registry.CheckVersionDelete, sdkserver.CheckVersionDelete},
+		VersionHooks:        []local.VersionHook{registry.MovePublications, sdkserver.VersionChanged},
 	}); err != nil {
 		return nil, err
 	}
@@ -300,9 +301,10 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 	// The roots pass the SDKs no HTTP client: the server SDK's default
 	// has a timeout, and goes through the environment's proxy settings.
 	if inst.conn, err = sdkserver.New(sdkserver.Options{
-		DB:      inst.db,
-		Local:   inst.svc,
-		Secrets: secretStore,
+		DB:           inst.db,
+		Local:        inst.svc,
+		Secrets:      secretStore,
+		Publications: publishedRefs(inst.regs),
 	}); err != nil {
 		return nil, err
 	}

@@ -74,7 +74,10 @@ func newOwner(t *testing.T) owner {
 	}
 	runner := jobs.NewMemory(jobs.Options{})
 	t.Cleanup(runner.Close)
-	svc, err := local.New(local.Options{DB: db, Jobs: runner, Pixi: fakePixi{}, DataDir: t.TempDir(), ProjectsDir: t.TempDir()})
+	svc, err := local.New(local.Options{DB: db, Jobs: runner, Pixi: fakePixi{}, DataDir: t.TempDir(), ProjectsDir: t.TempDir(),
+		DeleteHooks:         []local.DeleteHook{registry.DeletePublications, sdkserver.DeleteLinks},
+		VersionDeleteChecks: []local.VersionDeleteCheck{registry.CheckVersionDelete, sdkserver.CheckVersionDelete},
+		VersionHooks:        []local.VersionHook{registry.MovePublications, sdkserver.VersionChanged}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -123,12 +123,13 @@ func newService(ctx context.Context, owner *jobs.Owner) (_ *service, err error) 
 		Pixi:        pixi,
 		DataDir:     owner.Dir(),
 		ProjectsDir: setup.ProjectsDir(),
-		// A project's publications go in the transaction that deletes
-		// the project, and a version's in the one that deletes it, which
-		// a published version needs confirmed.
-		DeleteHooks:         []local.DeleteHook{registry.DeletePublications},
-		VersionDeleteChecks: []local.VersionDeleteCheck{registry.CheckVersionDelete},
-		VersionHooks:        []local.VersionHook{registry.MovePublications},
+		// A project's publications and server links go in the
+		// transaction that deletes the project, and a version's
+		// publications in the one that deletes it, which a published
+		// version needs confirmed. A version on a server is not deleted.
+		DeleteHooks:         []local.DeleteHook{registry.DeletePublications, sdkserver.DeleteLinks},
+		VersionDeleteChecks: []local.VersionDeleteCheck{registry.CheckVersionDelete, sdkserver.CheckVersionDelete},
+		VersionHooks:        []local.VersionHook{registry.MovePublications, sdkserver.VersionChanged},
 	})
 	if err != nil {
 		return nil, err

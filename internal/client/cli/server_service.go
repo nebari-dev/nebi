@@ -9,6 +9,7 @@ import (
 
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/apiconv"
+	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
 	sdkserver "github.com/nebari-dev/nebi/internal/client/sdk/server"
 )
 
@@ -22,7 +23,7 @@ func (s *service) serverSDK() (*sdkserver.Service, error) {
 		return s.conn, nil
 	}
 
-	conn, err := sdkserver.New(sdkserver.Options{DB: s.db, Local: s.sdk, Secrets: s.secretStore()})
+	conn, err := sdkserver.New(sdkserver.Options{DB: s.db, Local: s.sdk, Secrets: s.secretStore(), Publications: s.publishedRefs})
 	if err != nil {
 		return nil, err
 	}
@@ -30,6 +31,35 @@ func (s *service) serverSDK() (*sdkserver.Service, error) {
 	s.conn = conn
 
 	return conn, nil
+}
+
+// publishedRefs is the server SDK's Options.Publications over the
+// registry SDK, as boot adapts it for the app: the project's publications
+// that are published on this machine. Neither SDK imports the other.
+func (s *service) publishedRefs(ctx context.Context, projectID uuid.UUID) ([]sdkserver.PublishedRef, error) {
+	regs, err := s.registrySDK()
+	if err != nil {
+		return nil, err
+	}
+
+	pubs, err := regs.ListPublications(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+
+	var out []sdkserver.PublishedRef
+
+	for _, p := range pubs {
+		if p.Status != registry.PublicationPublished {
+			continue
+		}
+
+		out = append(out, sdkserver.PublishedRef{
+			VersionID: p.VersionID, Host: p.Host, Repository: p.Repository, Tag: p.Tag, Digest: p.Digest,
+		})
+	}
+
+	return out, nil
 }
 
 func (s *service) ProbeServer(ctx context.Context, url string) (api.ServerInfo, error) {

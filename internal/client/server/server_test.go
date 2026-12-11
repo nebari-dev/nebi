@@ -87,9 +87,9 @@ func testOptionsFull(t *testing.T, runnerOpts jobs.Options, pixi local.PixiRunne
 	runner := jobs.NewMemory(runnerOpts)
 	t.Cleanup(runner.Close)
 	svc, err := local.New(local.Options{DB: db, Jobs: runner, Pixi: pixi, DataDir: t.TempDir(), ProjectsDir: t.TempDir(),
-		DeleteHooks:         []local.DeleteHook{registry.DeletePublications},
-		VersionDeleteChecks: []local.VersionDeleteCheck{registry.CheckVersionDelete},
-		VersionHooks:        []local.VersionHook{registry.MovePublications}})
+		DeleteHooks:         []local.DeleteHook{registry.DeletePublications, sdkserver.DeleteLinks},
+		VersionDeleteChecks: []local.VersionDeleteCheck{registry.CheckVersionDelete, sdkserver.CheckVersionDelete},
+		VersionHooks:        []local.VersionHook{registry.MovePublications, sdkserver.VersionChanged}})
 	if err != nil {
 		t.Fatal(err)
 	}

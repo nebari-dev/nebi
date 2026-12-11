@@ -39,6 +39,19 @@ const (
 	// CodeProjectBusy: the project has a pending or running job. Details
 	// carry project_id and job_ids, the jobs to cancel first.
 	CodeProjectBusy = "project_busy"
+	// CodeNoVersions: an install named no version, and the project has none
+	// to install.
+	CodeNoVersions = "no_versions"
+	// CodeWorkingCopyModified: pixi.toml or pixi.lock in the project
+	// directory hold changes that are in no version, and an install without
+	// force would overwrite them. Details carry files, the files that hold
+	// the changes, when the install named them.
+	CodeWorkingCopyModified = "working_copy_modified"
+	// CodeWorkingCopyMissing: the project directory is gone, or is not a
+	// directory.
+	CodeWorkingCopyMissing = "working_copy_missing"
+	// CodeNotInstalled: an uninstall found nothing to remove.
+	CodeNotInstalled = "not_installed"
 )
 
 // PackageSpec is one dependency of a ProjectSpec.
@@ -80,6 +93,16 @@ type CreateProjectRequest struct {
 	// Install also installs the environment once the first version is
 	// recorded.
 	Install bool `json:"install,omitempty"`
+}
+
+// InstallRequest is the body of POST /projects/{id}/install.
+type InstallRequest struct {
+	// VersionID is the full ID of the version to install. Empty installs
+	// the version installed last, or the latest version when none was.
+	VersionID string `json:"version_id,omitempty" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
+	// Force installs even when pixi.toml or pixi.lock in the project
+	// directory hold changes that are in no version, and overwrites them.
+	Force bool `json:"force,omitempty" example:"false"`
 }
 
 // RenameProjectRequest is the body of PATCH /projects/{id}.

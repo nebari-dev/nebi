@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -894,4 +895,41 @@ func TestEveryInstallSetsLastInstalled(t *testing.T) {
 
 	h.install(InstallRequest{ProjectID: p.ID, VersionID: &v1.ID})
 	h.wantInstalled(p, v1)
+}
+
+// TestInstallNamesModifiedFiles checks that the refusal of an install
+// names the files that differ from the version nebi last put in the
+// project directory.
+func TestInstallNamesModifiedFiles(t *testing.T) {
+	h := newHarness(t)
+	p, v1 := h.newProject("named", true)
+	manifestPath := filepath.Join(p.Path, artifact.ManifestFile)
+	lockPath := filepath.Join(p.Path, artifact.LockFile)
+
+	for _, tt := range []struct {
+		name           string
+		manifest, lock string
+		want           []string
+	}{
+		{"pixi.toml", v1.Manifest + "\n# edit\n", v1.Lock, []string{artifact.ManifestFile}},
+		{"pixi.lock", v1.Manifest, v1.Lock + "# edit\n", []string{artifact.LockFile}},
+		{"both", v1.Manifest + "\n# edit\n", v1.Lock + "# edit\n", []string{artifact.ManifestFile, artifact.LockFile}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			writeTestFile(t, manifestPath, tt.manifest)
+			writeTestFile(t, lockPath, tt.lock)
+
+			_, err := h.svc.InstallVersion(context.Background(), InstallRequest{ProjectID: p.ID})
+			var modified *WorkingCopyModifiedError
+			if !errors.As(err, &modified) || !errors.Is(err, ErrWorkingCopyModified) {
+				t.Fatalf("want a *WorkingCopyModifiedError, got %v", err)
+			}
+			if modified.Dir != p.Path || !slices.Equal(modified.Files, tt.want) {
+				t.Errorf("error names %s %v, want %s %v", modified.Dir, modified.Files, p.Path, tt.want)
+			}
+			if !strings.Contains(err.Error(), strings.Join(tt.want, " and ")+" in "+p.Path) {
+				t.Errorf("error %q does not name %v", err, tt.want)
+			}
+		})
+	}
 }

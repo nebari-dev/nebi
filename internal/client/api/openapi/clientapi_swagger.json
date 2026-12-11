@@ -967,6 +967,89 @@
                 }
             }
         },
+        "/projects/{id}/install": {
+            "post": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Starts the install job, which writes the version's pixi.toml and pixi.lock into the project directory and runs pixi install. One version is installed at a time: installing another replaces it, and installing the installed one again repairs it. Without version_id it installs the version installed last, or the latest version when none was. version_id is a full version ID; GET /projects/{id}/versions/{version} turns a tag, latest or a prefix into one.\n\nThe install overwrites pixi.toml and pixi.lock, so without force it is refused when they hold changes that are in no version. The job checks the files again when it starts, and fails with the same reason, changing nothing, when they were edited while it waited: read the job's error.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "projects"
+                ],
+                "summary": "Install a version of a project",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The version to install; {} for the default",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.InstallRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/api.JobResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_body",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: the project or the version",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "no_versions when no version_id is given and the project has none; project_busy, with project_id and job_ids in details, while a job for the project is pending or running; working_copy_modified, with the files in details, when pixi.toml or pixi.lock hold changes that are in no version and force is false; working_copy_missing when the project directory is gone",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "body_too_large",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/projects/{id}/publications": {
             "get": {
                 "security": [
@@ -1013,6 +1096,65 @@
                     },
                     "404": {
                         "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/uninstall": {
+            "post": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Starts the uninstall job, which removes the project's environment (.pixi/envs). pixi.toml and pixi.lock stay, so the project can be installed again. An environment a failed install left behind is removed too.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "projects"
+                ],
+                "summary": "Uninstall a project",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/api.JobResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "project_busy, with project_id and job_ids in details, while a job for the project is pending or running; not_installed when there is nothing to remove",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -2233,6 +2375,21 @@
                     "type": "string",
                     "format": "uuid",
                     "example": "5b9d6c1e-2f3a-4b8c-9d0e-1a2b3c4d5e6f"
+                }
+            }
+        },
+        "api.InstallRequest": {
+            "type": "object",
+            "properties": {
+                "force": {
+                    "description": "Force installs even when pixi.toml or pixi.lock in the project\ndirectory hold changes that are in no version, and overwrites them.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "version_id": {
+                    "description": "VersionID is the full ID of the version to install. Empty installs\nthe version installed last, or the latest version when none was.",
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 }
             }
         },

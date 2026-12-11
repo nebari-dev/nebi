@@ -429,9 +429,51 @@ func (s *Service) checkReplaceable(ctx context.Context, projectID uuid.UUID, dir
 		return err
 	}
 	if !recorded {
-		return fmt.Errorf("%w: %s has pixi.toml or pixi.lock changes that are in no version; record them as a resolved version first", ErrWorkingCopyModified, dir)
+		files, err := s.modifiedFiles(ctx, projectID, wc)
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("%w; record them as a resolved version first", &WorkingCopyModifiedError{Dir: dir, Files: files})
 	}
 	return nil
+}
+
+// modifiedFiles returns the files of wc, a working copy that matches no
+// version of the project, that differ from the version nebi last put in
+// the project directory: the files WorkingCopyModifiedError names. When
+// there is no such version, or no file differs from it, which a working
+// copy that matches no version cannot do, it returns every file wc has.
+func (s *Service) modifiedFiles(ctx context.Context, projectID uuid.UUID, wc workingCopy) ([]string, error) {
+	all := []string{artifact.ManifestFile}
+	if wc.HasLock {
+		all = append(all, artifact.LockFile)
+	}
+	db := s.db.WithContext(ctx)
+	p, err := projectIn(db, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if p.WorkingCopyVersionID == nil {
+		return all, nil
+	}
+	v, err := versionByID(db, projectID, *p.WorkingCopyVersionID)
+	if errors.Is(err, ErrNotFound) {
+		return all, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	if wc.Manifest != v.Manifest {
+		files = append(files, artifact.ManifestFile)
+	}
+	if wc.HasLock && wc.Lock != v.Lock {
+		files = append(files, artifact.LockFile)
+	}
+	if len(files) == 0 {
+		return all, nil
+	}
+	return files, nil
 }
 
 // checkInstallable is the check an install makes before it writes into

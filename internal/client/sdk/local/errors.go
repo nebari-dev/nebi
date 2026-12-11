@@ -102,3 +102,23 @@ func (e *BusyError) Error() string {
 
 // Unwrap makes errors.Is(err, ErrProjectBusy) true.
 func (e *BusyError) Unwrap() error { return ErrProjectBusy }
+
+// WorkingCopyModifiedError is the ErrWorkingCopyModified of a check before
+// pixi.toml and pixi.lock in a project directory are replaced, as an
+// install does. It matches ErrWorkingCopyModified with errors.Is, and names
+// the files that hold the changes, so a client can say which.
+type WorkingCopyModifiedError struct {
+	// Dir is the project directory.
+	Dir string
+	// Files are the files that differ from the version nebi last put in
+	// Dir (Project.WorkingCopyVersionID), pixi.toml before pixi.lock. When
+	// there is no such version, they are the files there are.
+	Files []string
+}
+
+func (e *WorkingCopyModifiedError) Error() string {
+	return fmt.Sprintf("%v: %s in %s", ErrWorkingCopyModified, strings.Join(e.Files, " and "), e.Dir)
+}
+
+// Unwrap makes errors.Is(err, ErrWorkingCopyModified) true.
+func (e *WorkingCopyModifiedError) Unwrap() error { return ErrWorkingCopyModified }

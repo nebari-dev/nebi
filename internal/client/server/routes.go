@@ -32,6 +32,8 @@ func (s *server) routes(r *router) {
 	r.handle(http.MethodDelete, "/projects/{id}", s.projectDelete)
 
 	r.handle(http.MethodGet, "/projects/{id}/versions/{version}", s.versionGet)
+	r.handle(http.MethodPost, "/projects/{id}/install", s.projectInstall)
+	r.handle(http.MethodPost, "/projects/{id}/uninstall", s.projectUninstall)
 
 	r.handle(http.MethodGet, "/registries", s.registryList)
 	r.handle(http.MethodPost, "/registries", s.registryAdd)
@@ -71,6 +73,10 @@ var errorTable = []errorMapping{
 	{Err: local.ErrProtectedPath, Status: http.StatusConflict, Code: api.CodeProtectedPath},
 	{Err: local.ErrProjectBusy, Status: http.StatusConflict, Code: api.CodeProjectBusy, Details: busyDetails},
 	{Err: local.ErrAmbiguousVersion, Status: http.StatusConflict, Code: api.CodeAmbiguousVersion},
+	{Err: local.ErrNoVersions, Status: http.StatusConflict, Code: api.CodeNoVersions},
+	{Err: local.ErrWorkingCopyModified, Status: http.StatusConflict, Code: api.CodeWorkingCopyModified, Details: modifiedDetails},
+	{Err: local.ErrWorkingCopyMissing, Status: http.StatusConflict, Code: api.CodeWorkingCopyMissing},
+	{Err: local.ErrNotInstalled, Status: http.StatusConflict, Code: api.CodeNotInstalled},
 	// A malformed version ref, such as a prefix too short to look up.
 	{Err: local.ErrInvalidRequest, Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidRequest},
 

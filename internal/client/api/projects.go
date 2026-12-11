@@ -8,11 +8,12 @@ import (
 const (
 	// CodeInvalidName: the project name fails the name rule.
 	CodeInvalidName = "invalid_name"
-	// CodeNoPlatform: the spec or manifest of a new project names no
-	// platform.
+	// CodeNoPlatform: the spec or manifest of a new project or version
+	// names no platform.
 	CodeNoPlatform = "no_platform"
-	// CodeInvalidManifest: the pixi.toml of a new project does not parse or
-	// validate, or the request sets both or neither of spec and manifest.
+	// CodeInvalidManifest: the pixi.toml of a new project or version does
+	// not parse or validate, or the request sets both spec and manifest (or,
+	// for a project, neither).
 	CodeInvalidManifest = "invalid_manifest"
 	// CodeInvalidTag: a tag fails the tag rule or is reserved.
 	CodeInvalidTag = "invalid_tag"
@@ -44,11 +45,12 @@ const (
 	CodeNoVersions = "no_versions"
 	// CodeWorkingCopyModified: pixi.toml or pixi.lock in the project
 	// directory hold changes that are in no version, and an install without
-	// force would overwrite them. Details carry files, the files that hold
-	// the changes, when the install named them.
+	// force, or a new version solved in the directory, would overwrite
+	// them. Details carry files, the files that hold the changes, when the
+	// check named them.
 	CodeWorkingCopyModified = "working_copy_modified"
 	// CodeWorkingCopyMissing: the project directory is gone, or is not a
-	// directory.
+	// directory, or it has no pixi.toml where one is needed.
 	CodeWorkingCopyMissing = "working_copy_missing"
 	// CodeNotInstalled: an uninstall found nothing to remove.
 	CodeNotInstalled = "not_installed"

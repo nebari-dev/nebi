@@ -51,12 +51,18 @@ func apiToLocalCreateProjectRequest(req api.CreateProjectRequest) local.CreatePr
 		Name: req.Name, Path: req.Path, Manifest: req.Manifest,
 		Description: req.Description, Tags: req.Tags, Install: req.Install,
 	}
-	if req.Spec != nil {
-		spec := &artifact.Spec{Platforms: req.Spec.Platforms, Channels: req.Spec.Channels}
-		for _, p := range req.Spec.Packages {
-			spec.Packages = append(spec.Packages, artifact.Package{Name: p.Name, Operator: p.Operator, Constraint: p.Constraint})
-		}
-		out.Spec = spec
+	out.Spec = localSpec(req.Spec)
+	return out
+}
+
+// localSpec returns spec as the SDK's spec, or nil when it is nil.
+func localSpec(spec *api.ProjectSpec) *artifact.Spec {
+	if spec == nil {
+		return nil
+	}
+	out := &artifact.Spec{Platforms: spec.Platforms, Channels: spec.Channels}
+	for _, p := range spec.Packages {
+		out.Packages = append(out.Packages, artifact.Package{Name: p.Name, Operator: p.Operator, Constraint: p.Constraint})
 	}
 	return out
 }

@@ -1110,6 +1110,233 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "/projects/{id}/tags/{tag}": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Returns the tag and the full ID of the version it is on. latest names the latest version. tag is resolved as a version is (latest, a tag, a full version ID or a unique prefix of one, in that order), so a full ID or a prefix also answers, with the version it names.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "versions"
+                ],
+                "summary": "Get the version a tag is on",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tag",
+                        "name": "tag",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ProjectTag"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: the project, or no version or tag matches tag",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "ambiguous_version: tag is no tag, and as a prefix it matches several versions",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_request: tag is no tag, and as a prefix it is shorter than 4 characters",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Creates the tag on the version, or with move moves it there from another version. Putting a tag on the version it is on changes nothing. Tags are this machine's: the write makes no server call. Tag names follow the OCI tag grammar; latest and names starting with sha- are reserved.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "versions"
+                ],
+                "summary": "Put a tag on a version",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tag",
+                        "name": "tag",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The version to put the tag on",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.SetTagRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ProjectTag"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_body",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: the project or the version",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "tag_exists: the tag is on another version and move is false",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "body_too_large",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_tag: the name breaks the tag grammar or is reserved; invalid_request: version_id is missing",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Removes the tag. The version it was on stays. latest is not stored and cannot be deleted. The delete makes no server call.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "versions"
+                ],
+                "summary": "Delete a tag",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tag",
+                        "name": "tag",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: the project or the tag",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_tag: latest",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/projects/{id}/uninstall": {
             "post": {
                 "security": [
@@ -1162,6 +1389,152 @@ const docTemplateclientapi = `{
                     },
                     "409": {
                         "description": "project_busy, with project_id and job_ids in details, while a job for the project is pending or running; not_installed when there is nothing to remove",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/versions": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Returns the project's versions in the order of the chain, newest first: the latest version, then the version it is recorded on, and so on back to the first version. Each comes with its tags (latest on the latest version), its origin and whether it is installed, without its pixi.toml and pixi.lock, which GET /projects/{id}/versions/{version}/pixi.toml and /pixi.lock serve.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "versions"
+                ],
+                "summary": "List the versions of a project",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.VersionList"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Makes a new version from the version from_version_id names, with the pixi.toml spec or manifest gives, or as an unchanged copy of it with neither. Whatever version it starts from, the new version is recorded on the project's latest version and becomes the latest.\n\nAn unchanged copy is recorded at once, with the from version's pixi.lock: 201 with the version. This is how an older version becomes the latest again, and it needs no confirmation. A changed pixi.toml is solved by a create_version job, which starts from the from version's pixi.lock, runs pixi lock in the project directory, puts the files there back, and records the version when it succeeds: 202 with the job, whose version_id names the version once it is recorded. Changing a version that is not the latest needs allow_older_base, because the new version leaves out what later versions changed.\n\nThe solve writes pixi.toml and pixi.lock in the project directory, so it is refused when they hold changes that are in no version; record them first with POST /projects/{id}/working-copy/record. With install the recorded version is then installed, which is refused the same way: 202 with the job, and with the version too when it was recorded at once.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "versions"
+                ],
+                "summary": "Create a version of a project",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The new version",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.CreateVersionRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "The version is recorded; install_error says why an install asked for could not start",
+                        "schema": {
+                            "$ref": "#/definitions/api.CreatedVersion"
+                        }
+                    },
+                    "202": {
+                        "description": "A job solves the version, or installs the recorded version",
+                        "schema": {
+                            "$ref": "#/definitions/api.CreatedVersion"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_body",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: the project or the from version",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "older_base when the from version is not the latest, the new pixi.toml changes it and allow_older_base is false; tag_exists when a tag is on another version; working_copy_modified, with the files in details when they are known, when pixi.toml or pixi.lock hold changes that are in no version; working_copy_missing when the project directory or its pixi.toml is gone",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "body_too_large",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_request when from_version_id is missing; invalid_manifest when the pixi.toml does not parse or validate, or both spec and manifest are set; no_platform; invalid_tag",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -1402,6 +1775,292 @@ const docTemplateclientapi = `{
                     },
                     "422": {
                         "description": "invalid_request: the prefix is shorter than 4 characters",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/versions/{version}/pixi.lock": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Returns the version's pixi.lock as it was recorded. It can be several MB. version names the version as for GET /projects/{id}/versions/{version}.",
+                "produces": [
+                    "text/plain"
+                ],
+                "tags": [
+                    "versions"
+                ],
+                "summary": "Get the pixi.lock of a version",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Version: latest, a tag, a full version ID or a unique prefix of at least 4 characters",
+                        "name": "version",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The pixi.lock",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: the project, or no version or tag matches version",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "ambiguous_version: the prefix matches several versions",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_request: the prefix is shorter than 4 characters",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/versions/{version}/pixi.toml": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Returns the version's pixi.toml as it was recorded. version names the version as for GET /projects/{id}/versions/{version}.",
+                "produces": [
+                    "text/plain"
+                ],
+                "tags": [
+                    "versions"
+                ],
+                "summary": "Get the pixi.toml of a version",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Version: latest, a tag, a full version ID or a unique prefix of at least 4 characters",
+                        "name": "version",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The pixi.toml",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: the project, or no version or tag matches version",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "ambiguous_version: the prefix matches several versions",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_request: the prefix is shorter than 4 characters",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/working-copy": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Reports whether pixi.toml and pixi.lock in the project directory hold the installed version (clean), differ from it (modified), are gone (missing), or there is no installed version to compare with (no_base).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "versions"
+                ],
+                "summary": "Compare the project directory with the installed version",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.WorkingCopy"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/working-copy/record": {
+            "post": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Records pixi.toml and pixi.lock as they are in the project directory as a new version, with origin resolved, for a pixi.toml edited by hand and solved with pixi outside nebi. Nothing is solved: pixi.lock must already match pixi.toml. The version is recorded on the project's latest version and becomes the latest, also when the files came from an older version, with no confirmation. It is not installed: install it with POST /projects/{id}/install.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "versions"
+                ],
+                "summary": "Record the project directory as a version",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The description and tags of the new version; {} for none",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.RecordWorkingCopyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "The recorded version",
+                        "schema": {
+                            "$ref": "#/definitions/api.CreatedVersion"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_body",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "lock_stale when pixi.lock is missing or does not match pixi.toml; working_copy_missing when there is no pixi.toml; project_busy, with project_id and job_ids in details, while a job for the project is pending or running; tag_exists when a tag is on another version",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "body_too_large",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_manifest when pixi.toml does not parse; invalid_tag",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -2311,6 +2970,52 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "api.CreateVersionRequest": {
+            "type": "object",
+            "properties": {
+                "allow_older_base": {
+                    "description": "AllowOlderBase confirms creating a changed version from a version\nthat is not the latest: the new version starts from that older\nversion's files and leaves out what later versions changed. Without\nit such a create is refused with older_base. An unchanged copy of an\nolder version needs no confirmation.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "description": {
+                    "type": "string",
+                    "example": "Pinned numpy"
+                },
+                "from_version_id": {
+                    "description": "FromVersionID is the full ID of the version the new one starts from:\nits pixi.toml is the starting point for spec, and its pixi.lock the\nstarting point for the solve. Required. GET\n/projects/{id}/versions/{version} turns a tag, latest or a prefix\ninto a full ID. Whatever it is, the new version is recorded on the\nproject's latest version.",
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+                },
+                "install": {
+                    "description": "Install installs the new version once it is recorded.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "manifest": {
+                    "description": "Manifest is the new pixi.toml, as it is.",
+                    "type": "string"
+                },
+                "spec": {
+                    "description": "Spec replaces the platforms, the channels and the [dependencies]\ntable of the from version's pixi.toml; every other table is kept.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.ProjectSpec"
+                        }
+                    ]
+                },
+                "tags": {
+                    "description": "Tags are put on the new version. A tag that is on another version is\nrefused with tag_exists: move it with PUT /projects/{id}/tags/{tag}.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "v2"
+                    ]
+                }
+            }
+        },
         "api.CreatedProject": {
             "type": "object",
             "properties": {
@@ -2324,6 +3029,22 @@ const docTemplateclientapi = `{
                 },
                 "project": {
                     "$ref": "#/definitions/api.Project"
+                }
+            }
+        },
+        "api.CreatedVersion": {
+            "type": "object",
+            "properties": {
+                "install_error": {
+                    "description": "InstallError says why the install of a recorded version could not be\nstarted.",
+                    "type": "string",
+                    "example": ""
+                },
+                "job": {
+                    "$ref": "#/definitions/api.Job"
+                },
+                "version": {
+                    "$ref": "#/definitions/api.Version"
                 }
             }
         },
@@ -2757,6 +3478,20 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "api.ProjectTag": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "example": "stable"
+                },
+                "version_id": {
+                    "description": "VersionID is the full ID of the version the tag is on.",
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+                }
+            }
+        },
         "api.Publication": {
             "type": "object",
             "properties": {
@@ -2878,6 +3613,25 @@ const docTemplateclientapi = `{
                 "tag": {
                     "type": "string",
                     "example": "9f2c1e7"
+                }
+            }
+        },
+        "api.RecordWorkingCopyRequest": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string",
+                    "example": "Pinned numpy by hand"
+                },
+                "tags": {
+                    "description": "Tags are put on the new version. A tag that is on another version is\nrefused with tag_exists.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "v2"
+                    ]
                 }
             }
         },
@@ -3008,6 +3762,21 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "api.SetTagRequest": {
+            "type": "object",
+            "properties": {
+                "move": {
+                    "description": "Move moves the tag when it is on another version. Without it, such a\nwrite is refused with tag_exists.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "version_id": {
+                    "description": "VersionID is the full ID of the version to put the tag on. Required.",
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+                }
+            }
+        },
         "api.Tag": {
             "type": "object",
             "properties": {
@@ -3073,7 +3842,7 @@ const docTemplateclientapi = `{
                     "example": "me"
                 },
                 "base_version_id": {
-                    "description": "BaseVersionID is the version this one was created from. Null only\nfor the first version of a project.",
+                    "description": "BaseVersionID is the version this one is recorded on, the version\nbefore it in the project's one chain. Null only for the first\nversion of a project.",
                     "type": "string",
                     "example": "4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4"
                 },
@@ -3129,6 +3898,18 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "api.VersionList": {
+            "type": "object",
+            "properties": {
+                "versions": {
+                    "description": "Versions are the project's versions in the order of the chain,\nnewest first: the latest version, then the version it is recorded\non, and so on back to the first version.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.Version"
+                    }
+                }
+            }
+        },
         "api.VersionResponse": {
             "type": "object",
             "properties": {
@@ -3151,6 +3932,22 @@ const docTemplateclientapi = `{
                     "description": "NebiVersion is the nebi release of the serving process.",
                     "type": "string",
                     "example": "0.15.0"
+                }
+            }
+        },
+        "api.WorkingCopy": {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "description": "Status is clean when the files hold the installed version, modified\nwhen they differ from it (as after a hand edit), missing when the\ndirectory or its pixi.toml is gone, and no_base when no version is\ninstalled to compare with.",
+                    "type": "string",
+                    "enum": [
+                        "clean",
+                        "modified",
+                        "missing",
+                        "no_base"
+                    ],
+                    "example": "clean"
                 }
             }
         }

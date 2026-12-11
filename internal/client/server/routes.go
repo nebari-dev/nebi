@@ -32,7 +32,19 @@ func (s *server) routes(r *router) {
 	r.handle(http.MethodPatch, "/projects/{id}", s.projectRename)
 	r.handle(http.MethodDelete, "/projects/{id}", s.projectDelete)
 
+	r.handle(http.MethodGet, "/projects/{id}/versions", s.versionList)
+	r.handle(http.MethodPost, "/projects/{id}/versions", s.versionCreate)
 	r.handle(http.MethodGet, "/projects/{id}/versions/{version}", s.versionGet)
+	r.handle(http.MethodGet, "/projects/{id}/versions/{version}/pixi.toml", s.versionManifest)
+	r.handle(http.MethodGet, "/projects/{id}/versions/{version}/pixi.lock", s.versionLock)
+	r.handle(http.MethodGet, "/projects/{id}/working-copy", s.workingCopyStatus)
+	// Recording the project directory is not under /versions/: a literal
+	// there, such as /versions/resolved, would take the place of
+	// /versions/{version} for a tag with that name.
+	r.handle(http.MethodPost, "/projects/{id}/working-copy/record", s.versionRecordWorkingCopy)
+	r.handle(http.MethodGet, "/projects/{id}/tags/{tag}", s.tagGet)
+	r.handle(http.MethodPut, "/projects/{id}/tags/{tag}", s.tagSet)
+	r.handle(http.MethodDelete, "/projects/{id}/tags/{tag}", s.tagDelete)
 	r.handle(http.MethodPost, "/projects/{id}/install", s.projectInstall)
 	r.handle(http.MethodPost, "/projects/{id}/uninstall", s.projectUninstall)
 
@@ -78,6 +90,9 @@ var errorTable = []errorMapping{
 	{Err: local.ErrWorkingCopyModified, Status: http.StatusConflict, Code: api.CodeWorkingCopyModified, Details: modifiedDetails},
 	{Err: local.ErrWorkingCopyMissing, Status: http.StatusConflict, Code: api.CodeWorkingCopyMissing},
 	{Err: local.ErrNotInstalled, Status: http.StatusConflict, Code: api.CodeNotInstalled},
+	{Err: local.ErrOlderBase, Status: http.StatusConflict, Code: api.CodeOlderBase},
+	{Err: local.ErrTagExists, Status: http.StatusConflict, Code: api.CodeTagExists},
+	{Err: local.ErrLockStale, Status: http.StatusConflict, Code: api.CodeLockStale},
 	// A malformed version ref, such as a prefix too short to look up.
 	{Err: local.ErrInvalidRequest, Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidRequest},
 

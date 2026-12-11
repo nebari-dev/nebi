@@ -167,3 +167,34 @@ func Version(v *local.ProjectVersionSummary) api.Version {
 		CreatedAt:     v.CreatedAt,
 	}
 }
+
+// VersionList returns list as the body of GET /projects/{id}/versions.
+func VersionList(list []local.ProjectVersionSummary) api.VersionList {
+	out := api.VersionList{Versions: make([]api.Version, len(list))}
+	for i := range list {
+		out.Versions[i] = Version(&list[i])
+	}
+	return out
+}
+
+// CreatedVersion returns res, what CreateVersion or CreateResolvedVersion
+// returned, as the API's body. get reads a recorded version as GetVersion
+// does, with its tags, so the body shows the version as the list will;
+// when it fails, the version is shown without tags: it is recorded all
+// the same. job converts the result's job with its project name.
+func CreatedVersion(res *local.CreateVersionResult, get func(id string) (*local.ProjectVersionSummary, error), job func(jobs.Job) api.Job) api.CreatedVersion {
+	out := api.CreatedVersion{InstallError: res.InstallError}
+	if res.Version != nil {
+		sum, err := get(res.Version.ID)
+		if err != nil {
+			sum = &local.ProjectVersionSummary{ProjectVersion: *res.Version}
+		}
+		v := Version(sum)
+		out.Version = &v
+	}
+	if res.Job != nil {
+		j := job(*res.Job)
+		out.Job = &j
+	}
+	return out
+}

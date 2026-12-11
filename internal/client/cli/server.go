@@ -95,9 +95,20 @@ Examples:
 				}
 			}
 
-			return withHandle(cmd, "server connect", func(ctx context.Context, s handle) error {
+			err := withHandle(cmd, "server connect", func(ctx context.Context, s handle) error {
 				return runServerConnect(ctx, s, args[0], token)
 			})
+
+			// Ctrl-C outside the wait for a sign-in, which reports its own
+			// outcome: while waiting for the app, probing, starting the
+			// sign-in or connecting. The error would be the context's,
+			// worded by whichever path ran.
+			var exitErr *ExitError
+			if err != nil && cmd.Context().Err() != nil && !errors.As(err, &exitErr) {
+				return &ExitError{Code: exitInterrupted, Err: errConnectInterrupted}
+			}
+
+			return err
 		},
 	}
 
@@ -189,6 +200,12 @@ Examples:
 // command asks again. On the routed path it is the wait of
 // GET /server/sign-ins/{id}, which the owner caps at api.MaxSignInWait.
 const signInPollWait = api.MaxSignInWait * time.Second
+
+// errConnectInterrupted: Ctrl-C stopped 'nebi server connect' before a
+// sign-in's code was shown. A connect with a token, or to a server with
+// authentication disabled, may have been stored as the interrupt came, so
+// it names the command that tells.
+var errConnectInterrupted = errors.New("server connect interrupted; run 'nebi server status' to see the connection")
 
 // errSignInCancelled: Ctrl-C cancelled the sign-in.
 var errSignInCancelled = errors.New("the sign-in was cancelled")

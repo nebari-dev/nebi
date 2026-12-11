@@ -6,16 +6,23 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
@@ -500,5 +507,73 @@ func TestSignInWaitAtShutdown(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), "request failed") {
 		t.Errorf("the shutdown was logged as an error: %s", logs.String())
+	}
+}
+
+// cancelAfterDevice is a transport that cancels a request's parent
+// context once the identity provider has answered a device
+// authorization, with the answer read, and counts the provider's token
+// requests.
+type cancelAfterDevice struct {
+	cancel context.CancelFunc
+	polls  atomic.Int64
+}
+
+func (c *cancelAfterDevice) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Path == "/token" {
+		c.polls.Add(1)
+	}
+	resp, err := http.DefaultTransport.RoundTrip(r)
+	if err != nil || r.URL.Path != "/device" {
+		return resp, err
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		return nil, err
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	c.cancel()
+	return resp, nil
+}
+
+// TestSignInStartClientGone: a sign-in whose start request was cancelled
+// by its client, as on Ctrl-C, after the identity provider answered is
+// cancelled: the client never learns it, and it does not poll the
+// provider until its code expires.
+func TestSignInStartClientGone(t *testing.T) {
+	si := newStandIn(t, apigen.AuthTypeOIDC)
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "nebi-client.db")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sqlDB, err := db.DB(); err == nil {
+		t.Cleanup(func() { _ = sqlDB.Close() })
+	}
+	if err := sdkserver.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	transport := &cancelAfterDevice{cancel: cancel}
+	conn, err := sdkserver.New(sdkserver.Options{DB: db, Secrets: secrets.NewMemoryStore(secrets.KindKeyring), HTTPClient: &http.Client{Transport: transport}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := testOptionsFull(t, jobs.Options{}, fakePixi{}, secrets.NewMemoryStore(secrets.KindKeyring), nil)
+	opts.Server = conn
+	h := newHandler(t, opts)
+
+	rec := do(h, http.MethodPost, "/api/v1/server/sign-ins", withBody(fmt.Sprintf(`{"url":%q}`, si.URL())), func(r *http.Request) {
+		*r = *r.WithContext(ctx)
+	})
+	if rec.Code == http.StatusCreated {
+		t.Fatalf("a start whose client went away answered %d %s", rec.Code, rec.Body)
+	}
+
+	// The sign-in would poll every second.
+	time.Sleep(2500 * time.Millisecond)
+	if n := transport.polls.Load(); n != 0 {
+		t.Fatalf("the sign-in nobody knows of polled the identity provider %d times", n)
 	}
 }

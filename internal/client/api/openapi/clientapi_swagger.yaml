@@ -3419,7 +3419,9 @@ paths:
         and returns the stored connection. There is one pending sign-in at a time:
         starting one drops the previous one. A pending sign-in lives in this process''s
         memory and does not survive a restart. Nothing is stored until the user approves
-        and the server accepts the token. A stored connection is replaced only then.'
+        and the server accepts the token. A stored connection is replaced only then.
+        A sign-in whose request the client gave up on before the answer, as on Ctrl-C,
+        is cancelled: nobody knows its ID.'
       parameters:
       - description: The server's URL
         in: body

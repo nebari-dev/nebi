@@ -3108,7 +3108,7 @@
                         "SessionToken": []
                     }
                 ],
-                "description": "Starts a device sign-in with the identity provider of the server at the URL. The user opens verification_uri_complete, or verification_uri and types user_code, in a browser; GET /server/sign-ins/{id} waits for that and returns the stored connection. There is one pending sign-in at a time: starting one drops the previous one. A pending sign-in lives in this process's memory and does not survive a restart. Nothing is stored until the user approves and the server accepts the token. A stored connection is replaced only then.",
+                "description": "Starts a device sign-in with the identity provider of the server at the URL. The user opens verification_uri_complete, or verification_uri and types user_code, in a browser; GET /server/sign-ins/{id} waits for that and returns the stored connection. There is one pending sign-in at a time: starting one drops the previous one. A pending sign-in lives in this process's memory and does not survive a restart. Nothing is stored until the user approves and the server accepts the token. A stored connection is replaced only then. A sign-in whose request the client gave up on before the answer, as on Ctrl-C, is cancelled: nobody knows its ID.",
                 "consumes": [
                     "application/json"
                 ],

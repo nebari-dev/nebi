@@ -3,7 +3,10 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -357,5 +360,81 @@ func TestSecretStdinOnATerminal(t *testing.T) {
 
 	if len(answers) != 0 {
 		t.Errorf("%d answers left", len(answers))
+	}
+}
+
+// hangingServer is a nebi server that needs a sign-in, from an identity
+// provider at its own address. A request to the path hang names is held
+// until its client goes away; held receives a value as it is.
+func hangingServer(t *testing.T, hang string) (url string, held <-chan struct{}) {
+	t.Helper()
+
+	ch := make(chan struct{}, 1)
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == hang {
+			select {
+			case ch <- struct{}{}:
+			default:
+			}
+			<-r.Context().Done()
+
+			return
+		}
+
+		if r.URL.Path == "/api/v1/auth/config" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"type":"oidc","issuer_url":%q,"client_id":"nebi","scopes":["openid"]}`, srv.URL)
+
+			return
+		}
+
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	return srv.URL, ch
+}
+
+// TestServerConnectCtrlCBeforeTheCode: Ctrl-C while connect probes the
+// server or starts the sign-in exits with exitInterrupted and the same
+// short message on both paths.
+func TestServerConnectCtrlCBeforeTheCode(t *testing.T) {
+	for _, hang := range []string{"/api/v1/auth/config", "/.well-known/openid-configuration"} {
+		t.Run(hang, func(t *testing.T) {
+			results := map[bool]commandResult{}
+
+			for _, path := range serverPaths {
+				t.Run(path.name, func(t *testing.T) {
+					dataDir := setupServerPath(t, path.routed)
+					url, held := hangingServer(t, hang)
+					normalize := serverNormalizer(dataDir, map[string]string{url: "<server>"})
+
+					ctx, cancel := context.WithCancel(t.Context())
+					defer cancel()
+
+					go func() {
+						select {
+						case <-held:
+							cancel()
+						case <-ctx.Done():
+						}
+					}()
+
+					stdout, stderr, _, err := runCLIFull(t, ctx, strings.NewReader(""), "server", "connect", url)
+
+					var exitErr *ExitError
+					if !errors.As(err, &exitErr) || exitErr.Code != exitInterrupted || !errors.Is(err, errConnectInterrupted) {
+						t.Fatalf("Ctrl-C: %v, want an ExitError %d", err, exitInterrupted)
+					}
+
+					results[path.routed] = commandResult{stdout: normalize(stdout), stderr: normalize(stderr), err: normalize(err.Error())}
+				})
+			}
+
+			if results[false] != results[true] {
+				t.Errorf("the paths differ:\nin process: %+v\nrouted:     %+v", results[false], results[true])
+			}
+		})
 	}
 }

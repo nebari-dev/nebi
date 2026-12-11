@@ -137,7 +137,7 @@ func (s *server) serverConnect(w http.ResponseWriter, r *http.Request) error {
 // signInStart godoc
 //
 //	@Summary		Start a sign-in to a server
-//	@Description	Starts a device sign-in with the identity provider of the server at the URL. The user opens verification_uri_complete, or verification_uri and types user_code, in a browser; GET /server/sign-ins/{id} waits for that and returns the stored connection. There is one pending sign-in at a time: starting one drops the previous one. A pending sign-in lives in this process's memory and does not survive a restart. Nothing is stored until the user approves and the server accepts the token. A stored connection is replaced only then.
+//	@Description	Starts a device sign-in with the identity provider of the server at the URL. The user opens verification_uri_complete, or verification_uri and types user_code, in a browser; GET /server/sign-ins/{id} waits for that and returns the stored connection. There is one pending sign-in at a time: starting one drops the previous one. A pending sign-in lives in this process's memory and does not survive a restart. Nothing is stored until the user approves and the server accepts the token. A stored connection is replaced only then. A sign-in whose request the client gave up on before the answer, as on Ctrl-C, is cancelled: nobody knows its ID.
 //	@Tags			server
 //	@Accept			json
 //	@Produce		json
@@ -161,9 +161,22 @@ func (s *server) signInStart(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if reqErr := r.Context().Err(); reqErr != nil {
+		// The client went away, as on Ctrl-C, while the sign-in started:
+		// it never learns the sign-in, which would otherwise poll the
+		// identity provider until its code expires.
+		cancelCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), orphanCancelWait)
+		defer cancel()
+		return errors.Join(reqErr, s.opts.Server.CancelSignIn(cancelCtx, signIn.ID))
+	}
 	writeJSON(w, http.StatusCreated, apiconv.SignIn(signIn))
 	return nil
 }
+
+// orphanCancelWait bounds the cancel of a sign-in whose client went away.
+// It waits for nothing but a store of the connection in flight, which a
+// sign-in that just started does not have.
+const orphanCancelWait = 5 * time.Second
 
 // signInGet godoc
 //

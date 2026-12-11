@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func readFixture(t testing.TB, dir string) string {
@@ -478,9 +479,7 @@ func bigLock(n int) string {
 }
 
 // TestReadLockLarge reads a lock of several MiB, more than a large real
-// environment, to check that nothing in ReadLock is quadratic: a
-// quadratic lookup over 20000 package entries would not finish in the
-// test timeout.
+// environment. TestReadLockScalesLinearly checks the time it takes.
 func TestReadLockLarge(t *testing.T) {
 	const n = 5000
 	content := bigLock(n)
@@ -498,6 +497,38 @@ func TestReadLockLarge(t *testing.T) {
 		if len(pp.Packages) != 2*n || pp.UnknownSizes != n {
 			t.Errorf("%s/%s: %d packages, %d unknown sizes", pp.Environment, pp.Platform, len(pp.Packages), pp.UnknownSizes)
 		}
+	}
+}
+
+// TestReadLockScalesLinearly checks that nothing in ReadLock is quadratic
+// in the number of packages, as a lookup that scans the package list for
+// each environment entry would be. A lock with 8 times the packages takes
+// about 8 times as long to read with a linear reader (8.0 to 8.9 measured,
+// with and without -race), and up to 64 times with a quadratic one: such a
+// scan in findPackage measured about 40. The bound, 24, sits between the
+// two. Each size is timed as the best of three reads, so a pause of the
+// machine or the garbage collector during one read does not count.
+func TestReadLockScalesLinearly(t *testing.T) {
+	const small, factor, bound = 250, 8, 24
+	best := func(content string) time.Duration {
+		var fastest time.Duration
+		for i := range 3 {
+			start := time.Now()
+			if _, err := ReadLock(content, ""); err != nil {
+				t.Fatal(err)
+			}
+			if d := time.Since(start); i == 0 || d < fastest {
+				fastest = d
+			}
+		}
+		return fastest
+	}
+	smallLock, largeLock := bigLock(small), bigLock(small*factor)
+	best(smallLock) // warm up
+	ratio := float64(best(largeLock)) / float64(best(smallLock))
+	t.Logf("reading %d times the packages took %.1f times as long", factor, ratio)
+	if ratio > bound {
+		t.Errorf("reading %d times the packages took %.1f times as long, more than %d: ReadLock is not linear", factor, ratio, bound)
 	}
 }
 

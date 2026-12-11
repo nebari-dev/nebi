@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nebari-dev/nebi/internal/artifact"
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
@@ -103,6 +104,33 @@ func (p gatedPixi) Install(ctx context.Context, dir string, log io.Writer) error
 	}
 
 	return p.fakePixi.Install(ctx, dir, log)
+}
+
+// CheckLock fails, as pixi failing to run would, when dir holds a file
+// <name>.fail-check, and appends a line to pixi.toml, as an edit made while
+// the check runs would, when it holds <name>.change-check.
+func (p gatedPixi) CheckLock(ctx context.Context, projectDir string, log io.Writer) error {
+	name := filepath.Base(projectDir)
+	if _, err := os.Stat(filepath.Join(p.dir, name+".fail-check")); err == nil {
+		return errors.New("pixi check failed")
+	}
+
+	if _, err := os.Stat(filepath.Join(p.dir, name+".change-check")); err == nil {
+		f, err := os.OpenFile(filepath.Join(projectDir, artifact.ManifestFile), os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			return err
+		}
+
+		if _, err := f.WriteString("# changed during the check\n"); err != nil {
+			f.Close()
+
+			return err
+		}
+
+		return f.Close()
+	}
+
+	return p.fakePixi.CheckLock(ctx, projectDir, log)
 }
 
 // helperPixi is the owner helper's pixi: a gatedPixi when

@@ -72,6 +72,8 @@ var versionScriptErrors = map[int]struct {
 	39: {local.ErrInvalidTag, `project version tag failed: invalid tag: "LATEST" is reserved: it always names the latest version`},
 	40: {local.ErrInvalidTag, `project version tag failed: invalid tag: "-bad": use up to 128 letters`},
 	41: {local.ErrInvalidTag, `project version tag failed: invalid tag: "Latest" is reserved and cannot be deleted`},
+	43: {local.ErrLockCheckFailed, "project version create failed: unable to check pixi.lock: pixi check failed"},
+	44: {local.ErrWorkingCopyChanged, "project version create failed: pixi.toml or pixi.lock changed while being checked; try again"},
 }
 
 // runVersionScript runs every version command, with each version form and
@@ -209,6 +211,23 @@ func runVersionScript(t *testing.T, gateDir string, normalize func(string) strin
 		/* 40 */ {args: cmdArgs(tag("latest", "demo", "--add", "good", "--add", "-bad")...)},
 		/* 41 */ {args: cmdArgs(tag("latest", "demo", "--add", "good", "--remove", "Latest")...)},
 		/* 42 */ {args: cmdArgs("project", "tags", "demo")},
+		// Recording the project directory when the check of pixi.lock
+		// fails, and when pixi.toml changes while it runs.
+		/* 43 */ {prepare: func() {
+			if err := os.WriteFile(filepath.Join(gateDir, "demo.fail-check"), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, args: cmdArgs(create()...)},
+		/* 44 */ {prepare: func() {
+			release(t, gateDir, "demo.fail-check")
+			if err := os.WriteFile(filepath.Join(gateDir, "demo.change-check"), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, args: cmdArgs(create()...)},
+		/* 45 */ {prepare: func() {
+			release(t, gateDir, "demo.change-check")
+			restore()
+		}, args: cmdArgs("project", "version", "list", "demo")},
 	}
 
 	results := make([]commandResult, len(script))
@@ -484,6 +503,8 @@ func TestCodeErrorsCoverVersionCodes(t *testing.T) {
 		api.CodeOlderBase: local.ErrOlderBase, api.CodeTagExists: local.ErrTagExists,
 		api.CodeLockStale: local.ErrLockStale, api.CodeWorkingCopyMissing: local.ErrWorkingCopyMissing,
 		api.CodeWorkingCopyModified: local.ErrWorkingCopyModified, api.CodeProjectBusy: local.ErrProjectBusy,
+		api.CodeLockCheckFailed: local.ErrLockCheckFailed, api.CodeWorkingCopyChanged: local.ErrWorkingCopyChanged,
+		api.CodeProjectRetired: jobs.ErrProjectRetired, api.CodeRunnerClosed: jobs.ErrClosed,
 	} {
 		if err := error(&APIError{Code: code}); !errors.Is(err, target) {
 			t.Errorf("code %s does not match %v", code, target)

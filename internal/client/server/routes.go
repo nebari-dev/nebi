@@ -103,6 +103,13 @@ var errorTable = []errorMapping{
 	{Err: local.ErrOlderBase, Status: http.StatusConflict, Code: api.CodeOlderBase},
 	{Err: local.ErrTagExists, Status: http.StatusConflict, Code: api.CodeTagExists},
 	{Err: local.ErrLockStale, Status: http.StatusConflict, Code: api.CodeLockStale},
+	// The request was valid and pixi failed: a 500, with the message, which
+	// carries pixi's error and output.
+	{Err: local.ErrLockCheckFailed, Status: http.StatusInternalServerError, Code: api.CodeLockCheckFailed},
+	{Err: local.ErrWorkingCopyChanged, Status: http.StatusConflict, Code: api.CodeWorkingCopyChanged},
+	// Every route that submits a job can get these from the runner.
+	{Err: jobs.ErrProjectRetired, Status: http.StatusConflict, Code: api.CodeProjectRetired},
+	{Err: jobs.ErrClosed, Status: http.StatusServiceUnavailable, Code: api.CodeRunnerClosed},
 	// A malformed version ref, such as a prefix too short to look up.
 	{Err: local.ErrInvalidRequest, Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidRequest},
 

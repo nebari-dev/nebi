@@ -3,7 +3,9 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -512,6 +514,72 @@ func TestRecordWorkingCopy_Errors(t *testing.T) {
 	})
 }
 
+// checkPixi is fakePixi whose CheckLock runs check, when it is set.
+type checkPixi struct {
+	fakePixi
+	check *func(dir string) error
+}
+
+func (p checkPixi) CheckLock(_ context.Context, dir string, _ io.Writer) error {
+	if *p.check == nil {
+		return nil
+	}
+	return (*p.check)(dir)
+}
+
+// POST /projects/{id}/working-copy/record reports a check of pixi.lock
+// that fails for another reason than a stale lock, and files that change
+// while they are checked, with their own codes and the SDK's message, not
+// as an internal error.
+func TestRecordWorkingCopy_CheckErrors(t *testing.T) {
+	var check func(dir string) error
+	opts := testOptionsWithPixi(t, jobs.Options{}, checkPixi{check: &check})
+	e := jobEnv{opts: opts, h: newHandler(t, opts)}
+	p := e.createProject(t, "record-check")
+
+	check = func(string) error { return errors.New("pixi broke") }
+	body := wantError(t, do(e.h, http.MethodPost, recordURL(p.ID), withBody(`{}`)), http.StatusInternalServerError, api.CodeLockCheckFailed)
+	if want := "unable to check pixi.lock: pixi broke"; body.Message != want {
+		t.Errorf("message %q, want %q", body.Message, want)
+	}
+
+	check = func(dir string) error {
+		appendTo(t, filepath.Join(dir, artifact.ManifestFile), "# changed during the check\n")
+		return nil
+	}
+	body = wantError(t, do(e.h, http.MethodPost, recordURL(p.ID), withBody(`{}`)), http.StatusConflict, api.CodeWorkingCopyChanged)
+	if want := "pixi.toml or pixi.lock changed while being checked; try again"; body.Message != want {
+		t.Errorf("message %q, want %q", body.Message, want)
+	}
+}
+
+// A job the runner refuses, for a project being deleted or a runner that
+// is shutting down, is reported with its own code by every route that
+// submits one, not as an internal error.
+func TestSubmitRefusals(t *testing.T) {
+	e := newJobEnv(t)
+	p := e.createProject(t, "refused")
+	first := *e.listedProjectLatest(t, p.ID)
+	manifest, err := os.ReadFile(filepath.Join(p.Path, artifact.ManifestFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	solve := mustJSON(t, api.CreateVersionRequest{FromVersionID: first, Manifest: string(manifest) + "# changed\n"})
+
+	if active, err := e.opts.Jobs.RetireProject(context.Background(), p.ID); err != nil || len(active) > 0 {
+		t.Fatalf("retire: %v, %v", active, err)
+	}
+	wantError(t, do(e.h, http.MethodPost, installURL(p.ID), withBody(`{}`)), http.StatusConflict, api.CodeProjectRetired)
+	wantError(t, e.createVersion(p.ID, solve), http.StatusConflict, api.CodeProjectRetired)
+
+	if err := e.opts.Jobs.RestoreProject(context.Background(), p.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.opts.Jobs.Close()
+	wantError(t, do(e.h, http.MethodPost, installURL(p.ID), withBody(`{}`)), http.StatusServiceUnavailable, api.CodeRunnerClosed)
+	wantError(t, e.createVersion(p.ID, solve), http.StatusServiceUnavailable, api.CodeRunnerClosed)
+}
+
 // GET /projects/{id}/working-copy compares the project directory with the
 // installed version.
 func TestWorkingCopyStatus(t *testing.T) {
@@ -661,6 +729,10 @@ func TestVersionErrorTable(t *testing.T) {
 		{local.ErrWorkingCopyMissing, http.StatusConflict, api.CodeWorkingCopyMissing},
 		{local.ErrWorkingCopyModified, http.StatusConflict, api.CodeWorkingCopyModified},
 		{local.ErrProjectBusy, http.StatusConflict, api.CodeProjectBusy},
+		{local.ErrLockCheckFailed, http.StatusInternalServerError, api.CodeLockCheckFailed},
+		{local.ErrWorkingCopyChanged, http.StatusConflict, api.CodeWorkingCopyChanged},
+		{jobs.ErrProjectRetired, http.StatusConflict, api.CodeProjectRetired},
+		{jobs.ErrClosed, http.StatusServiceUnavailable, api.CodeRunnerClosed},
 	} {
 		wrapped := fmt.Errorf("doing something: %w", tt.err)
 		if status, body := m.resolve(wrapped); status != tt.status || body.Code != tt.code || body.Message != wrapped.Error() {

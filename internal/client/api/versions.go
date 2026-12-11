@@ -22,6 +22,15 @@ const (
 	// project directory is missing or does not match pixi.toml. Run pixi
 	// lock or pixi install first.
 	CodeLockStale = "lock_stale"
+	// CodeLockCheckFailed: a resolved version was asked for, and checking
+	// pixi.lock against pixi.toml failed for another reason than a stale
+	// lock, such as pixi failing to run. The message carries pixi's error
+	// and output. A 500: the request was valid.
+	CodeLockCheckFailed = "lock_check_failed"
+	// CodeWorkingCopyChanged: a resolved version was asked for, and
+	// pixi.toml or pixi.lock in the project directory changed while they
+	// were checked. Nothing is recorded; trying again is safe.
+	CodeWorkingCopyChanged = "working_copy_changed"
 )
 
 // Version is one version of a project: the body of GET

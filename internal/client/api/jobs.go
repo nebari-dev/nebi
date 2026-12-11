@@ -11,6 +11,13 @@ const (
 	// CodeNotCancellable: the job is a file removal, which cannot stop part
 	// way. Details carry job_id and type.
 	CodeNotCancellable = "not_cancellable"
+	// CodeProjectRetired: the route would start a job for a project that
+	// no longer accepts jobs, because it is being deleted.
+	CodeProjectRetired = "project_retired"
+	// CodeRunnerClosed: the route would start a job, and the serving
+	// process's job runner is closed, because the process is shutting
+	// down. A 503.
+	CodeRunnerClosed = "runner_closed"
 )
 
 // Job is a background job: the payload of every job route, and of the

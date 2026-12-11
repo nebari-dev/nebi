@@ -35,8 +35,9 @@ func modifiedDetails(err error) map[string]any {
 //	@Failure		401		{object}	api.ErrorResponse
 //	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found: the project or the version"
-//	@Failure		409		{object}	api.ErrorResponse	"no_versions when no version_id is given and the project has none; project_busy, with project_id and job_ids in details, while a job for the project is pending or running; working_copy_modified, with the files in details, when pixi.toml or pixi.lock hold changes that are in no version and force is false; working_copy_missing when the project directory is gone"
+//	@Failure		409		{object}	api.ErrorResponse	"no_versions when no version_id is given and the project has none; project_busy, with project_id and job_ids in details, while a job for the project is pending or running; working_copy_modified, with the files in details, when pixi.toml or pixi.lock hold changes that are in no version and force is false; working_copy_missing when the project directory is gone; project_retired when the project is being deleted"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
+//	@Failure		503		{object}	api.ErrorResponse	"runner_closed: the process is shutting down"
 //	@Router			/projects/{id}/install [post]
 func (s *server) projectInstall(w http.ResponseWriter, r *http.Request) error {
 	id, err := projectID(r)
@@ -71,7 +72,8 @@ func (s *server) projectInstall(w http.ResponseWriter, r *http.Request) error {
 //	@Failure		401	{object}	api.ErrorResponse
 //	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found"
-//	@Failure		409	{object}	api.ErrorResponse	"project_busy, with project_id and job_ids in details, while a job for the project is pending or running; not_installed when there is nothing to remove"
+//	@Failure		409	{object}	api.ErrorResponse	"project_busy, with project_id and job_ids in details, while a job for the project is pending or running; not_installed when there is nothing to remove; project_retired when the project is being deleted"
+//	@Failure		503	{object}	api.ErrorResponse	"runner_closed: the process is shutting down"
 //	@Router			/projects/{id}/uninstall [post]
 func (s *server) projectUninstall(w http.ResponseWriter, r *http.Request) error {
 	id, err := projectID(r)

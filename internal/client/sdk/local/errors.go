@@ -67,6 +67,14 @@ var (
 	// ErrLockStale: the pixi.lock given to CreateResolvedVersion doesn't
 	// match pixi.toml on disk, or is missing.
 	ErrLockStale = errors.New("pixi.lock is out of date")
+	// ErrLockCheckFailed: CreateResolvedVersion could not check pixi.lock
+	// against pixi.toml for another reason than a stale lock, such as pixi
+	// failing to run. The error carries pixi's error and output.
+	ErrLockCheckFailed = errors.New("unable to check pixi.lock")
+	// ErrWorkingCopyChanged: pixi.toml or pixi.lock in the project
+	// directory changed while CreateResolvedVersion checked them, so what
+	// was checked is not what would be recorded. Trying again is safe.
+	ErrWorkingCopyChanged = errors.New("pixi.toml or pixi.lock changed while being checked")
 	// ErrWorkingCopyMissing: there is no pixi.toml at the project path, or
 	// no project directory.
 	ErrWorkingCopyMissing = errors.New("working copy is missing")

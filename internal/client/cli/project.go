@@ -42,6 +42,8 @@ func newProjectCmd() *cobra.Command {
 	cmd.AddCommand(showCmd)
 	cmd.AddCommand(renameCmd)
 	cmd.AddCommand(deleteCmd)
+	cmd.AddCommand(newProjectInstallCmd())
+	cmd.AddCommand(newProjectUninstallCmd())
 	cmd.AddCommand(newProjectPublicationsCmd())
 
 	return cmd

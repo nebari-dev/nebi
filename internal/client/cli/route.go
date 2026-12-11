@@ -35,6 +35,7 @@ type handle interface {
 	publications
 	imports
 	jobActions
+	installs
 	// jobSource is where the jobs the actions start run, for Wait.
 	jobSource() JobSource
 	// close releases what the command holds: the owner lock and the

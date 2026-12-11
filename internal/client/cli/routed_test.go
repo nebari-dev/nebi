@@ -47,7 +47,8 @@ const (
 // project's name for a project at the default path. Before it waits it
 // writes "<step> <name>: waiting" to the job's log, and once the gate is
 // removed "<step> <name>: released". It stops waiting when the job is
-// cancelled.
+// cancelled. A step fails, after writing "<step> <name>: failing", when
+// dir holds a file <name>.fail-<step>.
 type gatedPixi struct {
 	fakePixi
 	dir string
@@ -56,6 +57,12 @@ type gatedPixi struct {
 func (p gatedPixi) gate(ctx context.Context, projectDir, step string, log io.Writer) error {
 	name := filepath.Base(projectDir)
 	gate := filepath.Join(p.dir, name)
+
+	if _, err := os.Stat(filepath.Join(p.dir, name+".fail-"+step)); err == nil {
+		fmt.Fprintf(log, "%s %s: failing\n", step, name)
+
+		return fmt.Errorf("pixi %s failed", step)
+	}
 
 	if _, err := os.Stat(gate); err != nil {
 		return nil

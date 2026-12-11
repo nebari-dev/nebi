@@ -91,9 +91,11 @@ func (s *Service) connected(ctx context.Context) (*apiClient, error) {
 		return nil, fmt.Errorf("the stored connection: %w", err)
 	}
 	if conn.Auth != AuthNone {
-		s.credMu.Lock()
+		if err := s.credMu.lock(ctx); err != nil {
+			return nil, err
+		}
 		_, err := s.loadCredentialsLocked(ctx, conn, u.Host())
-		s.credMu.Unlock()
+		s.credMu.unlock()
 		if err != nil {
 			return nil, err
 		}
@@ -398,14 +400,34 @@ type credentials struct {
 	// refused is set when the identity provider refused the refresh token,
 	// so later requests fail without asking it again.
 	refused bool
+	// refreshing is the refresh in flight, nil when there is none.
+	refreshing *refreshCall
 }
 
-// setCredentials makes cred the credentials of the stored connection, or
-// forgets them when cred is nil.
-func (s *Service) setCredentials(cred *credentials) {
-	s.credMu.Lock()
-	defer s.credMu.Unlock()
-	s.cred = cred
+// refreshCall is one refresh, which every request that needs it waits for.
+// access and err are its outcome, set before done is closed.
+type refreshCall struct {
+	done   chan struct{}
+	cancel context.CancelFunc
+	access string
+	err    error
+}
+
+// swapCredentialsLocked makes next the credentials in memory, nil for
+// none. A refresh in flight for the credentials it replaces is cancelled,
+// and keeps and saves nothing when it ends (see finishRefreshLocked).
+// s.credMu must be held.
+func (s *Service) swapCredentialsLocked(next *credentials) {
+	if old := s.cred; old != nil && old != next && old.refreshing != nil {
+		old.refreshing.cancel()
+	}
+	s.cred = next
+}
+
+// errConnectionGone is the error of a request whose connection was
+// replaced or removed while it ran.
+func errConnectionGone(host string) error {
+	return fmt.Errorf("%w: the connection to %s was replaced or removed during the request", ErrNotConnected, host)
 }
 
 // loadCredentialsLocked returns the credentials of conn, reading them from
@@ -413,6 +435,9 @@ func (s *Service) setCredentials(cred *credentials) {
 func (s *Service) loadCredentialsLocked(ctx context.Context, conn *Connection, host string) (*credentials, error) {
 	if s.cred != nil && s.cred.connID == conn.ID {
 		return s.cred, nil
+	}
+	if s.retired[conn.ID] {
+		return nil, errConnectionGone(host)
 	}
 	access, err := s.secrets.Get(secrets.ServerAccessKey(conn.ID))
 	if errors.Is(err, secrets.ErrNoSecret) {
@@ -429,62 +454,120 @@ func (s *Service) loadCredentialsLocked(ctx context.Context, conn *Connection, h
 			return nil, secretStoreError("reading", err)
 		}
 	}
-	s.cred = &credentials{connID: conn.ID, access: access, refresh: refresh, expiry: conn.TokenExpiry}
+	s.swapCredentialsLocked(&credentials{connID: conn.ID, access: access, refresh: refresh, expiry: conn.TokenExpiry})
 	return s.cred, nil
 }
 
 // token returns the access token of conn, refreshed first when it is a
 // signed-in connection's and expires within refreshMargin, or when it is
 // rejected, the token the server just refused.
+//
+// A refresh runs once for every request that needs it, without s.credMu:
+// the first such request starts it, and each waits for it until its own
+// context ends. The refresh goes on when its waiters have gone, so the
+// tokens a provider rotated are kept. A disconnect or a replace of the
+// connection cancels it, and it then keeps and saves nothing.
 func (s *Service) token(ctx context.Context, conn *Connection, host, rejected string) (string, error) {
-	s.credMu.Lock()
-	defer s.credMu.Unlock()
-	cred, err := s.loadCredentialsLocked(ctx, conn, host)
-	if err != nil {
+	if err := s.credMu.lock(ctx); err != nil {
 		return "", err
 	}
-	if conn.Auth != AuthSignIn {
-		return cred.access, nil
+	cred, err := s.loadCredentialsLocked(ctx, conn, host)
+	if err != nil {
+		s.credMu.unlock()
+		return "", err
 	}
-	if rejected != "" {
-		if cred.access != rejected {
-			return cred.access, nil
-		}
-	} else if cred.expiry == nil || s.now().Before(cred.expiry.Add(-refreshMargin)) {
-		return cred.access, nil
+	if conn.Auth != AuthSignIn || !s.needsRefresh(cred, rejected) {
+		access := cred.access
+		s.credMu.unlock()
+		return access, nil
 	}
 	if cred.refused {
+		s.credMu.unlock()
 		return "", fmt.Errorf("%w: %s: the identity provider refused the refresh token", ErrAuthExpired, host)
 	}
-	return s.refreshLocked(ctx, conn, host, cred)
-}
-
-// refreshLocked trades cred's refresh token for a new access token, saves
-// both, and returns the access token. s.credMu must be held.
-func (s *Service) refreshLocked(ctx context.Context, conn *Connection, host string, cred *credentials) (string, error) {
 	if cred.refresh == "" {
 		cred.refused = true
+		s.credMu.unlock()
 		s.markAuthExpired(ctx, conn)
 		return "", fmt.Errorf("%w: %s: no refresh token is stored for the connection", ErrAuthExpired, host)
 	}
+	call := cred.refreshing
+	if call == nil {
+		call = s.startRefreshLocked(ctx, conn, host, cred)
+	}
+	s.credMu.unlock()
+	select {
+	case <-call.done:
+		return call.access, call.err
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+// needsRefresh reports whether cred's access token has to be refreshed:
+// it is rejected, or, with no token rejected, it expires within
+// refreshMargin. s.credMu must be held.
+func (s *Service) needsRefresh(cred *credentials, rejected string) bool {
+	if rejected != "" {
+		return cred.access == rejected
+	}
+	return cred.expiry != nil && !s.now().Before(cred.expiry.Add(-refreshMargin))
+}
+
+// startRefreshLocked starts the refresh of cred in the background and
+// records it as cred.refreshing. s.credMu must be held.
+func (s *Service) startRefreshLocked(ctx context.Context, conn *Connection, host string, cred *credentials) *refreshCall {
+	rctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	call := &refreshCall{done: make(chan struct{}), cancel: cancel}
+	cred.refreshing = call
+	refreshToken, oauthCfg := cred.refresh, cred.oauth
+	go func() {
+		defer cancel()
+		cfg, tok, err := s.exchange(rctx, conn, oauthCfg, refreshToken)
+		s.credMu.lockAlways()
+		call.access, call.err = s.finishRefreshLocked(rctx, conn, host, cred, cfg, tok, err)
+		s.credMu.unlock()
+		close(call.done)
+	}()
+	return call
+}
+
+// exchange trades refreshToken for new tokens at the identity provider of
+// conn, discovering its configuration first when cfg is nil. It returns the
+// configuration it used.
+func (s *Service) exchange(ctx context.Context, conn *Connection, cfg *oauth2.Config, refreshToken string) (*oauth2.Config, *oauth2.Token, error) {
 	octx := oidcclient.WithHTTPClient(ctx, s.http)
-	if cred.oauth == nil {
-		cfg, err := oidcclient.Discover(octx, conn.IssuerURL, conn.ClientID, nil)
+	if cfg == nil {
+		discovered, err := oidcclient.Discover(octx, conn.IssuerURL, conn.ClientID, nil)
 		if err != nil {
-			return "", providerError(ctx, conn.IssuerURL, err)
+			return nil, nil, err
 		}
+		cfg = discovered
+	}
+	tok, err := oidcclient.Refresh(octx, cfg, refreshToken)
+	return cfg, tok, err
+}
+
+// finishRefreshLocked keeps and saves the outcome of a refresh of cred,
+// and returns the access token. Credentials that are no longer the ones in
+// memory (the connection was replaced or removed while the provider was
+// asked) keep and save nothing. s.credMu must be held.
+func (s *Service) finishRefreshLocked(ctx context.Context, conn *Connection, host string, cred *credentials, cfg *oauth2.Config, tok *oauth2.Token, err error) (string, error) {
+	cred.refreshing = nil
+	if s.cred != cred {
+		return "", errConnectionGone(host)
+	}
+	if cfg != nil {
 		cred.oauth = cfg
 	}
-	tok, err := oidcclient.Refresh(octx, cred.oauth, cred.refresh)
-	if errors.Is(err, oidcclient.ErrRefreshRefused) {
+	switch {
+	case errors.Is(err, oidcclient.ErrRefreshRefused):
 		cred.refused = true
 		s.markAuthExpired(ctx, conn)
 		return "", fmt.Errorf("%w: %s: the identity provider refused the refresh token", ErrAuthExpired, host)
-	}
-	if err != nil {
+	case err != nil:
 		return "", providerError(ctx, conn.IssuerURL, err)
-	}
-	if tok.AccessToken == "" {
+	case tok.AccessToken == "":
 		return "", fmt.Errorf("%w: the identity provider of %s issued no access token", ErrUnsupportedServer, host)
 	}
 	// The tokens in memory are the ones that work from now on: a rotated

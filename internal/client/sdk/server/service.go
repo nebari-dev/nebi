@@ -149,12 +149,19 @@ type Service struct {
 	// connMu serializes the operations that write the connection row and
 	// its tokens: connecting, a sign-in that stores its connection, and
 	// disconnecting.
-	connMu sync.Mutex
+	connMu ctxMutex
 
-	// credMu guards cred, and is held for a whole refresh, so parallel
-	// requests share one refresh.
-	credMu sync.Mutex
+	// credMu guards cred, the credentials in memory, and retired. It is
+	// never held across a network call: a refresh runs without it, and
+	// takes it again to keep and save what the identity provider issued
+	// (see Service.token). It is held while the tokens of cred are saved,
+	// and while a disconnect deletes them, so the two exclude each other.
+	credMu ctxMutex
 	cred   *credentials
+	// retired are the IDs of connections this process replaced or
+	// removed. Their credentials are never loaded again, so a request that
+	// read the old row before it was replaced cannot bring them back.
+	retired map[uuid.UUID]bool
 
 	// stateMu guards state, and is held while it is written to the row.
 	stateMu sync.Mutex
@@ -195,11 +202,39 @@ func New(opts Options) (*Service, error) {
 		http:             httpClient,
 		now:              now,
 		maxResponseBytes: defaultMaxResponseBytes,
+		connMu:           newCtxMutex(),
+		credMu:           newCtxMutex(),
+		retired:          map[uuid.UUID]bool{},
 	}
 	s.emptyProjects = s.emptyProjectCopy
 	s.refreshProjects = s.refreshProjectsAfterConnect
 	return s, nil
 }
+
+// ctxMutex is a mutex whose lock gives up when the caller's context ends.
+type ctxMutex chan struct{}
+
+func newCtxMutex() ctxMutex { return make(ctxMutex, 1) }
+
+// lock takes the mutex, or returns ctx's error when ctx ends first.
+func (m ctxMutex) lock(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case m <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// lockAlways takes the mutex whatever the caller's context, for work that
+// has to finish once it has started, such as keeping the credentials of a
+// connection that is already stored. It never waits for a network call.
+func (m ctxMutex) lockAlways() { m <- struct{}{} }
+
+func (m ctxMutex) unlock() { <-m }
 
 // SecretStoreKind is the Kind of the secret store the tokens are kept in,
 // which GET /api/v1/server reports as secret_store.

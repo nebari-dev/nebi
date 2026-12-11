@@ -199,10 +199,14 @@ func (s *Service) checkSecretStore() error {
 // the copy of the server project list. If the tokens cannot be stored,
 // nothing is kept; if the row cannot be written, the tokens are deleted.
 // The old connection's tokens are deleted after the new connection is
-// stored: a failure to delete them does not fail the connect.
+// stored, and after its credentials are retired in memory, so that a
+// refresh of them that is in flight cannot save them again: a failure to
+// delete them does not fail the connect.
 func (s *Service) storeConnection(ctx context.Context, conn *Connection, cred *credentials) error {
-	s.connMu.Lock()
-	defer s.connMu.Unlock()
+	if err := s.connMu.lock(ctx); err != nil {
+		return err
+	}
+	defer s.connMu.unlock()
 	if conn.Auth != AuthNone {
 		if err := s.putTokens(conn.ID, cred); err != nil {
 			return err
@@ -230,16 +234,25 @@ func (s *Service) storeConnection(ctx context.Context, conn *Connection, cred *c
 		}
 		return err
 	}
+	// The new connection is stored, so its credentials are the ones in
+	// memory from now on, whatever the caller's context. Retiring the old
+	// connections first means no request loads their tokens again, and a
+	// refresh of them that is in flight is cancelled and saves nothing.
+	s.credMu.lockAlways()
+	for _, o := range old {
+		s.retired[o.ID] = true
+	}
+	if conn.Auth == AuthNone {
+		s.swapCredentialsLocked(nil)
+	} else {
+		cred.connID, cred.expiry = conn.ID, conn.TokenExpiry
+		s.swapCredentialsLocked(cred)
+	}
+	s.credMu.unlock()
 	for _, o := range old {
 		if o.Auth != AuthNone {
 			_ = s.deleteTokens(o.ID)
 		}
-	}
-	if conn.Auth == AuthNone {
-		s.setCredentials(nil)
-	} else {
-		cred.connID, cred.expiry = conn.ID, conn.TokenExpiry
-		s.setCredentials(cred)
 	}
 	return nil
 }
@@ -327,20 +340,33 @@ func (s *Service) Verify(ctx context.Context) (*Connection, error) {
 //
 // The tokens are deleted first: if the secret store cannot delete them,
 // the connection is kept and the store's error is returned, so that a
-// disconnect that succeeded leaves no token behind.
+// disconnect that succeeded leaves no token behind. A refresh in flight
+// does not hold the disconnect up: it is cancelled, and saves nothing
+// once the tokens are deleted.
 func (s *Service) Disconnect(ctx context.Context) error {
-	s.connMu.Lock()
-	defer s.connMu.Unlock()
+	if err := s.connMu.lock(ctx); err != nil {
+		return err
+	}
+	defer s.connMu.unlock()
 	conn, err := readConnection(s.db.WithContext(ctx))
 	if err != nil {
 		return err
 	}
+	// The deletion runs under credMu, which a refresh holds while it saves
+	// its tokens, and the credentials in memory are dropped before credMu
+	// is released: a save either comes before the deletion, or finds its
+	// credentials gone and saves nothing.
+	if err := s.credMu.lock(ctx); err != nil {
+		return err
+	}
 	if conn.Auth != AuthNone {
 		if err := s.deleteTokens(conn.ID); err != nil {
+			s.credMu.unlock()
 			return err
 		}
 	}
-	s.setCredentials(nil)
+	s.swapCredentialsLocked(nil)
+	s.credMu.unlock()
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := deleteConnections(tx); err != nil {
 			return err
@@ -350,6 +376,11 @@ func (s *Service) Disconnect(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("removing the server connection: %w", err)
 	}
+	// A request that read the row before it was removed gets
+	// ErrNotConnected, not ErrAuthExpired for tokens that are gone.
+	s.credMu.lockAlways()
+	s.retired[conn.ID] = true
+	s.credMu.unlock()
 	return nil
 }
 

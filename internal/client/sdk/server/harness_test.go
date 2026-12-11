@@ -78,6 +78,8 @@ func (c *clock) Advance(d time.Duration) {
 type network struct {
 	t      *testing.T
 	forbid atomic.Bool
+	// before, when set, runs before each request is sent, and may block it.
+	before atomic.Pointer[func(*http.Request)]
 
 	mu       sync.Mutex
 	requests []*url.URL
@@ -91,7 +93,53 @@ func (n *network) RoundTrip(r *http.Request) (*http.Response, error) {
 	n.mu.Lock()
 	n.requests = append(n.requests, r.URL)
 	n.mu.Unlock()
+	if f := n.before.Load(); f != nil {
+		(*f)(r)
+	}
 	return http.DefaultTransport.RoundTrip(r)
+}
+
+// onRequest makes f run before each request is sent, until it is called
+// with nil.
+func (n *network) onRequest(f func(*http.Request)) {
+	if f == nil {
+		n.before.Store(nil)
+		return
+	}
+	n.before.Store(&f)
+}
+
+// holdRefresh makes the next refreshes to ts's identity provider wait until
+// the returned release is called or their request is cancelled. started
+// receives one value per refresh that reached the provider.
+func (h *harness) holdRefresh(ts *testServer) (started <-chan struct{}, release func()) {
+	ch := make(chan struct{}, 16)
+	gate := make(chan struct{})
+	var once sync.Once
+	h.net.onRequest(func(r *http.Request) {
+		if r.URL.Host != ts.idpHost() || r.URL.Path != "/token" {
+			return
+		}
+		ch <- struct{}{}
+		select {
+		case <-gate:
+		case <-r.Context().Done():
+		}
+	})
+	return ch, func() { once.Do(func() { close(gate) }) }
+}
+
+// wait waits for a value on ch, and fails the test after a while.
+func wait[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(10 * time.Second):
+		t.Fatalf("timed out waiting for %s", what)
+		var zero T
+		return zero
+	}
 }
 
 // count is the number of requests to host (host:port) whose path is path,

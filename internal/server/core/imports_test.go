@@ -29,6 +29,18 @@ var forbiddenForServer = []string{
 	module + "/internal/cliclient",
 }
 
+// testIdentityProvider is the in-process identity provider of tests. A
+// test-helper package under internal/server (one whose name ends in
+// "test", such as servertest) may import it, to start the server with a
+// real sign-in; it is test code, and no other package may import such a
+// helper without importing authtest itself, which this test refuses.
+const testIdentityProvider = module + "/internal/auth/authtest"
+
+// isTestHelper says whether pkg is a test-helper package.
+func isTestHelper(pkg string) bool {
+	return strings.HasSuffix(pkg, "test")
+}
+
 func matches(dep, pkg string) bool {
 	return dep == pkg || strings.HasPrefix(dep, pkg+"/")
 }
@@ -38,7 +50,8 @@ func matches(dep, pkg string) bool {
 // "Imports") for every package under internal/server, so a package added
 // later is checked without being listed:
 //
-//   - nothing imports internal/client or an old server package;
+//   - nothing imports internal/client or an old server package, except
+//     that a test-helper package may import the test identity provider;
 //   - internal/server/core does not import net/http;
 //   - internal/server/api/apigen, which is generated, imports nothing else
 //     from nebi.
@@ -67,6 +80,9 @@ func TestImports(t *testing.T) {
 			continue
 		}
 		for _, dep := range pkgDeps {
+			if dep == testIdentityProvider && isTestHelper(pkg) {
+				continue
+			}
 			for _, f := range forbiddenForServer {
 				if matches(dep, f) {
 					t.Errorf("%s must not import %s", pkg, dep)

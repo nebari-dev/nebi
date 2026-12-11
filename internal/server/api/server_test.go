@@ -2,8 +2,10 @@ package api_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -41,6 +43,85 @@ func TestNewRefuses(t *testing.T) {
 		// The type defaults to oidc.
 		if _, err := api.New(api.Options{Core: enabled, Auth: oidc, Logger: slog.New(slog.DiscardHandler)}); err != nil {
 			t.Errorf("oidc by default: %v", err)
+		}
+	})
+}
+
+// TestBasePaths checks that New takes a base path a request can reach
+// and refuses any other with an error, never a panic of http.ServeMux.
+func TestBasePaths(t *testing.T) {
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		t.Parallel()
+		svc, _ := d.Service(t, core.Options{})
+		// newServer calls New, turning a panic into a test failure.
+		newServer := func(basePath string) (srv *api.Server, err error) {
+			defer func() {
+				if v := recover(); v != nil {
+					t.Errorf("New with base path %q panicked: %v", basePath, v)
+					err = fmt.Errorf("panic: %v", v)
+				}
+			}()
+			return api.New(api.Options{
+				Core:     svc,
+				Auth:     api.AuthOptions{IssuerURL: "https://idp.example.com", ClientID: "nebi"},
+				BasePath: basePath,
+				Logger:   slog.New(slog.DiscardHandler),
+			})
+		}
+		get := func(srv *api.Server, path string) int {
+			rec := httptest.NewRecorder()
+			srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+			return rec.Code
+		}
+
+		// Each of these is served under the path it maps to.
+		for basePath, served := range map[string]string{
+			"":              "",
+			"/":             "",
+			"nebi":          "/nebi",
+			"/nebi/":        "/nebi",
+			" /nebi ":       "/nebi",
+			"/team/nebi":    "/team/nebi",
+			"/a.b/c-d/e_f~": "/a.b/c-d/e_f~",
+			"/...":          "/...",
+			"//nebi//":      "/nebi",
+		} {
+			srv, err := newServer(basePath)
+			if err != nil {
+				t.Errorf("base path %q: %v", basePath, err)
+				continue
+			}
+			if code := get(srv, served+"/api/v1/auth/config"); code != http.StatusOK {
+				t.Errorf("base path %q: GET %s/api/v1/auth/config: %d", basePath, served, code)
+			}
+		}
+
+		for _, basePath := range []string{
+			"/a/../b", "/a/./b", "/..", "/.", "../a", "/a//b",
+			"/{x}", "/a{", "/a}", "/{$}", "/a b", "/a\tb", "/nebi?x=1", "/a#b",
+			"/a%2Fb", "/a%zz", "/a$b", "/a:b", "/a@b", "/a;b", "/a\\b", "/caf\u00e9",
+		} {
+			if _, err := newServer(basePath); err == nil {
+				t.Errorf("base path %q: New succeeded", basePath)
+			}
+		}
+
+		// No character makes New panic, alone or inside a segment: it
+		// either serves the base path or refuses it.
+		for c := rune(0); c < 0x80; c++ {
+			for _, basePath := range []string{"/" + string(c), "/a" + string(c) + "b", "/a/" + string(c) + "/b"} {
+				srv, err := newServer(basePath)
+				if err != nil {
+					continue
+				}
+				served := strings.Trim(strings.TrimSpace(basePath), "/")
+				if served != "" {
+					served = "/" + served
+				}
+				if code := get(srv, served+"/api/v1/auth/config"); code != http.StatusOK {
+					t.Errorf("base path %q is taken and not served: %d", basePath, code)
+				}
+			}
 		}
 	})
 }

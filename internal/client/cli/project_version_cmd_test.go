@@ -74,6 +74,7 @@ var versionScriptErrors = map[int]struct {
 	41: {local.ErrInvalidTag, `project version tag failed: invalid tag: "Latest" is reserved and cannot be deleted`},
 	43: {local.ErrLockCheckFailed, "project version create failed: unable to check pixi.lock: pixi check failed"},
 	44: {local.ErrWorkingCopyChanged, "project version create failed: pixi.toml or pixi.lock changed while being checked; try again"},
+	46: {nil, `project version create failed: the install job failed: pixi install: pixi install failed; version <version> of project "demo" is recorded and is not installed`},
 }
 
 // runVersionScript runs every version command, with each version form and
@@ -228,6 +229,17 @@ func runVersionScript(t *testing.T, gateDir string, normalize func(string) strin
 			release(t, gateDir, "demo.change-check")
 			restore()
 		}, args: cmdArgs("project", "version", "list", "demo")},
+		// A solve whose install fails: the job recorded the version, and
+		// the error names it from the job's final version ID.
+		/* 46 */ {prepare: func() {
+			writeEdit("fifth.toml", "fifth")()
+			if err := os.WriteFile(filepath.Join(gateDir, "demo.fail-install"), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, args: func() []string {
+			return create("--from", "latest", "--manifest", editPath("fifth.toml"), "--install", "-m", "fifth")
+		}},
+		/* 47 */ {prepare: func() { release(t, gateDir, "demo.fail-install") }, args: cmdArgs("project", "version", "show", "latest", "demo")},
 	}
 
 	results := make([]commandResult, len(script))
@@ -249,7 +261,7 @@ func runVersionScript(t *testing.T, gateDir string, normalize func(string) strin
 
 		stdout, stderr, _, err := runCLIFull(t, t.Context(), strings.NewReader(""), step.args()...)
 
-		r := commandResult{stdout: normalizeAll(stdout), stderr: normalizeAll(stderr)}
+		r := commandResult{stdout: normalizeAll(stdout), stderr: normalizeAll(stderr), exit: exitCode(err)}
 		if err != nil {
 			r.err = normalizeAll(err.Error())
 		}
@@ -299,6 +311,13 @@ func TestVersionCommandsRouted(t *testing.T) {
 			t.Errorf("command %d: error %q, want %q", i, r.err, want.text)
 		}
 
+		// A refusal and a failed job exit with 1, a command that worked
+		// with 0; the comparison above holds the in-process code to the
+		// same.
+		if wantExit := map[bool]int{false: 0, true: 1}[ok]; r.exit != wantExit {
+			t.Errorf("command %d: exit code %d, want %d", i, r.exit, wantExit)
+		}
+
 		if want.is != nil {
 			for path, errs := range map[string][]error{"in process": inProcessErrs, "routed": routedErrs} {
 				if !errors.Is(errs[i], want.is) {
@@ -333,6 +352,10 @@ func TestVersionCommandsRouted(t *testing.T) {
 	wantContains(t, "failed solve", routed[31].stderr, "lock demo: failing\n")
 	wantFields(t, "show in the project directory", routed[35].stdout, true, "Tags:", "latest")
 	wantFields(t, "show in the project directory", routed[35].stdout, true, "Installed:", "no")
+
+	wantContains(t, "solve with a failed install", routed[46].stderr, `Creating a version of project "demo" from version <version>`, "install demo: failing\n")
+	wantFields(t, "show after a failed install", routed[47].stdout, true, "Description:", "fifth")
+	wantFields(t, "show after a failed install", routed[47].stdout, true, "Installed:", "no")
 
 	for i, r := range routed[38:42] {
 		if strings.Contains(r.stderr, "good") {

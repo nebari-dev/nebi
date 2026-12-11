@@ -107,7 +107,7 @@ func runInstallScript(t *testing.T, gateDir string, normalize func(string) strin
 
 		stdout, stderr, _, err := runCLIFull(t, t.Context(), strings.NewReader(""), step.args()...)
 
-		r := commandResult{stdout: normalizeAll(stdout), stderr: normalizeAll(stderr)}
+		r := commandResult{stdout: normalizeAll(stdout), stderr: normalizeAll(stderr), exit: exitCode(err)}
 		if err != nil {
 			r.err = normalizeAll(err.Error())
 		}

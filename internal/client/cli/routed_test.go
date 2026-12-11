@@ -338,9 +338,27 @@ func startOwnerHelper(t *testing.T, env ...string) {
 }
 
 // commandResult is what a command printed and returned, with what differs
-// between two data directories (paths, IDs, times) left out.
+// between two data directories (paths, IDs, times) left out, and the code
+// the process exits with.
 type commandResult struct {
 	stdout, stderr, err string
+	exit                int
+}
+
+// exitCode is the code the nebi process exits with when its command
+// returns err, as Execute's caller is told to: 0 with no error, Code for an
+// *ExitError, 1 for any other error.
+func exitCode(err error) int {
+	var exitErr *ExitError
+
+	switch {
+	case err == nil:
+		return 0
+	case errors.As(err, &exitErr):
+		return exitErr.Code
+	default:
+		return 1
+	}
 }
 
 // runScript runs the same project commands against the projects in the
@@ -368,7 +386,7 @@ func runScript(t *testing.T, normalize func(string) string) []commandResult {
 	for i, args := range scripts {
 		stdout, stderr, _, err := runCLIFull(t, t.Context(), strings.NewReader(""), args...)
 
-		r := commandResult{stdout: normalize(stdout), stderr: normalize(stderr)}
+		r := commandResult{stdout: normalize(stdout), stderr: normalize(stderr), exit: exitCode(err)}
 		if err != nil {
 			r.err = normalize(err.Error())
 		}

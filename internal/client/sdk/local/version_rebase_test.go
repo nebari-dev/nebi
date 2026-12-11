@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/nebari-dev/nebi/internal/client/jobs"
 )
 
 // The tests here cover the rebase entry point of
@@ -291,4 +292,33 @@ func TestRebaseVersionsFailureChangesNothing(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Outside a job, a rebase is refused while a job of the project is pending
+// or running, and changes nothing. From the body of the project's running
+// job, such as a rebase job, it goes through.
+func TestRebaseVersionsAndTheProjectsJobs(t *testing.T) {
+	f := newRebaseFixture(t)
+	h := f.h
+	ctx := context.Background()
+	var moved []RebasedVersion
+	inJob, release := h.heldJob(f.p, func(ctx context.Context) error {
+		var err error
+		moved, err = h.svc.RebaseVersions(ctx, f.request())
+		return err
+	})
+	before := h.stateOf(f.p)
+	var busy *BusyError
+	if _, err := h.svc.RebaseVersions(ctx, f.request()); !errors.As(err, &busy) || busy.JobIDs[0] != inJob.ID {
+		t.Fatalf("outside the job: want a BusyError naming the running job, got %v", err)
+	}
+	h.wantState(f.p, before)
+	close(release)
+	if done := h.wait(inJob); done.Status != jobs.StatusCompleted {
+		t.Fatalf("a rebase from the project's running job must go through: %+v", done)
+	}
+	if len(moved) != 2 {
+		t.Fatalf("moved = %+v, want both unpushed versions", moved)
+	}
+	h.wantLatest(f.p, moved[1].NewID)
 }

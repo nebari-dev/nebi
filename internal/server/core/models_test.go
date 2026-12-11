@@ -59,6 +59,21 @@ func TestConstraints(t *testing.T) {
 		mustCreate("a group share", &core.ProjectShare{ProjectID: p.ID, SubjectKind: core.SubjectGroup, SubjectID: g.ID, Role: core.RoleView, CreatedBy: ada.ID})
 		mustFail("a second share for the same user", &core.ProjectShare{ProjectID: p.ID, SubjectKind: core.SubjectUser, SubjectID: ada.ID, Role: core.RoleEdit, CreatedBy: ada.ID})
 
+		// No two versions of a project share a base, and the primary key
+		// is the project and the ID.
+		first := core.ProjectVersion{ProjectID: p.ID, ID: "v1", ContentHash: "h", Author: "ada", PushedBy: ada.ID, Manifest: "m", Lock: "l"}
+		mustCreate("a first version", &first)
+		mustCreate("a version on it", &core.ProjectVersion{ProjectID: p.ID, ID: "v2", BaseVersionID: &first.ID, ContentHash: "h", Author: "ada", PushedBy: ada.ID, Manifest: "m", Lock: "l"})
+		mustFail("a second version on it", &core.ProjectVersion{ProjectID: p.ID, ID: "v3", BaseVersionID: &first.ID, ContentHash: "h", Author: "ada", PushedBy: ada.ID, Manifest: "m", Lock: "l"})
+		mustFail("the same ID again", &core.ProjectVersion{ProjectID: p.ID, ID: "v2", ContentHash: "h", Author: "ada", PushedBy: ada.ID, Manifest: "m", Lock: "l"})
+		other := core.Project{ID: uuid.New(), CreatedBy: ada.ID, Name: "other"}
+		mustCreate("another project", &other)
+		mustCreate("the same version in another project", &core.ProjectVersion{ProjectID: other.ID, ID: "v1", ContentHash: "h", Author: "ada", PushedBy: ada.ID, Manifest: "m", Lock: "l"})
+		mustCreate("a tag", &core.ProjectTag{ProjectID: p.ID, Name: "stable", VersionID: "v1", UpdatedBy: ada.ID})
+		mustFail("the same tag again", &core.ProjectTag{ProjectID: p.ID, Name: "stable", VersionID: "v2", UpdatedBy: ada.ID})
+		mustCreate("a record", &core.ProjectPublication{ProjectID: p.ID, Host: "h", Repository: "r", Tag: "t", VersionID: "v1", Digest: "d", ReportedBy: ada.ID})
+		mustFail("the same reference again", &core.ProjectPublication{ProjectID: p.ID, Host: "h", Repository: "r", Tag: "t", VersionID: "v2", Digest: "d", ReportedBy: ada.ID})
+
 		var got core.ProjectShare
 		if err := db.First(&got, "project_id = ? AND subject_kind = ?", p.ID, core.SubjectGroup).Error; err != nil {
 			t.Fatal(err)
@@ -73,7 +88,7 @@ func TestConstraints(t *testing.T) {
 // a delete, and users, groups and audit entries are never deleted.
 func TestNoSoftDelete(t *testing.T) {
 	deletedAt := reflect.TypeFor[gorm.DeletedAt]()
-	for _, m := range []any{core.User{}, core.Identity{}, core.Group{}, core.GroupMember{}, core.Project{}, core.ProjectShare{}, core.AuditEntry{}} {
+	for _, m := range []any{core.User{}, core.Identity{}, core.Group{}, core.GroupMember{}, core.Project{}, core.ProjectShare{}, core.ProjectVersion{}, core.ProjectTag{}, core.ProjectPublication{}, core.AuditEntry{}} {
 		rt := reflect.TypeOf(m)
 		for i := range rt.NumField() {
 			if rt.Field(i).Type == deletedAt {

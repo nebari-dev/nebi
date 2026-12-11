@@ -14,7 +14,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/server/core/coretest"
 )
 
-var serverTables = []string{"audit_entries", "group_members", "groups", "identities", "project_shares", "projects", "users"}
+var serverTables = []string{"audit_entries", "group_members", "groups", "identities", "project_publications", "project_shares", "project_tags", "project_versions", "projects", "users"}
 
 func tables(t *testing.T, db *gorm.DB) []string {
 	t.Helper()
@@ -26,7 +26,7 @@ func tables(t *testing.T, db *gorm.DB) []string {
 	return got
 }
 
-// TestMigrateFreshDatabase checks that Migrate creates the seven tables
+// TestMigrateFreshDatabase checks that Migrate creates the ten tables
 // and nothing else, on an empty database of each driver, and that running
 // it again changes nothing.
 func TestMigrateFreshDatabase(t *testing.T) {

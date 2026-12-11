@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"fmt"
+	"time"
 )
 
 // The errors core returns for the HTTP layer to map with errors.Is. Every
@@ -53,3 +54,74 @@ func (e *InvalidParameterError) Is(target error) bool { return target == ErrInva
 func invalidParameter(name, value, reason string) error {
 	return &InvalidParameterError{Name: name, Value: value, Reason: reason}
 }
+
+// The refusals of the version, tag and publication endpoints of
+// https://github.com/nebari-dev/nebi/issues/733. The status and code each
+// stands for is the one of its refusals table.
+var (
+	// ErrNotLatest: the pushed version's base is not the project's latest
+	// version. A 409 not_latest. Returned as a *NotLatestError, which
+	// carries the latest version and the versions the pusher is missing.
+	ErrNotLatest = errors.New("the version is not based on the server's latest version")
+	// ErrVersionIDMismatch: the version hash or the content hash a pushed
+	// version carries is not the one its fields hash to. A 422
+	// version_id_mismatch.
+	ErrVersionIDMismatch = errors.New("the version's IDs do not match its content")
+	// ErrInvalidCreationTime: a pushed version's creation time is more
+	// than MaxCreationTimeAhead after the server's clock. A 422
+	// invalid_creation_time. Returned as a *CreationTimeError, which
+	// carries the server's time.
+	ErrInvalidCreationTime = errors.New("the version's creation time is too far ahead of the server's clock")
+	// ErrInvalidVersion: a pushed version's pixi.toml does not parse, its
+	// pixi.lock is empty, or the first version of a project has a base. A
+	// 422 invalid_version.
+	ErrInvalidVersion = errors.New("invalid version")
+	// ErrNameTaken: a first push names a project that exists on the
+	// server, whether or not the caller can see it. A 409 name_taken. It
+	// names no owner and no ID.
+	ErrNameTaken = errors.New("a project with that name exists on the server")
+)
+
+// NotLatestError is the ErrNotLatest of a push.
+type NotLatestError struct {
+	// LatestVersionID is the project's latest version when the push was
+	// refused.
+	LatestVersionID string
+	// BaseInLine says whether the pushed version's base is a version of
+	// the line. It is false for a version with no base, pushed to a project
+	// that has versions, and for a base the server does not have.
+	BaseInLine bool
+	// Missing are the versions after the pushed version's base, first
+	// first, without files: at most MaxMissing of them, the ones right
+	// after the base. When BaseInLine is false they are the line from its
+	// first version, since the pushed version shares none of it. The rest
+	// are read with ListVersions, after the last one here.
+	Missing []VersionSummary
+	// MissingCount is how many versions follow the base (or make up the
+	// line, when BaseInLine is false): len(Missing) when it is MaxMissing
+	// or fewer.
+	MissingCount int
+}
+
+func (e *NotLatestError) Error() string {
+	return fmt.Sprintf("%v: the latest version is %s, and %d version(s) are missing", ErrNotLatest, e.LatestVersionID, e.MissingCount)
+}
+
+// Is makes errors.Is(err, ErrNotLatest) true.
+func (e *NotLatestError) Is(target error) bool { return target == ErrNotLatest }
+
+// CreationTimeError is the ErrInvalidCreationTime of a push.
+type CreationTimeError struct {
+	// CreatedAt is the version's creation time, and ServerTime the
+	// server's clock when it was refused, both in UTC with microseconds.
+	CreatedAt  time.Time
+	ServerTime time.Time
+}
+
+func (e *CreationTimeError) Error() string {
+	return fmt.Sprintf("%v: it was created at %s, and the server's time is %s",
+		ErrInvalidCreationTime, e.CreatedAt.Format(time.RFC3339Nano), e.ServerTime.Format(time.RFC3339Nano))
+}
+
+// Is makes errors.Is(err, ErrInvalidCreationTime) true.
+func (e *CreationTimeError) Is(target error) bool { return target == ErrInvalidCreationTime }

@@ -2,7 +2,10 @@
 // https://github.com/nebari-dev/nebi/issues/737 specifies them: the models,
 // the database and its migration, who a caller is (SignIn, LoadCaller,
 // Anonymous), what role they have on a project (Authorize,
-// VisibleProjects) and the audit log (writeAudit, AuditLog).
+// VisibleProjects) and the audit log (writeAudit, AuditLog), and, as
+// https://github.com/nebari-dev/nebi/issues/733 specifies them, a
+// project's line of versions with the line rule (CreateProject,
+// PushVersion, ListVersions, GetVersion) and its publication records.
 //
 // Every function of core that reads or changes a project takes the Caller
 // and checks the caller's role first; nowayaround_test.go enforces it for

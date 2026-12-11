@@ -1,7 +1,9 @@
 package server
 
 import (
+	"bytes"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -222,6 +224,91 @@ func TestSignedInRefusedTokenIsRefreshed(t *testing.T) {
 	mustErr(t, err, ErrAuthExpired)
 	if !h.row().AuthExpired {
 		t.Error("AuthExpired is not set")
+	}
+}
+
+// TestRefusedRequestWithBodyIsSentAgain: a request with a body, built as
+// the generated client builds one (http.NewRequest over a bytes.Reader),
+// is sent again whole after the refresh a 401 causes.
+func TestRefusedRequestWithBodyIsSentAgain(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	ctx := ctxT(t)
+	ts := newTestServer(t, apigen.AuthTypeOIDC)
+	conn := h.signIn(ts)
+	access0, _ := h.store.Stored(secrets.ServerAccessKey(conn.ID))
+	body := bytes.Repeat([]byte("x"), 4<<20)
+	var got [][]byte
+	var mu sync.Mutex
+	ts.answer(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		got = append(got, b)
+		mu.Unlock()
+		if r.Header.Get("Authorization") == "Bearer "+access0 {
+			apitest.WriteError(w, http.StatusUnauthorized, apigen.ErrorCodeUnauthorized, "expired", nil)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	h.net.reset()
+
+	stored, err := h.svc.GetConnection(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _ := normalizeURL(stored.URL)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.APIBase()+"/projects", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := (&doer{s: h.svc, host: u.Host(), conn: stored, apiBasePath: u.APIBasePath()}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("status %d, want 204 after the refresh", resp.StatusCode)
+	}
+	if len(got) != 2 || !bytes.Equal(got[0], body) || !bytes.Equal(got[1], body) {
+		t.Errorf("the server got %d requests, want the body twice", len(got))
+	}
+	if n := h.net.count(ts.idpHost(), "/token"); n != 1 {
+		t.Errorf("%d refreshes, want 1", n)
+	}
+	if h.row().AuthExpired {
+		t.Error("AuthExpired is set")
+	}
+}
+
+// TestPublicRouteLeavesAuthExpired: an answer from a route that needs no
+// credentials (auth/config) says nothing about them, so it does not clear
+// AuthExpired. An authenticated route does.
+func TestPublicRouteLeavesAuthExpired(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	ctx := ctxT(t)
+	ts := newTestServerAt(t, apigen.AuthTypeOIDC, "/team")
+	if _, err := h.svc.Connect(ctx, ConnectRequest{URL: ts.URL() + "/team", Token: ts.idp.Token(alice)}); err != nil {
+		t.Fatal(err)
+	}
+	h.db.Model(&Connection{}).Where("1 = 1").Update("auth_expired", true)
+	c, err := h.svc.connected(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := c.api.GetAuthConfigWithResponse(ctx)
+	if err := c.check(resp, err); err != nil {
+		t.Fatal(err)
+	}
+	if !h.row().AuthExpired {
+		t.Fatal("an answer of auth/config cleared AuthExpired")
+	}
+	if _, err := h.svc.Verify(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if h.row().AuthExpired {
+		t.Error("an answer of auth/me did not clear AuthExpired")
 	}
 }
 

@@ -30,6 +30,10 @@ func (s serverURL) Host() string { return s.u.Host }
 // APIBase is the base URL of the server's routes, for serverapi.
 func (s serverURL) APIBase() string { return s.String() + apiPath }
 
+// APIBasePath is the path of APIBase, unescaped, as http.Request.URL.Path
+// has it.
+func (s serverURL) APIBasePath() string { return s.u.Path + apiPath }
+
 // normalizeURL turns what a user typed into a server's base URL:
 //
 //   - A URL with no scheme gets https://. http:// is kept, for a local server.

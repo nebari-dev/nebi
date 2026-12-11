@@ -75,7 +75,9 @@ type apiClient struct {
 //
 //   - A refresh the identity provider refuses, and a 401 the server gives
 //     after a refresh (or at all, for a token connection), set AuthExpired;
-//     the call returns ErrAuthExpired. Any 2xx clears it.
+//     the call returns ErrAuthExpired. A 2xx clears it. The answers of a
+//     public route (publicRoutes), which checks no credentials, do
+//     neither.
 //   - A request that cannot reach the server, or the identity provider, or
 //     that the server answers 502, 503 or 504, sets UnreachableSince if it
 //     is not set; the call returns ErrUnreachable. Any other answer clears
@@ -102,14 +104,14 @@ func (s *Service) connected(ctx context.Context) (*apiClient, error) {
 			return nil, err
 		}
 	}
-	return s.newAPIClient(u, &doer{s: s, host: u.Host(), conn: conn}, conn, ErrAuthExpired)
+	return s.newAPIClient(u, &doer{s: s, host: u.Host(), conn: conn, apiBasePath: u.APIBasePath()}, conn, ErrAuthExpired)
 }
 
 // candidate returns a client for a server that is not the stored
 // connection, which sends token ("" for none) and keeps no state. A 401 is
 // ErrAuthFailed.
 func (s *Service) candidate(u serverURL, token string) (*apiClient, error) {
-	return s.newAPIClient(u, &doer{s: s, host: u.Host(), token: token}, nil, ErrAuthFailed)
+	return s.newAPIClient(u, &doer{s: s, host: u.Host(), token: token, apiBasePath: u.APIBasePath()}, nil, ErrAuthFailed)
 }
 
 func (s *Service) newAPIClient(u serverURL, d *doer, conn *Connection, unauthorized error) (*apiClient, error) {
@@ -238,6 +240,21 @@ type doer struct {
 	conn *Connection
 	// token is a candidate's token, "" for none.
 	token string
+	// apiBasePath is the path of the server's routes, to tell its public
+	// routes from the others.
+	apiBasePath string
+}
+
+// publicRoutes are the routes of the server that need no credentials, by
+// their path under the API base: the operations with "security: []" in
+// internal/server/api/openapi.yaml. An answer from one says nothing about
+// the stored credentials.
+var publicRoutes = map[string]bool{"/auth/config": true}
+
+// public reports whether req is to one of publicRoutes.
+func (d *doer) public(req *http.Request) bool {
+	rel, ok := strings.CutPrefix(req.URL.Path, d.apiBasePath)
+	return ok && publicRoutes[rel]
 }
 
 // Do implements serverapi.HttpRequestDoer.
@@ -254,6 +271,14 @@ func (d *doer) Do(req *http.Request) (*http.Response, error) {
 	// A signed-in connection whose token the server refuses gets one
 	// refresh, and the request is sent again, when it can be. Parallel
 	// requests refused the same token share the refresh.
+	//
+	// A request with a body can be sent again when it has GetBody. The
+	// typed methods of serverapi build their bodies over a bytes.Reader
+	// (JSON) or a strings.Reader (forms, text) and pass them to
+	// http.NewRequest, which sets GetBody for both. A call through a
+	// ...WithBody method must pass one of bytes.Reader, bytes.Buffer or
+	// strings.Reader for the same: a request that cannot be sent again
+	// gets no refresh, and its 401 sets AuthExpired at once.
 	replayable := req.Body == nil || req.Body == http.NoBody || req.GetBody != nil
 	if resp.StatusCode == http.StatusUnauthorized && d.conn != nil && d.conn.Auth == AuthSignIn && replayable {
 		drain(resp)
@@ -271,7 +296,7 @@ func (d *doer) Do(req *http.Request) (*http.Response, error) {
 			return nil, d.failed(ctx, err)
 		}
 	}
-	d.answered(ctx, resp.StatusCode)
+	d.answered(ctx, req, resp.StatusCode)
 	return d.limit(resp), nil
 }
 
@@ -314,8 +339,10 @@ func (d *doer) failed(ctx context.Context, err error) error {
 	return err
 }
 
-// answered records what an answer says about the stored connection.
-func (d *doer) answered(ctx context.Context, status int) {
+// answered records what an answer to req says about the stored
+// connection: that the server is reachable or not, and, from a route that
+// is not public, whether the credentials work.
+func (d *doer) answered(ctx context.Context, req *http.Request, status int) {
 	if d.conn == nil {
 		return
 	}
@@ -323,7 +350,7 @@ func (d *doer) answered(ctx context.Context, status int) {
 		d.s.markUnreachable(ctx, d.conn)
 		return
 	}
-	d.s.markAnswered(ctx, d.conn, status)
+	d.s.markAnswered(ctx, d.conn, status, !d.public(req))
 }
 
 // limit caps the response's body, and, for a status of 400 or more, reads
@@ -692,11 +719,14 @@ func (s *Service) markUnreachable(ctx context.Context, conn *Connection) {
 }
 
 // markAnswered records an answer of the server with status: it clears
-// UnreachableSince, and sets AuthExpired on a 401 or clears it on a 2xx.
-func (s *Service) markAnswered(ctx context.Context, conn *Connection, status int) {
+// UnreachableSince, and, for an answer from a route that checks the
+// credentials (authenticated), sets AuthExpired on a 401 or clears it on a
+// 2xx.
+func (s *Service) markAnswered(ctx context.Context, conn *Connection, status int, authenticated bool) {
 	unreachable := false
 	var expired *bool
 	switch {
+	case !authenticated:
 	case status == http.StatusUnauthorized:
 		refused := true
 		expired = &refused

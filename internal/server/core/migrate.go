@@ -2,17 +2,10 @@ package core
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"gorm.io/gorm"
 )
-
-// ErrOldServerDatabase is returned by Migrate for a database that has the
-// old team server's tables. The reworked server needs a new, empty
-// database: nothing is migrated from the old one (assumptions 10 and 18 of
-// https://github.com/nebari-dev/nebi/issues/737).
-var ErrOldServerDatabase = errors.New("the database belongs to an older nebi server: use a new, empty database")
 
 // oldServerTables are tables that only the old team server creates.
 // AutoMigrate would otherwise change the old projects table, which has the

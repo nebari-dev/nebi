@@ -12,9 +12,9 @@ import (
 
 // PulledVersion is a version made on another machine, with the identity it
 // was given there: its ID, base, author, description and creation time, as
-// a server holds them. A pull records it as it is, and so does the import
-// of a server project's line and a rebase (see RecordPulledVersion and
-// RebaseVersions).
+// a server holds them. A pull records it as it is, and so do the import
+// of a server project's line and a rebase (see RecordPulledVersion,
+// ImportRequest.FetchLine and RebaseVersions).
 type PulledVersion struct {
 	// ID is the version hash the machine that made the version computed.
 	// It is checked against the fields below, not trusted.
@@ -65,9 +65,10 @@ type PulledVersion struct {
 // It writes no file, submits no job and contacts nothing. Outside a job it
 // is refused with a *BusyError while a job of the project is pending or
 // running, so it never records under a running install; from the body of
-// the project's running job, such as a pull job or the job that imports a
-// server project's line while the project is still being created, it goes
-// through (see exclusiveVersionTx).
+// the project's running job, such as a pull job, it goes through (see
+// exclusiveVersionTx). The import of a server project's line does not call
+// it: ImportProject's FetchLine is given a record function of its own (see
+// recordLine).
 func (s *Service) RecordPulledVersion(ctx context.Context, projectID uuid.UUID, pv PulledVersion, then func(tx *gorm.DB, v *ProjectVersion) error) (*ProjectVersion, error) {
 	var out *ProjectVersion
 	err := s.exclusiveVersionTx(ctx, projectID, func(tx *gorm.DB) error {
@@ -91,8 +92,9 @@ func (s *Service) RecordPulledVersion(ctx context.Context, projectID uuid.UUID, 
 
 // recordPulled checks pv (see checkPulled) and inserts it in tx on the
 // project's latest version, with origin pulled and no tags. It is the
-// second of the two writers of client_project_versions (see recordVersion).
-// Call it inside versionTx.
+// second of the two writers of client_project_versions (see recordVersion),
+// for RecordPulledVersion and the import of a line (recordLine). Call it
+// inside versionTx.
 func recordPulled(tx *gorm.DB, projectID uuid.UUID, pv PulledVersion) (*ProjectVersion, error) {
 	if err := checkPulled(pv); err != nil {
 		return nil, err

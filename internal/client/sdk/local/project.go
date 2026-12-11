@@ -56,12 +56,14 @@ type Project struct {
 	InstallingVersionID *string `gorm:"type:text" json:"installing_version_id,omitempty"`
 
 	// WorkingCopyVersionID is the version whose pixi.toml and pixi.lock
-	// nebi last put in Path: the first version, the version an install
-	// wrote, or the last resolved version. It is not a base: every new
-	// version is recorded on the latest version. An in-place solve puts
-	// the files back, and an uninstall keeps them, so neither changes it.
-	// DeleteVersion clears it when it deletes the version it names, and
-	// leaves the files; RebaseVersions moves it to the version's new ID.
+	// nebi last put in Path: the first version, the version an import
+	// wrote (with a server's line, any version of it, not only the
+	// latest), the version an install wrote, or the last resolved version.
+	// It is not a base: every new version is recorded on the latest
+	// version. An in-place solve puts the files back, and an uninstall
+	// keeps them, so neither changes it. DeleteVersion clears it when it
+	// deletes the version it names, and leaves the files; RebaseVersions
+	// moves it to the version's new ID.
 	WorkingCopyVersionID *string `gorm:"type:text" json:"working_copy_version_id,omitempty"`
 
 	CreatedAt time.Time `json:"created_at"`

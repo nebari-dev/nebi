@@ -75,7 +75,8 @@ var (
 	// operation would overwrite them.
 	ErrWorkingCopyModified = errors.New("working copy has changes that are in no version")
 	// ErrNoVersions: InstallVersion was given no version, and the project
-	// has none to install.
+	// has none to install; or the FetchLine of an import recorded no
+	// version.
 	ErrNoVersions = errors.New("project has no versions")
 	// ErrNotInstalled: Uninstall found nothing to remove: no installed
 	// version, no failed install and no .pixi/envs.

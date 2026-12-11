@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -27,10 +28,11 @@ const (
 	StageCheck = "check"
 )
 
-// importJobTypes are the job types ImportProject runs as. Each plays the
-// create job's part for its project (see creatingJob). The import of a
-// project from a nebi server adds its own type here.
-var importJobTypes = []jobs.Type{jobs.TypeRegistryImport}
+// importJobTypes are the job types ImportProject runs as: the import of a
+// bundle from a registry, and of a project's line from a nebi server. Each
+// plays the create job's part for its project (see creatingJob), so a
+// project being imported reads as creating.
+var importJobTypes = []jobs.Type{jobs.TypeRegistryImport, jobs.TypeServerImport}
 
 // creatingJob reports whether jobs of type t create their project's first
 // version: the create job and the import jobs.
@@ -38,11 +40,12 @@ func creatingJob(t jobs.Type) bool {
 	return t == jobs.TypeCreate || slices.Contains(importJobTypes, t)
 }
 
-// ImportRequest describes a new project whose first version is a pixi.toml
-// and pixi.lock that were solved elsewhere: a bundle in a registry
-// (sdk/registry), or a project on a nebi server. The caller fetches the
-// files, in the job, through Fetch, so this package does not import the
-// packages that know where they come from.
+// ImportRequest describes a new project whose versions were made
+// elsewhere: one version from a bundle in a registry (sdk/registry), or the
+// whole line of versions of a project on a nebi server (sdk/server). The
+// caller fetches the files, in the job, through Fetch or FetchLine, so
+// this package does not import the packages that know where they come
+// from. Exactly one of Fetch and FetchLine is set.
 type ImportRequest struct {
 	// Name is the project name. It is required; the name in the imported
 	// pixi.toml is not used and is not rewritten.
@@ -52,33 +55,86 @@ type ImportRequest struct {
 	// already has a pixi.lock is refused too, because the import writes
 	// one.
 	Path string
-	// JobType is the type of the import job: jobs.TypeRegistryImport. It
-	// must be one of importJobTypes.
+	// JobType is the type of the import job, one of importJobTypes:
+	// jobs.TypeRegistryImport or jobs.TypeServerImport.
 	JobType jobs.Type
-	// Origin is the origin of the first version, such as OriginRegistry.
+	// Origin is the origin of the version Fetch returns, such as
+	// OriginRegistry. With FetchLine every version is recorded with
+	// OriginPulled, and Origin must be empty or OriginPulled.
 	Origin VersionOrigin
-	// Install installs the first version once it is recorded, with the
-	// install step the create job runs.
+	// Install installs the version written to the project directory once
+	// the import has ended, with the install step the create job runs. An
+	// install that fails or is cancelled keeps the project, in
+	// StateInstallFailed.
 	Install bool
-	// Fetch runs first in the import job and returns the files of the
-	// first version, both of them. It writes its progress to log. An error
-	// fails the import and becomes the job's error, wrapped.
+
+	// Fetch runs first in the import job and returns the files of the one
+	// version to import, both of them. It writes its progress to log. An
+	// error fails the import and becomes the job's error, wrapped.
 	Fetch func(ctx context.Context, log io.Writer) (EnvironmentSpecification, error)
 	// Recorded, when set, runs inside the transaction that records the
-	// first version, so what it writes is committed with the version or
-	// not at all. An error from it fails the import, as if the version
-	// could not be recorded. It may write to log. The transaction's
-	// context (tx.Statement.Context) is the import job's, so
-	// jobs.IDFromContext gives the job.
+	// version Fetch returned, so what it writes is committed with the
+	// version or not at all. An error from it fails the import, as if the
+	// version could not be recorded. It may write to log. The
+	// transaction's context (tx.Statement.Context) is the import job's, so
+	// jobs.IDFromContext gives the job. Only with Fetch.
 	Recorded func(tx *gorm.DB, v *ProjectVersion, log io.Writer) error
+
+	// FetchLine imports a whole line of versions. It runs first in the
+	// import job, calls record once for each version, oldest first, as the
+	// version arrives, and returns the ID of the version whose files go
+	// into the project directory: one of the versions it recorded. It
+	// writes its progress to log. An error, from it or returned to it by
+	// record, fails the import and becomes the job's error, wrapped.
+	//
+	// record records one version as it was given, with origin pulled, as
+	// RecordPulledVersion does, in a transaction of its own, so neither
+	// the files of earlier versions nor the database's write lock are held
+	// while FetchLine waits for the next version. It refuses, and records
+	// nothing, a version whose ID does not hash from its fields
+	// (ErrVersionIDMismatch), one that is not based on the version
+	// recorded before it, or that has a base when it is the first
+	// (ErrBaseNotLatest), one that lacks a file (ErrInvalidManifest,
+	// ErrInvalidRequest), any call once ctx is done (ctx's error), and any
+	// call after FetchLine has returned (ErrInvalidRequest). Calls are
+	// serialized.
+	FetchLine func(ctx context.Context, log io.Writer, record func(PulledVersion) error) (checkout string, err error)
+	// Completed, when set, runs inside the transaction that ends an import
+	// through FetchLine, with the IDs of the versions recorded, oldest
+	// first. What it writes is committed with the end of the import or
+	// not at all; an error from it fails the import, which removes the
+	// project and every version recorded. It may write to log, and
+	// tx.Statement.Context is the import job's. Only with FetchLine.
+	Completed func(tx *gorm.DB, versionIDs []string, log io.Writer) error
+}
+
+// check refuses a request that does not say how to fetch its versions, or
+// mixes the fields of the two ways.
+func (req ImportRequest) check() error {
+	if !slices.Contains(importJobTypes, req.JobType) {
+		return fmt.Errorf("%w: %q is not an import job type", ErrInvalidRequest, req.JobType)
+	}
+	switch {
+	case req.Fetch == nil && req.FetchLine == nil:
+		return fmt.Errorf("%w: an import needs a Fetch or a FetchLine", ErrInvalidRequest)
+	case req.Fetch != nil && req.FetchLine != nil:
+		return fmt.Errorf("%w: an import has a Fetch or a FetchLine, not both", ErrInvalidRequest)
+	case req.Fetch != nil && req.Completed != nil:
+		return fmt.Errorf("%w: Completed goes with FetchLine; use Recorded with Fetch", ErrInvalidRequest)
+	case req.FetchLine != nil && req.Recorded != nil:
+		return fmt.Errorf("%w: Recorded goes with Fetch; use Completed with FetchLine", ErrInvalidRequest)
+	case req.FetchLine != nil && req.Origin != "" && req.Origin != OriginPulled:
+		return fmt.Errorf("%w: the versions of a line are recorded with origin %s, not %s", ErrInvalidRequest, OriginPulled, req.Origin)
+	}
+	return nil
 }
 
 // pendingImport records a project that ImportProject reserved and whose
-// first version is not recorded yet. It is written with the project row
-// and deleted in the transaction that records the version, so while it
-// exists the import has not finished: a failed or cancelled import, or
-// RecoverImports after a crash, removes the project and what the import
-// put on disk.
+// import has not ended. It is written with the project row and deleted in
+// the transaction that ends the import, so while it exists the import has
+// not happened: a failed or cancelled import, or RecoverImports after a
+// crash, removes the project, every version and tag recorded for it so
+// far, the rows of the DeleteHooks, and what the import put on disk.
 type pendingImport struct {
 	ProjectID uuid.UUID `gorm:"type:text;primaryKey"`
 	// Path is the project directory.
@@ -99,43 +155,54 @@ type pendingImport struct {
 func (pendingImport) TableName() string { return "client_pending_imports" }
 
 // ImportProject reserves a new project and submits an import job that
-// records its first version from files fetched elsewhere, and returns the
-// project and that job. It is how sdk/registry imports a bundle, and how
-// the import of a project from a nebi server is to record its first
-// version.
+// records its versions from files fetched elsewhere, and returns the
+// project and that job. It is how sdk/registry imports a bundle (Fetch,
+// one version), and how sdk/server imports a project's whole line from a
+// nebi server (FetchLine).
 //
-//  1. The name and path are checked first, with the rules of
-//     CreateProject: ErrInvalidName, ErrNameTaken, ErrInvalidPath,
-//     ErrPathTaken, ErrPathNotEmpty (also for a directory that holds a
-//     pixi.lock) and ErrProtectedPath. Nothing is fetched before that.
+//  1. The request is checked (see ImportRequest), then the name and path,
+//     with the rules of CreateProject: ErrInvalidName, ErrNameTaken,
+//     ErrInvalidPath, ErrPathTaken, ErrPathNotEmpty (also for a directory
+//     that holds a pixi.lock) and ErrProtectedPath. Nothing is fetched
+//     before that.
 //  2. The project directory is created when it is missing, and the
 //     project row is inserted with a pendingImport record, so the job
 //     belongs to a project and no other create or import can take the
 //     name or the path.
-//  3. The job runs Fetch, writes the files into the directory, checks the
-//     lock with PixiRunner.CheckLock (a stale one fails with ErrLockStale;
-//     nebi does not solve), and records the first version with
-//     req.Origin, no base and no tags, running req.Recorded in the same
-//     transaction. The job reports the version's ID as its VersionID.
-//     With req.Install it then runs the install step.
+//  3. With Fetch, the job runs Fetch and has one version to write. With
+//     FetchLine, it runs FetchLine, which records each version of the
+//     line, oldest first, as it arrives, with the identity it was given
+//     and origin pulled (see recordLine); the version to write is the one
+//     FetchLine returns, which need not be the latest. FetchLine fails
+//     the import with ErrNoVersions when it recorded nothing, and with
+//     ErrInvalidRequest when the version it returns is not one it
+//     recorded.
+//  4. The job writes that version's files into the directory and checks
+//     the lock with PixiRunner.CheckLock (a stale one fails with
+//     ErrLockStale; nebi does not solve).
+//  5. One transaction ends the import: it records the version Fetch
+//     returned (with req.Origin, no base and no tags), sets the working
+//     copy version, runs req.Recorded or req.Completed, and deletes the
+//     pendingImport record. The job reports the version in the directory
+//     as its VersionID. With req.Install it then installs that version
+//     with the install step.
 //
 // A failed or cancelled import leaves nothing behind, unlike a failed
-// create: the files it wrote, the directory when it created it, and the
-// project row are removed, so the name and path are free again. That
-// includes a job cancelled before it started, which the service undoes
-// once the job has ended (see watchImport), and an import a crash
-// interrupted, which RecoverImports undoes at the next start. An install
-// that fails after the version is recorded keeps the project, in
-// StateInstallFailed, as a create with install does.
+// create: the versions and tags recorded for it, the files it wrote, the
+// directory when it created it, and the project row are removed, so the
+// name and path are free again. That includes a job cancelled before it
+// started, which the service undoes once the job has ended (see
+// watchImport), and an import a crash interrupted, which RecoverImports
+// undoes at the next start. An install that fails after the import has
+// ended keeps the project, in StateInstallFailed, as a create with install
+// does.
 //
-// It returns ErrInvalidRequest when JobType is not an import job type or
-// Fetch is nil.
+// It returns ErrInvalidRequest when JobType is not an import job type, or
+// when the request has neither or both of Fetch and FetchLine, or the
+// fields of one with the other (see ImportRequest).
 func (s *Service) ImportProject(ctx context.Context, req ImportRequest) (*Project, *jobs.Job, error) {
-	if !slices.Contains(importJobTypes, req.JobType) {
-		return nil, nil, fmt.Errorf("%w: %q is not an import job type", ErrInvalidRequest, req.JobType)
-	}
-	if req.Fetch == nil {
-		return nil, nil, fmt.Errorf("%w: an import needs a Fetch", ErrInvalidRequest)
+	if err := req.check(); err != nil {
+		return nil, nil, err
 	}
 
 	s.mu.Lock()
@@ -274,16 +341,16 @@ func removeCreatedDirs(dir, createdRoot string) error {
 }
 
 // importJob is the body of an import job; see ImportProject. Until the
-// version is recorded, any failure, a cancel or a panic included, undoes
-// the import before the job ends, so a read that sees the job ended no
-// longer finds the project.
+// transaction that ends the import commits, any failure, a cancel or a
+// panic included, undoes the import before the job ends, so a read that
+// sees the job ended no longer finds the project.
 func (s *Service) importJob(projectID uuid.UUID, dir string, req ImportRequest) jobs.Func {
 	return func(ctx context.Context, log io.Writer) (err error) {
-		// Every way out before the version is recorded is a failure. It is
-		// told by recorded, not by err, which a panic leaves nil.
-		recorded := false
+		// Every way out before the import ended is a failure. It is told by
+		// ended, not by err, which a panic leaves nil.
+		ended := false
 		defer func() {
-			if recorded {
+			if ended {
 				return
 			}
 			if undoErr := s.abandonImport(context.WithoutCancel(ctx), projectID); undoErr != nil {
@@ -292,67 +359,214 @@ func (s *Service) importJob(projectID uuid.UUID, dir string, req ImportRequest) 
 		}()
 
 		jobs.ReportStage(ctx, StageFetch)
-		spec, err := req.Fetch(ctx, log)
-		if err != nil {
-			return err
-		}
-		if err := checkImported(spec); err != nil {
-			return err
-		}
-		if err := s.writeImported(ctx, projectID, dir, spec); err != nil {
-			return err
-		}
-
-		jobs.ReportStage(ctx, StageCheck)
-		if err := s.pixi.CheckLock(ctx, dir, log); err != nil {
-			if isStaleLock(err) {
-				return fmt.Errorf("%w: the imported %s does not match its %s; nebi does not solve it again: %v", ErrLockStale, artifact.LockFile, artifact.ManifestFile, err)
-			}
-			return fmt.Errorf("checking %s: %w", artifact.LockFile, err)
-		}
-		// The check ran on the files on disk; make sure they are still the
-		// ones that were written.
-		wc, err := readWorkingCopy(dir)
-		if err != nil {
-			return err
-		}
-		if !wc.HasLock || wc.EnvironmentSpecification != spec {
-			return fmt.Errorf("%s or %s changed while being checked", artifact.ManifestFile, artifact.LockFile)
-		}
-
 		var v *ProjectVersion
-		err = s.versionTx(ctx, func(tx *gorm.DB) error {
-			var err error
-			v, err = s.recordVersion(tx, recordVersionRequest{
-				ProjectID:                projectID,
-				EnvironmentSpecification: spec,
-				Origin:                   req.Origin,
-				Author:                   s.author,
-			})
-			if err != nil {
-				return err
-			}
-			if err := setWorkingCopyVersion(tx, projectID, v.ID); err != nil {
-				return err
-			}
-			if err := tx.Delete(&pendingImport{}, "project_id = ?", projectID).Error; err != nil {
-				return fmt.Errorf("clearing the import record: %w", err)
-			}
-			if req.Recorded != nil {
-				return req.Recorded(tx, v, log)
-			}
-			return nil
-		})
-		if err != nil {
-			return fmt.Errorf("recording the first version: %w", err)
+		if req.FetchLine != nil {
+			v, err = s.importLine(ctx, projectID, dir, req, log)
+		} else {
+			v, err = s.importOne(ctx, projectID, dir, req, log)
 		}
-		recorded = true
+		if err != nil {
+			return err
+		}
+		ended = true
 		jobs.ReportVersion(ctx, v.ID)
 		if !req.Install {
 			return nil
 		}
 		return s.installStep(ctx, projectID, dir, v, false, log)
 	}
+}
+
+// importOne is the import of one version through Fetch: it writes and
+// checks the version's files, and records the version in the transaction
+// that ends the import. It returns the version.
+func (s *Service) importOne(ctx context.Context, projectID uuid.UUID, dir string, req ImportRequest, log io.Writer) (*ProjectVersion, error) {
+	spec, err := req.Fetch(ctx, log)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.checkOutImported(ctx, projectID, dir, spec, log); err != nil {
+		return nil, err
+	}
+	var v *ProjectVersion
+	err = s.versionTx(ctx, func(tx *gorm.DB) error {
+		var err error
+		v, err = s.recordVersion(tx, recordVersionRequest{
+			ProjectID:                projectID,
+			EnvironmentSpecification: spec,
+			Origin:                   req.Origin,
+			Author:                   s.author,
+		})
+		if err != nil {
+			return err
+		}
+		if err := setWorkingCopyVersion(tx, projectID, v.ID); err != nil {
+			return err
+		}
+		if err := deleteImportRecord(tx, projectID); err != nil {
+			return err
+		}
+		if req.Recorded != nil {
+			return req.Recorded(tx, v, log)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("recording the first version: %w", err)
+	}
+	return v, nil
+}
+
+// importLine is the import of a whole line through FetchLine: it records
+// the versions FetchLine gives it (see recordLine), writes and checks the
+// files of the version FetchLine returns, and ends the import in one
+// transaction that runs req.Completed. It returns the version in the
+// project directory.
+//
+// It holds the files of one version at a time: record keeps only the IDs,
+// and the version to write is read back from the database once the line
+// is recorded.
+func (s *Service) importLine(ctx context.Context, projectID uuid.UUID, dir string, req ImportRequest, log io.Writer) (*ProjectVersion, error) {
+	line := &recordLine{s: s, ctx: ctx, projectID: projectID}
+	checkout, err := func() (string, error) {
+		// Closed however FetchLine ends, a panic included, so a goroutine
+		// it left behind cannot record afterwards.
+		defer line.close()
+		return req.FetchLine(ctx, log, line.record)
+	}()
+	ids := line.recorded()
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("%w: the imported line has no versions", ErrNoVersions)
+	}
+	if !slices.Contains(ids, checkout) {
+		return nil, fmt.Errorf("%w: the version to write to the project directory, %q, is not one of the %d versions imported", ErrInvalidRequest, checkout, len(ids))
+	}
+	v, err := versionByID(s.db.WithContext(ctx), projectID, checkout)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.checkOutImported(ctx, projectID, dir, v.EnvironmentSpecification, log); err != nil {
+		return nil, err
+	}
+	err = s.versionTx(ctx, func(tx *gorm.DB) error {
+		if err := setWorkingCopyVersion(tx, projectID, v.ID); err != nil {
+			return err
+		}
+		if req.Completed != nil {
+			if err := req.Completed(tx, ids, log); err != nil {
+				return err
+			}
+		}
+		return deleteImportRecord(tx, projectID)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("ending the import: %w", err)
+	}
+	return v, nil
+}
+
+// recordLine is the record function an import through FetchLine passes
+// to it. Each call records one version in a transaction of its own, so
+// nothing is held between two calls but the IDs recorded.
+type recordLine struct {
+	s         *Service
+	ctx       context.Context // the import job's
+	projectID uuid.UUID
+
+	mu     sync.Mutex
+	ids    []string
+	closed bool
+}
+
+// record records pv on the version recorded before it (see recordPulled).
+// The import job is the project's running job, which the runner runs
+// alone for the project, so no BusyError check is needed, unlike in
+// RecordPulledVersion; versionTx still serializes it with every other
+// version write.
+func (l *recordLine) record(pv PulledVersion) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return fmt.Errorf("%w: version %s was given after FetchLine returned", ErrInvalidRequest, ShortID(pv.ID))
+	}
+	if err := l.ctx.Err(); err != nil {
+		return err
+	}
+	var id string
+	err := l.s.versionTx(l.ctx, func(tx *gorm.DB) error {
+		v, err := recordPulled(tx, l.projectID, pv)
+		if err != nil {
+			return err
+		}
+		id = v.ID
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("recording version %d of the line: %w", len(l.ids)+1, err)
+	}
+	l.ids = append(l.ids, id)
+	return nil
+}
+
+// close refuses any later call to record.
+func (l *recordLine) close() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.closed = true
+}
+
+// recorded returns the IDs recorded, oldest first.
+func (l *recordLine) recorded() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.ids)
+}
+
+// checkOutImported writes the files of the imported version to write into
+// the project directory and checks its lock there: the files must be
+// complete and pixi.toml must parse, and a stale lock fails with
+// ErrLockStale.
+func (s *Service) checkOutImported(ctx context.Context, projectID uuid.UUID, dir string, spec EnvironmentSpecification, log io.Writer) error {
+	if err := checkImported(spec); err != nil {
+		return err
+	}
+	if err := s.writeImported(ctx, projectID, dir, spec); err != nil {
+		return err
+	}
+	jobs.ReportStage(ctx, StageCheck)
+	if err := s.pixi.CheckLock(ctx, dir, log); err != nil {
+		if isStaleLock(err) {
+			return fmt.Errorf("%w: the imported %s does not match its %s; nebi does not solve it again: %v", ErrLockStale, artifact.LockFile, artifact.ManifestFile, err)
+		}
+		return fmt.Errorf("checking %s: %w", artifact.LockFile, err)
+	}
+	// The check ran on the files on disk; make sure they are still the ones
+	// that were written.
+	wc, err := readWorkingCopy(dir)
+	if err != nil {
+		return err
+	}
+	if !wc.HasLock || wc.EnvironmentSpecification != spec {
+		return fmt.Errorf("%s or %s changed while being checked", artifact.ManifestFile, artifact.LockFile)
+	}
+	return nil
+}
+
+// deleteImportRecord deletes the project's pendingImport record in tx. A
+// record that is gone means the import was undone meanwhile, so the
+// import fails rather than ending on a project that is being removed.
+func deleteImportRecord(tx *gorm.DB, projectID uuid.UUID) error {
+	res := tx.Delete(&pendingImport{}, "project_id = ?", projectID)
+	if res.Error != nil {
+		return fmt.Errorf("clearing the import record: %w", res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return fmt.Errorf("the import record of project %s is gone", projectID)
+	}
+	return nil
 }
 
 // checkImported checks the files Fetch returned: both are required, and

@@ -171,7 +171,7 @@ const docTemplateclientapi = `{
                     },
                     {
                         "type": "string",
-                        "description": "Comma-separated types, and may be repeated: create, create_version, install, uninstall, delete_files, publish, unpublish, registry_import",
+                        "description": "Comma-separated types, and may be repeated: create, create_version, install, uninstall, delete_files, publish, unpublish, registry_import, server_import",
                         "name": "type",
                         "in": "query"
                     },
@@ -3713,7 +3713,8 @@ const docTemplateclientapi = `{
                         "delete_files",
                         "publish",
                         "unpublish",
-                        "registry_import"
+                        "registry_import",
+                        "server_import"
                     ],
                     "example": "install"
                 },

@@ -45,6 +45,10 @@ const (
 	// TypeRegistryImport fetches a bundle from a registry and records it as
 	// the first version of a new project (and installs it when requested).
 	TypeRegistryImport Type = "registry_import"
+	// TypeServerImport records the whole line of versions of a project on
+	// a nebi server as a new project, writes one of them into the project
+	// directory (and installs it when requested).
+	TypeServerImport Type = "server_import"
 )
 
 // Cancellable reports whether jobs of this type can be cancelled. A file
@@ -57,7 +61,7 @@ func (t Type) Cancellable() bool {
 // Types returns every job type. The client API's spec lists the same
 // values for a job's type.
 func Types() []Type {
-	return []Type{TypeCreate, TypeCreateVersion, TypeInstall, TypeUninstall, TypeDeleteFiles, TypePublish, TypeUnpublish, TypeRegistryImport}
+	return []Type{TypeCreate, TypeCreateVersion, TypeInstall, TypeUninstall, TypeDeleteFiles, TypePublish, TypeUnpublish, TypeRegistryImport, TypeServerImport}
 }
 
 // Valid reports whether t is one of Types.

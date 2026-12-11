@@ -694,14 +694,20 @@ func (s *Service) writeImported(ctx context.Context, projectID uuid.UUID, dir st
 	return nil
 }
 
-// abandonImport undoes an import whose first version was not recorded: it
-// removes what the import put on disk (see removeImported), then deletes
-// the project row with its pendingImport record, so the name and path are
-// free again. The files go first, so if the process stops in between the
-// record is still there for RecoverImports. It does nothing when the
-// project has no pendingImport, because the version was recorded or the
-// import was already undone. A record whose project is gone is dropped and
-// its path left alone: the path is no longer that import's to remove.
+// abandonImport undoes an import that has not ended: the transaction that
+// ends it has not committed, so the project still has its pendingImport
+// record. It removes what the import put on disk (see removeImported),
+// then deletes, in one transaction, the project row with its
+// pendingImport record and every row recorded for it so far (see
+// deleteProjectRows): the versions a line import recorded, their tags and
+// the rows of the DeleteHooks. The name and path are then free again. The
+// files go first, so if they cannot be removed, or the process stops in
+// between, the record is still there for RecoverImports, and the project
+// meanwhile reads as StateLockFailed and refuses writes (see
+// checkNotImporting). It does nothing when the project has no
+// pendingImport, because the import ended or was already undone. A record
+// whose project is gone is dropped and its path left alone: the path is no
+// longer that import's to remove.
 func (s *Service) abandonImport(ctx context.Context, projectID uuid.UUID) error {
 	db := s.db.WithContext(ctx)
 	var list []pendingImport

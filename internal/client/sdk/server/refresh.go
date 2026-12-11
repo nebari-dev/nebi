@@ -30,7 +30,14 @@ const pageLimit = 500
 // last page. Then the copy is updated in one transaction: the line, where
 // the server has each tag (with the tags both sides have on the same
 // version recorded as agreed), and the publication records. A refresh that
-// fails before that transaction changes nothing in the copy.
+// fails before that transaction changes nothing in the copy. The
+// transaction commits only while nothing else (another refresh, here or in
+// another process, or a push or a pull) wrote the copy since it was read
+// before the server; otherwise the refresh reads the copy and the server
+// again, at most maxRefreshAttempts times, and then fails with an error
+// that says so (see "Writing the copy" in link.go). So an older answer of
+// the server never replaces a newer one. Refreshes of one link in this
+// process run one at a time.
 //
 // Then it fetches the pixi.toml and pixi.lock of each server version that
 // is not on this machine and has none in the copy yet, the first first,
@@ -98,8 +105,49 @@ type serverRead struct {
 }
 
 // refreshLink is Refresh for one link, with c the client for its server.
+// It holds the link's lock in this process while it runs (lockLink), and
+// commits what it read only while nothing else wrote the copy since
+// (claimCopy). When something did, it reads the copy and the server again,
+// at most maxRefreshAttempts times in all. link is updated to the link as
+// committed.
 func (s *Service) refreshLink(ctx context.Context, c *apiClient, link *ProjectLink) error {
-	line, err := copyLine(s.db.WithContext(ctx), link.ID)
+	unlock, err := s.lockLink(ctx, link.ID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	for attempt := 1; ; attempt++ {
+		err = s.refreshOnce(ctx, c, link)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, errCopyChanged) || attempt == maxRefreshAttempts {
+			if errors.Is(err, errCopyChanged) {
+				return fmt.Errorf("%w (%d reads of the server in a row); refresh again", err, attempt)
+			}
+			return err
+		}
+	}
+	return s.linkError(ctx, link, s.fetchFiles(ctx, c, link))
+}
+
+// refreshOnce reads the link and its copy, then the server, and commits
+// what it read when the copy has not changed meanwhile; errCopyChanged
+// when it has.
+func (s *Service) refreshOnce(ctx context.Context, c *apiClient, link *ProjectLink) error {
+	var line []ServerVersion
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		current, err := linkByID(tx, link.ID)
+		if err != nil {
+			return err
+		}
+		if current == nil {
+			return fmt.Errorf("%w: the link was removed", ErrNotLinked)
+		}
+		*link = *current
+		line, err = copyLine(tx, link.ID)
+		return err
+	})
 	if err != nil {
 		return err
 	}
@@ -107,13 +155,13 @@ func (s *Service) refreshLink(ctx context.Context, c *apiClient, link *ProjectLi
 	if err != nil {
 		return s.linkError(ctx, link, err)
 	}
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := claimCopy(tx, link.ID, link.ProjectID, link.Revision); err != nil {
+			return err
+		}
 		current, err := linkByID(tx, link.ID)
 		if err != nil {
 			return err
-		}
-		if current == nil {
-			return fmt.Errorf("%w: the link was removed during the refresh", ErrNotLinked)
 		}
 		*link = *current
 		if _, err := applyLine(tx, link, read.after, read.versions); err != nil {
@@ -130,10 +178,6 @@ func (s *Service) refreshLink(ctx context.Context, c *apiClient, link *ProjectLi
 		}
 		return markRead(tx, link, s.now())
 	})
-	if err != nil {
-		return err
-	}
-	return s.linkError(ctx, link, s.fetchFiles(ctx, c, link))
 }
 
 // readServer reads the line, the tags and the publication records of the

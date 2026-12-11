@@ -216,6 +216,15 @@ func fakeVersionOf(v *local.ProjectVersion) fakeVersion {
 	return newFakeVersion(v.BaseVersionID, v.Manifest, v.Lock, v.Author, v.Description, v.CreatedAt)
 }
 
+// copyRowOf is a fake server's version as a row of a copy of the line,
+// without its link and files.
+func copyRowOf(v fakeVersion) ServerVersion {
+	return ServerVersion{
+		ID: v.ID, BaseVersionID: v.BaseVersionID, ContentHash: v.ContentHash, Author: v.Author,
+		Description: v.Description, CreatedAt: v.CreatedAt, PushedBy: v.PushedBy.Username, PushedAt: v.PushedAt,
+	}
+}
+
 // link records a link of the project to the server project, as a first
 // push or an import does, and refreshes it.
 func (h *linkHarness) link(p *local.Project, serverID string) *ProjectLink {

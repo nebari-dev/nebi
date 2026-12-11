@@ -233,6 +233,11 @@ type Service struct {
 	signInMu sync.Mutex
 	signIn   *pendingSignIn
 
+	// linkLocks holds a ctxMutex per link ID, taken by a refresh of the
+	// link (see lockLink). Entries are never removed: there is one per
+	// link this process refreshed.
+	linkLocks sync.Map
+
 	// The two seams of the server project list (projects.go): the
 	// connection empties the copy in the transaction that replaces or
 	// removes it, and a connect and a first push refresh it. New sets them
@@ -369,6 +374,20 @@ func (m ctxMutex) lock(ctx context.Context) error {
 func (m ctxMutex) lockAlways() { m <- struct{}{} }
 
 func (m ctxMutex) unlock() { <-m }
+
+// lockLink takes the lock of a link in this process, or returns ctx's
+// error when ctx ends first. Refreshes of one link wait for each other
+// here, so they do not make each other read the server again (see
+// "Writing the copy" in link.go); across processes, claimCopy keeps them
+// right.
+func (s *Service) lockLink(ctx context.Context, linkID uuid.UUID) (unlock func(), err error) {
+	m, _ := s.linkLocks.LoadOrStore(linkID, newCtxMutex())
+	mu := m.(ctxMutex)
+	if err := mu.lock(ctx); err != nil {
+		return nil, err
+	}
+	return mu.unlock, nil
+}
 
 // SecretStoreKind is the Kind of the secret store the tokens are kept in,
 // which GET /api/v1/server reports as secret_store.

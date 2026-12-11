@@ -44,6 +44,12 @@ type ProjectLink struct {
 	// when it was set to its current value.
 	Status   string     `gorm:"not null;default:ok" json:"status"`
 	StatusAt *time.Time `json:"status_at,omitempty"`
+	// Revision counts the writes to the link's copy: its line, its tags
+	// and its publication records. Every write to the copy adds one in its
+	// transaction, and a refresh commits what it read only while Revision
+	// is still the value it read before its first request to the server
+	// (see "Writing the copy" in this file).
+	Revision int64 `gorm:"not null;default:0" json:"-"`
 }
 
 // TableName keeps the client table apart from the server's tables.
@@ -127,9 +133,98 @@ var serverVersionColumns = []string{"link_id", "id", "base_version_id", "content
 var errLinkExists = errors.New("the project is already linked to a project on that server")
 
 // errCopyChanged: the copy of a line changed between the read of the
-// server and the transaction that updates it, so the versions read do not
-// continue it. Refreshing again reads from the new copy.
+// server and the transaction that updates it, so what was read may be
+// older than what the copy holds. Refreshing again reads from the new
+// copy.
 var errCopyChanged = errors.New("the copy of the server's line changed during the update")
+
+// Writing the copy
+//
+// A link's copy (its line, its tags and its publication records) is
+// written by refreshes and by push and pull, in this process or in another
+// one over the same database (the CLI and the app share it). None of them
+// holds a lock across its requests to the server, so a write can be based
+// on an answer that is older than what another writer has recorded since.
+// Two rules keep an older answer from undoing a newer one:
+//
+//  1. Every write to the copy adds one to ProjectLink.Revision in its
+//     transaction. The functions below that write the copy (applyLine,
+//     replaceTags, recordTagAgreed, replacePublications, putPublication
+//     and removePublication) do it themselves, through touchCopy; code
+//     that writes the copy's tables another way must call touchCopy too.
+//     storeFiles and clearLocalFiles change only the files of the copy,
+//     which no read of the server replaces, and do not count.
+//  2. A write that replaces the copy, or a part of it, with what it read
+//     from the server (replaceTags, replacePublications, and applyLine
+//     with after nil) is only right while nothing wrote the copy since
+//     the read began. Its caller reads Revision, in the same read as the
+//     copy, before its first request to the server, and calls claimCopy
+//     with it first in the transaction that writes. claimCopy fails with
+//     errCopyChanged when Revision moved, and the caller reads the copy
+//     and the server again. A refresh does this (refreshLink), at most
+//     maxRefreshAttempts times. A first push and an import write a link
+//     that createLink made in the same transaction, which nothing else
+//     can have written, and need no claim.
+//
+// The other writes record the server's answer to a write this machine
+// made, which is the server's state as of that answer, and need no claim:
+// a push's applyLine with after (which never removes a version: the
+// server's line only grows), and recordTagAgreed, putPublication and
+// removePublication for each tag and record the push or pull sent or
+// brought down. Each of them moves Revision, so a refresh that read the
+// server before it does not commit, and reads again.
+
+// maxRefreshAttempts bounds the reads of the server one refresh makes when
+// other writers keep changing the copy between its read and its commit.
+// Refreshes of one link in one process wait for each other (see
+// Service.lockLink), so only another process or a push or pull job of the
+// project can make a refresh read again, and three in a row is already
+// unlikely. After the last attempt the refresh fails with errCopyChanged,
+// and the copy holds what those writers recorded.
+const maxRefreshAttempts = 3
+
+// touchCopy records in tx that the link's copy changed: rule 1 of
+// "Writing the copy".
+func touchCopy(tx *gorm.DB, linkID uuid.UUID) error {
+	err := tx.Model(&ProjectLink{}).Where("id = ?", linkID).
+		UpdateColumn("revision", gorm.Expr("revision + 1")).Error
+	if err != nil {
+		return fmt.Errorf("recording a change of the copy of link %s: %w", linkID, err)
+	}
+	return nil
+}
+
+// claimCopy is rule 2 of "Writing the copy": it adds one to the link's
+// Revision in tx when it is still revision, and returns errCopyChanged
+// when it is not. It returns ErrNotLinked when the link no longer exists,
+// and local.ErrNotFound when its project no longer exists either. Call
+// it first in the transaction, so the check and the writes that follow
+// are one atomic change.
+func claimCopy(tx *gorm.DB, linkID uuid.UUID, projectID uuid.UUID, revision int64) error {
+	res := tx.Model(&ProjectLink{}).Where("id = ? AND revision = ?", linkID, revision).
+		UpdateColumn("revision", gorm.Expr("revision + 1"))
+	if res.Error != nil {
+		return fmt.Errorf("claiming the copy of link %s: %w", linkID, res.Error)
+	}
+	if res.RowsAffected == 1 {
+		return nil
+	}
+	current, err := linkByID(tx, linkID)
+	if err != nil {
+		return err
+	}
+	if current != nil {
+		return fmt.Errorf("%w: another write changed it after the server was read", errCopyChanged)
+	}
+	var projects int64
+	if err := tx.Model(&local.Project{}).Where("id = ?", projectID).Count(&projects).Error; err != nil {
+		return fmt.Errorf("checking project %s: %w", projectID, err)
+	}
+	if projects == 0 {
+		return fmt.Errorf("%w: project %s was deleted during the refresh", local.ErrNotFound, projectID)
+	}
+	return fmt.Errorf("%w: the link was removed during the refresh", ErrNotLinked)
+}
 
 // newLink is what createLink records.
 type newLink struct {
@@ -261,38 +356,69 @@ func orderLine(rows []ServerVersion) ([]ServerVersion, error) {
 	return out, nil
 }
 
-// applyLine makes the copy of the link's line the versions of the copy up
-// to after, followed by versions, in tx, and sets the link's
-// LatestVersionID to the last of them. With after nil the copy becomes
-// versions. Versions already in the copy keep their files; new ones are
-// stored without files. It returns the new copy, the first version first.
+// applyLine records versions in the copy of the link's line, in tx, and
+// sets the link's LatestVersionID to the last version of the copy. It
+// returns the new copy, the first version first. Versions already in the
+// copy keep their files; new ones are stored without files.
 //
-// A refresh calls it with what it read: after is the last version of the
-// copy when the server's line continues it, nil when the server's line was
-// read whole. A push calls it with each version the server accepted, after
-// the version it was based on.
+// With after set, versions follow after in the server's line: they are
+// added after it, and nothing is removed. Where the copy already has
+// versions after after (another writer recorded them first), versions
+// must be the same as the first of them, and the copy keeps the rest. A
+// push calls it so with each version the server accepted, after the
+// version it was based on, and a refresh with what it read after the last
+// version of the copy.
 //
-// It returns errCopyChanged when after is not in the copy, and
-// ErrUnsupportedServer when the result is not one line in the order of its
-// bases, which a server that keeps the spec never answers.
+// With after nil the copy becomes versions, and versions of the copy that
+// are not among them are deleted: a refresh calls it so with the whole
+// line, when the server's line does not continue the copy. That is a
+// replacement from a read of the server, so its caller follows rule 2 of
+// "Writing the copy" (claimCopy).
+//
+// It returns errCopyChanged when after is not in the copy, or when the
+// copy has other versions after it than versions, and
+// ErrUnsupportedServer when versions are not one line in the order of
+// their bases following after, which a server that keeps the spec never
+// answers.
 func applyLine(tx *gorm.DB, link *ProjectLink, after *string, versions []ServerVersion) ([]ServerVersion, error) {
 	current, err := copyLine(tx, link.ID)
 	if err != nil {
 		return nil, err
 	}
-	var line []ServerVersion
+	var line, tail []ServerVersion
 	if after != nil {
 		i := indexOf(current, *after)
 		if i < 0 {
 			return nil, fmt.Errorf("%w: version %s is not in it", errCopyChanged, local.ShortID(*after))
 		}
 		line = append(line, current[:i+1]...)
+		tail = current[i+1:]
 	}
 	for _, v := range versions {
 		v.LinkID = link.ID
 		v.Manifest, v.Lock = "", ""
 		line = append(line, v)
 	}
+	if err := checkChain(line); err != nil {
+		return nil, err
+	}
+	if after != nil {
+		for k, v := range tail {
+			if k < len(versions) {
+				if versions[k].ID != v.ID {
+					return nil, fmt.Errorf("%w: it has version %s where the server's answer has %s", errCopyChanged, local.ShortID(v.ID), local.ShortID(versions[k].ID))
+				}
+				continue
+			}
+			line = append(line, v)
+		}
+	}
+	return writeLine(tx, link, current, line)
+}
+
+// checkChain returns ErrUnsupportedServer unless line is one chain in the
+// order of its bases, the first version first, with no version twice.
+func checkChain(line []ServerVersion) error {
 	seen := make(map[string]bool, len(line))
 	for i, v := range line {
 		var want *string
@@ -300,11 +426,21 @@ func applyLine(tx *gorm.DB, link *ProjectLink, after *string, versions []ServerV
 			want = &line[i-1].ID
 		}
 		if !sameID(v.BaseVersionID, want) || seen[v.ID] {
-			return nil, fmt.Errorf("%w: the server's line is not in the order of its bases at version %s", ErrUnsupportedServer, local.ShortID(v.ID))
+			return fmt.Errorf("%w: the server's line is not in the order of its bases at version %s", ErrUnsupportedServer, local.ShortID(v.ID))
 		}
 		seen[v.ID] = true
 	}
+	return nil
+}
 
+// writeLine makes the copy, which is current, line, in tx: it deletes the
+// versions of current that are not in line, adds the versions of line that
+// are not in current, and sets LatestVersionID to the last of line.
+func writeLine(tx *gorm.DB, link *ProjectLink, current, line []ServerVersion) ([]ServerVersion, error) {
+	seen := make(map[string]bool, len(line))
+	for _, v := range line {
+		seen[v.ID] = true
+	}
 	var gone []string
 	for _, v := range current {
 		if !seen[v.ID] {
@@ -338,6 +474,9 @@ func applyLine(tx *gorm.DB, link *ProjectLink, after *string, versions []ServerV
 	}
 	if err := tx.Model(&ProjectLink{}).Where("id = ?", link.ID).Update("latest_version_id", latest).Error; err != nil {
 		return nil, fmt.Errorf("recording the server's latest version: %w", err)
+	}
+	if err := touchCopy(tx, link.ID); err != nil {
+		return nil, err
 	}
 	link.LatestVersionID = latest
 	return line, nil
@@ -419,7 +558,13 @@ func localTags(tx *gorm.DB, projectID uuid.UUID) (map[string]string, error) {
 // unless both sides agree now: the tag on the same version here and on the
 // server, or on neither. Then it is that version, or nil. A row with
 // neither version is deleted.
+//
+// It replaces the copy's tags with a read of the server, so its caller
+// follows rule 2 of "Writing the copy" (claimCopy).
 func replaceTags(tx *gorm.DB, link *ProjectLink, server map[string]string) error {
+	if err := touchCopy(tx, link.ID); err != nil {
+		return err
+	}
 	here, err := localTags(tx, link.ProjectID)
 	if err != nil {
 		return err
@@ -475,7 +620,14 @@ func replaceTags(tx *gorm.DB, link *ProjectLink, server map[string]string) error
 // it. A push calls it for each tag it sent, and a pull for each tag it
 // brought down or reset (https://github.com/nebari-dev/nebi/issues/733,
 // "Tags"). versionID must be a version of the server's line.
+//
+// It records the server's answer to a write, or a tag the pull just read,
+// and needs no claim (see "Writing the copy"): it moves Revision, so a
+// refresh that read the server before it reads again.
 func recordTagAgreed(tx *gorm.DB, linkID uuid.UUID, name string, versionID *string) error {
+	if err := touchCopy(tx, linkID); err != nil {
+		return err
+	}
 	if versionID == nil {
 		if err := tx.Where("link_id = ? AND name = ?", linkID, name).Delete(&ServerTag{}).Error; err != nil {
 			return fmt.Errorf("recording tag %q as agreed: %w", name, err)
@@ -499,7 +651,15 @@ func keyOf(p ServerPublication) publicationKey {
 // replacePublications makes the copy of the link's publication records
 // pubs, in tx. A record that this machine sent and that is still on the
 // same version keeps SentHere.
+//
+// It replaces the copy's records with a read of the server, so its caller
+// follows rule 2 of "Writing the copy" (claimCopy): a record a push set
+// after the read would otherwise be replaced by the older read, and lose
+// SentHere for good.
 func replacePublications(tx *gorm.DB, linkID uuid.UUID, pubs []ServerPublication) error {
+	if err := touchCopy(tx, linkID); err != nil {
+		return err
+	}
 	var old []ServerPublication
 	if err := tx.Where("link_id = ?", linkID).Find(&old).Error; err != nil {
 		return fmt.Errorf("reading the server's publication records: %w", err)
@@ -532,7 +692,14 @@ func replacePublications(tx *gorm.DB, linkID uuid.UUID, pubs []ServerPublication
 // putPublication records in tx a publication record the server now has,
 // replacing the copy's record of the same reference. A push calls it with
 // sentHere true for each record it set.
+//
+// It records the server's answer to a write and needs no claim (see
+// "Writing the copy"): it moves Revision, so a refresh that read the
+// records before it reads again instead of dropping it.
 func putPublication(tx *gorm.DB, p ServerPublication) error {
+	if err := touchCopy(tx, p.LinkID); err != nil {
+		return err
+	}
 	if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&p).Error; err != nil {
 		return fmt.Errorf("recording the publication record of %s/%s:%s: %w", p.Host, p.Repository, p.Tag, err)
 	}
@@ -540,8 +707,12 @@ func putPublication(tx *gorm.DB, p ServerPublication) error {
 }
 
 // removePublication deletes in tx the copy's record of a reference. A push
-// calls it for each record it removed from the server.
+// calls it for each record it removed from the server. Like
+// putPublication, it needs no claim and moves Revision.
 func removePublication(tx *gorm.DB, linkID uuid.UUID, host, repository, tag string) error {
+	if err := touchCopy(tx, linkID); err != nil {
+		return err
+	}
 	err := tx.Where("link_id = ? AND host = ? AND repository = ? AND tag = ?", linkID, host, repository, tag).
 		Delete(&ServerPublication{}).Error
 	if err != nil {

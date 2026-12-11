@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -125,8 +124,8 @@ type ProjectTag struct {
 func (ProjectTag) TableName() string { return "client_project_tags" }
 
 // LatestTag is the reserved tag that always names the latest version, the
-// one no other version of the project is based on.
-const LatestTag = "latest"
+// one no other version of the project is based on (artifact.LatestTag).
+const LatestTag = artifact.LatestTag
 
 // ProjectVersionSummary is a version as the version list and GetVersion
 // return it. Manifest and Lock are not loaded; GetVersionFile serves them.
@@ -159,30 +158,22 @@ const (
 // but the file contents, which can be several MB per version.
 var summaryColumns = []string{"id", "project_id", "base_version_id", "content_hash", "origin", "author", "description", "created_at"}
 
-// tagPattern is the OCI distribution spec's tag grammar. Server publish
-// sends project tags as OCI tags, so a tag that is not a valid OCI tag
-// would break publish later.
-var tagPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
-
-// validateTagName checks a tag name against the OCI tag grammar and the
-// reserved names. "latest" and the "sha-" prefix are refused in any case,
-// so "Latest" cannot be mistaken for the reserved tag.
+// validateTagName applies the tag name rule of artifact.CheckTagName. The
+// error wraps both ErrInvalidTag and artifact.ErrInvalidTagName, and its
+// message is the rule's.
 func validateTagName(name string) error {
-	if !tagPattern.MatchString(name) {
-		return fmt.Errorf("%w: %q: use up to 128 letters, digits, '_', '.' and '-', not starting with '.' or '-'", ErrInvalidTag, name)
-	}
-	lower := strings.ToLower(name)
-	if lower == LatestTag {
-		return fmt.Errorf("%w: %q is reserved: it always names the latest version", ErrInvalidTag, name)
-	}
-	if strings.HasPrefix(lower, "sha-") {
-		return fmt.Errorf("%w: %q: the \"sha-\" prefix is reserved for content-hash tags", ErrInvalidTag, name)
-	}
-	if len(lower) == 64 && idPrefixPattern.MatchString(lower) {
-		return fmt.Errorf("%w: %q looks like a version ID", ErrInvalidTag, name)
+	if err := artifact.CheckTagName(name); err != nil {
+		return invalidTagError{err}
 	}
 	return nil
 }
+
+// invalidTagError adds ErrInvalidTag to an error of the tag name rule
+// without changing its message.
+type invalidTagError struct{ err error }
+
+func (e invalidTagError) Error() string   { return e.err.Error() }
+func (e invalidTagError) Unwrap() []error { return []error{ErrInvalidTag, e.err} }
 
 // checkTags trims tags, drops empty and repeated ones, and validates the
 // rest.

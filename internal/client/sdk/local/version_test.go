@@ -1406,8 +1406,8 @@ func TestTags(t *testing.T) {
 	ctx := context.Background()
 
 	for _, bad := range []string{"latest", "Latest", "sha-123", "SHA-x", "", ".hidden", "-dash", "has space", "a/b", strings.Repeat("a", 129), v2.ID, strings.ToUpper(v2.ID)} {
-		if _, err := h.svc.SetTag(ctx, SetTagRequest{ProjectID: p.ID, Name: bad, VersionID: v1.ID}); !errors.Is(err, ErrInvalidTag) {
-			t.Errorf("SetTag(%q): want ErrInvalidTag, got %v", bad, err)
+		if _, err := h.svc.SetTag(ctx, SetTagRequest{ProjectID: p.ID, Name: bad, VersionID: v1.ID}); !errors.Is(err, ErrInvalidTag) || !errors.Is(err, artifact.ErrInvalidTagName) {
+			t.Errorf("SetTag(%q): want ErrInvalidTag and artifact.ErrInvalidTagName, got %v", bad, err)
 		}
 	}
 	for _, good := range []string{"v1.0", "_x", "RC-1", strings.Repeat("a", 128), "shadow"} {

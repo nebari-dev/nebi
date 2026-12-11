@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -31,13 +32,77 @@ import (
 // the owner lock for NEBI_DATA_DIR, serves the client API on loopback with
 // fakePixi, publishes its address and token, prints "ready", and exits when
 // stdin closes. ownerHelperAPIEnv overrides the client API version it
-// publishes, and ownerHelperNoKeyringEnv gives it no OS keyring.
+// publishes, ownerHelperNoKeyringEnv gives it no OS keyring, and
+// ownerHelperGateEnv gives it a gatedPixi on the gate directory it names.
 const (
 	ownerHelperEnv          = "NEBI_TEST_CLI_OWNER_HELPER"
 	ownerHelperAPIEnv       = "NEBI_TEST_CLI_OWNER_API_VERSION"
 	ownerHelperNoKeyringEnv = "NEBI_TEST_CLI_OWNER_NO_KEYRING"
+	ownerHelperGateEnv      = "NEBI_TEST_CLI_OWNER_GATE_DIR"
 	ownerHelperToken        = "helper-token"
 )
+
+// gatedPixi is fakePixi whose lock and install wait while the project has
+// a gate file: a file in dir named like the project directory, which is the
+// project's name for a project at the default path. Before it waits it
+// writes "<step> <name>: waiting" to the job's log, and once the gate is
+// removed "<step> <name>: released". It stops waiting when the job is
+// cancelled.
+type gatedPixi struct {
+	fakePixi
+	dir string
+}
+
+func (p gatedPixi) gate(ctx context.Context, projectDir, step string, log io.Writer) error {
+	name := filepath.Base(projectDir)
+	gate := filepath.Join(p.dir, name)
+
+	if _, err := os.Stat(gate); err != nil {
+		return nil
+	}
+
+	fmt.Fprintf(log, "%s %s: waiting\n", step, name)
+
+	for {
+		if _, err := os.Stat(gate); errors.Is(err, fs.ErrNotExist) {
+			fmt.Fprintf(log, "%s %s: released\n", step, name)
+
+			return nil
+		}
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+func (p gatedPixi) Lock(ctx context.Context, dir string, log io.Writer) error {
+	if err := p.gate(ctx, dir, "lock", log); err != nil {
+		return err
+	}
+
+	return p.fakePixi.Lock(ctx, dir, log)
+}
+
+func (p gatedPixi) Install(ctx context.Context, dir string, log io.Writer) error {
+	if err := p.gate(ctx, dir, "install", log); err != nil {
+		return err
+	}
+
+	return p.fakePixi.Install(ctx, dir, log)
+}
+
+// helperPixi is the owner helper's pixi: a gatedPixi when
+// ownerHelperGateEnv names a gate directory, fakePixi otherwise.
+func helperPixi() local.PixiRunner {
+	if dir := os.Getenv(ownerHelperGateEnv); dir != "" {
+		return gatedPixi{dir: dir}
+	}
+
+	return fakePixi{}
+}
 
 func TestMain(m *testing.M) {
 	// Tests never touch the real OS keyring, in this process or in the
@@ -101,7 +166,7 @@ func runOwnerHelper() error {
 	runner := jobs.NewMemory(jobs.Options{})
 	defer runner.Close()
 
-	svc, err := local.New(local.Options{DB: db, Jobs: runner, Pixi: fakePixi{}, DataDir: dataDir, ProjectsDir: setup.ProjectsDir(),
+	svc, err := local.New(local.Options{DB: db, Jobs: runner, Pixi: helperPixi(), DataDir: dataDir, ProjectsDir: setup.ProjectsDir(),
 		DeleteHooks: []local.DeleteHook{registry.DeletePublications}})
 	if err != nil {
 		return err

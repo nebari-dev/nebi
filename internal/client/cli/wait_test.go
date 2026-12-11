@@ -704,6 +704,9 @@ func TestAPIErrorMatchesRunnerError(t *testing.T) {
 	if errors.Is(unknown, jobs.ErrNotCancellable) {
 		t.Error("unknown_job matches jobs.ErrNotCancellable")
 	}
+	if !errors.Is(&APIError{Status: http.StatusConflict, Code: api.CodeNotCancellable}, jobs.ErrNotCancellable) {
+		t.Error("not_cancellable does not match jobs.ErrNotCancellable")
+	}
 	if errors.Is(&APIError{Status: http.StatusUnauthorized, Code: api.CodeUnauthorized}, jobs.ErrUnknownJob) {
 		t.Error("a code with no runner error matches one")
 	}

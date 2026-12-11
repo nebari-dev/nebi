@@ -72,6 +72,7 @@ func (e *APIError) Error() string { return e.Message }
 // here.
 var codeErrors = map[string][]error{
 	api.CodeUnknownJob:               {jobs.ErrUnknownJob},
+	api.CodeNotCancellable:           {jobs.ErrNotCancellable},
 	api.CodeNotFound:                 {local.ErrNotFound, registry.ErrNotFound},
 	api.CodeInvalidName:              {local.ErrInvalidName},
 	api.CodeNoPlatform:               {local.ErrNoPlatform},

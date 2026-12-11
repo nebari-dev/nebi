@@ -136,7 +136,20 @@ func (r Result) ExitCode() int {
 // not UTF-8 arrives from an owner with U+FFFD in place of those bytes.
 func Wait(ctx context.Context, src JobSource, id uuid.UUID, stderr io.Writer) (Result, error) {
 	// The log and the Ctrl-C messages are written from two goroutines.
-	stderr = &lockedWriter{w: stderr}
+	w := &lockedWriter{w: stderr}
+	return wait(ctx, src, id, w, w)
+}
+
+// waitWithLog is Wait with the job's log written to logOut, and only the
+// Ctrl-C messages to stderr. 'nebi job logs --follow' writes the log to
+// stdout, since the log is what it prints.
+func waitWithLog(ctx context.Context, src JobSource, id uuid.UUID, logOut, stderr io.Writer) (Result, error) {
+	return wait(ctx, src, id, &lockedWriter{w: logOut}, &lockedWriter{w: stderr})
+}
+
+// wait is Wait with the writers each locked, as the log and the Ctrl-C
+// messages are written from two goroutines.
+func wait(ctx context.Context, src JobSource, id uuid.UUID, logOut, stderr *lockedWriter) (Result, error) {
 	followCtx, stopFollow := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopFollow()
 	type outcome struct {
@@ -145,7 +158,7 @@ func Wait(ctx context.Context, src JobSource, id uuid.UUID, stderr io.Writer) (R
 	}
 	done := make(chan outcome, 1)
 	go func() {
-		j, err := src.follow(followCtx, id, jobs.LogWriter(stderr))
+		j, err := src.follow(followCtx, id, jobs.LogWriter(logOut))
 		done <- outcome{j, err}
 	}()
 

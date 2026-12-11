@@ -562,3 +562,33 @@ func TestVisibleProjectsAfterLeavingGroup(t *testing.T) {
 		}
 	})
 }
+
+// TestSignInIdentityIsExact checks that an identity is matched exactly as
+// the token gives it: an issuer or a subject that differs only by
+// surrounding whitespace or case is another identity, and the identity
+// row keeps them unchanged.
+func TestSignInIdentityIsExact(t *testing.T) {
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		t.Parallel()
+		svc, db := d.Service(t, core.Options{})
+		seen := map[uuid.UUID]bool{}
+		for _, c := range []core.Claims{
+			{Issuer: issuer, Subject: "s-1"},
+			{Issuer: issuer, Subject: " s-1 "},
+			{Issuer: issuer, Subject: "S-1"},
+			{Issuer: issuer + " ", Subject: "s-1"},
+		} {
+			u := signIn(t, svc, c).User
+			if seen[u.ID] {
+				t.Errorf("issuer %q, subject %q matched an earlier identity", c.Issuer, c.Subject)
+			}
+			seen[u.ID] = true
+			if count(t, db, &core.Identity{}, "issuer = ? AND subject = ? AND user_id = ?", c.Issuer, c.Subject, u.ID) != 1 {
+				t.Errorf("no identity with issuer %q and subject %q", c.Issuer, c.Subject)
+			}
+			if again := signIn(t, svc, c).User; again.ID != u.ID {
+				t.Errorf("issuer %q, subject %q: a second sign-in made another user", c.Issuer, c.Subject)
+			}
+		}
+	})
+}

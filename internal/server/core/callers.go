@@ -64,13 +64,13 @@ func (u User) Ref() UserRef { return UserRef{ID: u.ID, Username: u.Username} }
 // end with one user. Parallel sign-ins of one user are applied one at a
 // time, so the user's row and group rows end equal to the claims of one of
 // them, never a mix. It returns ErrInvalidClaims when the issuer or the
-// subject is empty.
+// subject is empty or only whitespace.
 func (s *Service) SignIn(ctx context.Context, claims Claims) (Caller, error) {
 	if s.authDisabled {
 		return Caller{}, errors.New("core: SignIn on a server with authentication disabled: use Anonymous")
 	}
 	c := normalizeClaims(claims)
-	if c.Issuer == "" || c.Subject == "" {
+	if strings.TrimSpace(c.Issuer) == "" || strings.TrimSpace(c.Subject) == "" {
 		return Caller{}, ErrInvalidClaims
 	}
 	var user User
@@ -170,13 +170,16 @@ func (s *Service) isAdmin(groupNames []string) bool {
 	return false
 }
 
-// normalizeClaims trims the claims, lowercases the username and the email,
-// drops an email that is not verified, and normalizes, sorts and
-// deduplicates the groups.
+// normalizeClaims trims the claims other than the issuer and the subject,
+// lowercases the username and the email, drops an email that is not
+// verified, and normalizes, sorts and deduplicates the groups. The issuer
+// and the subject are kept exactly as the token gives them: an identity is
+// matched on them, so two subjects that differ in any byte are two
+// identities.
 func normalizeClaims(c Claims) Claims {
 	out := Claims{
-		Issuer:            strings.TrimSpace(c.Issuer),
-		Subject:           strings.TrimSpace(c.Subject),
+		Issuer:            c.Issuer,
+		Subject:           c.Subject,
 		PreferredUsername: strings.ToLower(strings.TrimSpace(c.PreferredUsername)),
 		EmailVerified:     c.EmailVerified,
 		Picture:           strings.TrimSpace(c.Picture),
@@ -203,7 +206,7 @@ func usernameBase(c Claims) string {
 	case c.Email != "":
 		return c.Email
 	default:
-		return strings.ToLower(c.Subject)
+		return strings.ToLower(strings.TrimSpace(c.Subject))
 	}
 }
 

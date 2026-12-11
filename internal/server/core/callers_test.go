@@ -132,11 +132,17 @@ func TestSignInIdentity(t *testing.T) {
 		if renamed.Username != "ada2-"+suffix {
 			t.Errorf("renamed to a taken username: %q", renamed.Username)
 		}
-		// Not matched by email: the same verified email is a new user.
-		e1 := signIn(t, svc, core.Claims{Issuer: issuer, Subject: "e-1", Email: "x@example.com", EmailVerified: true}).User
+		// Not matched by email: the same verified email is a new user. With
+		// no username the username is the subject, never the email, so an
+		// email never reaches a UserRef.
+		e1 := signIn(t, svc, core.Claims{Issuer: issuer, Subject: "E-1", Email: "x@example.com", EmailVerified: true}).User
 		e2 := signIn(t, svc, core.Claims{Issuer: issuer, Subject: "e-2", Email: "x@example.com", EmailVerified: true}).User
-		if e1.ID == e2.ID || e1.Username != "x@example.com" || e2.Username != "x@example.com-"+core.IdentitySuffix(issuer, "e-2") || e2.Email != "x@example.com" {
+		if e1.ID == e2.ID || e1.Username != "e-1" || e2.Username != "e-2" || e1.Email != "x@example.com" || e2.Email != "x@example.com" {
 			t.Errorf("two identities with one email: %+v, %+v", e1, e2)
+		}
+		// The username does not change when the email stops being verified.
+		if u := signIn(t, svc, core.Claims{Issuer: issuer, Subject: "E-1", Email: "x@example.com"}).User; u.ID != e1.ID || u.Username != "e-1" || u.Email != "" {
+			t.Errorf("the email is no longer verified: %+v", u)
 		}
 		// With no username and no verified email, the subject.
 		if u := signIn(t, svc, core.Claims{Issuer: issuer, Subject: "SUB-9", Email: "y@example.com"}).User; u.Username != "sub-9" || u.Email != "" {

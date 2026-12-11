@@ -198,16 +198,19 @@ func normalizeClaims(c Claims) Claims {
 }
 
 // usernameBase is the username a token asks for: its preferred_username,
-// else its verified email, else its subject.
+// else its subject, lowercased.
+//
+// This departs from https://github.com/nebari-dev/nebi/pull/599, which
+// falls back to the verified email. Here the username is never the email:
+// a UserRef holds the username and never an email, and only GET /auth/me
+// returns one (https://github.com/nebari-dev/nebi/issues/737), so an email
+// as the username would show it to everyone who can see the user's pushes.
+// The username would also change whenever email_verified flips.
 func usernameBase(c Claims) string {
-	switch {
-	case c.PreferredUsername != "":
+	if c.PreferredUsername != "" {
 		return c.PreferredUsername
-	case c.Email != "":
-		return c.Email
-	default:
-		return strings.ToLower(strings.TrimSpace(c.Subject))
 	}
+	return strings.ToLower(strings.TrimSpace(c.Subject))
 }
 
 // identitySuffix is the suffix of a username that is taken: the first 12

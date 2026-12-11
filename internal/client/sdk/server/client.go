@@ -135,7 +135,8 @@ type response interface {
 //     not read, which is ErrUnsupportedServer.
 //   - 2xx is nil. 401 is c.unauthorized. 502, 503 and 504 are
 //     ErrUnreachable. Any other status is ErrUnsupportedServer below 400
-//     and a *ServerError from 400 up, with the code from the server's body,
+//     (a redirect, which the client does not follow) and a *ServerError
+//     from 400 up, with the code from the server's body,
 //     or from the status when the body is not the server's error shape
 //     (https://github.com/nebari-dev/nebi/issues/737, "Error format").
 func (c *apiClient) check(resp response, err error) error {
@@ -230,6 +231,7 @@ func parseErrorBody(body []byte) (*serverapi.ErrorResponse, bool) {
 // token and keeps nothing. Either way it caps the size of a response, and
 // hides an error body that is not the server's shape from the generated
 // code, which would fail on it, so check can take the code from the status.
+// It follows no redirect (see refuseRedirect): a 3xx is the answer.
 type doer struct {
 	s    *Service
 	host string
@@ -550,7 +552,7 @@ func (s *Service) startRefreshLocked(ctx context.Context, conn *Connection, host
 // conn, discovering its configuration first when cfg is nil. It returns the
 // configuration it used.
 func (s *Service) exchange(ctx context.Context, conn *Connection, cfg *oauth2.Config, refreshToken string) (*oauth2.Config, *oauth2.Token, error) {
-	octx := oidcclient.WithHTTPClient(ctx, s.http)
+	octx := oidcclient.WithHTTPClient(ctx, s.providerHTTP)
 	if cfg == nil {
 		discovered, err := oidcclient.Discover(octx, conn.IssuerURL, conn.ClientID, nil)
 		if err != nil {

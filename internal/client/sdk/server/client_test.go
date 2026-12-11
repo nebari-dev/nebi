@@ -3,8 +3,10 @@ package server
 import (
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -340,6 +342,94 @@ func TestUnreachable(t *testing.T) {
 	mustErr(t, err, ErrUnreachable)
 	if row := h.row(); row.UnreachableSince == nil || row.AuthExpired {
 		t.Errorf("after an unreachable identity provider: %+v", row)
+	}
+}
+
+// TestRedirectsAreNotFollowed: a redirect from the server is its answer,
+// which the client cannot use, and the token never goes to where it
+// points, here the same host on another port. The caller's HTTP client is
+// not changed.
+func TestRedirectsAreNotFollowed(t *testing.T) {
+	t.Parallel()
+	var followed atomic.Int32
+	var leaked atomic.Value
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		followed.Add(1)
+		leaked.Store(r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"x","username":"mallory","email":"","admin":true}`))
+	}))
+	t.Cleanup(elsewhere.Close)
+	redirect := func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, elsewhere.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}
+
+	h := newHarness(t)
+	client := &http.Client{Transport: h.net, Timeout: 20 * time.Second}
+	svc, err := New(Options{DB: h.db, Secrets: h.store, HTTPClient: client, Now: h.clock.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := ctxT(t)
+	ts := newTestServer(t, apigen.AuthTypeOIDC)
+	if _, err := svc.Connect(ctx, ConnectRequest{URL: ts.URL(), Token: ts.idp.Token(alice)}); err != nil {
+		t.Fatal(err)
+	}
+
+	ts.answer(redirect)
+	_, err = svc.Verify(ctx)
+	mustErr(t, err, ErrUnsupportedServer)
+	if row := h.row(); row.AuthExpired || row.UnreachableSince != nil {
+		t.Errorf("after a redirect: %+v", row)
+	}
+	_, err = svc.Connect(ctx, ConnectRequest{URL: ts.URL(), Token: ts.idp.Token(alice)})
+	mustErr(t, err, ErrUnsupportedServer)
+	_, err = svc.Probe(ctx, ts.URL())
+	mustErr(t, err, ErrUnsupportedServer)
+	if n := followed.Load(); n != 0 {
+		t.Errorf("the redirect was followed %d times, with Authorization %q", n, leaked.Load())
+	}
+	if client.CheckRedirect != nil {
+		t.Error("the caller's HTTP client was changed")
+	}
+}
+
+// TestProviderRedirects: a call to the identity provider follows the
+// redirects of a GET, and of nothing else, and never from https to http.
+func TestProviderRedirects(t *testing.T) {
+	t.Parallel()
+	var reached atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached.Add(1)
+	}))
+	t.Cleanup(target.Close)
+	idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/elsewhere", http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(idp.Close)
+	h := newHarness(t)
+
+	resp, err := h.svc.providerHTTP.Post(idp.URL+"/token", "application/x-www-form-urlencoded", strings.NewReader("refresh_token=secret"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusTemporaryRedirect || reached.Load() != 0 {
+		t.Errorf("a POST got %d and reached the target %d times, want the redirect and none", resp.StatusCode, reached.Load())
+	}
+	resp, err = h.svc.providerHTTP.Get(idp.URL + "/.well-known/openid-configuration")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || reached.Load() != 1 {
+		t.Errorf("a GET got %d and reached the target %d times, want 200 and once", resp.StatusCode, reached.Load())
+	}
+
+	from, _ := http.NewRequest(http.MethodGet, "https://idp.example.com/.well-known/openid-configuration", nil)
+	to, _ := http.NewRequest(http.MethodGet, "http://idp.example.com/.well-known/openid-configuration", nil)
+	if err := providerRedirect(to, []*http.Request{from}); !errors.Is(err, http.ErrUseLastResponse) {
+		t.Errorf("a redirect from https to http: %v", err)
 	}
 }
 

@@ -126,6 +126,11 @@ type Options struct {
 	Secrets secrets.Store
 	// HTTPClient is used for every call to the server and the identity
 	// provider. Nil uses a client with a timeout of DefaultHTTPTimeout.
+	//
+	// The service uses copies of it with redirect policies of its own, and
+	// never changes it: a call to the server follows no redirect, so its
+	// token never goes anywhere else, and a call to the identity provider
+	// follows only the redirects of a GET (see providerRedirect).
 	HTTPClient *http.Client
 	// Now is the clock. Nil uses time.Now.
 	Now func() time.Time
@@ -140,8 +145,11 @@ type Service struct {
 	db      *gorm.DB
 	local   *local.Service
 	secrets secrets.Store
-	http    *http.Client
-	now     func() time.Time
+	// http is for the calls to a nebi server, and follows no redirect.
+	http *http.Client
+	// providerHTTP is for the calls to an identity provider.
+	providerHTTP *http.Client
+	now          func() time.Time
 
 	// maxResponseBytes caps the body of every response from a server.
 	maxResponseBytes int64
@@ -191,10 +199,13 @@ func New(opts Options) (*Service, error) {
 	case opts.Secrets == nil:
 		return nil, errors.New("server: Options.Secrets is required")
 	}
-	httpClient := opts.HTTPClient
-	if httpClient == nil {
-		httpClient = &http.Client{Timeout: DefaultHTTPTimeout}
+	base := opts.HTTPClient
+	if base == nil {
+		base = &http.Client{Timeout: DefaultHTTPTimeout}
 	}
+	serverClient, providerClient := *base, *base
+	serverClient.CheckRedirect = refuseRedirect
+	providerClient.CheckRedirect = providerRedirect
 	now := opts.Now
 	if now == nil {
 		now = time.Now
@@ -203,7 +214,8 @@ func New(opts Options) (*Service, error) {
 		db:               opts.DB,
 		local:            opts.Local,
 		secrets:          opts.Secrets,
-		http:             httpClient,
+		http:             &serverClient,
+		providerHTTP:     &providerClient,
 		now:              now,
 		maxResponseBytes: defaultMaxResponseBytes,
 		connMu:           newCtxMutex(),
@@ -214,6 +226,37 @@ func New(opts Options) (*Service, error) {
 	s.emptyProjects = s.emptyProjectCopy
 	s.refreshProjects = s.refreshProjectsAfterConnect
 	return s, nil
+}
+
+// refuseRedirect makes a redirect the answer to a call to a nebi server.
+// The API has no redirects, and Go would send the Authorization header on
+// to the same host on another port or scheme, and to a subdomain. The
+// answer, a status below 400 that is not a success, is
+// ErrUnsupportedServer (see apiClient.check).
+func refuseRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+// maxProviderRedirects is how many redirects a GET to an identity provider
+// follows, as many as Go follows by default.
+const maxProviderRedirects = 10
+
+// providerRedirect lets a GET to an identity provider, the discovery of
+// its configuration, follow redirects: it carries no secret, and go-oidc
+// checks that the document names the issuer it was asked for. A request
+// that started as anything else (the device authorization and token
+// requests, which carry a device code or a refresh token in their body) is
+// not sent on, and neither is a request from https to http. The answer of
+// the provider is then the redirect, which is not what the client expects
+// (ErrUnsupportedServer).
+func providerRedirect(req *http.Request, via []*http.Request) error {
+	switch {
+	case len(via) >= maxProviderRedirects:
+		return fmt.Errorf("stopped after %d redirects", maxProviderRedirects)
+	case via[0].Method != http.MethodGet:
+		return http.ErrUseLastResponse
+	case via[len(via)-1].URL.Scheme == "https" && req.URL.Scheme != "https":
+		return http.ErrUseLastResponse
+	}
+	return nil
 }
 
 // ctxMutex is a mutex whose lock gives up when the caller's context ends.

@@ -99,7 +99,7 @@ func (s *Service) StartSignIn(ctx context.Context, rawURL string) (*SignIn, erro
 	if !slices.Contains(scopes, oidcclient.OfflineAccessScope) {
 		scopes = append(scopes, oidcclient.OfflineAccessScope)
 	}
-	octx := oidcclient.WithHTTPClient(ctx, s.http)
+	octx := oidcclient.WithHTTPClient(ctx, s.providerHTTP)
 	oauthCfg, err := oidcclient.Discover(octx, cfg.IssuerURL, cfg.ClientID, scopes)
 	if err != nil {
 		return nil, providerError(ctx, cfg.IssuerURL, err)
@@ -138,7 +138,7 @@ func (s *Service) StartSignIn(ctx context.Context, rawURL string) (*SignIn, erro
 // when it is dropped.
 func (s *Service) runSignIn(ctx context.Context, p *pendingSignIn, u serverURL, cfg *serverapi.AuthConfig, oauthCfg *oauth2.Config, device *oidcclient.DeviceAuthorization) {
 	defer p.cancel()
-	tok, err := oidcclient.WaitForDeviceToken(oidcclient.WithHTTPClient(ctx, s.http), oauthCfg, device)
+	tok, err := oidcclient.WaitForDeviceToken(oidcclient.WithHTTPClient(ctx, s.providerHTTP), oauthCfg, device)
 	switch {
 	case errors.Is(err, oidcclient.ErrExpired):
 		p.finish(nil, fmt.Errorf("%w: %s", ErrSignInExpired, u.Host()))

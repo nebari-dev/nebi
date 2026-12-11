@@ -9,7 +9,9 @@ import (
 // formsManifest uses every dependency form of pixi.toml that
 // ParseManifest reads. pixi 0.82.1 and 0.86.0 both load it (checked with
 // `pixi workspace platform list`; conda source dependencies need the
-// pixi-build preview).
+// pixi-build preview). With that preview, both refuse a top-level
+// [host-dependencies] table, so TestParseManifestUnreadTables covers that
+// one in a manifest without it.
 const formsManifest = `"$schema" = "https://pixi.sh/latest/schema/manifest/schema.json"
 
 [workspace]
@@ -47,9 +49,6 @@ gitrev = { git = "https://github.com/kjd/idna.git", rev = "729225d" }
 urlpy = { url = "https://files.pythonhosted.org/packages/six-1.17.0-py2.py3-none-any.whl" }
 Some_Name = "*"
 
-[host-dependencies]
-setuptools = "*"
-
 [target.linux-64.dependencies]
 glibc = "*"
 
@@ -78,6 +77,19 @@ no-build-isolation = ["x"]
 
 [tool.other]
 setting = true
+`
+
+// hostDependenciesManifest has top-level host and build dependencies,
+// which pixi 0.82.1 and 0.86.0 load without the pixi-build preview.
+const hostDependenciesManifest = `[workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[host-dependencies]
+setuptools = "*"
+
+[build-dependencies]
+cmake = "*"
 `
 
 func TestParseManifestSpecification(t *testing.T) {
@@ -126,7 +138,7 @@ func TestParseManifestSpecification(t *testing.T) {
 	}
 
 	wantUnread := []string{
-		"activation", "environments", "feature.test", "host-dependencies", "pypi-options",
+		"activation", "environments", "feature.test", "pypi-options",
 		"system-requirements", "target.linux-64", "target.unix", "tasks", "tool", "workspace.pypi-options",
 	}
 	if !reflect.DeepEqual(m.UnreadTables, wantUnread) {
@@ -139,7 +151,8 @@ func TestParseManifestUnreadTables(t *testing.T) {
 		content string
 		want    []string
 	}{
-		"nothing else": {"[workspace]\nchannels = [\"conda-forge\"]\nplatforms = [\"linux-64\"]\n[dependencies]\npython = \"*\"\n", []string{}},
+		"nothing else":                {"[workspace]\nchannels = [\"conda-forge\"]\nplatforms = [\"linux-64\"]\n[dependencies]\npython = \"*\"\n", []string{}},
+		"host and build dependencies": {hostDependenciesManifest, []string{"build-dependencies", "host-dependencies"}},
 		"empty tables are not listed": {
 			"[workspace]\nplatforms = []\n[tasks]\n[feature.x]\n[environments]\n[dependencies]\n[pypi-dependencies]\n",
 			[]string{},

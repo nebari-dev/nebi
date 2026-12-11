@@ -275,6 +275,8 @@ func (s *Service) storeConnection(ctx context.Context, conn *Connection, cred *c
 	}
 	if from == nil {
 		s.dropSignIn()
+	} else {
+		s.markStored(from)
 	}
 	return nil
 }

@@ -478,3 +478,63 @@ func TestSignInRefusesUnsafeDeviceAuthorization(t *testing.T) {
 		})
 	}
 }
+
+// TestCancelSignInAfterApproval: a cancel that comes after the sign-in's
+// connection was stored says so, with ErrSignInApproved, and keeps the
+// connection and the outcome, also while the sign-in is still finishing.
+func TestCancelSignInAfterApproval(t *testing.T) {
+	t.Parallel()
+	ts := newTestServer(t, apigen.AuthTypeOIDC)
+
+	t.Run("finished", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		ctx := ctxT(t)
+		signIn, err := h.svc.StartSignIn(ctx, ts.URL())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ts.idp.ApproveDevice(signIn.UserCode, alice); err != nil {
+			t.Fatal(err)
+		}
+		conn, err := h.svc.WaitSignIn(ctx, signIn.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mustErr(t, h.svc.CancelSignIn(ctx, signIn.ID), ErrSignInApproved)
+		again, err := h.svc.WaitSignIn(ctx, signIn.ID)
+		if err != nil || again.ID != conn.ID || h.row().ID != conn.ID {
+			t.Fatalf("after the cancel: %s, %v", describe(again), err)
+		}
+	})
+
+	// The connection is stored and the sign-in is still refreshing the
+	// project list when the cancel comes.
+	t.Run("finishing", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t)
+		ctx := ctxT(t)
+		refreshing := make(chan struct{})
+		release := make(chan struct{})
+		h.svc.refreshProjects = func(context.Context) error {
+			close(refreshing)
+			<-release
+			return nil
+		}
+		signIn, err := h.svc.StartSignIn(ctx, ts.URL())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ts.idp.ApproveDevice(signIn.UserCode, alice); err != nil {
+			t.Fatal(err)
+		}
+		wait(t, refreshing, "the sign-in to store its connection")
+		cancelErr := h.svc.CancelSignIn(ctx, signIn.ID)
+		close(release)
+		mustErr(t, cancelErr, ErrSignInApproved)
+		conn, err := h.svc.WaitSignIn(ctx, signIn.ID)
+		if err != nil || h.row().ID != conn.ID {
+			t.Fatalf("after the cancel: %s, %v", describe(conn), err)
+		}
+	})
+}

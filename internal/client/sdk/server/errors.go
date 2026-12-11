@@ -47,6 +47,9 @@ var (
 	ErrSignInDenied = errors.New("the sign-in was refused")
 	// ErrSignInExpired: the code expired before the user approved it.
 	ErrSignInExpired = errors.New("the sign-in code expired before it was approved")
+	// ErrSignInApproved: CancelSignIn came too late. The sign-in was
+	// approved and its connection is stored, and kept.
+	ErrSignInApproved = errors.New("the sign-in was already approved, and the connection is stored")
 )
 
 // ServerError is an answer of the server with a status of 400 or more that

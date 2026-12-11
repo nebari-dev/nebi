@@ -33,6 +33,9 @@ type SignIn struct {
 type pendingSignIn struct {
 	SignIn
 	cancel context.CancelFunc
+	// stored is set, under Service.signInMu, once the sign-in's connection
+	// is stored: from then on it cannot be cancelled.
+	stored bool
 
 	once sync.Once
 	done chan struct{}
@@ -230,20 +233,44 @@ func (s *Service) WaitSignIn(ctx context.Context, id uuid.UUID) (*Connection, er
 	}
 }
 
-// CancelSignIn drops a pending sign-in. A caller waiting for it gets
-// ErrSignInNotFound. A sign-in that was already approved keeps its
-// connection. It returns ErrSignInNotFound when no sign-in has that ID.
-func (s *Service) CancelSignIn(_ context.Context, id uuid.UUID) error {
+// CancelSignIn drops a pending sign-in: a caller waiting for it gets
+// ErrSignInNotFound, and approving its code afterwards stores nothing. A
+// sign-in whose connection is being stored is waited for, so the answer
+// is the truth: it returns ErrSignInApproved, and drops nothing, when the
+// sign-in was approved and its connection stored, which it keeps;
+// WaitSignIn then still returns that connection. It returns
+// ErrSignInNotFound when no sign-in has that ID, and ctx's error when ctx
+// ends while it waits for a store.
+func (s *Service) CancelSignIn(ctx context.Context, id uuid.UUID) error {
+	// storeConnection checks that its sign-in is pending and stores the
+	// connection under connMu: holding it, the sign-in is either stored or
+	// not stored yet, and then never will be once it is dropped.
+	if err := s.connMu.lock(ctx); err != nil {
+		return err
+	}
+	defer s.connMu.unlock()
 	s.signInMu.Lock()
 	p := s.signIn
-	if p == nil || p.ID != id {
+	switch {
+	case p == nil || p.ID != id:
 		s.signInMu.Unlock()
 		return ErrSignInNotFound
+	case p.stored:
+		s.signInMu.Unlock()
+		return ErrSignInApproved
 	}
 	s.signIn = nil
 	s.signInMu.Unlock()
 	p.drop()
 	return nil
+}
+
+// markStored records that p's connection is stored. s.connMu must be
+// held.
+func (s *Service) markStored(p *pendingSignIn) {
+	s.signInMu.Lock()
+	defer s.signInMu.Unlock()
+	p.stored = true
 }
 
 // dropSignIn drops the pending sign-in, if there is one. A caller waiting

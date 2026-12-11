@@ -126,9 +126,13 @@ func newService(ctx context.Context, owner *jobs.Owner) (_ *service, err error) 
 		// A project's publications and server links go in the
 		// transaction that deletes the project, and a version's
 		// publications in the one that deletes it, which a published
-		// version needs confirmed. A version on a server is not deleted.
+		// version needs confirmed. A version on a server is not deleted, and
+		// that check runs first: a version that is on a server and published
+		// is refused as on the server, so the user is not asked to unpublish a
+		// version that then cannot be deleted (unpublishing cannot be undone).
+		// TestDeleteChecksServerFirst tests the order.
 		DeleteHooks:         []local.DeleteHook{registry.DeletePublications, sdkserver.DeleteLinks},
-		VersionDeleteChecks: []local.VersionDeleteCheck{registry.CheckVersionDelete, sdkserver.CheckVersionDelete},
+		VersionDeleteChecks: []local.VersionDeleteCheck{sdkserver.CheckVersionDelete, registry.CheckVersionDelete},
 		VersionHooks:        []local.VersionHook{registry.MovePublications, sdkserver.VersionChanged},
 	})
 	if err != nil {

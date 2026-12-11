@@ -98,7 +98,7 @@ func testOptionsDB(t *testing.T, runnerOpts jobs.Options, pixi local.PixiRunner,
 	t.Cleanup(runner.Close)
 	svc, err := local.New(local.Options{DB: db, Jobs: runner, Pixi: pixi, DataDir: t.TempDir(), ProjectsDir: t.TempDir(),
 		DeleteHooks:         []local.DeleteHook{registry.DeletePublications, sdkserver.DeleteLinks},
-		VersionDeleteChecks: []local.VersionDeleteCheck{registry.CheckVersionDelete, sdkserver.CheckVersionDelete},
+		VersionDeleteChecks: []local.VersionDeleteCheck{sdkserver.CheckVersionDelete, registry.CheckVersionDelete},
 		VersionHooks:        []local.VersionHook{registry.MovePublications, sdkserver.VersionChanged}})
 	if err != nil {
 		t.Fatal(err)

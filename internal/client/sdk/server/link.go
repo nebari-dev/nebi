@@ -759,7 +759,11 @@ func DeleteLinks(tx *gorm.DB, projectID uuid.UUID) error {
 // bring it back (assumption 38 of
 // https://github.com/nebari-dev/nebi/issues/733). Removing the link lifts
 // the rule. It is a local.VersionDeleteCheck: the composition roots pass it
-// in local.Options.VersionDeleteChecks.
+// in local.Options.VersionDeleteChecks, before registry.CheckVersionDelete.
+// That order matters: a version that is on a server and published must be
+// refused as on the server, or the UI and the CLI would have the user
+// unpublish it (assumption 39), which cannot be undone, and then still
+// refuse the delete.
 func CheckVersionDelete(tx *gorm.DB, req local.DeleteVersionRequest) error {
 	var urls []string
 	err := tx.Model(&ProjectLink{}).

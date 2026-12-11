@@ -161,10 +161,30 @@ jobs:
         with:
           version: ${{ steps.tool_versions.outputs.GOLANGCI_LINT_VERSION }}
 
+  # The team server's tests (internal/server,
+  # https://github.com/nebari-dev/nebi/issues/737) run against SQLite and
+  # against this Postgres, through internal/server/core/coretest. The image
+  # is the one docker-compose.yml deploys. NEBI_TEST_POSTGRES_REQUIRED makes
+  # a missing or unreachable Postgres a failure instead of a skip.
   backend-test:
     name: Backend / Test
     runs-on: ubuntu-latest
     needs: frontend-build
+    services:
+      postgres:
+        image: postgres:18.4@sha256:3a82e1f56c8f0f5616a11103ac3d47e632c3938698946a7ad26da0df1334744a
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      NEBI_TEST_POSTGRES_DSN: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
+      NEBI_TEST_POSTGRES_REQUIRED: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

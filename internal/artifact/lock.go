@@ -219,8 +219,16 @@ func selectorKey(conda, condaSource, pypi *string) (string, bool) {
 // *LockVersionError, and a lock that cannot be read returns an error
 // wrapping ErrInvalidLock. Neither is ever read as an empty package list.
 //
-// The work is linear in the size of the lock: one YAML decode, then map
-// lookups per package.
+// The work after the YAML decode is linear in the number of packages: map
+// lookups per package. The decode is not linear for every input: yaml.v3
+// checks each key of a mapping against the keys before it, so a lock made
+// up with one mapping of many keys takes far longer than a real lock of
+// the same size (about 1 s for 256 KiB and 20 to 40 s for 1 MiB of
+// "kN: 1" lines, where a real 4 MiB lock takes well under a second).
+// Real locks are several MiB, so a bound on the size alone does not make
+// ReadLock safe for a lock from someone else, such as one pushed to the
+// server: that would also need a bound on the keys of a mapping, checked
+// before the decode. The client reads its own locks.
 func ReadLock(content, platform string) (*Lock, error) {
 	var header rawLockHeader
 	dec := yaml.NewDecoder(strings.NewReader(content))

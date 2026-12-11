@@ -1168,7 +1168,8 @@ components:
           not from the server's identity provider. The response carries
           `WWW-Authenticate: Bearer`.
         - `identity_provider_unavailable` (503): the server has not reached
-          its identity provider yet.
+          its identity provider yet, or cannot fetch the signing key a
+          token needs from it.
         - `database_unavailable` (503): the server's database does not
           answer.
         - `forbidden` (403): the caller's role on the project is too low, or

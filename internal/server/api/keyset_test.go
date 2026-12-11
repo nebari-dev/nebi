@@ -276,3 +276,105 @@ func TestKeyRotation(t *testing.T) {
 		}
 	})
 }
+
+// logCount counts the log lines with the level whose message starts with
+// msg.
+func logCount(t *testing.T, srv *servertest.Server, level, msg string) int {
+	t.Helper()
+	n := 0
+	for line := range strings.Lines(srv.Logs()) {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			t.Fatal(err)
+		}
+		if text, _ := m["msg"].(string); m["level"] == level && strings.HasPrefix(text, msg) {
+			n++
+		}
+	}
+	return n
+}
+
+// TestSigningKeysUnreachable checks a provider whose keys cannot be
+// fetched after discovery succeeded, as in an outage, or when the
+// discovery document's jwks_uri names a host the server cannot reach: a
+// valid token is a 503 identity_provider_unavailable, not a 401, the
+// failed fetch is a warning logged once per interval, and tokens are taken
+// again once a fetch succeeds.
+func TestSigningKeysUnreachable(t *testing.T) {
+	const warning = "cannot fetch the identity provider's signing keys"
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		t.Parallel()
+		srv, kt := startWithKeyTransport(t, d)
+		kt.fail.Store(true)
+		if !srv.API.Ready() {
+			t.Fatal("not ready after discovery")
+		}
+
+		token := srv.Token("olga")
+		wantError(t, "a valid token while the keys cannot be fetched", call(t, srv, http.MethodGet, "/auth/me", token),
+			http.StatusServiceUnavailable, apigen.ErrorCodeIdentityProviderUnavailable)
+		tokens := make([]string, 16)
+		for i := range tokens {
+			tokens[i] = srv.Token(fmt.Sprintf("user%d", i))
+		}
+		for i, status := range requestAll(t, srv, tokens) {
+			if status != http.StatusServiceUnavailable {
+				t.Errorf("valid token %d within the interval: %d, want 503", i, status)
+			}
+		}
+		if got := kt.fetches.Load(); got != 1 {
+			t.Errorf("%d fetches of the keys within the interval, want 1", got)
+		}
+		if got := logCount(t, srv, "WARN", warning); got != 1 {
+			t.Errorf("%d warnings within the interval, want 1:\n%s", got, srv.Logs())
+		}
+		// A token that is not one is still a 401.
+		wantError(t, "a malformed token", call(t, srv, http.MethodGet, "/auth/me", "not-a-jwt"),
+			http.StatusUnauthorized, apigen.ErrorCodeUnauthorized)
+
+		// Each interval allows one more attempt, and one more warning.
+		srv.Clock.Advance(keyRefetchInterval)
+		wantError(t, "a valid token in the next interval", call(t, srv, http.MethodGet, "/auth/me", token),
+			http.StatusServiceUnavailable, apigen.ErrorCodeIdentityProviderUnavailable)
+		if got, warned := kt.fetches.Load(), logCount(t, srv, "WARN", warning); got != 2 || warned != 2 {
+			t.Errorf("%d fetches and %d warnings after two intervals, want 2 and 2", got, warned)
+		}
+
+		// The keys can be fetched again: still a 503 until the interval
+		// has passed, then the token is taken.
+		kt.fail.Store(false)
+		wantError(t, "a valid token once the keys are back, within the interval", call(t, srv, http.MethodGet, "/auth/me", token),
+			http.StatusServiceUnavailable, apigen.ErrorCodeIdentityProviderUnavailable)
+		srv.Clock.Advance(keyRefetchInterval)
+		if r := call(t, srv, http.MethodGet, "/auth/me", token); !passed(r) {
+			t.Fatalf("a valid token once the keys are back: %d %s", r.status, r.body)
+		}
+		if logCount(t, srv, "INFO", "fetched the identity provider's signing keys again") != 1 {
+			t.Error("the recovery is not logged")
+		}
+
+		// With the keys known, an outage does not refuse tokens signed with
+		// them, and a forged one is still a 401, all without a fetch.
+		kt.fail.Store(true)
+		before := kt.fetches.Load()
+		srv.Clock.Advance(keyRefetchInterval)
+		if r := call(t, srv, http.MethodGet, "/auth/me", srv.Token("pia")); !passed(r) {
+			t.Fatalf("a valid token with a known key during an outage: %d %s", r.status, r.body)
+		}
+		wantError(t, "a forged token with a known key ID during an outage", call(t, srv, http.MethodGet, "/auth/me", tampered(srv, token, "mallory")),
+			http.StatusUnauthorized, apigen.ErrorCodeUnauthorized)
+		if got := kt.fetches.Load() - before; got != 0 {
+			t.Errorf("%d fetches for tokens with a known key ID", got)
+		}
+		// A key the server does not have needs a fetch, which fails: 503.
+		rotated := kt.addKey(t, "rotated")
+		wantError(t, "a token with a new key during an outage", call(t, srv, http.MethodGet, "/auth/me", signedToken(t, srv, rotated, "rotated", "olga")),
+			http.StatusServiceUnavailable, apigen.ErrorCodeIdentityProviderUnavailable)
+
+		for _, tok := range append(tokens, token) {
+			if strings.Contains(srv.Logs(), tok) {
+				t.Fatal("the log holds a token")
+			}
+		}
+	})
+}

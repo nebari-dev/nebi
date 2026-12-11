@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/sync/singleflight"
 
+	"github.com/nebari-dev/nebi/internal/server/api/apigen"
 	"github.com/nebari-dev/nebi/internal/server/core"
 )
 
@@ -51,6 +52,16 @@ func (a *noAuth) authenticate(r *http.Request) (core.Caller, error) {
 // start has nothing to run. Server.Start logs that authentication is
 // disabled.
 func (a *noAuth) start(context.Context) {}
+
+// errSigningKeysUnavailable refuses a token the server cannot verify
+// because it cannot fetch the identity provider's keys: the provider, or
+// the jwks_uri of its discovery document, cannot be reached. It is not
+// the client's fault, so it is not a 401, which a client reads as "sign in
+// again".
+var errSigningKeysUnavailable = &apiError{
+	status: http.StatusServiceUnavailable, code: apigen.ErrorCodeIdentityProviderUnavailable,
+	message: "the server cannot fetch its identity provider's signing keys",
+}
 
 // The sign-in rules.
 const (
@@ -143,7 +154,16 @@ func (a *oidcAuth) authenticate(r *http.Request) (core.Caller, error) {
 // with core.SignIn and remembers it until claimsTTL has passed or it
 // expires, whichever is first.
 func (a *oidcAuth) signIn(ctx context.Context, verifier *oidc.IDTokenVerifier, raw string, key [sha256.Size]byte) (core.Caller, error) {
-	token, err := verifier.Verify(ctx, raw)
+	// go-oidc wraps the key set's error in text, so the key set records
+	// a failed fetch of the keys here instead.
+	var keysErr error
+	token, err := verifier.Verify(withKeyFetchError(ctx, &keysErr), raw)
+	if keysErr != nil {
+		// keySet logged the failed fetch, at most once per
+		// keyRefetchInterval.
+		a.logger.Debug("request not authenticated: the identity provider's signing keys cannot be fetched", "reason", keysErr)
+		return core.Caller{}, errSigningKeysUnavailable
+	}
 	if err != nil {
 		a.logger.Debug("request not authenticated", "reason", err)
 		return core.Caller{}, errUnauthorized
@@ -265,7 +285,7 @@ func (a *oidcAuth) discover(ctx context.Context) error {
 		return errors.New("the discovery document has no jwks_uri")
 	}
 	algs := signingAlgs(doc.Algorithms)
-	keys := newKeySet(ctx, doc.JWKSURL, client, algs, a.now)
+	keys := newKeySet(ctx, doc.JWKSURL, client, algs, a.now, a.logger)
 	a.verifier.Store(oidc.NewVerifier(a.opts.IssuerURL, keys, &oidc.Config{
 		ClientID:             a.opts.ClientID,
 		SupportedSigningAlgs: algs,

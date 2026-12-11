@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"slices"
 	"sync"
@@ -63,14 +64,20 @@ var errKeyNotFound = errors.New("no signing key of the identity provider verifie
 //     which is how a key the provider has rotated in is learnt. A fetch
 //     runs at most once per keyRefetchInterval, and requests that need one
 //     at the same time share it.
+//   - A fetch that fails is logged as a warning, so at most once per
+//     keyRefetchInterval, and the token that needed it is refused with a
+//     503 identity_provider_unavailable, as is every token that needs a
+//     key the server does not have until a fetch succeeds. Tokens signed
+//     with a key the server has are still taken.
 type keySet struct {
 	url    string
 	client *http.Client
 	// ctx lives as long as the server: a fetch is shared by requests, so
 	// it does not run on any one of theirs.
-	ctx  context.Context
-	algs []jose.SignatureAlgorithm
-	now  func() time.Time
+	ctx    context.Context
+	algs   []jose.SignatureAlgorithm
+	now    func() time.Time
+	logger *slog.Logger
 
 	// flight makes requests that need a fetch at the same time share it.
 	flight singleflight.Group
@@ -84,8 +91,8 @@ type keySet struct {
 	fetchErr error
 }
 
-func newKeySet(ctx context.Context, url string, client *http.Client, algs []string, now func() time.Time) *keySet {
-	k := &keySet{url: url, client: client, ctx: ctx, now: now}
+func newKeySet(ctx context.Context, url string, client *http.Client, algs []string, now func() time.Time, logger *slog.Logger) *keySet {
+	k := &keySet{url: url, client: client, ctx: ctx, now: now, logger: logger}
 	for _, a := range algs {
 		k.algs = append(k.algs, jose.SignatureAlgorithm(a))
 	}
@@ -96,10 +103,22 @@ func newKeySet(ctx context.Context, url string, client *http.Client, algs []stri
 	return k
 }
 
+// keyFetchErrorKey is the context key of withKeyFetchError.
+type keyFetchErrorKey struct{}
+
+// withKeyFetchError returns a context in which VerifySignature sets *dst
+// when the keys a token needs cannot be fetched. go-oidc's Verify passes
+// on the context and wraps the key set's error in text, so this is how its
+// caller tells an unreachable provider from a bad token.
+func withKeyFetchError(ctx context.Context, dst *error) context.Context {
+	return context.WithValue(ctx, keyFetchErrorKey{}, dst)
+}
+
 // VerifySignature returns the token's payload when its signature verifies
 // with one of the provider's keys. The verifier calls it after checking
-// the token's algorithm against the provider's.
-func (k *keySet) VerifySignature(_ context.Context, jwt string) ([]byte, error) {
+// the token's algorithm against the provider's. When the keys the token
+// needs cannot be fetched, it also sets the error of withKeyFetchError.
+func (k *keySet) VerifySignature(ctx context.Context, jwt string) ([]byte, error) {
 	jws, err := jose.ParseSigned(jwt, k.algs)
 	if err != nil {
 		return nil, fmt.Errorf("malformed token: %w", err)
@@ -123,6 +142,9 @@ func (k *keySet) VerifySignature(_ context.Context, jwt string) ([]byte, error) 
 	}
 	keys, err = k.refresh()
 	if err != nil {
+		if dst, ok := ctx.Value(keyFetchErrorKey{}).(*error); ok {
+			*dst = err
+		}
 		return nil, err
 	}
 	if payload, ok := verifyWith(jws, keysFor(keys, kid)); ok {
@@ -173,10 +195,16 @@ func (k *keySet) refresh() ([]jose.JSONWebKey, error) {
 
 		k.mu.Lock()
 		defer k.mu.Unlock()
+		failedBefore := k.fetchErr != nil
 		k.fetchedAt = k.now()
 		k.fetchErr = err
 		if err != nil {
+			k.logger.Warn("cannot fetch the identity provider's signing keys; tokens signed with a key the server does not have answer 503",
+				"jwks_uri", k.url, "error", err, "retry_after", keyRefetchInterval)
 			return k.keys, err
+		}
+		if failedBefore {
+			k.logger.Info("fetched the identity provider's signing keys again", "jwks_uri", k.url)
 		}
 		k.keys = keys
 		return keys, nil

@@ -34,6 +34,11 @@ type errorMapping struct {
 	// Details returns the details of a matched error, such as the job IDs
 	// of a *local.BusyError, found with errors.As. Optional.
 	Details func(err error) map[string]any
+	// Match, when set, decides whether err matches in place of
+	// errors.Is(err, Err), for an error matched by its type with errors.As,
+	// such as *sdkserver.ServerError. Err then only names the mapping.
+	// Optional.
+	Match func(err error) bool
 }
 
 // errorMap maps the errors handlers return to statuses and codes. It is
@@ -68,17 +73,17 @@ func newErrorMap(mappings []errorMapping) errorMap {
 }
 
 // resolve returns the status and body for err. An *Error is used as it is;
-// otherwise the first registered mapping that matches err with errors.Is
-// gives the status and code, and the message is err's text. Any other
-// error is a 500 with a generic message, so internal detail does not leak;
-// the caller logs it.
+// otherwise the first registered mapping that matches err, with errors.Is
+// or its Match, gives the status and code, and the message is err's text.
+// Any other error is a 500 with a generic message, so internal detail does
+// not leak; the caller logs it.
 func (m errorMap) resolve(err error) (int, api.ErrorBody) {
 	var apiErr *Error
 	if errors.As(err, &apiErr) {
 		return apiErr.Status, api.ErrorBody{Code: apiErr.Code, Message: apiErr.Message, Details: nonNil(apiErr.Details)}
 	}
 	for _, mp := range m.mappings {
-		if !errors.Is(err, mp.Err) {
+		if !mp.matches(err) {
 			continue
 		}
 		var details map[string]any
@@ -88,6 +93,14 @@ func (m errorMap) resolve(err error) (int, api.ErrorBody) {
 		return mp.Status, api.ErrorBody{Code: mp.Code, Message: err.Error(), Details: nonNil(details)}
 	}
 	return http.StatusInternalServerError, api.ErrorBody{Code: api.CodeInternal, Message: "internal error", Details: map[string]any{}}
+}
+
+// matches reports whether err is mp's error.
+func (mp errorMapping) matches(err error) bool {
+	if mp.Match != nil {
+		return mp.Match(err)
+	}
+	return errors.Is(err, mp.Err)
 }
 
 // invalidParameter is the error for a query parameter or header value the

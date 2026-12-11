@@ -7,6 +7,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
+	sdkserver "github.com/nebari-dev/nebi/internal/client/sdk/server"
 	"github.com/nebari-dev/nebi/internal/client/secrets"
 )
 
@@ -65,6 +66,15 @@ func (s *server) routes(r *router) {
 	r.handle(http.MethodPost, "/projects/import-from-registry", s.projectImportFromRegistry)
 	r.handle(http.MethodGet, "/registries/{id}/repositories", s.registryRepositories)
 	r.handle(http.MethodGet, "/registries/{id}/tags", s.registryTags)
+
+	r.handle(http.MethodPost, "/server/probe", s.serverProbe)
+	r.handle(http.MethodPost, "/server/connect", s.serverConnect)
+	r.handle(http.MethodPost, "/server/sign-ins", s.signInStart)
+	r.handle(http.MethodGet, "/server/sign-ins/{id}", s.signInGet)
+	r.handle(http.MethodDelete, "/server/sign-ins/{id}", s.signInCancel)
+	r.handle(http.MethodGet, "/server", s.serverGet)
+	r.handle(http.MethodPost, "/server/verify", s.serverVerify)
+	r.handle(http.MethodDelete, "/server", s.serverDisconnect)
 }
 
 // errorTable maps every SDK error the handlers return to a status and a
@@ -132,4 +142,25 @@ var errorTable = []errorMapping{
 	// fault, as an unreachable registry is.
 	{Err: registry.ErrBundleCorrupt, Status: http.StatusBadGateway, Code: api.CodeBundleCorrupt},
 	{Err: registry.ErrBrowseUnsupported, Status: http.StatusConflict, Code: api.CodeBrowseUnsupported},
+
+	// The server connection. A server that refuses credentials is a 409,
+	// as a registry that does is: a 401 means the caller's session token
+	// is bad.
+	{Err: sdkserver.ErrNotConnected, Status: http.StatusConflict, Code: api.CodeNotConnected},
+	{Err: sdkserver.ErrInvalidURL, Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidServerURL},
+	{Err: sdkserver.ErrUnreachable, Status: http.StatusBadGateway, Code: api.CodeServerUnreachable},
+	// The SDK reports most error answers of a server as unsupported, with
+	// the answer: the details then name it, as for server_error.
+	{Err: sdkserver.ErrUnsupportedServer, Status: http.StatusBadGateway, Code: api.CodeUnsupportedServer, Details: serverErrorDetails},
+	{Err: sdkserver.ErrAuthRequired, Status: http.StatusConflict, Code: api.CodeServerAuthRequired},
+	{Err: sdkserver.ErrAuthNotSupported, Status: http.StatusConflict, Code: api.CodeServerAuthNotSupported},
+	{Err: sdkserver.ErrAuthFailed, Status: http.StatusConflict, Code: api.CodeServerAuthFailed},
+	{Err: sdkserver.ErrAuthExpired, Status: http.StatusConflict, Code: api.CodeServerAuthExpired},
+	{Err: sdkserver.ErrSignInNotFound, Status: http.StatusNotFound, Code: api.CodeSignInNotFound},
+	{Err: sdkserver.ErrSignInDenied, Status: http.StatusConflict, Code: api.CodeSignInDenied},
+	{Err: sdkserver.ErrSignInExpired, Status: http.StatusConflict, Code: api.CodeSignInExpired},
+	// An error answer of the server that none of the errors above names,
+	// such as a 500: the server's fault, as an unreachable server is. It
+	// comes last, so a typed error that carries one is mapped by its type.
+	{Err: errServerAnswered, Match: isServerError, Status: http.StatusBadGateway, Code: api.CodeServerError, Details: serverErrorDetails},
 }

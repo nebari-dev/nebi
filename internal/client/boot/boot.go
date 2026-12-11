@@ -18,11 +18,14 @@
 //     before the database is touched, and finds pixi (FindPixi) unless
 //     Options.PixiPath names it.
 //  5. It opens nebi-client.db in the data directory, creating it if
-//     missing, and runs local.Migrate and registry.Migrate.
+//     missing, and runs local.Migrate, registry.Migrate and the server
+//     SDK's Migrate.
 //  6. It builds the job runner, the PixiRunner, the local.Service, the
-//     secret store (setup.OpenSecretStore) and the registry.Service. A
+//     secret store (setup.OpenSecretStore), the registry.Service and the
+//     server SDK's Service, which share the secret store. A
 //     NEBI_SECRETS_KEY that cannot be used is logged and does not stop the
-//     start: the registry requests that need a secret report it.
+//     start: the registry and server requests that need a secret report
+//     it.
 //  7. It runs RecoverDeletes, RecoverInPlaceSolves, RecoverImports and
 //     RecoverPublications. A CLI command that takes the owner lock runs
 //     them too (internal/client/cli), RecoverPublications only once it
@@ -58,6 +61,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/sdk/exec"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
+	sdkserver "github.com/nebari-dev/nebi/internal/client/sdk/server"
 	"github.com/nebari-dev/nebi/internal/client/server"
 	"github.com/nebari-dev/nebi/internal/client/setup"
 	"github.com/nebari-dev/nebi/internal/client/ui"
@@ -136,6 +140,7 @@ type Instance struct {
 	runner *jobs.Memory
 	svc    *local.Service
 	regs   *registry.Service
+	conn   *sdkserver.Service
 
 	listener  net.Listener
 	server    *http.Server
@@ -256,6 +261,9 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 	if err := registry.Migrate(inst.db); err != nil {
 		return nil, fmt.Errorf("migrating %s: %w", dbPath, err)
 	}
+	if err := sdkserver.Migrate(inst.db); err != nil {
+		return nil, fmt.Errorf("migrating %s: %w", dbPath, err)
+	}
 	step("database")
 
 	// 6. The runner, pixi and the SDKs. A project's publications go in
@@ -280,9 +288,18 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 	}
 	secretStore, keyErr := setup.OpenSecretStore(owner.Dir())
 	if keyErr != nil {
-		opts.Logger.Warn("registry passwords cannot be read or saved until "+setup.EnvSecretsKey+" is fixed", "error", keyErr)
+		opts.Logger.Warn("registry passwords and server tokens cannot be read or saved until "+setup.EnvSecretsKey+" is fixed", "error", keyErr)
 	}
 	if inst.regs, err = registry.New(registry.Options{
+		DB:      inst.db,
+		Local:   inst.svc,
+		Secrets: secretStore,
+	}); err != nil {
+		return nil, err
+	}
+	// The roots pass the SDKs no HTTP client: the server SDK's default
+	// has a timeout, and goes through the environment's proxy settings.
+	if inst.conn, err = sdkserver.New(sdkserver.Options{
 		DB:      inst.db,
 		Local:   inst.svc,
 		Secrets: secretStore,
@@ -299,6 +316,7 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 		Service:      inst.svc,
 		Jobs:         inst.runner,
 		Registries:   inst.regs,
+		Server:       inst.conn,
 		Logger:       opts.Logger,
 		Version:      opts.Version,
 		FolderPicker: opts.FolderPicker,

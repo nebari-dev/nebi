@@ -21,6 +21,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
+	sdkserver "github.com/nebari-dev/nebi/internal/client/sdk/server"
 	"github.com/nebari-dev/nebi/internal/client/secrets"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -80,6 +81,9 @@ func testOptionsFull(t *testing.T, runnerOpts jobs.Options, pixi local.PixiRunne
 	if err := registry.Migrate(db); err != nil {
 		t.Fatal(err)
 	}
+	if err := sdkserver.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
 	runner := jobs.NewMemory(runnerOpts)
 	t.Cleanup(runner.Close)
 	svc, err := local.New(local.Options{DB: db, Jobs: runner, Pixi: pixi, DataDir: t.TempDir(), ProjectsDir: t.TempDir(),
@@ -94,7 +98,11 @@ func testOptionsFull(t *testing.T, runnerOpts jobs.Options, pixi local.PixiRunne
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Options{Service: svc, Jobs: runner, Registries: regs,
+	conn, err := sdkserver.New(sdkserver.Options{DB: db, Local: svc, Secrets: secretStore})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Options{Service: svc, Jobs: runner, Registries: regs, Server: conn,
 		Logger: testLogger(), Version: VersionInfo{NebiVersion: "1.2.3", Commit: "abc123"}}
 }
 
@@ -170,6 +178,7 @@ func TestNewRequiresDependencies(t *testing.T) {
 		"service":    func(o *Options) { o.Service = nil },
 		"jobs":       func(o *Options) { o.Jobs = nil },
 		"registries": func(o *Options) { o.Registries = nil },
+		"server":     func(o *Options) { o.Server = nil },
 		"version":    func(o *Options) { o.Version.NebiVersion = "" },
 	} {
 		opts := full

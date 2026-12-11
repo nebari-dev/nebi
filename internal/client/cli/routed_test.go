@@ -23,6 +23,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
+	sdkserver "github.com/nebari-dev/nebi/internal/client/sdk/server"
 	"github.com/nebari-dev/nebi/internal/client/server"
 	"github.com/nebari-dev/nebi/internal/client/setup"
 	"github.com/zalando/go-keyring"
@@ -170,6 +171,10 @@ func runOwnerHelper() error {
 		return err
 	}
 
+	if err := sdkserver.Migrate(db); err != nil {
+		return err
+	}
+
 	runner := jobs.NewMemory(jobs.Options{})
 	defer runner.Close()
 
@@ -189,7 +194,12 @@ func runOwnerHelper() error {
 		return err
 	}
 
-	h, err := server.New(server.Options{Service: svc, Jobs: runner, Registries: regs,
+	conn, err := sdkserver.New(sdkserver.Options{DB: db, Local: svc, Secrets: secrets})
+	if err != nil {
+		return err
+	}
+
+	h, err := server.New(server.Options{Service: svc, Jobs: runner, Registries: regs, Server: conn,
 		Version: server.VersionInfo{NebiVersion: "test"}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		return err

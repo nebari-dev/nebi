@@ -88,8 +88,8 @@ func TestOpenAPISpecJobEnums(t *testing.T) {
 }
 
 // A secret is write-only, and no example in the spec holds one: the secret
-// fields of the registry requests have no example, and no response type
-// has a secret field.
+// fields of the registry requests and the token of a server connect have
+// no example, and no response type has a secret or token field.
 func TestOpenAPISpecHasNoSecretExample(t *testing.T) {
 	var spec struct {
 		Definitions map[string]struct {
@@ -106,6 +106,24 @@ func TestOpenAPISpecHasNoSecretExample(t *testing.T) {
 		}
 		if _, ok := secret["example"]; ok {
 			t.Errorf("the spec's %s.secret has an example", name)
+		}
+	}
+	token, ok := spec.Definitions["api.ConnectServerRequest"].Properties["token"]
+	if !ok {
+		t.Fatal("the spec's api.ConnectServerRequest has no token")
+	}
+	if _, ok := token["example"]; ok {
+		t.Error("the spec's api.ConnectServerRequest.token has an example")
+	}
+	for _, name := range []string{"api.ServerConnection", "api.ServerStatus", "api.SignIn", "api.SignInStatus", "api.ServerInfo"} {
+		def, ok := spec.Definitions[name]
+		if !ok {
+			t.Fatalf("the spec has no %s", name)
+		}
+		for prop := range def.Properties {
+			if strings.Contains(prop, "token") && prop != "token_expiry" {
+				t.Errorf("the response type %s has the field %s", name, prop)
+			}
 		}
 	}
 	for _, name := range []string{"api.Registry", "api.RegistryList"} {

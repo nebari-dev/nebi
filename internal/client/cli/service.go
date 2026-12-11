@@ -16,6 +16,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/sdk/exec"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
+	sdkserver "github.com/nebari-dev/nebi/internal/client/sdk/server"
 	"github.com/nebari-dev/nebi/internal/client/setup"
 )
 
@@ -96,6 +97,10 @@ func newService(ctx context.Context, owner *jobs.Owner) (_ *service, err error) 
 	}
 
 	if err := registry.Migrate(s.db); err != nil {
+		return nil, fmt.Errorf("migrating %s: %w", dbPath, err)
+	}
+
+	if err := sdkserver.Migrate(s.db); err != nil {
 		return nil, fmt.Errorf("migrating %s: %w", dbPath, err)
 	}
 

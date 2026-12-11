@@ -1,0 +1,456 @@
+package server
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nebari-dev/nebi/internal/client/api"
+	"github.com/nebari-dev/nebi/internal/client/jobs"
+	sdkserver "github.com/nebari-dev/nebi/internal/client/sdk/server"
+	"github.com/nebari-dev/nebi/internal/client/secrets"
+	"github.com/nebari-dev/nebi/internal/server/api/apigen"
+)
+
+// connectionKeys are the fields of a connection in a response: exactly
+// these, and never a token.
+var connectionKeys = []string{
+	"auth", "auth_expired", "connected_at", "email", "projects_synced_at", "signed_in_as",
+	"token_expiry", "unreachable_since", "url", "username", "verified_at",
+}
+
+// connectionHandler returns a handler over a fresh database whose server
+// SDK keeps its tokens in store.
+func connectionHandler(t *testing.T, store secrets.Store) http.Handler {
+	t.Helper()
+	return newHandler(t, testOptionsFull(t, jobs.Options{}, fakePixi{}, store, nil))
+}
+
+func postJSON(h http.Handler, path, body string) *httptest.ResponseRecorder {
+	return do(h, http.MethodPost, path, withBody(body))
+}
+
+// wantKeys fails the test unless the JSON object raw has exactly keys.
+func wantKeys(t *testing.T, raw json.RawMessage, keys []string) {
+	t.Helper()
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		t.Fatalf("%s is not an object: %v", raw, err)
+	}
+	got := slices.Sorted(maps.Keys(obj))
+	if !slices.Equal(got, keys) {
+		t.Fatalf("keys %v, want %v", got, keys)
+	}
+}
+
+func getServer(t *testing.T, h http.Handler) api.ServerStatus {
+	t.Helper()
+	return decodeResponse[api.ServerStatus](t, do(h, http.MethodGet, "/api/v1/server"), http.StatusOK)
+}
+
+func TestServerGetWithoutConnection(t *testing.T) {
+	h := connectionHandler(t, secrets.NewMemoryStore(secrets.KindKeyring))
+	rec := do(h, http.MethodGet, "/api/v1/server")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /server = %d %s", rec.Code, rec.Body)
+	}
+	if got := strings.TrimSpace(rec.Body.String()); got != `{"connection":null,"secret_store":"keyring"}` {
+		t.Fatalf("GET /server = %s", got)
+	}
+}
+
+func TestServerProbe(t *testing.T) {
+	h := connectionHandler(t, secrets.NewMemoryStore(secrets.KindKeyring))
+	none := newStandIn(t, apigen.AuthTypeNone)
+	oidcServer := newStandIn(t, apigen.AuthTypeOIDC)
+
+	for _, tt := range []struct {
+		url, auth string
+	}{{none.URL() + "/", "none"}, {strings.ToUpper(oidcServer.URL()), "oidc"}} {
+		info := decodeResponse[api.ServerInfo](t, postJSON(h, "/api/v1/server/probe", fmt.Sprintf(`{"url":%q}`, tt.url)), http.StatusOK)
+		if info.Auth != tt.auth || !strings.HasPrefix(info.URL, "http://127.0.0.1:") || strings.HasSuffix(info.URL, "/") {
+			t.Errorf("probe %s = %+v", tt.url, info)
+		}
+	}
+
+	wantError(t, postJSON(h, "/api/v1/server/probe", `{"url":"ftp://example.com"}`), http.StatusUnprocessableEntity, api.CodeInvalidServerURL)
+	wantError(t, postJSON(h, "/api/v1/server/probe", fmt.Sprintf(`{"url":%q}`, closedURL(t))), http.StatusBadGateway, api.CodeServerUnreachable)
+	wantError(t, postJSON(h, "/api/v1/server/probe", `{"url":"x","extra":1}`), http.StatusBadRequest, api.CodeInvalidBody)
+
+	// Probing stores nothing.
+	if st := getServer(t, h); st.Connection != nil {
+		t.Fatalf("a probe stored %+v", st.Connection)
+	}
+}
+
+func TestServerConnectVerifyDisconnect(t *testing.T) {
+	h := connectionHandler(t, secrets.NewMemoryStore(secrets.KindKeyring))
+	none := newStandIn(t, apigen.AuthTypeNone)
+
+	wantError(t, do(h, http.MethodPost, "/api/v1/server/verify"), http.StatusConflict, api.CodeNotConnected)
+	wantError(t, do(h, http.MethodDelete, "/api/v1/server"), http.StatusConflict, api.CodeNotConnected)
+
+	// A missing token connects with no credentials.
+	rec := postJSON(h, "/api/v1/server/connect", fmt.Sprintf(`{"url":%q}`, none.URL()))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("connect = %d %s", rec.Code, rec.Body)
+	}
+	wantKeys(t, rec.Body.Bytes(), connectionKeys)
+	conn := decodeResponse[api.ServerConnection](t, rec, http.StatusOK)
+	if conn.URL != none.URL() || conn.Auth != api.ServerAuthNone || conn.SignedInAs != "" || conn.AuthExpired || conn.ConnectedAt.IsZero() {
+		t.Fatalf("connect = %+v", conn)
+	}
+
+	// GET /server returns it, and makes no call to the server.
+	before := none.requests.Load()
+	rec = do(h, http.MethodGet, "/api/v1/server")
+	var raw struct {
+		Connection json.RawMessage `json:"connection"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	wantKeys(t, raw.Connection, connectionKeys)
+	if st := getServer(t, h); st.Connection == nil || st.Connection.URL != none.URL() || st.SecretStore != "keyring" {
+		t.Fatalf("GET /server = %+v", st)
+	}
+	if n := none.requests.Load() - before; n != 0 {
+		t.Fatalf("GET /server made %d calls to the server", n)
+	}
+
+	// An empty token connects with no credentials too.
+	conn = decodeResponse[api.ServerConnection](t, postJSON(h, "/api/v1/server/connect", fmt.Sprintf(`{"url":%q,"token":""}`, none.URL())), http.StatusOK)
+	if conn.Auth != api.ServerAuthNone {
+		t.Fatalf("connect with an empty token = %+v", conn)
+	}
+
+	before = none.requests.Load()
+	conn = decodeResponse[api.ServerConnection](t, do(h, http.MethodPost, "/api/v1/server/verify"), http.StatusOK)
+	if conn.URL != none.URL() || none.requests.Load() == before {
+		t.Fatalf("verify = %+v, after %d calls", conn, none.requests.Load()-before)
+	}
+
+	// The server answers with an error: the SDK takes it for a server it
+	// cannot use, and the details name the answer.
+	none.fail.Store(true)
+	body := wantError(t, do(h, http.MethodPost, "/api/v1/server/verify"), http.StatusBadGateway, api.CodeUnsupportedServer)
+	if body.Details["host"] != none.host() || body.Details["status"] != float64(http.StatusInternalServerError) || body.Details["server_code"] != "internal_error" {
+		t.Errorf("unsupported_server details %v", body.Details)
+	}
+	if strings.Contains(body.Message, "boom") {
+		t.Errorf("unsupported_server message %q repeats the server's message", body.Message)
+	}
+	none.fail.Store(false)
+
+	before = none.requests.Load()
+	if rec := do(h, http.MethodDelete, "/api/v1/server"); rec.Code != http.StatusNoContent {
+		t.Fatalf("disconnect = %d %s", rec.Code, rec.Body)
+	}
+	if n := none.requests.Load() - before; n != 0 {
+		t.Fatalf("disconnect made %d calls to the server", n)
+	}
+	if st := getServer(t, h); st.Connection != nil {
+		t.Fatalf("after disconnect: %+v", st.Connection)
+	}
+	wantError(t, do(h, http.MethodDelete, "/api/v1/server"), http.StatusConflict, api.CodeNotConnected)
+}
+
+func TestServerConnectWithToken(t *testing.T) {
+	store := secrets.NewMemoryStore(secrets.KindKeyring)
+	h := connectionHandler(t, store)
+	si := newStandIn(t, apigen.AuthTypeOIDC)
+	none := newStandIn(t, apigen.AuthTypeNone)
+	token := si.idp.Token(alice)
+
+	connect := func(url, token string) *httptest.ResponseRecorder {
+		body, _ := json.Marshal(api.ConnectServerRequest{URL: url, Token: token})
+		return postJSON(h, "/api/v1/server/connect", string(body))
+	}
+
+	wantError(t, connect(si.URL(), ""), http.StatusConflict, api.CodeServerAuthRequired)
+	wantError(t, connect(none.URL(), token), http.StatusConflict, api.CodeServerAuthNotSupported)
+	wantError(t, connect(si.URL(), "not-a-token"), http.StatusConflict, api.CodeServerAuthFailed)
+	if store.Len() != 0 || getServer(t, h).Connection != nil {
+		t.Fatal("a refused connect stored something")
+	}
+
+	conn := decodeResponse[api.ServerConnection](t, connect(si.URL(), token), http.StatusOK)
+	if conn.Auth != api.ServerAuthToken || conn.SignedInAs != alice.Email || conn.Username != alice.Username || conn.TokenExpiry == nil {
+		t.Fatalf("connect with a token = %+v", conn)
+	}
+
+	// A failed connect leaves the connection as it was.
+	wantError(t, connect(si.URL(), "not-a-token"), http.StatusConflict, api.CodeServerAuthFailed)
+	if st := getServer(t, h); st.Connection == nil || st.Connection.Auth != api.ServerAuthToken {
+		t.Fatalf("after a failed connect: %+v", st.Connection)
+	}
+
+	// The server refuses the stored token: the connection is kept, marked
+	// expired, and GET /server says so without asking the server.
+	si.refuse.Store(true)
+	wantError(t, do(h, http.MethodPost, "/api/v1/server/verify"), http.StatusConflict, api.CodeServerAuthExpired)
+	before := si.requests.Load()
+	if st := getServer(t, h); st.Connection == nil || !st.Connection.AuthExpired {
+		t.Fatalf("after a refused verify: %+v", st.Connection)
+	}
+	if si.requests.Load() != before {
+		t.Fatal("GET /server called the server")
+	}
+	si.refuse.Store(false)
+
+	// A server that went away is unreachable, not expired.
+	si.srv.Close()
+	wantError(t, do(h, http.MethodPost, "/api/v1/server/verify"), http.StatusBadGateway, api.CodeServerUnreachable)
+	if st := getServer(t, h); st.Connection == nil || st.Connection.UnreachableSince == nil {
+		t.Fatalf("after an unreachable verify: %+v", st.Connection)
+	}
+}
+
+func TestServerConnectWithoutSecretStore(t *testing.T) {
+	h := connectionHandler(t, secrets.NewMemoryStore(secrets.KindNone))
+	si := newStandIn(t, apigen.AuthTypeOIDC)
+	none := newStandIn(t, apigen.AuthTypeNone)
+
+	if st := getServer(t, h); st.SecretStore != "none" {
+		t.Fatalf("secret_store %q, want none", st.SecretStore)
+	}
+	body := wantError(t, postJSON(h, "/api/v1/server/connect", fmt.Sprintf(`{"url":%q,"token":%q}`, si.URL(), si.idp.Token(alice))),
+		http.StatusConflict, api.CodeSecretStoreNotConfigured)
+	if !strings.Contains(body.Message, "NEBI_SECRETS_KEY") {
+		t.Errorf("message %q does not name NEBI_SECRETS_KEY", body.Message)
+	}
+	wantError(t, postJSON(h, "/api/v1/server/sign-ins", fmt.Sprintf(`{"url":%q}`, si.URL())), http.StatusConflict, api.CodeSecretStoreNotConfigured)
+	decodeResponse[api.ServerConnection](t, postJSON(h, "/api/v1/server/connect", fmt.Sprintf(`{"url":%q}`, none.URL())), http.StatusOK)
+}
+
+// startSignIn starts a sign-in to url through the API.
+func startSignIn(t *testing.T, h http.Handler, url string) api.SignIn {
+	t.Helper()
+	rec := postJSON(h, "/api/v1/server/sign-ins", fmt.Sprintf(`{"url":%q}`, url))
+	signIn := decodeResponse[api.SignIn](t, rec, http.StatusCreated)
+	if signIn.ID == "" || signIn.UserCode == "" || signIn.VerificationURI == "" || signIn.ExpiresAt.IsZero() {
+		t.Fatalf("sign-in %+v", signIn)
+	}
+	return signIn
+}
+
+func TestServerSignIn(t *testing.T) {
+	h := connectionHandler(t, secrets.NewMemoryStore(secrets.KindKeyring))
+	si := newStandIn(t, apigen.AuthTypeOIDC)
+	none := newStandIn(t, apigen.AuthTypeNone)
+
+	wantError(t, postJSON(h, "/api/v1/server/sign-ins", fmt.Sprintf(`{"url":%q}`, none.URL())), http.StatusConflict, api.CodeServerAuthNotSupported)
+
+	t.Run("approved", func(t *testing.T) {
+		signIn := startSignIn(t, h, si.URL())
+		path := "/api/v1/server/sign-ins/" + signIn.ID
+
+		// Without wait it answers at once; with wait it holds the request.
+		st := decodeResponse[api.SignInStatus](t, do(h, http.MethodGet, path), http.StatusOK)
+		if st.Status != api.SignInPending || st.Connection != nil {
+			t.Fatalf("status %+v, want pending", st)
+		}
+		start := time.Now()
+		st = decodeResponse[api.SignInStatus](t, do(h, http.MethodGet, path+"?wait=1"), http.StatusOK)
+		if st.Status != api.SignInPending || time.Since(start) < time.Second {
+			t.Fatalf("status %+v after %s, want pending after a second", st, time.Since(start))
+		}
+
+		if err := si.idp.ApproveDevice(signIn.UserCode, alice); err != nil {
+			t.Fatal(err)
+		}
+		rec := do(h, http.MethodGet, path+"?wait=30")
+		st = decodeResponse[api.SignInStatus](t, rec, http.StatusOK)
+		if st.Status != api.SignInApproved || st.Connection == nil || st.Connection.Auth != api.ServerAuthSignIn || st.Connection.SignedInAs != alice.Email {
+			t.Fatalf("status %+v, want approved", st)
+		}
+		var raw struct {
+			Connection json.RawMessage `json:"connection"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+			t.Fatal(err)
+		}
+		wantKeys(t, raw.Connection, connectionKeys)
+
+		// It keeps answering approved.
+		if st := decodeResponse[api.SignInStatus](t, do(h, http.MethodGet, path), http.StatusOK); st.Status != api.SignInApproved {
+			t.Fatalf("status %+v, want approved", st)
+		}
+		if c := getServer(t, h).Connection; c == nil || c.Auth != api.ServerAuthSignIn {
+			t.Fatalf("GET /server = %+v", c)
+		}
+	})
+
+	t.Run("denied", func(t *testing.T) {
+		signIn := startSignIn(t, h, si.URL())
+		if err := si.idp.DenyDevice(signIn.UserCode); err != nil {
+			t.Fatal(err)
+		}
+		wantError(t, do(h, http.MethodGet, "/api/v1/server/sign-ins/"+signIn.ID+"?wait=30"), http.StatusConflict, api.CodeSignInDenied)
+	})
+
+	t.Run("cancelled", func(t *testing.T) {
+		signIn := startSignIn(t, h, si.URL())
+		path := "/api/v1/server/sign-ins/" + signIn.ID
+		if rec := do(h, http.MethodDelete, path); rec.Code != http.StatusNoContent {
+			t.Fatalf("cancel = %d %s", rec.Code, rec.Body)
+		}
+		wantError(t, do(h, http.MethodGet, path), http.StatusNotFound, api.CodeSignInNotFound)
+		wantError(t, do(h, http.MethodDelete, path), http.StatusNotFound, api.CodeSignInNotFound)
+	})
+
+	t.Run("replaced", func(t *testing.T) {
+		first := startSignIn(t, h, si.URL())
+		startSignIn(t, h, si.URL())
+		wantError(t, do(h, http.MethodGet, "/api/v1/server/sign-ins/"+first.ID), http.StatusNotFound, api.CodeSignInNotFound)
+	})
+
+	t.Run("parameters", func(t *testing.T) {
+		wantError(t, do(h, http.MethodGet, "/api/v1/server/sign-ins/not-a-uuid"), http.StatusNotFound, api.CodeSignInNotFound)
+		wantError(t, do(h, http.MethodDelete, "/api/v1/server/sign-ins/not-a-uuid"), http.StatusNotFound, api.CodeSignInNotFound)
+		signIn := startSignIn(t, h, si.URL())
+		for _, wait := range []string{"-1", "abc", "1.5"} {
+			body := wantError(t, do(h, http.MethodGet, "/api/v1/server/sign-ins/"+signIn.ID+"?wait="+wait), http.StatusUnprocessableEntity, api.CodeInvalidParameter)
+			if body.Details["parameter"] != "wait" {
+				t.Errorf("wait=%s: details %v", wait, body.Details)
+			}
+		}
+	})
+}
+
+func TestSignInWaitIsCapped(t *testing.T) {
+	for raw, want := range map[string]time.Duration{
+		"": 0, "0": 0, "5": 5 * time.Second, "30": 30 * time.Second, "31": 30 * time.Second, "100000": 30 * time.Second,
+	} {
+		r, _ := http.NewRequest(http.MethodGet, "/x?wait="+url.QueryEscape(raw), nil)
+		if raw == "" {
+			r, _ = http.NewRequest(http.MethodGet, "/x", nil)
+		}
+		got, err := signInWait(r)
+		if err != nil || got != want {
+			t.Errorf("wait=%q = %s, %v; want %s", raw, got, err, want)
+		}
+	}
+}
+
+// TestServerErrorMapping: every typed error of the connection functions
+// maps to the status and code of the design's table
+// (https://github.com/nebari-dev/nebi/issues/734), also when wrapped, and
+// an error answer of the server that none of them names is a 502
+// server_error.
+func TestServerErrorMapping(t *testing.T) {
+	m := newErrorMap(errorTable)
+	for _, tt := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{sdkserver.ErrNotConnected, 409, "not_connected"},
+		{sdkserver.ErrInvalidURL, 422, "invalid_server_url"},
+		{sdkserver.ErrUnreachable, 502, "server_unreachable"},
+		{sdkserver.ErrUnsupportedServer, 502, "unsupported_server"},
+		{sdkserver.ErrAuthRequired, 409, "server_auth_required"},
+		{sdkserver.ErrAuthNotSupported, 409, "server_auth_not_supported"},
+		{sdkserver.ErrAuthFailed, 409, "server_auth_failed"},
+		{sdkserver.ErrAuthExpired, 409, "server_auth_expired"},
+		{sdkserver.ErrSignInNotFound, 404, "sign_in_not_found"},
+		{sdkserver.ErrSignInDenied, 409, "sign_in_denied"},
+		{sdkserver.ErrSignInExpired, 409, "sign_in_expired"},
+		{secrets.ErrNoSecretStore, 409, "secret_store_not_configured"},
+		{secrets.ErrSecretKey, 409, "secret_key_invalid"},
+		{secrets.ErrSecretStore, 500, "secret_store_unavailable"},
+		{&sdkserver.ServerError{Host: "nebi.example.com", Status: 404, Code: "not_found"}, 502, "server_error"},
+	} {
+		for _, err := range []error{tt.err, fmt.Errorf("context: %w", tt.err)} {
+			status, body := m.resolve(err)
+			if status != tt.status || body.Code != tt.code {
+				t.Errorf("%v = %d %s, want %d %s", err, status, body.Code, tt.status, tt.code)
+			}
+		}
+	}
+
+	// A typed error that also carries a server answer is mapped by its
+	// type.
+	joined := errors.Join(sdkserver.ErrAuthExpired, &sdkserver.ServerError{Host: "h", Status: 401, Code: "unauthorized"})
+	if _, body := m.resolve(joined); body.Code != api.CodeServerAuthExpired {
+		t.Errorf("joined error = %s, want %s", body.Code, api.CodeServerAuthExpired)
+	}
+}
+
+// TestServerNoLeaks connects with a known token through the API, and
+// passes a URL that carries user info, and searches every response body
+// and the log for the token and for the typed URL.
+func TestServerNoLeaks(t *testing.T) {
+	var logs bytes.Buffer
+	store := secrets.NewMemoryStore(secrets.KindKeyring)
+	opts := testOptionsFull(t, jobs.Options{}, fakePixi{}, store, nil)
+	opts.Logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	h := newHandler(t, opts)
+	si := newStandIn(t, apigen.AuthTypeOIDC)
+	token := si.idp.Token(alice)
+	const urlSecret = "url-secret-7f3e"
+	typedURL := "http://alice:" + urlSecret + "@" + si.host()
+	typedQuery := si.URL() + "/?access_token=" + urlSecret
+
+	var bodies []string
+	send := func(method, path string, body any) *httptest.ResponseRecorder {
+		t.Helper()
+		var rec *httptest.ResponseRecorder
+		if body == nil {
+			rec = do(h, method, path)
+		} else {
+			data, _ := json.Marshal(body)
+			rec = do(h, method, path, withBody(string(data)))
+		}
+		bodies = append(bodies, rec.Body.String())
+		return rec
+	}
+
+	for _, u := range []string{typedURL, typedQuery} {
+		wantError(t, send(http.MethodPost, "/api/v1/server/probe", api.ServerURLRequest{URL: u}), http.StatusUnprocessableEntity, api.CodeInvalidServerURL)
+		wantError(t, send(http.MethodPost, "/api/v1/server/connect", api.ConnectServerRequest{URL: u, Token: token}), http.StatusUnprocessableEntity, api.CodeInvalidServerURL)
+		wantError(t, send(http.MethodPost, "/api/v1/server/sign-ins", api.ServerURLRequest{URL: u}), http.StatusUnprocessableEntity, api.CodeInvalidServerURL)
+	}
+	// A body the decoder refuses, with the token in it.
+	send(http.MethodPost, "/api/v1/server/connect", map[string]any{"url": si.URL(), "token": token, "extra": token})
+	send(http.MethodPost, "/api/v1/server/connect", map[string]any{"url": si.URL(), "token": map[string]string{"x": token}})
+
+	// The secret store fails: a 500, which the router logs.
+	store.FailSet(errors.New("the keyring is locked"))
+	wantError(t, send(http.MethodPost, "/api/v1/server/connect", api.ConnectServerRequest{URL: si.URL(), Token: token}), http.StatusInternalServerError, api.CodeSecretStoreUnavailable)
+	store.FailSet(nil)
+	if !strings.Contains(logs.String(), "client API request failed") {
+		t.Fatalf("the failed connect was not logged: %s", logs.String())
+	}
+
+	decodeResponse[api.ServerConnection](t, send(http.MethodPost, "/api/v1/server/connect", api.ConnectServerRequest{URL: si.URL(), Token: token}), http.StatusOK)
+	send(http.MethodGet, "/api/v1/server", nil)
+	send(http.MethodPost, "/api/v1/server/verify", nil)
+	si.fail.Store(true)
+	send(http.MethodPost, "/api/v1/server/verify", nil)
+	si.fail.Store(false)
+	si.refuse.Store(true)
+	send(http.MethodPost, "/api/v1/server/verify", nil)
+	send(http.MethodGet, "/api/v1/server", nil)
+	si.refuse.Store(false)
+	send(http.MethodPost, "/api/v1/server/connect", api.ConnectServerRequest{URL: si.URL(), Token: token + "x"})
+	send(http.MethodDelete, "/api/v1/server", nil)
+
+	for _, text := range append(bodies, logs.String()) {
+		for name, secret := range map[string]string{"the token": token, "the URL's secret": urlSecret, "the typed URL": typedURL} {
+			if strings.Contains(text, secret) {
+				t.Errorf("%s leaks into %q", name, text)
+			}
+		}
+	}
+}

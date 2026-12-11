@@ -13,9 +13,12 @@
 // tracked separately.
 //
 // It also computes the version hash, VersionID, which the client records
-// and the server checks (issue #733), and compares the requested packages
-// of two manifests (DiffRequirements). The environment specification and
-// the comparison are for https://github.com/nebari-dev/nebi/issues/733.
+// and the server checks (issue #733), reads the resolved packages of a
+// pixi.lock (ReadLock), compares the requested packages of two manifests
+// (DiffRequirements) and writes a version's download archive
+// (WriteArchive). The last three and the environment specification are
+// the rows of https://github.com/nebari-dev/nebi/issues/733 that need no
+// server.
 package artifact
 
 import (

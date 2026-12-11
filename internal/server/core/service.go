@@ -1,7 +1,9 @@
 package core
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -69,4 +71,18 @@ func New(opts Options) (*Service, error) {
 // are one group.
 func normalizeGroupName(name string) string {
 	return strings.TrimPrefix(name, "/")
+}
+
+// AuthDisabled says whether the Service was made with
+// Options.AuthDisabled. The HTTP layer checks that its own authentication
+// type agrees with it.
+func (s *Service) AuthDisabled() bool { return s.authDisabled }
+
+// Ping says whether the database answers, by running a query on it. GET
+// /health calls it.
+func (s *Service) Ping(ctx context.Context) error {
+	if err := s.db.WithContext(ctx).Exec("SELECT 1").Error; err != nil {
+		return fmt.Errorf("the database does not answer: %w", err)
+	}
+	return nil
 }

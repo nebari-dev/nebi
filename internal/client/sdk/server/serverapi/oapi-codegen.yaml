@@ -13,6 +13,11 @@ compatibility:
   # RoleOwner), so a value added later never renames an existing one.
   always-prefix-enum-values: true
 output-options:
+  # Keep schemas nothing refers to: the `details` of a refusal
+  # (NotLatestDetails and the other *Details schemas) is named only in
+  # descriptions, because ErrorBody.details stays a free-form object, and
+  # the server and the client share its Go type.
+  skip-prune: true
   name-normalizer: ToCamelCaseWithInitialisms
   additional-initialisms: [OIDC]
   type-mapping:

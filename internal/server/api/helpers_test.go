@@ -128,6 +128,10 @@ type specOp struct {
 	id, method, path string
 	public           bool
 	paged            bool
+	// query holds a value for each query parameter the operation requires.
+	query []string
+	// body says that the operation takes a request body.
+	body bool
 }
 
 // specOps walks openapi.yaml.
@@ -142,9 +146,13 @@ func specOps(t *testing.T) []specOp {
 	for path, item := range doc.Paths.Map() {
 		for method, op := range item.Operations() {
 			o := specOp{id: op.OperationID, method: method, path: path,
-				public: op.Security != nil && len(*op.Security) == 0}
+				public: op.Security != nil && len(*op.Security) == 0,
+				body:   op.RequestBody != nil}
 			for _, p := range op.Parameters {
 				o.paged = o.paged || p.Ref == "#/components/parameters/Limit"
+				if p.Value != nil && p.Value.In == "query" && p.Value.Required {
+					o.query = append(o.query, p.Value.Name+"=x")
+				}
 			}
 			ops = append(ops, o)
 		}

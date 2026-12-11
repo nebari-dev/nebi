@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -16,10 +17,10 @@ import (
 // (https://github.com/nebari-dev/nebi/issues/737, "Router and middleware"):
 // health, version, the spec itself and auth/config.
 var publicOperations = map[string]bool{
-	"getHealth":      true,
-	"getVersion":     true,
-	"getOpenAPISpec": true,
-	"getAuthConfig":  true,
+	"getHealth":        true,
+	"getServerVersion": true,
+	"getOpenAPISpec":   true,
+	"getAuthConfig":    true,
 }
 
 var operationIDStyle = regexp.MustCompile(`^[a-z][a-zA-Z0-9]*$`)
@@ -222,5 +223,66 @@ func walkSchema(ref *openapi3.SchemaRef, seen map[*openapi3.Schema]bool, prop fu
 func TestServerAPIVersionIsTheSpecVersion(t *testing.T) {
 	if v := loadSpec(t).Info.Version; v != ServerAPIVersion {
 		t.Errorf("openapi.yaml info.version = %q, ServerAPIVersion = %q: change both together", v, ServerAPIVersion)
+	}
+}
+
+// generatedFiles are the files make swagger writes from the spec, relative
+// to this package.
+var generatedFiles = []string{
+	"apigen/apigen.gen.go",
+	"../../client/sdk/server/serverapi/serverapi.gen.go",
+}
+
+// TestSpecDetailsSchemas checks the `details` schemas of refusals. Nothing
+// refers to one by $ref, because ErrorBody.details stays a free-form
+// object, so each must be named in the description of a response that
+// carries it, and must still be generated (the generators skip pruning)
+// so the server and the client share its Go type.
+func TestSpecDetailsSchemas(t *testing.T) {
+	doc := loadSpec(t)
+	var descriptions []string
+	for _, ref := range doc.Components.Responses {
+		if ref.Value.Description != nil {
+			descriptions = append(descriptions, *ref.Value.Description)
+		}
+	}
+	for _, item := range doc.Paths.Map() {
+		for _, op := range item.Operations() {
+			for _, ref := range op.Responses.Map() {
+				if ref.Value != nil && ref.Value.Description != nil {
+					descriptions = append(descriptions, *ref.Value.Description)
+				}
+			}
+		}
+	}
+	var generated []string
+	for _, f := range generatedFiles {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		generated = append(generated, string(b))
+	}
+	found := 0
+	for name := range doc.Components.Schemas {
+		if !strings.HasSuffix(name, "Details") {
+			continue
+		}
+		found++
+		named := false
+		for _, d := range descriptions {
+			named = named || strings.Contains(d, name)
+		}
+		if !named {
+			t.Errorf("schema %s is named in no response description", name)
+		}
+		for i, src := range generated {
+			if !strings.Contains(src, "\ntype "+name+" struct {") {
+				t.Errorf("schema %s is not generated in %s", name, generatedFiles[i])
+			}
+		}
+	}
+	if found == 0 {
+		t.Error("no *Details schema in the spec")
 	}
 }

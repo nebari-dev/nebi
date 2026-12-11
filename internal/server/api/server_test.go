@@ -104,13 +104,26 @@ func TestNotBuiltOperationsAnswer501(t *testing.T) {
 		for _, op := range specOps(t) {
 			seen[goName(op.id)] = true
 			path := concretePath(op.path)
-			r := call(t, srv, op.method, path, token)
+			if len(op.query) > 0 {
+				path += "?" + strings.Join(op.query, "&")
+			}
+			// An operation that takes a body gets one that decodes, so the
+			// request reaches the handler.
+			do := func(token string) result {
+				if !op.body {
+					return call(t, srv, op.method, path, token)
+				}
+				req := newRequest(t, op.method, srv.BaseURL+path, token, strings.NewReader("{}"))
+				req.Header.Set("Content-Type", "application/json")
+				return send(t, srv, req)
+			}
+			r := do(token)
 			if slices.Contains(notBuilt, goName(op.id)) {
 				wantError(t, op.id, r, http.StatusNotImplemented, apigen.ErrorCodeNotImplemented)
 			} else if r.status == http.StatusNotImplemented {
 				t.Errorf("%s is built and answers 501", op.id)
 			}
-			anon := call(t, srv, op.method, path, "")
+			anon := do("")
 			switch {
 			case op.public && anon.status == http.StatusUnauthorized:
 				t.Errorf("%s is public and answers 401 without a token", op.id)
@@ -137,7 +150,7 @@ func TestPublicOperations(t *testing.T) {
 		}
 	}
 	slices.Sort(public)
-	want := []string{"getAuthConfig", "getHealth", "getOpenAPISpec", "getVersion"}
+	want := []string{"getAuthConfig", "getHealth", "getOpenAPISpec", "getServerVersion"}
 	if !slices.Equal(public, want) {
 		t.Errorf("public operations = %v, want %v", public, want)
 	}

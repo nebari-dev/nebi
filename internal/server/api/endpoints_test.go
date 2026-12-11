@@ -87,9 +87,9 @@ func TestVersion(t *testing.T) {
 	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
 		t.Parallel()
 		srv := servertest.Start(t, d, servertest.Options{})
-		var v apigen.Version
+		var v apigen.VersionInfo
 		decode(t, "GET /version", call(t, srv, http.MethodGet, "/version", ""), &v)
-		want := apigen.Version{
+		want := apigen.VersionInfo{
 			Version: "v0.0.0-test", Commit: "servertest", GoVersion: runtime.Version(),
 			Os: runtime.GOOS, Arch: runtime.GOARCH, APIVersion: api.ServerAPIVersion,
 		}

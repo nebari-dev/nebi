@@ -43,11 +43,18 @@ const (
 	ErrorCodeIdentityProviderUnavailable ErrorCode = "identity_provider_unavailable"
 	ErrorCodeInternalError               ErrorCode = "internal_error"
 	ErrorCodeInvalidBody                 ErrorCode = "invalid_body"
+	ErrorCodeInvalidCreationTime         ErrorCode = "invalid_creation_time"
+	ErrorCodeInvalidName                 ErrorCode = "invalid_name"
 	ErrorCodeInvalidParameter            ErrorCode = "invalid_parameter"
+	ErrorCodeInvalidVersion              ErrorCode = "invalid_version"
 	ErrorCodeMethodNotAllowed            ErrorCode = "method_not_allowed"
+	ErrorCodeNameTaken                   ErrorCode = "name_taken"
 	ErrorCodeNotFound                    ErrorCode = "not_found"
 	ErrorCodeNotImplemented              ErrorCode = "not_implemented"
+	ErrorCodeNotLatest                   ErrorCode = "not_latest"
+	ErrorCodeTagConflict                 ErrorCode = "tag_conflict"
 	ErrorCodeUnauthorized                ErrorCode = "unauthorized"
+	ErrorCodeVersionIDMismatch           ErrorCode = "version_id_mismatch"
 )
 
 // Valid indicates whether the value is a known member of the ErrorCode enum.
@@ -65,15 +72,29 @@ func (e ErrorCode) Valid() bool {
 		return true
 	case ErrorCodeInvalidBody:
 		return true
+	case ErrorCodeInvalidCreationTime:
+		return true
+	case ErrorCodeInvalidName:
+		return true
 	case ErrorCodeInvalidParameter:
 		return true
+	case ErrorCodeInvalidVersion:
+		return true
 	case ErrorCodeMethodNotAllowed:
+		return true
+	case ErrorCodeNameTaken:
 		return true
 	case ErrorCodeNotFound:
 		return true
 	case ErrorCodeNotImplemented:
 		return true
+	case ErrorCodeNotLatest:
+		return true
+	case ErrorCodeTagConflict:
+		return true
 	case ErrorCodeUnauthorized:
+		return true
+	case ErrorCodeVersionIDMismatch:
 		return true
 	default:
 		return false
@@ -192,6 +213,20 @@ type AuthConfig struct {
 // from the identity provider).
 type AuthType string
 
+// CreateProjectRequest The first push of a project.
+type CreateProjectRequest struct {
+	// Name The project's name, unique on the whole server. It follows the
+	// project name rule (`artifact.CheckProjectName`): up to 63
+	// lowercase letters and digits, separated by `.`, `_`, `__` or
+	// `-`, starting and ending with a letter or digit.
+	Name string `json:"name"`
+
+	// Version One version, as the client recorded it. The server computes the ID
+	// and the content hash again from these fields and refuses the
+	// version when they differ.
+	Version PushVersionRequest `json:"version"`
+}
+
 // CurrentUser The user a request runs as.
 type CurrentUser struct {
 	// Admin Whether the user is a server admin: a member of a group in
@@ -236,6 +271,22 @@ type ErrorBody struct {
 	//   built yet.
 	// - `internal_error` (500): anything else. The cause is logged, not
 	//   returned.
+	// - `not_latest` (409): a pushed version's base is not the project's
+	//   latest version. `details` is a NotLatestDetails.
+	// - `tag_conflict` (409): the tag is not where `expected_version_id`
+	//   says, and `overwrite` is false. `details` is a
+	//   TagConflictDetails.
+	// - `name_taken` (409): a project with that name exists on the server.
+	// - `version_id_mismatch` (422): a pushed version's ID or content hash
+	//   does not match its fields.
+	// - `invalid_creation_time` (422): a pushed version's creation time is
+	//   more than five minutes after the server's clock. `details` is an
+	//   InvalidCreationTimeDetails.
+	// - `invalid_version` (422): a pushed version's pixi.toml does not
+	//   parse, its pixi.lock is empty, or the first version of a project
+	//   has a base.
+	// - `invalid_name` (422): a project name does not follow the project
+	//   name rule.
 	Code ErrorCode `json:"code"`
 
 	// Details Extra data for the error, as the code's refusal describes. Always
@@ -269,6 +320,22 @@ type ErrorBody struct {
 //     built yet.
 //   - `internal_error` (500): anything else. The cause is logged, not
 //     returned.
+//   - `not_latest` (409): a pushed version's base is not the project's
+//     latest version. `details` is a NotLatestDetails.
+//   - `tag_conflict` (409): the tag is not where `expected_version_id`
+//     says, and `overwrite` is false. `details` is a
+//     TagConflictDetails.
+//   - `name_taken` (409): a project with that name exists on the server.
+//   - `version_id_mismatch` (422): a pushed version's ID or content hash
+//     does not match its fields.
+//   - `invalid_creation_time` (422): a pushed version's creation time is
+//     more than five minutes after the server's clock. `details` is an
+//     InvalidCreationTimeDetails.
+//   - `invalid_version` (422): a pushed version's pixi.toml does not
+//     parse, its pixi.lock is empty, or the first version of a project
+//     has a base.
+//   - `invalid_name` (422): a project name does not follow the project
+//     name rule.
 type ErrorCode string
 
 // ErrorResponse The body of every response with a status of 400 or more.
@@ -286,9 +353,29 @@ type Health struct {
 // HealthStatus Always `ok`.
 type HealthStatus string
 
+// InvalidCreationTimeDetails The `details` of a 422 `invalid_creation_time`.
+type InvalidCreationTimeDetails struct {
+	// ServerTime The server's clock when it refused the version. A creation time
+	// more than five minutes after it is refused.
+	ServerTime time.Time `json:"server_time"`
+}
+
 // NextCursor The `cursor` of the next page. Empty on the last page. Opaque to the
 // client.
 type NextCursor = string
+
+// NotLatestDetails The `details` of a 409 `not_latest`: what the pushed version is
+// missing.
+type NotLatestDetails struct {
+	// LatestVersionID The ID of the project's latest version.
+	LatestVersionID string `json:"latest_version_id"`
+
+	// Missing The versions of the line after the pushed version's base, in the
+	// order of the line, the earliest first, without files: every
+	// version the push would have to be rebased onto. The whole line
+	// when the base is not in it. Never null.
+	Missing []Version `json:"missing"`
+}
 
 // Project A project on the server, as the list and `GET /projects/{id}` return it.
 type Project struct {
@@ -327,9 +414,192 @@ type ProjectList struct {
 	Projects []Project `json:"projects"`
 }
 
+// Publication A publication record: a reference, the version published under it
+// and who reported it. The server stores what a client reports. One
+// record per reference in a project.
+type Publication struct {
+	// Digest The digest of the published manifest, such as `sha256:3a7b...`.
+	Digest string `json:"digest"`
+
+	// Host The registry host, such as `ghcr.io`.
+	Host string `json:"host"`
+
+	// ReportedAt When the record was last set or moved, by the server's clock.
+	ReportedAt time.Time `json:"reported_at"`
+
+	// ReportedBy How every response names a user, other than the caller in `GET
+	// /auth/me`. It never holds an email.
+	ReportedBy UserRef `json:"reported_by"`
+
+	// Repository The repository, such as `acme/data-science`.
+	Repository string `json:"repository"`
+
+	// Tag The tag in the registry.
+	Tag string `json:"tag"`
+
+	// VersionID The ID of the version published under the reference.
+	VersionID string `json:"version_id"`
+}
+
+// PublicationList One page of a project's publication records.
+type PublicationList struct {
+	// NextCursor The `cursor` of the next page. Empty on the last page. Opaque to the
+	// client.
+	NextCursor NextCursor `json:"next_cursor"`
+
+	// Publications The records of this page, ordered by host, then repository, then
+	// tag. Never null.
+	Publications []Publication `json:"publications"`
+}
+
+// PublicationReference A reference a version was published under in a registry. It holds
+// no credential.
+type PublicationReference struct {
+	// Digest The digest of the published manifest, such as `sha256:3a7b...`.
+	Digest string `json:"digest"`
+
+	// Host The registry host, such as `ghcr.io`.
+	Host string `json:"host"`
+
+	// Repository The repository, such as `acme/data-science`.
+	Repository string `json:"repository"`
+
+	// Tag The tag in the registry.
+	Tag string `json:"tag"`
+}
+
+// PushVersionRequest One version, as the client recorded it. The server computes the ID
+// and the content hash again from these fields and refuses the
+// version when they differ.
+type PushVersionRequest struct {
+	// Author The author, as in Version. Part of the ID.
+	Author string `json:"author"`
+
+	// BaseVersionID The ID of the version this one is based on, which has to be the
+	// project's latest version. Left out for the first version of a
+	// project, and only for it.
+	BaseVersionID *string `json:"base_version_id,omitempty"`
+
+	// ContentHash The content hash, as in Version.
+	ContentHash string `json:"content_hash"`
+
+	// CreatedAt The creation time, as in Version: part of the ID at microsecond
+	// precision in UTC. More than five minutes after the server's
+	// clock is a 422 `invalid_creation_time`.
+	CreatedAt time.Time `json:"created_at"`
+
+	// Description The version's description. Left out when it has none.
+	Description string `json:"description,omitempty"`
+
+	// ID The version's ID, as in Version.
+	ID string `json:"id"`
+
+	// Lock The version's pixi.lock. It must not be empty.
+	Lock string `json:"lock"`
+
+	// Manifest The version's pixi.toml. It has to parse.
+	Manifest string `json:"manifest"`
+
+	// Publications The references the version was published under on the client,
+	// stored with the version in the same transaction, each reported
+	// by the caller at `pushed_at`. Left out or empty when it has none.
+	Publications []PublicationReference `json:"publications,omitempty"`
+}
+
 // Role A role on a project: `owner` (Owner), `edit` (Can edit) or `view`
 // (Can view). Owner is above Can edit, and Can edit above Can view.
 type Role string
+
+// SetPublicationRequest The record of a reference to set or move.
+type SetPublicationRequest struct {
+	// Digest The digest of the published manifest, such as `sha256:3a7b...`.
+	Digest string `json:"digest"`
+
+	// Host The registry host, such as `ghcr.io`.
+	Host string `json:"host"`
+
+	// Repository The repository, such as `acme/data-science`.
+	Repository string `json:"repository"`
+
+	// Tag The tag in the registry.
+	Tag string `json:"tag"`
+
+	// VersionID The ID of the version published under the reference. It has to be in the project's line.
+	VersionID string `json:"version_id"`
+}
+
+// SetTagRequest Where to put a tag, and where the caller believes it is.
+type SetTagRequest struct {
+	// ExpectedVersionID The ID of the version the caller believes the tag is on. Left
+	// out when the caller believes the server has no tag of that name.
+	ExpectedVersionID *string `json:"expected_version_id,omitempty"`
+
+	// Overwrite Skips the comparison with `expected_version_id`. False when it is left out.
+	Overwrite bool `json:"overwrite,omitempty"`
+
+	// VersionID The ID of the version to put the tag on. It has to be in the project's line.
+	VersionID string `json:"version_id"`
+}
+
+// Tag A movable name on one version of a project. `latest` is never a
+// tag: it is the last version of the line.
+type Tag struct {
+	// Name The tag's name.
+	Name string `json:"name"`
+
+	// UpdatedAt When the tag was last set or moved, by the server's clock.
+	UpdatedAt time.Time `json:"updated_at"`
+
+	// UpdatedBy How every response names a user, other than the caller in `GET
+	// /auth/me`. It never holds an email.
+	UpdatedBy UserRef `json:"updated_by"`
+
+	// VersionID The ID of the version the tag is on.
+	VersionID string `json:"version_id"`
+}
+
+// TagConflictDetails The `details` of a 409 `tag_conflict`.
+type TagConflictDetails struct {
+	// Tag A movable name on one version of a project. `latest` is never a
+	// tag: it is the last version of the line.
+	Tag *Tag `json:"tag,omitempty"`
+}
+
+// TagList One page of a project's tags.
+type TagList struct {
+	// NextCursor The `cursor` of the next page. Empty on the last page. Opaque to the
+	// client.
+	NextCursor NextCursor `json:"next_cursor"`
+
+	// Tags The tags of this page, ordered by name. Never null.
+	Tags []Tag `json:"tags"`
+}
+
+// TagWriteResult The tag after a `PUT`, and what the write changed: `changed` is
+// false when the tag was already on `version_id`. `previous_version_id`
+// tells a set (left out) from a move.
+type TagWriteResult struct {
+	// Changed Whether the write changed the tag. When false, `updated_by`
+	// and `updated_at` are those of the write before.
+	Changed bool `json:"changed"`
+
+	// Name The tag's name.
+	Name string `json:"name"`
+
+	// PreviousVersionID The ID of the version the tag was on before the write. Left
+	// out when the server had no tag of that name.
+	PreviousVersionID *string `json:"previous_version_id,omitempty"`
+
+	// UpdatedAt When the tag was last set or moved, by the server's clock.
+	UpdatedAt time.Time `json:"updated_at"`
+
+	// UpdatedBy How every response names a user, other than the caller in `GET
+	// /auth/me`. It never holds an email.
+	UpdatedBy UserRef `json:"updated_by"`
+
+	// VersionID The ID of the version the tag is on.
+	VersionID string `json:"version_id"`
+}
 
 // UserRef How every response names a user, other than the caller in `GET
 // /auth/me`. It never holds an email.
@@ -341,8 +611,47 @@ type UserRef struct {
 	Username string `json:"username"`
 }
 
-// Version The server's build and the version of this API it serves.
+// Version A version of a project's line, without its files.
 type Version struct {
+	// Author Who recorded the version, as the client that recorded it names
+	// them. Part of the ID. A name the client chose, not a user of
+	// this server.
+	Author string `json:"author"`
+
+	// BaseVersionID The ID of the version before this one in the line. Left out for
+	// the first version of the project, and only for it.
+	BaseVersionID *string `json:"base_version_id,omitempty"`
+
+	// ContentHash The hash of pixi.toml and pixi.lock alone, as
+	// `contenthash.Hash` computes it. Two versions with the same files
+	// have the same content hash and different IDs.
+	ContentHash string `json:"content_hash"`
+
+	// CreatedAt When the version was recorded, by the clock of the client that
+	// recorded it. It is part of the ID at microsecond precision in
+	// UTC: the server stores and returns it to the microsecond, and a
+	// finer fraction or the time zone plays no part in the ID. It
+	// orders nothing: the line is ordered by base.
+	CreatedAt time.Time `json:"created_at"`
+
+	// Description The version's description. Left out when it has none. Not part of the ID.
+	Description string `json:"description,omitempty"`
+
+	// ID The version's ID: the SHA-256, in 64 lowercase hex characters,
+	// of its base, pixi.toml, pixi.lock, author and creation time, as
+	// `artifact.VersionID` computes it. Not a UUID.
+	ID string `json:"id"`
+
+	// PushedAt When the server accepted the version, by the server's clock.
+	PushedAt time.Time `json:"pushed_at"`
+
+	// PushedBy How every response names a user, other than the caller in `GET
+	// /auth/me`. It never holds an email.
+	PushedBy UserRef `json:"pushed_by"`
+}
+
+// VersionInfo The server's build and the version of this API it serves.
+type VersionInfo struct {
 	// APIVersion The version of this API the server serves, as major.minor: the
 	// spec's `info.version`. The minor version is raised when endpoints
 	// are added, the major version when an endpoint changes in a way
@@ -376,6 +685,25 @@ type Version struct {
 	Version string `json:"version"`
 }
 
+// VersionList One page of a project's line, without files.
+type VersionList struct {
+	// NextCursor The `cursor` of the next page. Empty on the last page. Opaque to the
+	// client.
+	NextCursor NextCursor `json:"next_cursor"`
+
+	// Versions The versions of this page in the order of the line, the earliest
+	// first. Never null; empty when no version follows `after`.
+	Versions []Version `json:"versions"`
+}
+
+// VersionNotFoundDetails The `details` of a 404 `not_found` for a version that is not in the
+// project's line. A 404 for a project that does not exist has empty
+// `details`, so a client can tell the two apart.
+type VersionNotFoundDetails struct {
+	// VersionID The version ID that is not in the line.
+	VersionID string `json:"version_id"`
+}
+
 // VersionRef A version of a project's line, without its files.
 type VersionRef struct {
 	// Description The version's description. Left out when it has none.
@@ -392,14 +720,86 @@ type VersionRef struct {
 	PushedBy UserRef `json:"pushed_by"`
 }
 
+// VersionWithFiles A version of a project's line, with its pixi.toml and pixi.lock.
+type VersionWithFiles struct {
+	// Author Who recorded the version, as the client that recorded it names
+	// them. Part of the ID. A name the client chose, not a user of
+	// this server.
+	Author string `json:"author"`
+
+	// BaseVersionID The ID of the version before this one in the line. Left out for
+	// the first version of the project, and only for it.
+	BaseVersionID *string `json:"base_version_id,omitempty"`
+
+	// ContentHash The hash of pixi.toml and pixi.lock alone, as
+	// `contenthash.Hash` computes it. Two versions with the same files
+	// have the same content hash and different IDs.
+	ContentHash string `json:"content_hash"`
+
+	// CreatedAt When the version was recorded, by the clock of the client that
+	// recorded it. It is part of the ID at microsecond precision in
+	// UTC: the server stores and returns it to the microsecond, and a
+	// finer fraction or the time zone plays no part in the ID. It
+	// orders nothing: the line is ordered by base.
+	CreatedAt time.Time `json:"created_at"`
+
+	// Description The version's description. Left out when it has none. Not part of the ID.
+	Description string `json:"description,omitempty"`
+
+	// ID The version's ID: the SHA-256, in 64 lowercase hex characters,
+	// of its base, pixi.toml, pixi.lock, author and creation time, as
+	// `artifact.VersionID` computes it. Not a UUID.
+	ID string `json:"id"`
+
+	// Lock The version's pixi.lock.
+	Lock string `json:"lock"`
+
+	// Manifest The version's pixi.toml.
+	Manifest string `json:"manifest"`
+
+	// PushedAt When the server accepted the version, by the server's clock.
+	PushedAt time.Time `json:"pushed_at"`
+
+	// PushedBy How every response names a user, other than the caller in `GET
+	// /auth/me`. It never holds an email.
+	PushedBy UserRef `json:"pushed_by"`
+}
+
+// AfterVersion defines model for AfterVersion.
+type AfterVersion = string
+
 // Cursor defines model for Cursor.
 type Cursor = string
+
+// ExpectedVersionID defines model for ExpectedVersionID.
+type ExpectedVersionID = string
 
 // Limit defines model for Limit.
 type Limit = int
 
+// Overwrite defines model for Overwrite.
+type Overwrite = bool
+
 // ProjectID defines model for ProjectID.
 type ProjectID = string
+
+// PublicationHost defines model for PublicationHost.
+type PublicationHost = string
+
+// PublicationRepository defines model for PublicationRepository.
+type PublicationRepository = string
+
+// PublicationTag defines model for PublicationTag.
+type PublicationTag = string
+
+// TagName defines model for TagName.
+type TagName = string
+
+// VersionID defines model for VersionID.
+type VersionID = string
+
+// BodyTooLarge The body of every response with a status of 400 or more.
+type BodyTooLarge = ErrorResponse
 
 // DatabaseUnavailable The body of every response with a status of 400 or more.
 type DatabaseUnavailable = ErrorResponse
@@ -413,17 +813,38 @@ type IdentityProviderUnavailable = ErrorResponse
 // InternalError The body of every response with a status of 400 or more.
 type InternalError = ErrorResponse
 
+// InvalidBody The body of every response with a status of 400 or more.
+type InvalidBody = ErrorResponse
+
 // InvalidParameter The body of every response with a status of 400 or more.
 type InvalidParameter = ErrorResponse
 
+// MethodNotAllowed The body of every response with a status of 400 or more.
+type MethodNotAllowed = ErrorResponse
+
+// NameTaken The body of every response with a status of 400 or more.
+type NameTaken = ErrorResponse
+
 // NotFound The body of every response with a status of 400 or more.
 type NotFound = ErrorResponse
+
+// NotImplemented The body of every response with a status of 400 or more.
+type NotImplemented = ErrorResponse
+
+// NotLatest The body of every response with a status of 400 or more.
+type NotLatest = ErrorResponse
+
+// TagConflict The body of every response with a status of 400 or more.
+type TagConflict = ErrorResponse
 
 // Unauthorized The body of every response with a status of 400 or more.
 type Unauthorized = ErrorResponse
 
 // UnexpectedError The body of every response with a status of 400 or more.
 type UnexpectedError = ErrorResponse
+
+// VersionNotFound The body of every response with a status of 400 or more.
+type VersionNotFound = ErrorResponse
 
 // ListAuditEntriesParams defines parameters for ListAuditEntries.
 type ListAuditEntriesParams struct {
@@ -449,6 +870,81 @@ type ListProjectsParams struct {
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
+// DeletePublicationParams defines parameters for DeletePublication.
+type DeletePublicationParams struct {
+	// Host The registry host of the reference, such as `ghcr.io`.
+	Host PublicationHost `form:"host" json:"host"`
+
+	// Repository The repository of the reference, such as `acme/data-science`.
+	Repository PublicationRepository `form:"repository" json:"repository"`
+
+	// Tag The tag of the reference in the registry.
+	Tag PublicationTag `form:"tag" json:"tag"`
+}
+
+// ListPublicationsParams defines parameters for ListPublications.
+type ListPublicationsParams struct {
+	// Limit The most entries a page holds. 100 when it is not given, 500 at
+	// most. A value below 1 or above 500 is a 422 `invalid_parameter`.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Where the page starts: the `next_cursor` of the previous page. Not
+	// given for the first page. A cursor is opaque to the client. One the
+	// server did not issue is a 422 `invalid_parameter`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// ListTagsParams defines parameters for ListTags.
+type ListTagsParams struct {
+	// Limit The most entries a page holds. 100 when it is not given, 500 at
+	// most. A value below 1 or above 500 is a 422 `invalid_parameter`.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Where the page starts: the `next_cursor` of the previous page. Not
+	// given for the first page. A cursor is opaque to the client. One the
+	// server did not issue is a 422 `invalid_parameter`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// DeleteTagParams defines parameters for DeleteTag.
+type DeleteTagParams struct {
+	// ExpectedVersionID The version the caller believes the tag is on. Left out when the
+	// caller believes the server has no tag of that name.
+	ExpectedVersionID *ExpectedVersionID `form:"expected_version_id,omitempty" json:"expected_version_id,omitempty"`
+
+	// Overwrite Skips the comparison with `expected_version_id`. False when it is not given.
+	Overwrite *Overwrite `form:"overwrite,omitempty" json:"overwrite,omitempty"`
+}
+
+// ListVersionsParams defines parameters for ListVersions.
+type ListVersionsParams struct {
+	// After A version's ID. Only the versions that follow it in the line are
+	// listed. Not given for the whole line. One that is not in the
+	// project's line is a 422 `invalid_parameter`.
+	After *AfterVersion `form:"after,omitempty" json:"after,omitempty"`
+
+	// Limit The most entries a page holds. 100 when it is not given, 500 at
+	// most. A value below 1 or above 500 is a 422 `invalid_parameter`.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Where the page starts: the `next_cursor` of the previous page. Not
+	// given for the first page. A cursor is opaque to the client. One the
+	// server did not issue is a 422 `invalid_parameter`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// CreateProjectJSONRequestBody defines body for CreateProject for application/json ContentType.
+type CreateProjectJSONRequestBody = CreateProjectRequest
+
+// SetPublicationJSONRequestBody defines body for SetPublication for application/json ContentType.
+type SetPublicationJSONRequestBody = SetPublicationRequest
+
+// SetTagJSONRequestBody defines body for SetTag for application/json ContentType.
+type SetTagJSONRequestBody = SetTagRequest
+
+// PushVersionJSONRequestBody defines body for PushVersion for application/json ContentType.
+type PushVersionJSONRequestBody = PushVersionRequest
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
 	// ListAuditEntries Read the audit log
@@ -469,15 +965,45 @@ type ServerInterface interface {
 	// ListProjects List the projects the caller can view
 	// (GET /projects)
 	ListProjects(w http.ResponseWriter, r *http.Request, params ListProjectsParams)
+	// CreateProject Push the first version of a new project
+	// (POST /projects)
+	CreateProject(w http.ResponseWriter, r *http.Request)
 	// DeleteProject Delete a project
 	// (DELETE /projects/{id})
 	DeleteProject(w http.ResponseWriter, r *http.Request, id ProjectID)
 	// GetProject Read one project
 	// (GET /projects/{id})
 	GetProject(w http.ResponseWriter, r *http.Request, id ProjectID)
-	// GetVersion What the server is
+	// DeletePublication Remove the record of a reference
+	// (DELETE /projects/{id}/publications)
+	DeletePublication(w http.ResponseWriter, r *http.Request, id ProjectID, params DeletePublicationParams)
+	// ListPublications List the project's publication records
+	// (GET /projects/{id}/publications)
+	ListPublications(w http.ResponseWriter, r *http.Request, id ProjectID, params ListPublicationsParams)
+	// SetPublication Set or move the record of a reference
+	// (PUT /projects/{id}/publications)
+	SetPublication(w http.ResponseWriter, r *http.Request, id ProjectID)
+	// ListTags List the project's tags
+	// (GET /projects/{id}/tags)
+	ListTags(w http.ResponseWriter, r *http.Request, id ProjectID, params ListTagsParams)
+	// DeleteTag Remove a tag
+	// (DELETE /projects/{id}/tags/{tag})
+	DeleteTag(w http.ResponseWriter, r *http.Request, id ProjectID, tag TagName, params DeleteTagParams)
+	// SetTag Set or move a tag
+	// (PUT /projects/{id}/tags/{tag})
+	SetTag(w http.ResponseWriter, r *http.Request, id ProjectID, tag TagName)
+	// ListVersions List the project's line of versions
+	// (GET /projects/{id}/versions)
+	ListVersions(w http.ResponseWriter, r *http.Request, id ProjectID, params ListVersionsParams)
+	// PushVersion Push one version onto the project's line
+	// (POST /projects/{id}/versions)
+	PushVersion(w http.ResponseWriter, r *http.Request, id ProjectID)
+	// GetVersion Read one version with its files
+	// (GET /projects/{id}/versions/{version})
+	GetVersion(w http.ResponseWriter, r *http.Request, id ProjectID, version VersionID)
+	// GetServerVersion What the server is
 	// (GET /version)
-	GetVersion(w http.ResponseWriter, r *http.Request)
+	GetServerVersion(w http.ResponseWriter, r *http.Request)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -637,6 +1163,20 @@ func (siw *ServerInterfaceWrapper) ListProjects(w http.ResponseWriter, r *http.R
 	handler.ServeHTTP(w, r)
 }
 
+// CreateProject operation middleware
+func (siw *ServerInterfaceWrapper) CreateProject(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateProject(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DeleteProject operation middleware
 func (siw *ServerInterfaceWrapper) DeleteProject(w http.ResponseWriter, r *http.Request) {
 
@@ -689,11 +1229,443 @@ func (siw *ServerInterfaceWrapper) GetProject(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// DeletePublication operation middleware
+func (siw *ServerInterfaceWrapper) DeletePublication(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeletePublicationParams
+
+	// ------------- Required query parameter "host" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "host", r.URL.Query(), &params.Host, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "host"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "host", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "repository" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "repository", r.URL.Query(), &params.Repository, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "repository"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "repository", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "tag" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "tag", r.URL.Query(), &params.Tag, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "tag"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tag", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeletePublication(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListPublications operation middleware
+func (siw *ServerInterfaceWrapper) ListPublications(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListPublicationsParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListPublications(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetPublication operation middleware
+func (siw *ServerInterfaceWrapper) SetPublication(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetPublication(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListTags operation middleware
+func (siw *ServerInterfaceWrapper) ListTags(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListTagsParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListTags(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteTag operation middleware
+func (siw *ServerInterfaceWrapper) DeleteTag(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "tag" -------------
+	var tag TagName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tag", r.PathValue("tag"), &tag, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tag", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteTagParams
+
+	// ------------- Optional query parameter "expected_version_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "expected_version_id", r.URL.Query(), &params.ExpectedVersionID, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "expected_version_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "expected_version_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "overwrite" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "overwrite", r.URL.Query(), &params.Overwrite, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "overwrite"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "overwrite", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteTag(w, r, id, tag, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetTag operation middleware
+func (siw *ServerInterfaceWrapper) SetTag(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "tag" -------------
+	var tag TagName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tag", r.PathValue("tag"), &tag, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tag", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetTag(w, r, id, tag)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListVersions operation middleware
+func (siw *ServerInterfaceWrapper) ListVersions(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListVersionsParams
+
+	// ------------- Optional query parameter "after" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "after", r.URL.Query(), &params.After, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "after"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "after", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListVersions(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PushVersion operation middleware
+func (siw *ServerInterfaceWrapper) PushVersion(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PushVersion(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetVersion operation middleware
 func (siw *ServerInterfaceWrapper) GetVersion(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "version" -------------
+	var version VersionID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "version", r.PathValue("version"), &version, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "version", Err: err})
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetVersion(w, r)
+		siw.Handler.GetVersion(w, r, id, version)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetServerVersion operation middleware
+func (siw *ServerInterfaceWrapper) GetServerVersion(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetServerVersion(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -824,17 +1796,29 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	}
 
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/health", wrapper.GetHealth)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/version", wrapper.GetVersion)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/version", wrapper.GetServerVersion)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/openapi.yaml", wrapper.GetOpenAPISpec)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/auth/config", wrapper.GetAuthConfig)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/auth/me", wrapper.GetCurrentUser)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/projects", wrapper.ListProjects)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/projects", wrapper.CreateProject)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/projects/{id}", wrapper.DeleteProject)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/projects/{id}", wrapper.GetProject)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/projects/{id}/versions", wrapper.ListVersions)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/projects/{id}/versions", wrapper.PushVersion)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/projects/{id}/versions/{version}", wrapper.GetVersion)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/projects/{id}/tags", wrapper.ListTags)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/projects/{id}/tags/{tag}", wrapper.DeleteTag)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/projects/{id}/tags/{tag}", wrapper.SetTag)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/projects/{id}/publications", wrapper.DeletePublication)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/projects/{id}/publications", wrapper.ListPublications)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/projects/{id}/publications", wrapper.SetPublication)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/audit-log", wrapper.ListAuditEntries)
 
 	return m
 }
+
+type BodyTooLargeJSONResponse ErrorResponse
 
 type DatabaseUnavailableJSONResponse ErrorResponse
 
@@ -844,9 +1828,21 @@ type IdentityProviderUnavailableJSONResponse ErrorResponse
 
 type InternalErrorJSONResponse ErrorResponse
 
+type InvalidBodyJSONResponse ErrorResponse
+
 type InvalidParameterJSONResponse ErrorResponse
 
+type MethodNotAllowedJSONResponse ErrorResponse
+
+type NameTakenJSONResponse ErrorResponse
+
 type NotFoundJSONResponse ErrorResponse
+
+type NotImplementedJSONResponse ErrorResponse
+
+type NotLatestJSONResponse ErrorResponse
+
+type TagConflictJSONResponse ErrorResponse
 
 type UnauthorizedResponseHeaders struct {
 	WWWAuthenticate string
@@ -858,6 +1854,8 @@ type UnauthorizedJSONResponse struct {
 }
 
 type UnexpectedErrorJSONResponse ErrorResponse
+
+type VersionNotFoundJSONResponse ErrorResponse
 
 type ListAuditEntriesRequestObject struct {
 	Params ListAuditEntriesParams
@@ -1348,6 +2346,166 @@ func (response ListProjectsdefaultJSONResponse) VisitListProjectsResponse(w http
 	return err
 }
 
+type CreateProjectRequestObject struct {
+	Body *CreateProjectJSONRequestBody
+}
+
+type CreateProjectResponseObject interface {
+	VisitCreateProjectResponse(w http.ResponseWriter) error
+}
+
+type CreateProject200JSONResponse Project
+
+func (response CreateProject200JSONResponse) VisitCreateProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateProject201JSONResponse Project
+
+func (response CreateProject201JSONResponse) VisitCreateProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateProject400JSONResponse struct{ InvalidBodyJSONResponse }
+
+func (response CreateProject400JSONResponse) VisitCreateProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidBodyJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateProject401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response CreateProject401JSONResponse) VisitCreateProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+		}
+		w.Header().Set("WWW-Authenticate", v)
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateProject409JSONResponse struct{ NameTakenJSONResponse }
+
+func (response CreateProject409JSONResponse) VisitCreateProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NameTakenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateProject413JSONResponse struct{ BodyTooLargeJSONResponse }
+
+func (response CreateProject413JSONResponse) VisitCreateProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BodyTooLargeJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateProject422JSONResponse ErrorResponse
+
+func (response CreateProject422JSONResponse) VisitCreateProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateProject500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response CreateProject500JSONResponse) VisitCreateProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateProject503JSONResponse struct {
+	IdentityProviderUnavailableJSONResponse
+}
+
+func (response CreateProject503JSONResponse) VisitCreateProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.IdentityProviderUnavailableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateProjectdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response CreateProjectdefaultJSONResponse) VisitCreateProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type DeleteProjectRequestObject struct {
 	ID ProjectID `json:"id"`
 }
@@ -1606,14 +2764,1182 @@ func (response GetProjectdefaultJSONResponse) VisitGetProjectResponse(w http.Res
 	return err
 }
 
+type DeletePublicationRequestObject struct {
+	ID     ProjectID `json:"id"`
+	Params DeletePublicationParams
+}
+
+type DeletePublicationResponseObject interface {
+	VisitDeletePublicationResponse(w http.ResponseWriter) error
+}
+
+type DeletePublication204Response struct {
+}
+
+func (response DeletePublication204Response) VisitDeletePublicationResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeletePublication401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response DeletePublication401JSONResponse) VisitDeletePublicationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+		}
+		w.Header().Set("WWW-Authenticate", v)
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeletePublication403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response DeletePublication403JSONResponse) VisitDeletePublicationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeletePublication404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response DeletePublication404JSONResponse) VisitDeletePublicationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeletePublication422JSONResponse struct{ InvalidParameterJSONResponse }
+
+func (response DeletePublication422JSONResponse) VisitDeletePublicationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidParameterJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeletePublication500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response DeletePublication500JSONResponse) VisitDeletePublicationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeletePublication503JSONResponse struct {
+	IdentityProviderUnavailableJSONResponse
+}
+
+func (response DeletePublication503JSONResponse) VisitDeletePublicationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.IdentityProviderUnavailableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeletePublicationdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response DeletePublicationdefaultJSONResponse) VisitDeletePublicationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPublicationsRequestObject struct {
+	ID     ProjectID `json:"id"`
+	Params ListPublicationsParams
+}
+
+type ListPublicationsResponseObject interface {
+	VisitListPublicationsResponse(w http.ResponseWriter) error
+}
+
+type ListPublications200JSONResponse PublicationList
+
+func (response ListPublications200JSONResponse) VisitListPublicationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPublications401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListPublications401JSONResponse) VisitListPublicationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+		}
+		w.Header().Set("WWW-Authenticate", v)
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPublications403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ListPublications403JSONResponse) VisitListPublicationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPublications404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListPublications404JSONResponse) VisitListPublicationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPublications422JSONResponse struct{ InvalidParameterJSONResponse }
+
+func (response ListPublications422JSONResponse) VisitListPublicationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidParameterJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPublications500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response ListPublications500JSONResponse) VisitListPublicationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPublications503JSONResponse struct {
+	IdentityProviderUnavailableJSONResponse
+}
+
+func (response ListPublications503JSONResponse) VisitListPublicationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.IdentityProviderUnavailableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPublicationsdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ListPublicationsdefaultJSONResponse) VisitListPublicationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetPublicationRequestObject struct {
+	ID   ProjectID `json:"id"`
+	Body *SetPublicationJSONRequestBody
+}
+
+type SetPublicationResponseObject interface {
+	VisitSetPublicationResponse(w http.ResponseWriter) error
+}
+
+type SetPublication200JSONResponse Publication
+
+func (response SetPublication200JSONResponse) VisitSetPublicationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetPublication400JSONResponse struct{ InvalidBodyJSONResponse }
+
+func (response SetPublication400JSONResponse) VisitSetPublicationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidBodyJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetPublication401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetPublication401JSONResponse) VisitSetPublicationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+		}
+		w.Header().Set("WWW-Authenticate", v)
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetPublication403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetPublication403JSONResponse) VisitSetPublicationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetPublication404JSONResponse struct{ VersionNotFoundJSONResponse }
+
+func (response SetPublication404JSONResponse) VisitSetPublicationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.VersionNotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetPublication422JSONResponse struct{ InvalidParameterJSONResponse }
+
+func (response SetPublication422JSONResponse) VisitSetPublicationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidParameterJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetPublication500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response SetPublication500JSONResponse) VisitSetPublicationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetPublication503JSONResponse struct {
+	IdentityProviderUnavailableJSONResponse
+}
+
+func (response SetPublication503JSONResponse) VisitSetPublicationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.IdentityProviderUnavailableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetPublicationdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response SetPublicationdefaultJSONResponse) VisitSetPublicationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTagsRequestObject struct {
+	ID     ProjectID `json:"id"`
+	Params ListTagsParams
+}
+
+type ListTagsResponseObject interface {
+	VisitListTagsResponse(w http.ResponseWriter) error
+}
+
+type ListTags200JSONResponse TagList
+
+func (response ListTags200JSONResponse) VisitListTagsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTags401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListTags401JSONResponse) VisitListTagsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+		}
+		w.Header().Set("WWW-Authenticate", v)
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTags403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ListTags403JSONResponse) VisitListTagsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTags404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListTags404JSONResponse) VisitListTagsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTags422JSONResponse struct{ InvalidParameterJSONResponse }
+
+func (response ListTags422JSONResponse) VisitListTagsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidParameterJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTags500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response ListTags500JSONResponse) VisitListTagsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTags503JSONResponse struct {
+	IdentityProviderUnavailableJSONResponse
+}
+
+func (response ListTags503JSONResponse) VisitListTagsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.IdentityProviderUnavailableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTagsdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ListTagsdefaultJSONResponse) VisitListTagsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteTagRequestObject struct {
+	ID     ProjectID `json:"id"`
+	Tag    TagName   `json:"tag"`
+	Params DeleteTagParams
+}
+
+type DeleteTagResponseObject interface {
+	VisitDeleteTagResponse(w http.ResponseWriter) error
+}
+
+type DeleteTag204Response struct {
+}
+
+func (response DeleteTag204Response) VisitDeleteTagResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteTag401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response DeleteTag401JSONResponse) VisitDeleteTagResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+		}
+		w.Header().Set("WWW-Authenticate", v)
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteTag403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response DeleteTag403JSONResponse) VisitDeleteTagResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteTag404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response DeleteTag404JSONResponse) VisitDeleteTagResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteTag409JSONResponse struct{ TagConflictJSONResponse }
+
+func (response DeleteTag409JSONResponse) VisitDeleteTagResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.TagConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteTag422JSONResponse struct{ InvalidParameterJSONResponse }
+
+func (response DeleteTag422JSONResponse) VisitDeleteTagResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidParameterJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteTag500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response DeleteTag500JSONResponse) VisitDeleteTagResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteTag503JSONResponse struct {
+	IdentityProviderUnavailableJSONResponse
+}
+
+func (response DeleteTag503JSONResponse) VisitDeleteTagResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.IdentityProviderUnavailableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteTagdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response DeleteTagdefaultJSONResponse) VisitDeleteTagResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTagRequestObject struct {
+	ID   ProjectID `json:"id"`
+	Tag  TagName   `json:"tag"`
+	Body *SetTagJSONRequestBody
+}
+
+type SetTagResponseObject interface {
+	VisitSetTagResponse(w http.ResponseWriter) error
+}
+
+type SetTag200JSONResponse TagWriteResult
+
+func (response SetTag200JSONResponse) VisitSetTagResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTag400JSONResponse struct{ InvalidBodyJSONResponse }
+
+func (response SetTag400JSONResponse) VisitSetTagResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidBodyJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTag401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetTag401JSONResponse) VisitSetTagResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+		}
+		w.Header().Set("WWW-Authenticate", v)
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTag403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetTag403JSONResponse) VisitSetTagResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTag404JSONResponse struct{ VersionNotFoundJSONResponse }
+
+func (response SetTag404JSONResponse) VisitSetTagResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.VersionNotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTag409JSONResponse struct{ TagConflictJSONResponse }
+
+func (response SetTag409JSONResponse) VisitSetTagResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.TagConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTag422JSONResponse struct{ InvalidParameterJSONResponse }
+
+func (response SetTag422JSONResponse) VisitSetTagResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidParameterJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTag500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response SetTag500JSONResponse) VisitSetTagResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTag503JSONResponse struct {
+	IdentityProviderUnavailableJSONResponse
+}
+
+func (response SetTag503JSONResponse) VisitSetTagResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.IdentityProviderUnavailableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTagdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response SetTagdefaultJSONResponse) VisitSetTagResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListVersionsRequestObject struct {
+	ID     ProjectID `json:"id"`
+	Params ListVersionsParams
+}
+
+type ListVersionsResponseObject interface {
+	VisitListVersionsResponse(w http.ResponseWriter) error
+}
+
+type ListVersions200JSONResponse VersionList
+
+func (response ListVersions200JSONResponse) VisitListVersionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListVersions401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListVersions401JSONResponse) VisitListVersionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+		}
+		w.Header().Set("WWW-Authenticate", v)
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListVersions403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ListVersions403JSONResponse) VisitListVersionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListVersions404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListVersions404JSONResponse) VisitListVersionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListVersions422JSONResponse struct{ InvalidParameterJSONResponse }
+
+func (response ListVersions422JSONResponse) VisitListVersionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidParameterJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListVersions500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response ListVersions500JSONResponse) VisitListVersionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListVersions503JSONResponse struct {
+	IdentityProviderUnavailableJSONResponse
+}
+
+func (response ListVersions503JSONResponse) VisitListVersionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.IdentityProviderUnavailableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListVersionsdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ListVersionsdefaultJSONResponse) VisitListVersionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PushVersionRequestObject struct {
+	ID   ProjectID `json:"id"`
+	Body *PushVersionJSONRequestBody
+}
+
+type PushVersionResponseObject interface {
+	VisitPushVersionResponse(w http.ResponseWriter) error
+}
+
+type PushVersion200JSONResponse Version
+
+func (response PushVersion200JSONResponse) VisitPushVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PushVersion201JSONResponse Version
+
+func (response PushVersion201JSONResponse) VisitPushVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PushVersion400JSONResponse struct{ InvalidBodyJSONResponse }
+
+func (response PushVersion400JSONResponse) VisitPushVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidBodyJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PushVersion401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PushVersion401JSONResponse) VisitPushVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+		}
+		w.Header().Set("WWW-Authenticate", v)
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PushVersion403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response PushVersion403JSONResponse) VisitPushVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PushVersion404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PushVersion404JSONResponse) VisitPushVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PushVersion409JSONResponse struct{ NotLatestJSONResponse }
+
+func (response PushVersion409JSONResponse) VisitPushVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotLatestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PushVersion413JSONResponse struct{ BodyTooLargeJSONResponse }
+
+func (response PushVersion413JSONResponse) VisitPushVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BodyTooLargeJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PushVersion422JSONResponse ErrorResponse
+
+func (response PushVersion422JSONResponse) VisitPushVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PushVersion500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response PushVersion500JSONResponse) VisitPushVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PushVersion503JSONResponse struct {
+	IdentityProviderUnavailableJSONResponse
+}
+
+func (response PushVersion503JSONResponse) VisitPushVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.IdentityProviderUnavailableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PushVersiondefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response PushVersiondefaultJSONResponse) VisitPushVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetVersionRequestObject struct {
+	ID      ProjectID `json:"id"`
+	Version VersionID `json:"version"`
 }
 
 type GetVersionResponseObject interface {
 	VisitGetVersionResponse(w http.ResponseWriter) error
 }
 
-type GetVersion200JSONResponse Version
+type GetVersion200JSONResponse VersionWithFiles
 
 func (response GetVersion200JSONResponse) VisitGetVersionResponse(w http.ResponseWriter) error {
 
@@ -1623,6 +3949,69 @@ func (response GetVersion200JSONResponse) VisitGetVersionResponse(w http.Respons
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetVersion401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetVersion401JSONResponse) VisitGetVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+		}
+		w.Header().Set("WWW-Authenticate", v)
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetVersion403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response GetVersion403JSONResponse) VisitGetVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetVersion404JSONResponse struct{ VersionNotFoundJSONResponse }
+
+func (response GetVersion404JSONResponse) VisitGetVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.VersionNotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetVersion422JSONResponse struct{ InvalidParameterJSONResponse }
+
+func (response GetVersion422JSONResponse) VisitGetVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidParameterJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -1641,12 +4030,80 @@ func (response GetVersion500JSONResponse) VisitGetVersionResponse(w http.Respons
 	return err
 }
 
+type GetVersion503JSONResponse struct {
+	IdentityProviderUnavailableJSONResponse
+}
+
+func (response GetVersion503JSONResponse) VisitGetVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.IdentityProviderUnavailableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetVersiondefaultJSONResponse struct {
 	Body       ErrorResponse
 	StatusCode int
 }
 
 func (response GetVersiondefaultJSONResponse) VisitGetVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetServerVersionRequestObject struct {
+}
+
+type GetServerVersionResponseObject interface {
+	VisitGetServerVersionResponse(w http.ResponseWriter) error
+}
+
+type GetServerVersion200JSONResponse VersionInfo
+
+func (response GetServerVersion200JSONResponse) VisitGetServerVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetServerVersion500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response GetServerVersion500JSONResponse) VisitGetServerVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetServerVersiondefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response GetServerVersiondefaultJSONResponse) VisitGetServerVersionResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -1678,15 +4135,45 @@ type StrictServerInterface interface {
 	// ListProjects List the projects the caller can view
 	// (GET /projects)
 	ListProjects(ctx context.Context, request ListProjectsRequestObject) (ListProjectsResponseObject, error)
+	// CreateProject Push the first version of a new project
+	// (POST /projects)
+	CreateProject(ctx context.Context, request CreateProjectRequestObject) (CreateProjectResponseObject, error)
 	// DeleteProject Delete a project
 	// (DELETE /projects/{id})
 	DeleteProject(ctx context.Context, request DeleteProjectRequestObject) (DeleteProjectResponseObject, error)
 	// GetProject Read one project
 	// (GET /projects/{id})
 	GetProject(ctx context.Context, request GetProjectRequestObject) (GetProjectResponseObject, error)
-	// GetVersion What the server is
-	// (GET /version)
+	// DeletePublication Remove the record of a reference
+	// (DELETE /projects/{id}/publications)
+	DeletePublication(ctx context.Context, request DeletePublicationRequestObject) (DeletePublicationResponseObject, error)
+	// ListPublications List the project's publication records
+	// (GET /projects/{id}/publications)
+	ListPublications(ctx context.Context, request ListPublicationsRequestObject) (ListPublicationsResponseObject, error)
+	// SetPublication Set or move the record of a reference
+	// (PUT /projects/{id}/publications)
+	SetPublication(ctx context.Context, request SetPublicationRequestObject) (SetPublicationResponseObject, error)
+	// ListTags List the project's tags
+	// (GET /projects/{id}/tags)
+	ListTags(ctx context.Context, request ListTagsRequestObject) (ListTagsResponseObject, error)
+	// DeleteTag Remove a tag
+	// (DELETE /projects/{id}/tags/{tag})
+	DeleteTag(ctx context.Context, request DeleteTagRequestObject) (DeleteTagResponseObject, error)
+	// SetTag Set or move a tag
+	// (PUT /projects/{id}/tags/{tag})
+	SetTag(ctx context.Context, request SetTagRequestObject) (SetTagResponseObject, error)
+	// ListVersions List the project's line of versions
+	// (GET /projects/{id}/versions)
+	ListVersions(ctx context.Context, request ListVersionsRequestObject) (ListVersionsResponseObject, error)
+	// PushVersion Push one version onto the project's line
+	// (POST /projects/{id}/versions)
+	PushVersion(ctx context.Context, request PushVersionRequestObject) (PushVersionResponseObject, error)
+	// GetVersion Read one version with its files
+	// (GET /projects/{id}/versions/{version})
 	GetVersion(ctx context.Context, request GetVersionRequestObject) (GetVersionResponseObject, error)
+	// GetServerVersion What the server is
+	// (GET /version)
+	GetServerVersion(ctx context.Context, request GetServerVersionRequestObject) (GetServerVersionResponseObject, error)
 }
 
 // StrictHandlerFunc and StrictMiddlewareFunc are type aliases rather than
@@ -1879,6 +4366,37 @@ func (sh *strictHandler) ListProjects(w http.ResponseWriter, r *http.Request, pa
 	}
 }
 
+// CreateProject operation middleware
+func (sh *strictHandler) CreateProject(w http.ResponseWriter, r *http.Request) {
+	var request CreateProjectRequestObject
+
+	var body CreateProjectJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateProject(ctx, request.(CreateProjectRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateProject")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateProjectResponseObject); ok {
+		if err := validResponse.VisitCreateProjectResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // DeleteProject operation middleware
 func (sh *strictHandler) DeleteProject(w http.ResponseWriter, r *http.Request, id ProjectID) {
 	var request DeleteProjectRequestObject
@@ -1931,9 +4449,248 @@ func (sh *strictHandler) GetProject(w http.ResponseWriter, r *http.Request, id P
 	}
 }
 
+// DeletePublication operation middleware
+func (sh *strictHandler) DeletePublication(w http.ResponseWriter, r *http.Request, id ProjectID, params DeletePublicationParams) {
+	var request DeletePublicationRequestObject
+
+	request.ID = id
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeletePublication(ctx, request.(DeletePublicationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeletePublication")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeletePublicationResponseObject); ok {
+		if err := validResponse.VisitDeletePublicationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListPublications operation middleware
+func (sh *strictHandler) ListPublications(w http.ResponseWriter, r *http.Request, id ProjectID, params ListPublicationsParams) {
+	var request ListPublicationsRequestObject
+
+	request.ID = id
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListPublications(ctx, request.(ListPublicationsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListPublications")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListPublicationsResponseObject); ok {
+		if err := validResponse.VisitListPublicationsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetPublication operation middleware
+func (sh *strictHandler) SetPublication(w http.ResponseWriter, r *http.Request, id ProjectID) {
+	var request SetPublicationRequestObject
+
+	request.ID = id
+
+	var body SetPublicationJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SetPublication(ctx, request.(SetPublicationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetPublication")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetPublicationResponseObject); ok {
+		if err := validResponse.VisitSetPublicationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListTags operation middleware
+func (sh *strictHandler) ListTags(w http.ResponseWriter, r *http.Request, id ProjectID, params ListTagsParams) {
+	var request ListTagsRequestObject
+
+	request.ID = id
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListTags(ctx, request.(ListTagsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListTags")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListTagsResponseObject); ok {
+		if err := validResponse.VisitListTagsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteTag operation middleware
+func (sh *strictHandler) DeleteTag(w http.ResponseWriter, r *http.Request, id ProjectID, tag TagName, params DeleteTagParams) {
+	var request DeleteTagRequestObject
+
+	request.ID = id
+	request.Tag = tag
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteTag(ctx, request.(DeleteTagRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteTag")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteTagResponseObject); ok {
+		if err := validResponse.VisitDeleteTagResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetTag operation middleware
+func (sh *strictHandler) SetTag(w http.ResponseWriter, r *http.Request, id ProjectID, tag TagName) {
+	var request SetTagRequestObject
+
+	request.ID = id
+	request.Tag = tag
+
+	var body SetTagJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SetTag(ctx, request.(SetTagRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetTag")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetTagResponseObject); ok {
+		if err := validResponse.VisitSetTagResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListVersions operation middleware
+func (sh *strictHandler) ListVersions(w http.ResponseWriter, r *http.Request, id ProjectID, params ListVersionsParams) {
+	var request ListVersionsRequestObject
+
+	request.ID = id
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListVersions(ctx, request.(ListVersionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListVersions")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListVersionsResponseObject); ok {
+		if err := validResponse.VisitListVersionsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PushVersion operation middleware
+func (sh *strictHandler) PushVersion(w http.ResponseWriter, r *http.Request, id ProjectID) {
+	var request PushVersionRequestObject
+
+	request.ID = id
+
+	var body PushVersionJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PushVersion(ctx, request.(PushVersionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PushVersion")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PushVersionResponseObject); ok {
+		if err := validResponse.VisitPushVersionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetVersion operation middleware
-func (sh *strictHandler) GetVersion(w http.ResponseWriter, r *http.Request) {
+func (sh *strictHandler) GetVersion(w http.ResponseWriter, r *http.Request, id ProjectID, version VersionID) {
 	var request GetVersionRequestObject
+
+	request.ID = id
+	request.Version = version
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 		return sh.ssi.GetVersion(ctx, request.(GetVersionRequestObject))
@@ -1948,6 +4705,30 @@ func (sh *strictHandler) GetVersion(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetVersionResponseObject); ok {
 		if err := validResponse.VisitGetVersionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetServerVersion operation middleware
+func (sh *strictHandler) GetServerVersion(w http.ResponseWriter, r *http.Request) {
+	var request GetServerVersionRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetServerVersion(ctx, request.(GetServerVersionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetServerVersion")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetServerVersionResponseObject); ok {
+		if err := validResponse.VisitGetServerVersionResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

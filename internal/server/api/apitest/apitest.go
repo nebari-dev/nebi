@@ -50,7 +50,7 @@ var ErrNotImplemented = errors.New("the operation is not implemented by the stan
 // status.
 type Stub struct {
 	GetHealthFunc        func(context.Context, apigen.GetHealthRequestObject) (apigen.GetHealthResponseObject, error)
-	GetVersionFunc       func(context.Context, apigen.GetVersionRequestObject) (apigen.GetVersionResponseObject, error)
+	GetServerVersionFunc func(context.Context, apigen.GetServerVersionRequestObject) (apigen.GetServerVersionResponseObject, error)
 	GetOpenAPISpecFunc   func(context.Context, apigen.GetOpenAPISpecRequestObject) (apigen.GetOpenAPISpecResponseObject, error)
 	GetAuthConfigFunc    func(context.Context, apigen.GetAuthConfigRequestObject) (apigen.GetAuthConfigResponseObject, error)
 	GetCurrentUserFunc   func(context.Context, apigen.GetCurrentUserRequestObject) (apigen.GetCurrentUserResponseObject, error)
@@ -58,6 +58,19 @@ type Stub struct {
 	ListProjectsFunc     func(context.Context, apigen.ListProjectsRequestObject) (apigen.ListProjectsResponseObject, error)
 	GetProjectFunc       func(context.Context, apigen.GetProjectRequestObject) (apigen.GetProjectResponseObject, error)
 	DeleteProjectFunc    func(context.Context, apigen.DeleteProjectRequestObject) (apigen.DeleteProjectResponseObject, error)
+
+	// Versions, tags and publication records
+	// (https://github.com/nebari-dev/nebi/issues/733).
+	CreateProjectFunc     func(context.Context, apigen.CreateProjectRequestObject) (apigen.CreateProjectResponseObject, error)
+	ListVersionsFunc      func(context.Context, apigen.ListVersionsRequestObject) (apigen.ListVersionsResponseObject, error)
+	GetVersionFunc        func(context.Context, apigen.GetVersionRequestObject) (apigen.GetVersionResponseObject, error)
+	PushVersionFunc       func(context.Context, apigen.PushVersionRequestObject) (apigen.PushVersionResponseObject, error)
+	ListTagsFunc          func(context.Context, apigen.ListTagsRequestObject) (apigen.ListTagsResponseObject, error)
+	SetTagFunc            func(context.Context, apigen.SetTagRequestObject) (apigen.SetTagResponseObject, error)
+	DeleteTagFunc         func(context.Context, apigen.DeleteTagRequestObject) (apigen.DeleteTagResponseObject, error)
+	ListPublicationsFunc  func(context.Context, apigen.ListPublicationsRequestObject) (apigen.ListPublicationsResponseObject, error)
+	SetPublicationFunc    func(context.Context, apigen.SetPublicationRequestObject) (apigen.SetPublicationResponseObject, error)
+	DeletePublicationFunc func(context.Context, apigen.DeletePublicationRequestObject) (apigen.DeletePublicationResponseObject, error)
 }
 
 var _ apigen.StrictServerInterface = (*Stub)(nil)
@@ -70,12 +83,12 @@ func (s *Stub) GetHealth(ctx context.Context, req apigen.GetHealthRequestObject)
 	return s.GetHealthFunc(ctx, req)
 }
 
-// GetVersion implements apigen.StrictServerInterface.
-func (s *Stub) GetVersion(ctx context.Context, req apigen.GetVersionRequestObject) (apigen.GetVersionResponseObject, error) {
-	if s.GetVersionFunc == nil {
+// GetServerVersion implements apigen.StrictServerInterface.
+func (s *Stub) GetServerVersion(ctx context.Context, req apigen.GetServerVersionRequestObject) (apigen.GetServerVersionResponseObject, error) {
+	if s.GetServerVersionFunc == nil {
 		return nil, ErrNotImplemented
 	}
-	return s.GetVersionFunc(ctx, req)
+	return s.GetServerVersionFunc(ctx, req)
 }
 
 // GetOpenAPISpec implements apigen.StrictServerInterface.
@@ -210,4 +223,84 @@ func writeParamError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	WriteError(w, http.StatusUnprocessableEntity, apigen.ErrorCodeInvalidParameter, err.Error(),
 		map[string]any{"parameter": name, "value": value})
+}
+
+// CreateProject implements apigen.StrictServerInterface.
+func (s *Stub) CreateProject(ctx context.Context, req apigen.CreateProjectRequestObject) (apigen.CreateProjectResponseObject, error) {
+	if s.CreateProjectFunc == nil {
+		return nil, ErrNotImplemented
+	}
+	return s.CreateProjectFunc(ctx, req)
+}
+
+// ListVersions implements apigen.StrictServerInterface.
+func (s *Stub) ListVersions(ctx context.Context, req apigen.ListVersionsRequestObject) (apigen.ListVersionsResponseObject, error) {
+	if s.ListVersionsFunc == nil {
+		return nil, ErrNotImplemented
+	}
+	return s.ListVersionsFunc(ctx, req)
+}
+
+// GetVersion implements apigen.StrictServerInterface.
+func (s *Stub) GetVersion(ctx context.Context, req apigen.GetVersionRequestObject) (apigen.GetVersionResponseObject, error) {
+	if s.GetVersionFunc == nil {
+		return nil, ErrNotImplemented
+	}
+	return s.GetVersionFunc(ctx, req)
+}
+
+// PushVersion implements apigen.StrictServerInterface.
+func (s *Stub) PushVersion(ctx context.Context, req apigen.PushVersionRequestObject) (apigen.PushVersionResponseObject, error) {
+	if s.PushVersionFunc == nil {
+		return nil, ErrNotImplemented
+	}
+	return s.PushVersionFunc(ctx, req)
+}
+
+// ListTags implements apigen.StrictServerInterface.
+func (s *Stub) ListTags(ctx context.Context, req apigen.ListTagsRequestObject) (apigen.ListTagsResponseObject, error) {
+	if s.ListTagsFunc == nil {
+		return nil, ErrNotImplemented
+	}
+	return s.ListTagsFunc(ctx, req)
+}
+
+// SetTag implements apigen.StrictServerInterface.
+func (s *Stub) SetTag(ctx context.Context, req apigen.SetTagRequestObject) (apigen.SetTagResponseObject, error) {
+	if s.SetTagFunc == nil {
+		return nil, ErrNotImplemented
+	}
+	return s.SetTagFunc(ctx, req)
+}
+
+// DeleteTag implements apigen.StrictServerInterface.
+func (s *Stub) DeleteTag(ctx context.Context, req apigen.DeleteTagRequestObject) (apigen.DeleteTagResponseObject, error) {
+	if s.DeleteTagFunc == nil {
+		return nil, ErrNotImplemented
+	}
+	return s.DeleteTagFunc(ctx, req)
+}
+
+// ListPublications implements apigen.StrictServerInterface.
+func (s *Stub) ListPublications(ctx context.Context, req apigen.ListPublicationsRequestObject) (apigen.ListPublicationsResponseObject, error) {
+	if s.ListPublicationsFunc == nil {
+		return nil, ErrNotImplemented
+	}
+	return s.ListPublicationsFunc(ctx, req)
+}
+
+// SetPublication implements apigen.StrictServerInterface.
+func (s *Stub) SetPublication(ctx context.Context, req apigen.SetPublicationRequestObject) (apigen.SetPublicationResponseObject, error) {
+	if s.SetPublicationFunc == nil {
+		return nil, ErrNotImplemented
+	}
+	return s.SetPublicationFunc(ctx, req)
+}
+
+// DeletePublication implements apigen.StrictServerInterface.
+func (s *Stub) DeletePublication(ctx context.Context, req apigen.DeletePublicationRequestObject) (apigen.DeletePublicationResponseObject, error) {
+	if s.DeletePublicationFunc == nil {
+		return nil, ErrNotImplemented
+	}
+	return s.DeletePublicationFunc(ctx, req)
 }

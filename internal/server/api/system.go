@@ -26,13 +26,13 @@ func (h *handlers) GetHealth(ctx context.Context, _ apigen.GetHealthRequestObjec
 	return apigen.GetHealth200JSONResponse{Status: apigen.HealthStatusOk}, nil
 }
 
-// GetVersion returns the build and the API version.
-func (h *handlers) GetVersion(context.Context, apigen.GetVersionRequestObject) (apigen.GetVersionResponseObject, error) {
+// GetServerVersion returns the build and the API version.
+func (h *handlers) GetServerVersion(context.Context, apigen.GetServerVersionRequestObject) (apigen.GetServerVersionResponseObject, error) {
 	version := h.build.Version
 	if version == "" {
 		version = "dev"
 	}
-	return apigen.GetVersion200JSONResponse{
+	return apigen.GetServerVersion200JSONResponse{
 		Version:    version,
 		Commit:     h.build.Commit,
 		GoVersion:  runtime.Version(),

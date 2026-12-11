@@ -4,6 +4,7 @@
 package serverapi
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net/http"
@@ -42,11 +43,18 @@ const (
 	ErrorCodeIdentityProviderUnavailable ErrorCode = "identity_provider_unavailable"
 	ErrorCodeInternalError               ErrorCode = "internal_error"
 	ErrorCodeInvalidBody                 ErrorCode = "invalid_body"
+	ErrorCodeInvalidCreationTime         ErrorCode = "invalid_creation_time"
+	ErrorCodeInvalidName                 ErrorCode = "invalid_name"
 	ErrorCodeInvalidParameter            ErrorCode = "invalid_parameter"
+	ErrorCodeInvalidVersion              ErrorCode = "invalid_version"
 	ErrorCodeMethodNotAllowed            ErrorCode = "method_not_allowed"
+	ErrorCodeNameTaken                   ErrorCode = "name_taken"
 	ErrorCodeNotFound                    ErrorCode = "not_found"
 	ErrorCodeNotImplemented              ErrorCode = "not_implemented"
+	ErrorCodeNotLatest                   ErrorCode = "not_latest"
+	ErrorCodeTagConflict                 ErrorCode = "tag_conflict"
 	ErrorCodeUnauthorized                ErrorCode = "unauthorized"
+	ErrorCodeVersionIDMismatch           ErrorCode = "version_id_mismatch"
 )
 
 // Valid indicates whether the value is a known member of the ErrorCode enum.
@@ -64,15 +72,29 @@ func (e ErrorCode) Valid() bool {
 		return true
 	case ErrorCodeInvalidBody:
 		return true
+	case ErrorCodeInvalidCreationTime:
+		return true
+	case ErrorCodeInvalidName:
+		return true
 	case ErrorCodeInvalidParameter:
 		return true
+	case ErrorCodeInvalidVersion:
+		return true
 	case ErrorCodeMethodNotAllowed:
+		return true
+	case ErrorCodeNameTaken:
 		return true
 	case ErrorCodeNotFound:
 		return true
 	case ErrorCodeNotImplemented:
 		return true
+	case ErrorCodeNotLatest:
+		return true
+	case ErrorCodeTagConflict:
+		return true
 	case ErrorCodeUnauthorized:
+		return true
+	case ErrorCodeVersionIDMismatch:
 		return true
 	default:
 		return false
@@ -191,6 +213,20 @@ type AuthConfig struct {
 // from the identity provider).
 type AuthType string
 
+// CreateProjectRequest The first push of a project.
+type CreateProjectRequest struct {
+	// Name The project's name, unique on the whole server. It follows the
+	// project name rule (`artifact.CheckProjectName`): up to 63
+	// lowercase letters and digits, separated by `.`, `_`, `__` or
+	// `-`, starting and ending with a letter or digit.
+	Name string `json:"name"`
+
+	// Version One version, as the client recorded it. The server computes the ID
+	// and the content hash again from these fields and refuses the
+	// version when they differ.
+	Version PushVersionRequest `json:"version"`
+}
+
 // CurrentUser The user a request runs as.
 type CurrentUser struct {
 	// Admin Whether the user is a server admin: a member of a group in
@@ -235,6 +271,22 @@ type ErrorBody struct {
 	//   built yet.
 	// - `internal_error` (500): anything else. The cause is logged, not
 	//   returned.
+	// - `not_latest` (409): a pushed version's base is not the project's
+	//   latest version. `details` is a NotLatestDetails.
+	// - `tag_conflict` (409): the tag is not where `expected_version_id`
+	//   says, and `overwrite` is false. `details` is a
+	//   TagConflictDetails.
+	// - `name_taken` (409): a project with that name exists on the server.
+	// - `version_id_mismatch` (422): a pushed version's ID or content hash
+	//   does not match its fields.
+	// - `invalid_creation_time` (422): a pushed version's creation time is
+	//   more than five minutes after the server's clock. `details` is an
+	//   InvalidCreationTimeDetails.
+	// - `invalid_version` (422): a pushed version's pixi.toml does not
+	//   parse, its pixi.lock is empty, or the first version of a project
+	//   has a base.
+	// - `invalid_name` (422): a project name does not follow the project
+	//   name rule.
 	Code ErrorCode `json:"code"`
 
 	// Details Extra data for the error, as the code's refusal describes. Always
@@ -268,6 +320,22 @@ type ErrorBody struct {
 //     built yet.
 //   - `internal_error` (500): anything else. The cause is logged, not
 //     returned.
+//   - `not_latest` (409): a pushed version's base is not the project's
+//     latest version. `details` is a NotLatestDetails.
+//   - `tag_conflict` (409): the tag is not where `expected_version_id`
+//     says, and `overwrite` is false. `details` is a
+//     TagConflictDetails.
+//   - `name_taken` (409): a project with that name exists on the server.
+//   - `version_id_mismatch` (422): a pushed version's ID or content hash
+//     does not match its fields.
+//   - `invalid_creation_time` (422): a pushed version's creation time is
+//     more than five minutes after the server's clock. `details` is an
+//     InvalidCreationTimeDetails.
+//   - `invalid_version` (422): a pushed version's pixi.toml does not
+//     parse, its pixi.lock is empty, or the first version of a project
+//     has a base.
+//   - `invalid_name` (422): a project name does not follow the project
+//     name rule.
 type ErrorCode string
 
 // ErrorResponse The body of every response with a status of 400 or more.
@@ -285,9 +353,29 @@ type Health struct {
 // HealthStatus Always `ok`.
 type HealthStatus string
 
+// InvalidCreationTimeDetails The `details` of a 422 `invalid_creation_time`.
+type InvalidCreationTimeDetails struct {
+	// ServerTime The server's clock when it refused the version. A creation time
+	// more than five minutes after it is refused.
+	ServerTime time.Time `json:"server_time"`
+}
+
 // NextCursor The `cursor` of the next page. Empty on the last page. Opaque to the
 // client.
 type NextCursor = string
+
+// NotLatestDetails The `details` of a 409 `not_latest`: what the pushed version is
+// missing.
+type NotLatestDetails struct {
+	// LatestVersionID The ID of the project's latest version.
+	LatestVersionID string `json:"latest_version_id"`
+
+	// Missing The versions of the line after the pushed version's base, in the
+	// order of the line, the earliest first, without files: every
+	// version the push would have to be rebased onto. The whole line
+	// when the base is not in it. Never null.
+	Missing []Version `json:"missing"`
+}
 
 // Project A project on the server, as the list and `GET /projects/{id}` return it.
 type Project struct {
@@ -326,9 +414,192 @@ type ProjectList struct {
 	Projects []Project `json:"projects"`
 }
 
+// Publication A publication record: a reference, the version published under it
+// and who reported it. The server stores what a client reports. One
+// record per reference in a project.
+type Publication struct {
+	// Digest The digest of the published manifest, such as `sha256:3a7b...`.
+	Digest string `json:"digest"`
+
+	// Host The registry host, such as `ghcr.io`.
+	Host string `json:"host"`
+
+	// ReportedAt When the record was last set or moved, by the server's clock.
+	ReportedAt time.Time `json:"reported_at"`
+
+	// ReportedBy How every response names a user, other than the caller in `GET
+	// /auth/me`. It never holds an email.
+	ReportedBy UserRef `json:"reported_by"`
+
+	// Repository The repository, such as `acme/data-science`.
+	Repository string `json:"repository"`
+
+	// Tag The tag in the registry.
+	Tag string `json:"tag"`
+
+	// VersionID The ID of the version published under the reference.
+	VersionID string `json:"version_id"`
+}
+
+// PublicationList One page of a project's publication records.
+type PublicationList struct {
+	// NextCursor The `cursor` of the next page. Empty on the last page. Opaque to the
+	// client.
+	NextCursor NextCursor `json:"next_cursor"`
+
+	// Publications The records of this page, ordered by host, then repository, then
+	// tag. Never null.
+	Publications []Publication `json:"publications"`
+}
+
+// PublicationReference A reference a version was published under in a registry. It holds
+// no credential.
+type PublicationReference struct {
+	// Digest The digest of the published manifest, such as `sha256:3a7b...`.
+	Digest string `json:"digest"`
+
+	// Host The registry host, such as `ghcr.io`.
+	Host string `json:"host"`
+
+	// Repository The repository, such as `acme/data-science`.
+	Repository string `json:"repository"`
+
+	// Tag The tag in the registry.
+	Tag string `json:"tag"`
+}
+
+// PushVersionRequest One version, as the client recorded it. The server computes the ID
+// and the content hash again from these fields and refuses the
+// version when they differ.
+type PushVersionRequest struct {
+	// Author The author, as in Version. Part of the ID.
+	Author string `json:"author"`
+
+	// BaseVersionID The ID of the version this one is based on, which has to be the
+	// project's latest version. Left out for the first version of a
+	// project, and only for it.
+	BaseVersionID *string `json:"base_version_id,omitempty"`
+
+	// ContentHash The content hash, as in Version.
+	ContentHash string `json:"content_hash"`
+
+	// CreatedAt The creation time, as in Version: part of the ID at microsecond
+	// precision in UTC. More than five minutes after the server's
+	// clock is a 422 `invalid_creation_time`.
+	CreatedAt time.Time `json:"created_at"`
+
+	// Description The version's description. Left out when it has none.
+	Description string `json:"description,omitempty"`
+
+	// ID The version's ID, as in Version.
+	ID string `json:"id"`
+
+	// Lock The version's pixi.lock. It must not be empty.
+	Lock string `json:"lock"`
+
+	// Manifest The version's pixi.toml. It has to parse.
+	Manifest string `json:"manifest"`
+
+	// Publications The references the version was published under on the client,
+	// stored with the version in the same transaction, each reported
+	// by the caller at `pushed_at`. Left out or empty when it has none.
+	Publications []PublicationReference `json:"publications,omitempty"`
+}
+
 // Role A role on a project: `owner` (Owner), `edit` (Can edit) or `view`
 // (Can view). Owner is above Can edit, and Can edit above Can view.
 type Role string
+
+// SetPublicationRequest The record of a reference to set or move.
+type SetPublicationRequest struct {
+	// Digest The digest of the published manifest, such as `sha256:3a7b...`.
+	Digest string `json:"digest"`
+
+	// Host The registry host, such as `ghcr.io`.
+	Host string `json:"host"`
+
+	// Repository The repository, such as `acme/data-science`.
+	Repository string `json:"repository"`
+
+	// Tag The tag in the registry.
+	Tag string `json:"tag"`
+
+	// VersionID The ID of the version published under the reference. It has to be in the project's line.
+	VersionID string `json:"version_id"`
+}
+
+// SetTagRequest Where to put a tag, and where the caller believes it is.
+type SetTagRequest struct {
+	// ExpectedVersionID The ID of the version the caller believes the tag is on. Left
+	// out when the caller believes the server has no tag of that name.
+	ExpectedVersionID *string `json:"expected_version_id,omitempty"`
+
+	// Overwrite Skips the comparison with `expected_version_id`. False when it is left out.
+	Overwrite bool `json:"overwrite,omitempty"`
+
+	// VersionID The ID of the version to put the tag on. It has to be in the project's line.
+	VersionID string `json:"version_id"`
+}
+
+// Tag A movable name on one version of a project. `latest` is never a
+// tag: it is the last version of the line.
+type Tag struct {
+	// Name The tag's name.
+	Name string `json:"name"`
+
+	// UpdatedAt When the tag was last set or moved, by the server's clock.
+	UpdatedAt time.Time `json:"updated_at"`
+
+	// UpdatedBy How every response names a user, other than the caller in `GET
+	// /auth/me`. It never holds an email.
+	UpdatedBy UserRef `json:"updated_by"`
+
+	// VersionID The ID of the version the tag is on.
+	VersionID string `json:"version_id"`
+}
+
+// TagConflictDetails The `details` of a 409 `tag_conflict`.
+type TagConflictDetails struct {
+	// Tag A movable name on one version of a project. `latest` is never a
+	// tag: it is the last version of the line.
+	Tag *Tag `json:"tag,omitempty"`
+}
+
+// TagList One page of a project's tags.
+type TagList struct {
+	// NextCursor The `cursor` of the next page. Empty on the last page. Opaque to the
+	// client.
+	NextCursor NextCursor `json:"next_cursor"`
+
+	// Tags The tags of this page, ordered by name. Never null.
+	Tags []Tag `json:"tags"`
+}
+
+// TagWriteResult The tag after a `PUT`, and what the write changed: `changed` is
+// false when the tag was already on `version_id`. `previous_version_id`
+// tells a set (left out) from a move.
+type TagWriteResult struct {
+	// Changed Whether the write changed the tag. When false, `updated_by`
+	// and `updated_at` are those of the write before.
+	Changed bool `json:"changed"`
+
+	// Name The tag's name.
+	Name string `json:"name"`
+
+	// PreviousVersionID The ID of the version the tag was on before the write. Left
+	// out when the server had no tag of that name.
+	PreviousVersionID *string `json:"previous_version_id,omitempty"`
+
+	// UpdatedAt When the tag was last set or moved, by the server's clock.
+	UpdatedAt time.Time `json:"updated_at"`
+
+	// UpdatedBy How every response names a user, other than the caller in `GET
+	// /auth/me`. It never holds an email.
+	UpdatedBy UserRef `json:"updated_by"`
+
+	// VersionID The ID of the version the tag is on.
+	VersionID string `json:"version_id"`
+}
 
 // UserRef How every response names a user, other than the caller in `GET
 // /auth/me`. It never holds an email.
@@ -340,8 +611,47 @@ type UserRef struct {
 	Username string `json:"username"`
 }
 
-// Version The server's build and the version of this API it serves.
+// Version A version of a project's line, without its files.
 type Version struct {
+	// Author Who recorded the version, as the client that recorded it names
+	// them. Part of the ID. A name the client chose, not a user of
+	// this server.
+	Author string `json:"author"`
+
+	// BaseVersionID The ID of the version before this one in the line. Left out for
+	// the first version of the project, and only for it.
+	BaseVersionID *string `json:"base_version_id,omitempty"`
+
+	// ContentHash The hash of pixi.toml and pixi.lock alone, as
+	// `contenthash.Hash` computes it. Two versions with the same files
+	// have the same content hash and different IDs.
+	ContentHash string `json:"content_hash"`
+
+	// CreatedAt When the version was recorded, by the clock of the client that
+	// recorded it. It is part of the ID at microsecond precision in
+	// UTC: the server stores and returns it to the microsecond, and a
+	// finer fraction or the time zone plays no part in the ID. It
+	// orders nothing: the line is ordered by base.
+	CreatedAt time.Time `json:"created_at"`
+
+	// Description The version's description. Left out when it has none. Not part of the ID.
+	Description string `json:"description,omitempty"`
+
+	// ID The version's ID: the SHA-256, in 64 lowercase hex characters,
+	// of its base, pixi.toml, pixi.lock, author and creation time, as
+	// `artifact.VersionID` computes it. Not a UUID.
+	ID string `json:"id"`
+
+	// PushedAt When the server accepted the version, by the server's clock.
+	PushedAt time.Time `json:"pushed_at"`
+
+	// PushedBy How every response names a user, other than the caller in `GET
+	// /auth/me`. It never holds an email.
+	PushedBy UserRef `json:"pushed_by"`
+}
+
+// VersionInfo The server's build and the version of this API it serves.
+type VersionInfo struct {
 	// APIVersion The version of this API the server serves, as major.minor: the
 	// spec's `info.version`. The minor version is raised when endpoints
 	// are added, the major version when an endpoint changes in a way
@@ -375,6 +685,25 @@ type Version struct {
 	Version string `json:"version"`
 }
 
+// VersionList One page of a project's line, without files.
+type VersionList struct {
+	// NextCursor The `cursor` of the next page. Empty on the last page. Opaque to the
+	// client.
+	NextCursor NextCursor `json:"next_cursor"`
+
+	// Versions The versions of this page in the order of the line, the earliest
+	// first. Never null; empty when no version follows `after`.
+	Versions []Version `json:"versions"`
+}
+
+// VersionNotFoundDetails The `details` of a 404 `not_found` for a version that is not in the
+// project's line. A 404 for a project that does not exist has empty
+// `details`, so a client can tell the two apart.
+type VersionNotFoundDetails struct {
+	// VersionID The version ID that is not in the line.
+	VersionID string `json:"version_id"`
+}
+
 // VersionRef A version of a project's line, without its files.
 type VersionRef struct {
 	// Description The version's description. Left out when it has none.
@@ -391,14 +720,86 @@ type VersionRef struct {
 	PushedBy UserRef `json:"pushed_by"`
 }
 
+// VersionWithFiles A version of a project's line, with its pixi.toml and pixi.lock.
+type VersionWithFiles struct {
+	// Author Who recorded the version, as the client that recorded it names
+	// them. Part of the ID. A name the client chose, not a user of
+	// this server.
+	Author string `json:"author"`
+
+	// BaseVersionID The ID of the version before this one in the line. Left out for
+	// the first version of the project, and only for it.
+	BaseVersionID *string `json:"base_version_id,omitempty"`
+
+	// ContentHash The hash of pixi.toml and pixi.lock alone, as
+	// `contenthash.Hash` computes it. Two versions with the same files
+	// have the same content hash and different IDs.
+	ContentHash string `json:"content_hash"`
+
+	// CreatedAt When the version was recorded, by the clock of the client that
+	// recorded it. It is part of the ID at microsecond precision in
+	// UTC: the server stores and returns it to the microsecond, and a
+	// finer fraction or the time zone plays no part in the ID. It
+	// orders nothing: the line is ordered by base.
+	CreatedAt time.Time `json:"created_at"`
+
+	// Description The version's description. Left out when it has none. Not part of the ID.
+	Description string `json:"description,omitempty"`
+
+	// ID The version's ID: the SHA-256, in 64 lowercase hex characters,
+	// of its base, pixi.toml, pixi.lock, author and creation time, as
+	// `artifact.VersionID` computes it. Not a UUID.
+	ID string `json:"id"`
+
+	// Lock The version's pixi.lock.
+	Lock string `json:"lock"`
+
+	// Manifest The version's pixi.toml.
+	Manifest string `json:"manifest"`
+
+	// PushedAt When the server accepted the version, by the server's clock.
+	PushedAt time.Time `json:"pushed_at"`
+
+	// PushedBy How every response names a user, other than the caller in `GET
+	// /auth/me`. It never holds an email.
+	PushedBy UserRef `json:"pushed_by"`
+}
+
+// AfterVersion defines model for AfterVersion.
+type AfterVersion = string
+
 // Cursor defines model for Cursor.
 type Cursor = string
+
+// ExpectedVersionID defines model for ExpectedVersionID.
+type ExpectedVersionID = string
 
 // Limit defines model for Limit.
 type Limit = int
 
+// Overwrite defines model for Overwrite.
+type Overwrite = bool
+
 // ProjectID defines model for ProjectID.
 type ProjectID = string
+
+// PublicationHost defines model for PublicationHost.
+type PublicationHost = string
+
+// PublicationRepository defines model for PublicationRepository.
+type PublicationRepository = string
+
+// PublicationTag defines model for PublicationTag.
+type PublicationTag = string
+
+// TagName defines model for TagName.
+type TagName = string
+
+// VersionID defines model for VersionID.
+type VersionID = string
+
+// BodyTooLarge The body of every response with a status of 400 or more.
+type BodyTooLarge = ErrorResponse
 
 // DatabaseUnavailable The body of every response with a status of 400 or more.
 type DatabaseUnavailable = ErrorResponse
@@ -412,17 +813,38 @@ type IdentityProviderUnavailable = ErrorResponse
 // InternalError The body of every response with a status of 400 or more.
 type InternalError = ErrorResponse
 
+// InvalidBody The body of every response with a status of 400 or more.
+type InvalidBody = ErrorResponse
+
 // InvalidParameter The body of every response with a status of 400 or more.
 type InvalidParameter = ErrorResponse
 
+// MethodNotAllowed The body of every response with a status of 400 or more.
+type MethodNotAllowed = ErrorResponse
+
+// NameTaken The body of every response with a status of 400 or more.
+type NameTaken = ErrorResponse
+
 // NotFound The body of every response with a status of 400 or more.
 type NotFound = ErrorResponse
+
+// NotImplemented The body of every response with a status of 400 or more.
+type NotImplemented = ErrorResponse
+
+// NotLatest The body of every response with a status of 400 or more.
+type NotLatest = ErrorResponse
+
+// TagConflict The body of every response with a status of 400 or more.
+type TagConflict = ErrorResponse
 
 // Unauthorized The body of every response with a status of 400 or more.
 type Unauthorized = ErrorResponse
 
 // UnexpectedError The body of every response with a status of 400 or more.
 type UnexpectedError = ErrorResponse
+
+// VersionNotFound The body of every response with a status of 400 or more.
+type VersionNotFound = ErrorResponse
 
 // ListAuditEntriesParams defines parameters for ListAuditEntries.
 type ListAuditEntriesParams struct {
@@ -447,6 +869,81 @@ type ListProjectsParams struct {
 	// server did not issue is a 422 `invalid_parameter`.
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
+
+// DeletePublicationParams defines parameters for DeletePublication.
+type DeletePublicationParams struct {
+	// Host The registry host of the reference, such as `ghcr.io`.
+	Host PublicationHost `form:"host" json:"host"`
+
+	// Repository The repository of the reference, such as `acme/data-science`.
+	Repository PublicationRepository `form:"repository" json:"repository"`
+
+	// Tag The tag of the reference in the registry.
+	Tag PublicationTag `form:"tag" json:"tag"`
+}
+
+// ListPublicationsParams defines parameters for ListPublications.
+type ListPublicationsParams struct {
+	// Limit The most entries a page holds. 100 when it is not given, 500 at
+	// most. A value below 1 or above 500 is a 422 `invalid_parameter`.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Where the page starts: the `next_cursor` of the previous page. Not
+	// given for the first page. A cursor is opaque to the client. One the
+	// server did not issue is a 422 `invalid_parameter`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// ListTagsParams defines parameters for ListTags.
+type ListTagsParams struct {
+	// Limit The most entries a page holds. 100 when it is not given, 500 at
+	// most. A value below 1 or above 500 is a 422 `invalid_parameter`.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Where the page starts: the `next_cursor` of the previous page. Not
+	// given for the first page. A cursor is opaque to the client. One the
+	// server did not issue is a 422 `invalid_parameter`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// DeleteTagParams defines parameters for DeleteTag.
+type DeleteTagParams struct {
+	// ExpectedVersionID The version the caller believes the tag is on. Left out when the
+	// caller believes the server has no tag of that name.
+	ExpectedVersionID *ExpectedVersionID `form:"expected_version_id,omitempty" json:"expected_version_id,omitempty"`
+
+	// Overwrite Skips the comparison with `expected_version_id`. False when it is not given.
+	Overwrite *Overwrite `form:"overwrite,omitempty" json:"overwrite,omitempty"`
+}
+
+// ListVersionsParams defines parameters for ListVersions.
+type ListVersionsParams struct {
+	// After A version's ID. Only the versions that follow it in the line are
+	// listed. Not given for the whole line. One that is not in the
+	// project's line is a 422 `invalid_parameter`.
+	After *AfterVersion `form:"after,omitempty" json:"after,omitempty"`
+
+	// Limit The most entries a page holds. 100 when it is not given, 500 at
+	// most. A value below 1 or above 500 is a 422 `invalid_parameter`.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Where the page starts: the `next_cursor` of the previous page. Not
+	// given for the first page. A cursor is opaque to the client. One the
+	// server did not issue is a 422 `invalid_parameter`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// CreateProjectJSONRequestBody defines body for CreateProject for application/json ContentType.
+type CreateProjectJSONRequestBody = CreateProjectRequest
+
+// SetPublicationJSONRequestBody defines body for SetPublication for application/json ContentType.
+type SetPublicationJSONRequestBody = SetPublicationRequest
+
+// SetTagJSONRequestBody defines body for SetTag for application/json ContentType.
+type SetTagJSONRequestBody = SetTagRequest
+
+// PushVersionJSONRequestBody defines body for PushVersion for application/json ContentType.
+type PushVersionJSONRequestBody = PushVersionRequest
 
 // RequestEditorFn is the function signature for the RequestEditor callback function
 type RequestEditorFn func(ctx context.Context, req *http.Request) error
@@ -612,6 +1109,106 @@ type ClientInterface interface {
 	// Corresponds with GET /projects (the `ListProjects` operationId).
 	ListProjects(ctx context.Context, params *ListProjectsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// CreateProjectWithBody Push the first version of a new project
+	//
+	// The first push. In one transaction it creates the project with the
+	// name it is given, gives the caller Owner on it, records its first
+	// version with the version's `publications`, and writes the audit
+	// entries `project.create` and `version.push` (and
+	// `publication.set` for each record). There is no other way to create
+	// a project. Answers 201 with the project, as `GET /projects/{id}`
+	// returns it.
+	//
+	// The version is checked as `POST /projects/{id}/versions` checks a
+	// push, in the same order, after the name: the name follows the
+	// project name rule, pixi.toml parses and pixi.lock is not empty, the
+	// ID and the content hash match the fields, and the creation time is
+	// at most five minutes after the server's clock. The first version
+	// of a project has no base, so `base_version_id` is left out.
+	//
+	// A first push that is sent again, by a client that lost the answer,
+	// is accepted again and changes nothing: when a project of that name
+	// exists, the caller can edit it and its first version is the pushed
+	// version, the answer is 200 with that project.
+	//
+	// Needs a valid access token, and no role: any signed-in user can
+	// create a project.
+	//
+	// Refusals:
+	// - 400 `invalid_body`: the body is not a CreateProjectRequest.
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 409 `name_taken`: a project with that name exists on the server,
+	//   whether or not the caller can view it. The refusal names no owner
+	//   and no ID.
+	// - 413 `body_too_large`: the body is over the server's limit.
+	// - 422 `invalid_name`: the name does not follow the project name
+	//   rule.
+	// - 422 `invalid_version`: pixi.toml does not parse, pixi.lock is
+	//   empty, or the version has a base.
+	// - 422 `version_id_mismatch`: the ID or the content hash does not
+	//   match the version's fields.
+	// - 422 `invalid_creation_time`: the creation time is more than five
+	//   minutes after the server's clock. `details` is an
+	//   InvalidCreationTimeDetails.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /projects (the `CreateProject` operationId).
+	CreateProjectWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateProject Push the first version of a new project
+	//
+	// The first push. In one transaction it creates the project with the
+	// name it is given, gives the caller Owner on it, records its first
+	// version with the version's `publications`, and writes the audit
+	// entries `project.create` and `version.push` (and
+	// `publication.set` for each record). There is no other way to create
+	// a project. Answers 201 with the project, as `GET /projects/{id}`
+	// returns it.
+	//
+	// The version is checked as `POST /projects/{id}/versions` checks a
+	// push, in the same order, after the name: the name follows the
+	// project name rule, pixi.toml parses and pixi.lock is not empty, the
+	// ID and the content hash match the fields, and the creation time is
+	// at most five minutes after the server's clock. The first version
+	// of a project has no base, so `base_version_id` is left out.
+	//
+	// A first push that is sent again, by a client that lost the answer,
+	// is accepted again and changes nothing: when a project of that name
+	// exists, the caller can edit it and its first version is the pushed
+	// version, the answer is 200 with that project.
+	//
+	// Needs a valid access token, and no role: any signed-in user can
+	// create a project.
+	//
+	// Refusals:
+	// - 400 `invalid_body`: the body is not a CreateProjectRequest.
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 409 `name_taken`: a project with that name exists on the server,
+	//   whether or not the caller can view it. The refusal names no owner
+	//   and no ID.
+	// - 413 `body_too_large`: the body is over the server's limit.
+	// - 422 `invalid_name`: the name does not follow the project name
+	//   rule.
+	// - 422 `invalid_version`: pixi.toml does not parse, pixi.lock is
+	//   empty, or the version has a base.
+	// - 422 `version_id_mismatch`: the ID or the content hash does not
+	//   match the version's fields.
+	// - 422 `invalid_creation_time`: the creation time is more than five
+	//   minutes after the server's clock. `details` is an
+	//   InvalidCreationTimeDetails.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /projects (the `CreateProject` operationId).
+	CreateProject(ctx context.Context, body CreateProjectJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// DeleteProject Delete a project
 	//
 	// Deletes the project for good, at once. In one transaction it removes
@@ -658,14 +1255,400 @@ type ClientInterface interface {
 	// Corresponds with GET /projects/{id} (the `GetProject` operationId).
 	GetProject(ctx context.Context, id ProjectID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetVersion What the server is
+	// DeletePublication Remove the record of a reference
+	//
+	// Removes the record of the reference `host`, `repository` and `tag`,
+	// whatever version it is on, and writes `publication.remove`. Answers
+	// 204 also when there is no such record; that delete writes no audit
+	// entry. A client removes only the records it sent.
+	//
+	// Needs Can edit on the project, or a server admin.
+	//
+	// Refusals:
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 403 `forbidden`: the caller cannot edit the project.
+	// - 404 `not_found`: no project has that ID.
+	// - 422 `invalid_parameter`: the ID is not a UUID, or `host`,
+	//   `repository` or `tag` is missing or empty.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Corresponds with DELETE /projects/{id}/publications (the `DeletePublication` operationId).
+	DeletePublication(ctx context.Context, id ProjectID, params *DeletePublicationParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListPublications List the project's publication records
+	//
+	// Returns the project's publication records, a page at a time, ordered
+	// by host, then repository, then tag. A record is what a client
+	// reported: the server never contacts a registry.
+	//
+	// Needs Can view on the project, or a server admin.
+	//
+	// Refusals:
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 403 `forbidden`: the caller cannot view the project.
+	// - 404 `not_found`: no project has that ID.
+	// - 422 `invalid_parameter`: the ID is not a UUID, `limit` is out of
+	//   range, or `cursor` was not issued by this server.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Corresponds with GET /projects/{id}/publications (the `ListPublications` operationId).
+	ListPublications(ctx context.Context, id ProjectID, params *ListPublicationsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetPublicationWithBody Set or move the record of a reference
+	//
+	// Records that `version_id` was published under the reference `host`,
+	// `repository` and `tag`, with `digest`. A reference names one version
+	// of a project: a record of the same reference on another version is
+	// moved, with no comparison and no question, because the tag in the
+	// registry has already moved. The last write wins.
+	//
+	// The server checks that `version_id` is in the project's line and
+	// nothing else. A write that changes nothing (same version and
+	// digest) is accepted and writes no audit entry; otherwise it writes
+	// `publication.set`. Answers 200 with the record as stored.
+	//
+	// Needs Can edit on the project, or a server admin.
+	//
+	// Refusals:
+	// - 400 `invalid_body`: the body is not a SetPublicationRequest, or
+	//   `host`, `repository`, `tag` or `digest` is empty.
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 403 `forbidden`: the caller cannot edit the project.
+	// - 404 `not_found`: no project has that ID, or `version_id` is not in
+	//   the project's line. In the second case `details` is a
+	//   VersionNotFoundDetails.
+	// - 422 `invalid_parameter`: the ID is not a UUID.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /projects/{id}/publications (the `SetPublication` operationId).
+	SetPublicationWithBody(ctx context.Context, id ProjectID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetPublication Set or move the record of a reference
+	//
+	// Records that `version_id` was published under the reference `host`,
+	// `repository` and `tag`, with `digest`. A reference names one version
+	// of a project: a record of the same reference on another version is
+	// moved, with no comparison and no question, because the tag in the
+	// registry has already moved. The last write wins.
+	//
+	// The server checks that `version_id` is in the project's line and
+	// nothing else. A write that changes nothing (same version and
+	// digest) is accepted and writes no audit entry; otherwise it writes
+	// `publication.set`. Answers 200 with the record as stored.
+	//
+	// Needs Can edit on the project, or a server admin.
+	//
+	// Refusals:
+	// - 400 `invalid_body`: the body is not a SetPublicationRequest, or
+	//   `host`, `repository`, `tag` or `digest` is empty.
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 403 `forbidden`: the caller cannot edit the project.
+	// - 404 `not_found`: no project has that ID, or `version_id` is not in
+	//   the project's line. In the second case `details` is a
+	//   VersionNotFoundDetails.
+	// - 422 `invalid_parameter`: the ID is not a UUID.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /projects/{id}/publications (the `SetPublication` operationId).
+	SetPublication(ctx context.Context, id ProjectID, body SetPublicationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListTags List the project's tags
+	//
+	// Returns the project's tags, a page at a time, ordered by name.
+	// `latest` is never among them: it is the last version of the line.
+	//
+	// Needs Can view on the project, or a server admin.
+	//
+	// Refusals:
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 403 `forbidden`: the caller cannot view the project.
+	// - 404 `not_found`: no project has that ID.
+	// - 422 `invalid_parameter`: the ID is not a UUID, `limit` is out of
+	//   range, or `cursor` was not issued by this server.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Corresponds with GET /projects/{id}/tags (the `ListTags` operationId).
+	ListTags(ctx context.Context, id ProjectID, params *ListTagsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteTag Remove a tag
+	//
+	// Removes the tag from the server. A compare and set, as `PUT` is:
+	// the tag is removed only when it is where `expected_version_id`
+	// says, or with `overwrite`. Leaving `expected_version_id` out says
+	// the caller believes the server has no such tag, so with a tag
+	// there it is a conflict unless `overwrite` is true.
+	//
+	// Answers 204 also when the server has no tag of that name: that
+	// delete changes nothing, is accepted whatever `expected_version_id`
+	// says, and writes no audit entry. A removal writes `tag.remove`.
+	//
+	// Needs Can edit on the project, or a server admin.
+	//
+	// Refusals:
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 403 `forbidden`: the caller cannot edit the project.
+	// - 404 `not_found`: no project has that ID.
+	// - 409 `tag_conflict`: the tag is not where `expected_version_id`
+	//   says, and `overwrite` is false. `details` is a TagConflictDetails.
+	// - 422 `invalid_parameter`: the ID is not a UUID, the tag name is not
+	//   valid or is reserved, or `expected_version_id` or `overwrite` is
+	//   malformed.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Corresponds with DELETE /projects/{id}/tags/{tag} (the `DeleteTag` operationId).
+	DeleteTag(ctx context.Context, id ProjectID, tag TagName, params *DeleteTagParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetTagWithBody Set or move a tag
+	//
+	// Puts the tag on `version_id`, a version of the project's line. A
+	// compare and set: the server changes the tag only when it is where
+	// `expected_version_id` says, on that version, or on no version when
+	// `expected_version_id` is left out. The comparison and the write are
+	// one conditional write. `overwrite` skips the comparison.
+	//
+	// A write that would change nothing, because the tag is already on
+	// `version_id`, is accepted whatever `expected_version_id` says, and
+	// writes no audit entry. Otherwise it writes `tag.set` (the tag was on
+	// no version) or `tag.move`. The answer says which happened:
+	// `changed` and `previous_version_id`.
+	//
+	// Needs Can edit on the project, or a server admin.
+	//
+	// Refusals:
+	// - 400 `invalid_body`: the body is not a SetTagRequest.
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 403 `forbidden`: the caller cannot edit the project.
+	// - 404 `not_found`: no project has that ID, or `version_id` is not in
+	//   the project's line. In the second case `details` is a
+	//   VersionNotFoundDetails.
+	// - 409 `tag_conflict`: the tag is not where `expected_version_id`
+	//   says, and `overwrite` is false. `details` is a TagConflictDetails.
+	// - 422 `invalid_parameter`: the ID is not a UUID, or the tag name is
+	//   not valid or is reserved.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /projects/{id}/tags/{tag} (the `SetTag` operationId).
+	SetTagWithBody(ctx context.Context, id ProjectID, tag TagName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetTag Set or move a tag
+	//
+	// Puts the tag on `version_id`, a version of the project's line. A
+	// compare and set: the server changes the tag only when it is where
+	// `expected_version_id` says, on that version, or on no version when
+	// `expected_version_id` is left out. The comparison and the write are
+	// one conditional write. `overwrite` skips the comparison.
+	//
+	// A write that would change nothing, because the tag is already on
+	// `version_id`, is accepted whatever `expected_version_id` says, and
+	// writes no audit entry. Otherwise it writes `tag.set` (the tag was on
+	// no version) or `tag.move`. The answer says which happened:
+	// `changed` and `previous_version_id`.
+	//
+	// Needs Can edit on the project, or a server admin.
+	//
+	// Refusals:
+	// - 400 `invalid_body`: the body is not a SetTagRequest.
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 403 `forbidden`: the caller cannot edit the project.
+	// - 404 `not_found`: no project has that ID, or `version_id` is not in
+	//   the project's line. In the second case `details` is a
+	//   VersionNotFoundDetails.
+	// - 409 `tag_conflict`: the tag is not where `expected_version_id`
+	//   says, and `overwrite` is false. `details` is a TagConflictDetails.
+	// - 422 `invalid_parameter`: the ID is not a UUID, or the tag name is
+	//   not valid or is reserved.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /projects/{id}/tags/{tag} (the `SetTag` operationId).
+	SetTag(ctx context.Context, id ProjectID, tag TagName, body SetTagJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListVersions List the project's line of versions
+	//
+	// Returns the project's line, a page at a time, without files: in the
+	// order of the bases, the first version of the project first and the
+	// latest last. Creation time plays no part in the order.
+	//
+	// `after` selects the versions that follow that version in the line,
+	// so a client that knows the line up to a version asks only for the
+	// rest. The cursor pages within that selection: send the same `after`
+	// with every page of one read. A page is a keyed read, so a version
+	// pushed during the read is on a later page and none is skipped or
+	// repeated. An empty list with `after` means that `after` is the
+	// latest version.
+	//
+	// Needs Can view on the project, or a server admin.
+	//
+	// Refusals:
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 403 `forbidden`: the caller cannot view the project.
+	// - 404 `not_found`: no project has that ID.
+	// - 422 `invalid_parameter`: the ID is not a UUID, `limit` is out of
+	//   range, `cursor` was not issued by this server or not for this
+	//   `after`, or `after` is not a version of the project's line. That
+	//   last is not a 404, which would read as the project being gone.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Corresponds with GET /projects/{id}/versions (the `ListVersions` operationId).
+	ListVersions(ctx context.Context, id ProjectID, params *ListVersionsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PushVersionWithBody Push one version onto the project's line
+	//
+	// Adds one version to the end of the project's line, with the
+	// version's `publications`, and writes the audit entries
+	// `version.push` (and `publication.set` for each record). Answers 201
+	// with the version as stored. A client pushes several versions one
+	// request each, oldest first.
+	//
+	// Checks, in this order: the caller can edit the project; pixi.toml
+	// parses and pixi.lock is not empty; the ID and the content hash
+	// match the fields; the creation time is at most five minutes after
+	// the server's clock; the line rule. The line rule accepts the version
+	// when its base is the project's latest version. The check and the
+	// move of the latest version are one conditional write, so of two
+	// pushes from the same base only one is accepted.
+	//
+	// A version whose ID is already in the line, wherever it is, passes
+	// the line rule and changes nothing, its `publications` included: the
+	// answer is 200 with the version as stored, its `pushed_by` and
+	// `pushed_at` from when it was first accepted. So a client that lost
+	// the answer to a push can send it again. Records for a version that
+	// is already on the server go through `PUT
+	// /projects/{id}/publications`.
+	//
+	// Needs Can edit on the project, or a server admin.
+	//
+	// Refusals:
+	// - 400 `invalid_body`: the body is not a PushVersionRequest.
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 403 `forbidden`: the caller cannot edit the project.
+	// - 404 `not_found`: no project has that ID.
+	// - 409 `not_latest`: the version's base is not the project's latest
+	//   version. `details` is a NotLatestDetails.
+	// - 413 `body_too_large`: the body is over the server's limit.
+	// - 422 `invalid_parameter`: the ID is not a UUID.
+	// - 422 `invalid_version`: pixi.toml does not parse, or pixi.lock is
+	//   empty.
+	// - 422 `version_id_mismatch`: the ID or the content hash does not
+	//   match the version's fields.
+	// - 422 `invalid_creation_time`: the creation time is more than five
+	//   minutes after the server's clock. `details` is an
+	//   InvalidCreationTimeDetails.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /projects/{id}/versions (the `PushVersion` operationId).
+	PushVersionWithBody(ctx context.Context, id ProjectID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PushVersion Push one version onto the project's line
+	//
+	// Adds one version to the end of the project's line, with the
+	// version's `publications`, and writes the audit entries
+	// `version.push` (and `publication.set` for each record). Answers 201
+	// with the version as stored. A client pushes several versions one
+	// request each, oldest first.
+	//
+	// Checks, in this order: the caller can edit the project; pixi.toml
+	// parses and pixi.lock is not empty; the ID and the content hash
+	// match the fields; the creation time is at most five minutes after
+	// the server's clock; the line rule. The line rule accepts the version
+	// when its base is the project's latest version. The check and the
+	// move of the latest version are one conditional write, so of two
+	// pushes from the same base only one is accepted.
+	//
+	// A version whose ID is already in the line, wherever it is, passes
+	// the line rule and changes nothing, its `publications` included: the
+	// answer is 200 with the version as stored, its `pushed_by` and
+	// `pushed_at` from when it was first accepted. So a client that lost
+	// the answer to a push can send it again. Records for a version that
+	// is already on the server go through `PUT
+	// /projects/{id}/publications`.
+	//
+	// Needs Can edit on the project, or a server admin.
+	//
+	// Refusals:
+	// - 400 `invalid_body`: the body is not a PushVersionRequest.
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 403 `forbidden`: the caller cannot edit the project.
+	// - 404 `not_found`: no project has that ID.
+	// - 409 `not_latest`: the version's base is not the project's latest
+	//   version. `details` is a NotLatestDetails.
+	// - 413 `body_too_large`: the body is over the server's limit.
+	// - 422 `invalid_parameter`: the ID is not a UUID.
+	// - 422 `invalid_version`: pixi.toml does not parse, or pixi.lock is
+	//   empty.
+	// - 422 `version_id_mismatch`: the ID or the content hash does not
+	//   match the version's fields.
+	// - 422 `invalid_creation_time`: the creation time is more than five
+	//   minutes after the server's clock. `details` is an
+	//   InvalidCreationTimeDetails.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /projects/{id}/versions (the `PushVersion` operationId).
+	PushVersion(ctx context.Context, id ProjectID, body PushVersionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetVersion Read one version with its files
+	//
+	// Returns one version of the project's line with its pixi.toml and
+	// pixi.lock.
+	//
+	// Needs Can view on the project, or a server admin.
+	//
+	// Refusals:
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 403 `forbidden`: the caller cannot view the project.
+	// - 404 `not_found`: no project has that ID, or the version is not in
+	//   the project's line. In the second case `details` is a
+	//   VersionNotFoundDetails.
+	// - 422 `invalid_parameter`: the project ID is not a UUID, or the
+	//   version ID is not 64 lowercase hex characters.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Corresponds with GET /projects/{id}/versions/{version} (the `GetVersion` operationId).
+	GetVersion(ctx context.Context, id ProjectID, version VersionID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetServerVersion What the server is
 	//
 	// Returns the server's build and the version of this API it serves.
 	// A client calls it before it has any credentials, so it needs no
 	// token.
 	//
-	// Corresponds with GET /version (the `GetVersion` operationId).
-	GetVersion(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Corresponds with GET /version (the `GetServerVersion` operationId).
+	GetServerVersion(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
 // ListAuditEntries Read the audit log
@@ -818,6 +1801,126 @@ func (c *Client) ListProjects(ctx context.Context, params *ListProjectsParams, r
 	return c.Client.Do(req)
 }
 
+// CreateProjectWithBody Push the first version of a new project
+//
+// The first push. In one transaction it creates the project with the
+// name it is given, gives the caller Owner on it, records its first
+// version with the version's `publications`, and writes the audit
+// entries `project.create` and `version.push` (and
+// `publication.set` for each record). There is no other way to create
+// a project. Answers 201 with the project, as `GET /projects/{id}`
+// returns it.
+//
+// The version is checked as `POST /projects/{id}/versions` checks a
+// push, in the same order, after the name: the name follows the
+// project name rule, pixi.toml parses and pixi.lock is not empty, the
+// ID and the content hash match the fields, and the creation time is
+// at most five minutes after the server's clock. The first version
+// of a project has no base, so `base_version_id` is left out.
+//
+// A first push that is sent again, by a client that lost the answer,
+// is accepted again and changes nothing: when a project of that name
+// exists, the caller can edit it and its first version is the pushed
+// version, the answer is 200 with that project.
+//
+// Needs a valid access token, and no role: any signed-in user can
+// create a project.
+//
+// Refusals:
+//   - 400 `invalid_body`: the body is not a CreateProjectRequest.
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 409 `name_taken`: a project with that name exists on the server,
+//     whether or not the caller can view it. The refusal names no owner
+//     and no ID.
+//   - 413 `body_too_large`: the body is over the server's limit.
+//   - 422 `invalid_name`: the name does not follow the project name
+//     rule.
+//   - 422 `invalid_version`: pixi.toml does not parse, pixi.lock is
+//     empty, or the version has a base.
+//   - 422 `version_id_mismatch`: the ID or the content hash does not
+//     match the version's fields.
+//   - 422 `invalid_creation_time`: the creation time is more than five
+//     minutes after the server's clock. `details` is an
+//     InvalidCreationTimeDetails.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /projects (the `CreateProject` operationId).
+func (c *Client) CreateProjectWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateProjectRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateProject Push the first version of a new project
+//
+// The first push. In one transaction it creates the project with the
+// name it is given, gives the caller Owner on it, records its first
+// version with the version's `publications`, and writes the audit
+// entries `project.create` and `version.push` (and
+// `publication.set` for each record). There is no other way to create
+// a project. Answers 201 with the project, as `GET /projects/{id}`
+// returns it.
+//
+// The version is checked as `POST /projects/{id}/versions` checks a
+// push, in the same order, after the name: the name follows the
+// project name rule, pixi.toml parses and pixi.lock is not empty, the
+// ID and the content hash match the fields, and the creation time is
+// at most five minutes after the server's clock. The first version
+// of a project has no base, so `base_version_id` is left out.
+//
+// A first push that is sent again, by a client that lost the answer,
+// is accepted again and changes nothing: when a project of that name
+// exists, the caller can edit it and its first version is the pushed
+// version, the answer is 200 with that project.
+//
+// Needs a valid access token, and no role: any signed-in user can
+// create a project.
+//
+// Refusals:
+//   - 400 `invalid_body`: the body is not a CreateProjectRequest.
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 409 `name_taken`: a project with that name exists on the server,
+//     whether or not the caller can view it. The refusal names no owner
+//     and no ID.
+//   - 413 `body_too_large`: the body is over the server's limit.
+//   - 422 `invalid_name`: the name does not follow the project name
+//     rule.
+//   - 422 `invalid_version`: pixi.toml does not parse, pixi.lock is
+//     empty, or the version has a base.
+//   - 422 `version_id_mismatch`: the ID or the content hash does not
+//     match the version's fields.
+//   - 422 `invalid_creation_time`: the creation time is more than five
+//     minutes after the server's clock. `details` is an
+//     InvalidCreationTimeDetails.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /projects (the `CreateProject` operationId).
+func (c *Client) CreateProject(ctx context.Context, body CreateProjectJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateProjectRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // DeleteProject Delete a project
 //
 // Deletes the project for good, at once. In one transaction it removes
@@ -884,15 +1987,521 @@ func (c *Client) GetProject(ctx context.Context, id ProjectID, reqEditors ...Req
 	return c.Client.Do(req)
 }
 
-// GetVersion What the server is
+// DeletePublication Remove the record of a reference
+//
+// Removes the record of the reference `host`, `repository` and `tag`,
+// whatever version it is on, and writes `publication.remove`. Answers
+// 204 also when there is no such record; that delete writes no audit
+// entry. A client removes only the records it sent.
+//
+// Needs Can edit on the project, or a server admin.
+//
+// Refusals:
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 403 `forbidden`: the caller cannot edit the project.
+//   - 404 `not_found`: no project has that ID.
+//   - 422 `invalid_parameter`: the ID is not a UUID, or `host`,
+//     `repository` or `tag` is missing or empty.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Corresponds with DELETE /projects/{id}/publications (the `DeletePublication` operationId).
+func (c *Client) DeletePublication(ctx context.Context, id ProjectID, params *DeletePublicationParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeletePublicationRequest(c.Server, id, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListPublications List the project's publication records
+//
+// Returns the project's publication records, a page at a time, ordered
+// by host, then repository, then tag. A record is what a client
+// reported: the server never contacts a registry.
+//
+// Needs Can view on the project, or a server admin.
+//
+// Refusals:
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 403 `forbidden`: the caller cannot view the project.
+//   - 404 `not_found`: no project has that ID.
+//   - 422 `invalid_parameter`: the ID is not a UUID, `limit` is out of
+//     range, or `cursor` was not issued by this server.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Corresponds with GET /projects/{id}/publications (the `ListPublications` operationId).
+func (c *Client) ListPublications(ctx context.Context, id ProjectID, params *ListPublicationsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListPublicationsRequest(c.Server, id, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetPublicationWithBody Set or move the record of a reference
+//
+// Records that `version_id` was published under the reference `host`,
+// `repository` and `tag`, with `digest`. A reference names one version
+// of a project: a record of the same reference on another version is
+// moved, with no comparison and no question, because the tag in the
+// registry has already moved. The last write wins.
+//
+// The server checks that `version_id` is in the project's line and
+// nothing else. A write that changes nothing (same version and
+// digest) is accepted and writes no audit entry; otherwise it writes
+// `publication.set`. Answers 200 with the record as stored.
+//
+// Needs Can edit on the project, or a server admin.
+//
+// Refusals:
+//   - 400 `invalid_body`: the body is not a SetPublicationRequest, or
+//     `host`, `repository`, `tag` or `digest` is empty.
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 403 `forbidden`: the caller cannot edit the project.
+//   - 404 `not_found`: no project has that ID, or `version_id` is not in
+//     the project's line. In the second case `details` is a
+//     VersionNotFoundDetails.
+//   - 422 `invalid_parameter`: the ID is not a UUID.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /projects/{id}/publications (the `SetPublication` operationId).
+func (c *Client) SetPublicationWithBody(ctx context.Context, id ProjectID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetPublicationRequestWithBody(c.Server, id, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetPublication Set or move the record of a reference
+//
+// Records that `version_id` was published under the reference `host`,
+// `repository` and `tag`, with `digest`. A reference names one version
+// of a project: a record of the same reference on another version is
+// moved, with no comparison and no question, because the tag in the
+// registry has already moved. The last write wins.
+//
+// The server checks that `version_id` is in the project's line and
+// nothing else. A write that changes nothing (same version and
+// digest) is accepted and writes no audit entry; otherwise it writes
+// `publication.set`. Answers 200 with the record as stored.
+//
+// Needs Can edit on the project, or a server admin.
+//
+// Refusals:
+//   - 400 `invalid_body`: the body is not a SetPublicationRequest, or
+//     `host`, `repository`, `tag` or `digest` is empty.
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 403 `forbidden`: the caller cannot edit the project.
+//   - 404 `not_found`: no project has that ID, or `version_id` is not in
+//     the project's line. In the second case `details` is a
+//     VersionNotFoundDetails.
+//   - 422 `invalid_parameter`: the ID is not a UUID.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /projects/{id}/publications (the `SetPublication` operationId).
+func (c *Client) SetPublication(ctx context.Context, id ProjectID, body SetPublicationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetPublicationRequest(c.Server, id, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListTags List the project's tags
+//
+// Returns the project's tags, a page at a time, ordered by name.
+// `latest` is never among them: it is the last version of the line.
+//
+// Needs Can view on the project, or a server admin.
+//
+// Refusals:
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 403 `forbidden`: the caller cannot view the project.
+//   - 404 `not_found`: no project has that ID.
+//   - 422 `invalid_parameter`: the ID is not a UUID, `limit` is out of
+//     range, or `cursor` was not issued by this server.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Corresponds with GET /projects/{id}/tags (the `ListTags` operationId).
+func (c *Client) ListTags(ctx context.Context, id ProjectID, params *ListTagsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListTagsRequest(c.Server, id, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteTag Remove a tag
+//
+// Removes the tag from the server. A compare and set, as `PUT` is:
+// the tag is removed only when it is where `expected_version_id`
+// says, or with `overwrite`. Leaving `expected_version_id` out says
+// the caller believes the server has no such tag, so with a tag
+// there it is a conflict unless `overwrite` is true.
+//
+// Answers 204 also when the server has no tag of that name: that
+// delete changes nothing, is accepted whatever `expected_version_id`
+// says, and writes no audit entry. A removal writes `tag.remove`.
+//
+// Needs Can edit on the project, or a server admin.
+//
+// Refusals:
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 403 `forbidden`: the caller cannot edit the project.
+//   - 404 `not_found`: no project has that ID.
+//   - 409 `tag_conflict`: the tag is not where `expected_version_id`
+//     says, and `overwrite` is false. `details` is a TagConflictDetails.
+//   - 422 `invalid_parameter`: the ID is not a UUID, the tag name is not
+//     valid or is reserved, or `expected_version_id` or `overwrite` is
+//     malformed.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Corresponds with DELETE /projects/{id}/tags/{tag} (the `DeleteTag` operationId).
+func (c *Client) DeleteTag(ctx context.Context, id ProjectID, tag TagName, params *DeleteTagParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteTagRequest(c.Server, id, tag, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetTagWithBody Set or move a tag
+//
+// Puts the tag on `version_id`, a version of the project's line. A
+// compare and set: the server changes the tag only when it is where
+// `expected_version_id` says, on that version, or on no version when
+// `expected_version_id` is left out. The comparison and the write are
+// one conditional write. `overwrite` skips the comparison.
+//
+// A write that would change nothing, because the tag is already on
+// `version_id`, is accepted whatever `expected_version_id` says, and
+// writes no audit entry. Otherwise it writes `tag.set` (the tag was on
+// no version) or `tag.move`. The answer says which happened:
+// `changed` and `previous_version_id`.
+//
+// Needs Can edit on the project, or a server admin.
+//
+// Refusals:
+//   - 400 `invalid_body`: the body is not a SetTagRequest.
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 403 `forbidden`: the caller cannot edit the project.
+//   - 404 `not_found`: no project has that ID, or `version_id` is not in
+//     the project's line. In the second case `details` is a
+//     VersionNotFoundDetails.
+//   - 409 `tag_conflict`: the tag is not where `expected_version_id`
+//     says, and `overwrite` is false. `details` is a TagConflictDetails.
+//   - 422 `invalid_parameter`: the ID is not a UUID, or the tag name is
+//     not valid or is reserved.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /projects/{id}/tags/{tag} (the `SetTag` operationId).
+func (c *Client) SetTagWithBody(ctx context.Context, id ProjectID, tag TagName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetTagRequestWithBody(c.Server, id, tag, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetTag Set or move a tag
+//
+// Puts the tag on `version_id`, a version of the project's line. A
+// compare and set: the server changes the tag only when it is where
+// `expected_version_id` says, on that version, or on no version when
+// `expected_version_id` is left out. The comparison and the write are
+// one conditional write. `overwrite` skips the comparison.
+//
+// A write that would change nothing, because the tag is already on
+// `version_id`, is accepted whatever `expected_version_id` says, and
+// writes no audit entry. Otherwise it writes `tag.set` (the tag was on
+// no version) or `tag.move`. The answer says which happened:
+// `changed` and `previous_version_id`.
+//
+// Needs Can edit on the project, or a server admin.
+//
+// Refusals:
+//   - 400 `invalid_body`: the body is not a SetTagRequest.
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 403 `forbidden`: the caller cannot edit the project.
+//   - 404 `not_found`: no project has that ID, or `version_id` is not in
+//     the project's line. In the second case `details` is a
+//     VersionNotFoundDetails.
+//   - 409 `tag_conflict`: the tag is not where `expected_version_id`
+//     says, and `overwrite` is false. `details` is a TagConflictDetails.
+//   - 422 `invalid_parameter`: the ID is not a UUID, or the tag name is
+//     not valid or is reserved.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /projects/{id}/tags/{tag} (the `SetTag` operationId).
+func (c *Client) SetTag(ctx context.Context, id ProjectID, tag TagName, body SetTagJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetTagRequest(c.Server, id, tag, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListVersions List the project's line of versions
+//
+// Returns the project's line, a page at a time, without files: in the
+// order of the bases, the first version of the project first and the
+// latest last. Creation time plays no part in the order.
+//
+// `after` selects the versions that follow that version in the line,
+// so a client that knows the line up to a version asks only for the
+// rest. The cursor pages within that selection: send the same `after`
+// with every page of one read. A page is a keyed read, so a version
+// pushed during the read is on a later page and none is skipped or
+// repeated. An empty list with `after` means that `after` is the
+// latest version.
+//
+// Needs Can view on the project, or a server admin.
+//
+// Refusals:
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 403 `forbidden`: the caller cannot view the project.
+//   - 404 `not_found`: no project has that ID.
+//   - 422 `invalid_parameter`: the ID is not a UUID, `limit` is out of
+//     range, `cursor` was not issued by this server or not for this
+//     `after`, or `after` is not a version of the project's line. That
+//     last is not a 404, which would read as the project being gone.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Corresponds with GET /projects/{id}/versions (the `ListVersions` operationId).
+func (c *Client) ListVersions(ctx context.Context, id ProjectID, params *ListVersionsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListVersionsRequest(c.Server, id, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PushVersionWithBody Push one version onto the project's line
+//
+// Adds one version to the end of the project's line, with the
+// version's `publications`, and writes the audit entries
+// `version.push` (and `publication.set` for each record). Answers 201
+// with the version as stored. A client pushes several versions one
+// request each, oldest first.
+//
+// Checks, in this order: the caller can edit the project; pixi.toml
+// parses and pixi.lock is not empty; the ID and the content hash
+// match the fields; the creation time is at most five minutes after
+// the server's clock; the line rule. The line rule accepts the version
+// when its base is the project's latest version. The check and the
+// move of the latest version are one conditional write, so of two
+// pushes from the same base only one is accepted.
+//
+// A version whose ID is already in the line, wherever it is, passes
+// the line rule and changes nothing, its `publications` included: the
+// answer is 200 with the version as stored, its `pushed_by` and
+// `pushed_at` from when it was first accepted. So a client that lost
+// the answer to a push can send it again. Records for a version that
+// is already on the server go through `PUT
+// /projects/{id}/publications`.
+//
+// Needs Can edit on the project, or a server admin.
+//
+// Refusals:
+//   - 400 `invalid_body`: the body is not a PushVersionRequest.
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 403 `forbidden`: the caller cannot edit the project.
+//   - 404 `not_found`: no project has that ID.
+//   - 409 `not_latest`: the version's base is not the project's latest
+//     version. `details` is a NotLatestDetails.
+//   - 413 `body_too_large`: the body is over the server's limit.
+//   - 422 `invalid_parameter`: the ID is not a UUID.
+//   - 422 `invalid_version`: pixi.toml does not parse, or pixi.lock is
+//     empty.
+//   - 422 `version_id_mismatch`: the ID or the content hash does not
+//     match the version's fields.
+//   - 422 `invalid_creation_time`: the creation time is more than five
+//     minutes after the server's clock. `details` is an
+//     InvalidCreationTimeDetails.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /projects/{id}/versions (the `PushVersion` operationId).
+func (c *Client) PushVersionWithBody(ctx context.Context, id ProjectID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPushVersionRequestWithBody(c.Server, id, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PushVersion Push one version onto the project's line
+//
+// Adds one version to the end of the project's line, with the
+// version's `publications`, and writes the audit entries
+// `version.push` (and `publication.set` for each record). Answers 201
+// with the version as stored. A client pushes several versions one
+// request each, oldest first.
+//
+// Checks, in this order: the caller can edit the project; pixi.toml
+// parses and pixi.lock is not empty; the ID and the content hash
+// match the fields; the creation time is at most five minutes after
+// the server's clock; the line rule. The line rule accepts the version
+// when its base is the project's latest version. The check and the
+// move of the latest version are one conditional write, so of two
+// pushes from the same base only one is accepted.
+//
+// A version whose ID is already in the line, wherever it is, passes
+// the line rule and changes nothing, its `publications` included: the
+// answer is 200 with the version as stored, its `pushed_by` and
+// `pushed_at` from when it was first accepted. So a client that lost
+// the answer to a push can send it again. Records for a version that
+// is already on the server go through `PUT
+// /projects/{id}/publications`.
+//
+// Needs Can edit on the project, or a server admin.
+//
+// Refusals:
+//   - 400 `invalid_body`: the body is not a PushVersionRequest.
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 403 `forbidden`: the caller cannot edit the project.
+//   - 404 `not_found`: no project has that ID.
+//   - 409 `not_latest`: the version's base is not the project's latest
+//     version. `details` is a NotLatestDetails.
+//   - 413 `body_too_large`: the body is over the server's limit.
+//   - 422 `invalid_parameter`: the ID is not a UUID.
+//   - 422 `invalid_version`: pixi.toml does not parse, or pixi.lock is
+//     empty.
+//   - 422 `version_id_mismatch`: the ID or the content hash does not
+//     match the version's fields.
+//   - 422 `invalid_creation_time`: the creation time is more than five
+//     minutes after the server's clock. `details` is an
+//     InvalidCreationTimeDetails.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /projects/{id}/versions (the `PushVersion` operationId).
+func (c *Client) PushVersion(ctx context.Context, id ProjectID, body PushVersionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPushVersionRequest(c.Server, id, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetVersion Read one version with its files
+//
+// Returns one version of the project's line with its pixi.toml and
+// pixi.lock.
+//
+// Needs Can view on the project, or a server admin.
+//
+// Refusals:
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 403 `forbidden`: the caller cannot view the project.
+//   - 404 `not_found`: no project has that ID, or the version is not in
+//     the project's line. In the second case `details` is a
+//     VersionNotFoundDetails.
+//   - 422 `invalid_parameter`: the project ID is not a UUID, or the
+//     version ID is not 64 lowercase hex characters.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Corresponds with GET /projects/{id}/versions/{version} (the `GetVersion` operationId).
+func (c *Client) GetVersion(ctx context.Context, id ProjectID, version VersionID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetVersionRequest(c.Server, id, version)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetServerVersion What the server is
 //
 // Returns the server's build and the version of this API it serves.
 // A client calls it before it has any credentials, so it needs no
 // token.
 //
-// Corresponds with GET /version (the `GetVersion` operationId).
-func (c *Client) GetVersion(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetVersionRequest(c.Server)
+// Corresponds with GET /version (the `GetServerVersion` operationId).
+func (c *Client) GetServerVersion(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetServerVersionRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -1143,6 +2752,46 @@ func NewListProjectsRequest(server string, params *ListProjectsParams) (*http.Re
 	return req, nil
 }
 
+// NewCreateProjectRequest calls the generic CreateProject builder with application/json body
+func NewCreateProjectRequest(server string, body CreateProjectJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateProjectRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewCreateProjectRequestWithBody constructs an http.Request for the CreateProject method, with any body, and a specified content type
+func NewCreateProjectRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/projects"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewDeleteProjectRequest constructs an http.Request for the DeleteProject method
 func NewDeleteProjectRequest(server string, id ProjectID) (*http.Request, error) {
 	var err error
@@ -1211,8 +2860,581 @@ func NewGetProjectRequest(server string, id ProjectID) (*http.Request, error) {
 	return req, nil
 }
 
+// NewDeletePublicationRequest constructs an http.Request for the DeletePublication method
+func NewDeletePublicationRequest(server string, id ProjectID, params *DeletePublicationParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/projects/" + pathParam0 + "/publications"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "host", params.Host, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "repository", params.Repository, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "tag", params.Tag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewListPublicationsRequest constructs an http.Request for the ListPublications method
+func NewListPublicationsRequest(server string, id ProjectID, params *ListPublicationsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/projects/" + pathParam0 + "/publications"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSetPublicationRequest calls the generic SetPublication builder with application/json body
+func NewSetPublicationRequest(server string, id ProjectID, body SetPublicationJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetPublicationRequestWithBody(server, id, "application/json", bodyReader)
+}
+
+// NewSetPublicationRequestWithBody constructs an http.Request for the SetPublication method, with any body, and a specified content type
+func NewSetPublicationRequestWithBody(server string, id ProjectID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/projects/" + pathParam0 + "/publications"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewListTagsRequest constructs an http.Request for the ListTags method
+func NewListTagsRequest(server string, id ProjectID, params *ListTagsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/projects/" + pathParam0 + "/tags"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewDeleteTagRequest constructs an http.Request for the DeleteTag method
+func NewDeleteTagRequest(server string, id ProjectID, tag TagName, params *DeleteTagParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "tag", tag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/projects/" + pathParam0 + "/tags/" + pathParam1
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.ExpectedVersionID != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "expected_version_id", *params.ExpectedVersionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Overwrite != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "overwrite", *params.Overwrite, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSetTagRequest calls the generic SetTag builder with application/json body
+func NewSetTagRequest(server string, id ProjectID, tag TagName, body SetTagJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetTagRequestWithBody(server, id, tag, "application/json", bodyReader)
+}
+
+// NewSetTagRequestWithBody constructs an http.Request for the SetTag method, with any body, and a specified content type
+func NewSetTagRequestWithBody(server string, id ProjectID, tag TagName, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "tag", tag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/projects/" + pathParam0 + "/tags/" + pathParam1
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewListVersionsRequest constructs an http.Request for the ListVersions method
+func NewListVersionsRequest(server string, id ProjectID, params *ListVersionsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/projects/" + pathParam0 + "/versions"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.After != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "after", *params.After, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewPushVersionRequest calls the generic PushVersion builder with application/json body
+func NewPushVersionRequest(server string, id ProjectID, body PushVersionJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPushVersionRequestWithBody(server, id, "application/json", bodyReader)
+}
+
+// NewPushVersionRequestWithBody constructs an http.Request for the PushVersion method, with any body, and a specified content type
+func NewPushVersionRequestWithBody(server string, id ProjectID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/projects/" + pathParam0 + "/versions"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewGetVersionRequest constructs an http.Request for the GetVersion method
-func NewGetVersionRequest(server string) (*http.Request, error) {
+func NewGetVersionRequest(server string, id ProjectID, version VersionID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "version", version, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/projects/" + pathParam0 + "/versions/" + pathParam1
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetServerVersionRequest constructs an http.Request for the GetServerVersion method
+func NewGetServerVersionRequest(server string) (*http.Request, error) {
 	var err error
 
 	serverURL, err := url.Parse(server)
@@ -1384,6 +3606,106 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /projects (the `ListProjects` operationId).
 	ListProjectsWithResponse(ctx context.Context, params *ListProjectsParams, reqEditors ...RequestEditorFn) (*ListProjectsResponse, error)
 
+	// CreateProjectWithBodyWithResponse Push the first version of a new project
+	//
+	// The first push. In one transaction it creates the project with the
+	// name it is given, gives the caller Owner on it, records its first
+	// version with the version's `publications`, and writes the audit
+	// entries `project.create` and `version.push` (and
+	// `publication.set` for each record). There is no other way to create
+	// a project. Answers 201 with the project, as `GET /projects/{id}`
+	// returns it.
+	//
+	// The version is checked as `POST /projects/{id}/versions` checks a
+	// push, in the same order, after the name: the name follows the
+	// project name rule, pixi.toml parses and pixi.lock is not empty, the
+	// ID and the content hash match the fields, and the creation time is
+	// at most five minutes after the server's clock. The first version
+	// of a project has no base, so `base_version_id` is left out.
+	//
+	// A first push that is sent again, by a client that lost the answer,
+	// is accepted again and changes nothing: when a project of that name
+	// exists, the caller can edit it and its first version is the pushed
+	// version, the answer is 200 with that project.
+	//
+	// Needs a valid access token, and no role: any signed-in user can
+	// create a project.
+	//
+	// Refusals:
+	// - 400 `invalid_body`: the body is not a CreateProjectRequest.
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 409 `name_taken`: a project with that name exists on the server,
+	//   whether or not the caller can view it. The refusal names no owner
+	//   and no ID.
+	// - 413 `body_too_large`: the body is over the server's limit.
+	// - 422 `invalid_name`: the name does not follow the project name
+	//   rule.
+	// - 422 `invalid_version`: pixi.toml does not parse, pixi.lock is
+	//   empty, or the version has a base.
+	// - 422 `version_id_mismatch`: the ID or the content hash does not
+	//   match the version's fields.
+	// - 422 `invalid_creation_time`: the creation time is more than five
+	//   minutes after the server's clock. `details` is an
+	//   InvalidCreationTimeDetails.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /projects (the `CreateProject` operationId).
+	CreateProjectWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateProjectResponse, error)
+
+	// CreateProjectWithResponse Push the first version of a new project
+	//
+	// The first push. In one transaction it creates the project with the
+	// name it is given, gives the caller Owner on it, records its first
+	// version with the version's `publications`, and writes the audit
+	// entries `project.create` and `version.push` (and
+	// `publication.set` for each record). There is no other way to create
+	// a project. Answers 201 with the project, as `GET /projects/{id}`
+	// returns it.
+	//
+	// The version is checked as `POST /projects/{id}/versions` checks a
+	// push, in the same order, after the name: the name follows the
+	// project name rule, pixi.toml parses and pixi.lock is not empty, the
+	// ID and the content hash match the fields, and the creation time is
+	// at most five minutes after the server's clock. The first version
+	// of a project has no base, so `base_version_id` is left out.
+	//
+	// A first push that is sent again, by a client that lost the answer,
+	// is accepted again and changes nothing: when a project of that name
+	// exists, the caller can edit it and its first version is the pushed
+	// version, the answer is 200 with that project.
+	//
+	// Needs a valid access token, and no role: any signed-in user can
+	// create a project.
+	//
+	// Refusals:
+	// - 400 `invalid_body`: the body is not a CreateProjectRequest.
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 409 `name_taken`: a project with that name exists on the server,
+	//   whether or not the caller can view it. The refusal names no owner
+	//   and no ID.
+	// - 413 `body_too_large`: the body is over the server's limit.
+	// - 422 `invalid_name`: the name does not follow the project name
+	//   rule.
+	// - 422 `invalid_version`: pixi.toml does not parse, pixi.lock is
+	//   empty, or the version has a base.
+	// - 422 `version_id_mismatch`: the ID or the content hash does not
+	//   match the version's fields.
+	// - 422 `invalid_creation_time`: the creation time is more than five
+	//   minutes after the server's clock. `details` is an
+	//   InvalidCreationTimeDetails.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /projects (the `CreateProject` operationId).
+	CreateProjectWithResponse(ctx context.Context, body CreateProjectJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateProjectResponse, error)
+
 	// DeleteProjectWithResponse Delete a project
 	//
 	// Deletes the project for good, at once. In one transaction it removes
@@ -1434,7 +3756,405 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /projects/{id} (the `GetProject` operationId).
 	GetProjectWithResponse(ctx context.Context, id ProjectID, reqEditors ...RequestEditorFn) (*GetProjectResponse, error)
 
-	// GetVersionWithResponse What the server is
+	// DeletePublicationWithResponse Remove the record of a reference
+	//
+	// Removes the record of the reference `host`, `repository` and `tag`,
+	// whatever version it is on, and writes `publication.remove`. Answers
+	// 204 also when there is no such record; that delete writes no audit
+	// entry. A client removes only the records it sent.
+	//
+	// Needs Can edit on the project, or a server admin.
+	//
+	// Refusals:
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 403 `forbidden`: the caller cannot edit the project.
+	// - 404 `not_found`: no project has that ID.
+	// - 422 `invalid_parameter`: the ID is not a UUID, or `host`,
+	//   `repository` or `tag` is missing or empty.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /projects/{id}/publications (the `DeletePublication` operationId).
+	DeletePublicationWithResponse(ctx context.Context, id ProjectID, params *DeletePublicationParams, reqEditors ...RequestEditorFn) (*DeletePublicationResponse, error)
+
+	// ListPublicationsWithResponse List the project's publication records
+	//
+	// Returns the project's publication records, a page at a time, ordered
+	// by host, then repository, then tag. A record is what a client
+	// reported: the server never contacts a registry.
+	//
+	// Needs Can view on the project, or a server admin.
+	//
+	// Refusals:
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 403 `forbidden`: the caller cannot view the project.
+	// - 404 `not_found`: no project has that ID.
+	// - 422 `invalid_parameter`: the ID is not a UUID, `limit` is out of
+	//   range, or `cursor` was not issued by this server.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /projects/{id}/publications (the `ListPublications` operationId).
+	ListPublicationsWithResponse(ctx context.Context, id ProjectID, params *ListPublicationsParams, reqEditors ...RequestEditorFn) (*ListPublicationsResponse, error)
+
+	// SetPublicationWithBodyWithResponse Set or move the record of a reference
+	//
+	// Records that `version_id` was published under the reference `host`,
+	// `repository` and `tag`, with `digest`. A reference names one version
+	// of a project: a record of the same reference on another version is
+	// moved, with no comparison and no question, because the tag in the
+	// registry has already moved. The last write wins.
+	//
+	// The server checks that `version_id` is in the project's line and
+	// nothing else. A write that changes nothing (same version and
+	// digest) is accepted and writes no audit entry; otherwise it writes
+	// `publication.set`. Answers 200 with the record as stored.
+	//
+	// Needs Can edit on the project, or a server admin.
+	//
+	// Refusals:
+	// - 400 `invalid_body`: the body is not a SetPublicationRequest, or
+	//   `host`, `repository`, `tag` or `digest` is empty.
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 403 `forbidden`: the caller cannot edit the project.
+	// - 404 `not_found`: no project has that ID, or `version_id` is not in
+	//   the project's line. In the second case `details` is a
+	//   VersionNotFoundDetails.
+	// - 422 `invalid_parameter`: the ID is not a UUID.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /projects/{id}/publications (the `SetPublication` operationId).
+	SetPublicationWithBodyWithResponse(ctx context.Context, id ProjectID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetPublicationResponse, error)
+
+	// SetPublicationWithResponse Set or move the record of a reference
+	//
+	// Records that `version_id` was published under the reference `host`,
+	// `repository` and `tag`, with `digest`. A reference names one version
+	// of a project: a record of the same reference on another version is
+	// moved, with no comparison and no question, because the tag in the
+	// registry has already moved. The last write wins.
+	//
+	// The server checks that `version_id` is in the project's line and
+	// nothing else. A write that changes nothing (same version and
+	// digest) is accepted and writes no audit entry; otherwise it writes
+	// `publication.set`. Answers 200 with the record as stored.
+	//
+	// Needs Can edit on the project, or a server admin.
+	//
+	// Refusals:
+	// - 400 `invalid_body`: the body is not a SetPublicationRequest, or
+	//   `host`, `repository`, `tag` or `digest` is empty.
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 403 `forbidden`: the caller cannot edit the project.
+	// - 404 `not_found`: no project has that ID, or `version_id` is not in
+	//   the project's line. In the second case `details` is a
+	//   VersionNotFoundDetails.
+	// - 422 `invalid_parameter`: the ID is not a UUID.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /projects/{id}/publications (the `SetPublication` operationId).
+	SetPublicationWithResponse(ctx context.Context, id ProjectID, body SetPublicationJSONRequestBody, reqEditors ...RequestEditorFn) (*SetPublicationResponse, error)
+
+	// ListTagsWithResponse List the project's tags
+	//
+	// Returns the project's tags, a page at a time, ordered by name.
+	// `latest` is never among them: it is the last version of the line.
+	//
+	// Needs Can view on the project, or a server admin.
+	//
+	// Refusals:
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 403 `forbidden`: the caller cannot view the project.
+	// - 404 `not_found`: no project has that ID.
+	// - 422 `invalid_parameter`: the ID is not a UUID, `limit` is out of
+	//   range, or `cursor` was not issued by this server.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /projects/{id}/tags (the `ListTags` operationId).
+	ListTagsWithResponse(ctx context.Context, id ProjectID, params *ListTagsParams, reqEditors ...RequestEditorFn) (*ListTagsResponse, error)
+
+	// DeleteTagWithResponse Remove a tag
+	//
+	// Removes the tag from the server. A compare and set, as `PUT` is:
+	// the tag is removed only when it is where `expected_version_id`
+	// says, or with `overwrite`. Leaving `expected_version_id` out says
+	// the caller believes the server has no such tag, so with a tag
+	// there it is a conflict unless `overwrite` is true.
+	//
+	// Answers 204 also when the server has no tag of that name: that
+	// delete changes nothing, is accepted whatever `expected_version_id`
+	// says, and writes no audit entry. A removal writes `tag.remove`.
+	//
+	// Needs Can edit on the project, or a server admin.
+	//
+	// Refusals:
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 403 `forbidden`: the caller cannot edit the project.
+	// - 404 `not_found`: no project has that ID.
+	// - 409 `tag_conflict`: the tag is not where `expected_version_id`
+	//   says, and `overwrite` is false. `details` is a TagConflictDetails.
+	// - 422 `invalid_parameter`: the ID is not a UUID, the tag name is not
+	//   valid or is reserved, or `expected_version_id` or `overwrite` is
+	//   malformed.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /projects/{id}/tags/{tag} (the `DeleteTag` operationId).
+	DeleteTagWithResponse(ctx context.Context, id ProjectID, tag TagName, params *DeleteTagParams, reqEditors ...RequestEditorFn) (*DeleteTagResponse, error)
+
+	// SetTagWithBodyWithResponse Set or move a tag
+	//
+	// Puts the tag on `version_id`, a version of the project's line. A
+	// compare and set: the server changes the tag only when it is where
+	// `expected_version_id` says, on that version, or on no version when
+	// `expected_version_id` is left out. The comparison and the write are
+	// one conditional write. `overwrite` skips the comparison.
+	//
+	// A write that would change nothing, because the tag is already on
+	// `version_id`, is accepted whatever `expected_version_id` says, and
+	// writes no audit entry. Otherwise it writes `tag.set` (the tag was on
+	// no version) or `tag.move`. The answer says which happened:
+	// `changed` and `previous_version_id`.
+	//
+	// Needs Can edit on the project, or a server admin.
+	//
+	// Refusals:
+	// - 400 `invalid_body`: the body is not a SetTagRequest.
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 403 `forbidden`: the caller cannot edit the project.
+	// - 404 `not_found`: no project has that ID, or `version_id` is not in
+	//   the project's line. In the second case `details` is a
+	//   VersionNotFoundDetails.
+	// - 409 `tag_conflict`: the tag is not where `expected_version_id`
+	//   says, and `overwrite` is false. `details` is a TagConflictDetails.
+	// - 422 `invalid_parameter`: the ID is not a UUID, or the tag name is
+	//   not valid or is reserved.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /projects/{id}/tags/{tag} (the `SetTag` operationId).
+	SetTagWithBodyWithResponse(ctx context.Context, id ProjectID, tag TagName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetTagResponse, error)
+
+	// SetTagWithResponse Set or move a tag
+	//
+	// Puts the tag on `version_id`, a version of the project's line. A
+	// compare and set: the server changes the tag only when it is where
+	// `expected_version_id` says, on that version, or on no version when
+	// `expected_version_id` is left out. The comparison and the write are
+	// one conditional write. `overwrite` skips the comparison.
+	//
+	// A write that would change nothing, because the tag is already on
+	// `version_id`, is accepted whatever `expected_version_id` says, and
+	// writes no audit entry. Otherwise it writes `tag.set` (the tag was on
+	// no version) or `tag.move`. The answer says which happened:
+	// `changed` and `previous_version_id`.
+	//
+	// Needs Can edit on the project, or a server admin.
+	//
+	// Refusals:
+	// - 400 `invalid_body`: the body is not a SetTagRequest.
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 403 `forbidden`: the caller cannot edit the project.
+	// - 404 `not_found`: no project has that ID, or `version_id` is not in
+	//   the project's line. In the second case `details` is a
+	//   VersionNotFoundDetails.
+	// - 409 `tag_conflict`: the tag is not where `expected_version_id`
+	//   says, and `overwrite` is false. `details` is a TagConflictDetails.
+	// - 422 `invalid_parameter`: the ID is not a UUID, or the tag name is
+	//   not valid or is reserved.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /projects/{id}/tags/{tag} (the `SetTag` operationId).
+	SetTagWithResponse(ctx context.Context, id ProjectID, tag TagName, body SetTagJSONRequestBody, reqEditors ...RequestEditorFn) (*SetTagResponse, error)
+
+	// ListVersionsWithResponse List the project's line of versions
+	//
+	// Returns the project's line, a page at a time, without files: in the
+	// order of the bases, the first version of the project first and the
+	// latest last. Creation time plays no part in the order.
+	//
+	// `after` selects the versions that follow that version in the line,
+	// so a client that knows the line up to a version asks only for the
+	// rest. The cursor pages within that selection: send the same `after`
+	// with every page of one read. A page is a keyed read, so a version
+	// pushed during the read is on a later page and none is skipped or
+	// repeated. An empty list with `after` means that `after` is the
+	// latest version.
+	//
+	// Needs Can view on the project, or a server admin.
+	//
+	// Refusals:
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 403 `forbidden`: the caller cannot view the project.
+	// - 404 `not_found`: no project has that ID.
+	// - 422 `invalid_parameter`: the ID is not a UUID, `limit` is out of
+	//   range, `cursor` was not issued by this server or not for this
+	//   `after`, or `after` is not a version of the project's line. That
+	//   last is not a 404, which would read as the project being gone.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /projects/{id}/versions (the `ListVersions` operationId).
+	ListVersionsWithResponse(ctx context.Context, id ProjectID, params *ListVersionsParams, reqEditors ...RequestEditorFn) (*ListVersionsResponse, error)
+
+	// PushVersionWithBodyWithResponse Push one version onto the project's line
+	//
+	// Adds one version to the end of the project's line, with the
+	// version's `publications`, and writes the audit entries
+	// `version.push` (and `publication.set` for each record). Answers 201
+	// with the version as stored. A client pushes several versions one
+	// request each, oldest first.
+	//
+	// Checks, in this order: the caller can edit the project; pixi.toml
+	// parses and pixi.lock is not empty; the ID and the content hash
+	// match the fields; the creation time is at most five minutes after
+	// the server's clock; the line rule. The line rule accepts the version
+	// when its base is the project's latest version. The check and the
+	// move of the latest version are one conditional write, so of two
+	// pushes from the same base only one is accepted.
+	//
+	// A version whose ID is already in the line, wherever it is, passes
+	// the line rule and changes nothing, its `publications` included: the
+	// answer is 200 with the version as stored, its `pushed_by` and
+	// `pushed_at` from when it was first accepted. So a client that lost
+	// the answer to a push can send it again. Records for a version that
+	// is already on the server go through `PUT
+	// /projects/{id}/publications`.
+	//
+	// Needs Can edit on the project, or a server admin.
+	//
+	// Refusals:
+	// - 400 `invalid_body`: the body is not a PushVersionRequest.
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 403 `forbidden`: the caller cannot edit the project.
+	// - 404 `not_found`: no project has that ID.
+	// - 409 `not_latest`: the version's base is not the project's latest
+	//   version. `details` is a NotLatestDetails.
+	// - 413 `body_too_large`: the body is over the server's limit.
+	// - 422 `invalid_parameter`: the ID is not a UUID.
+	// - 422 `invalid_version`: pixi.toml does not parse, or pixi.lock is
+	//   empty.
+	// - 422 `version_id_mismatch`: the ID or the content hash does not
+	//   match the version's fields.
+	// - 422 `invalid_creation_time`: the creation time is more than five
+	//   minutes after the server's clock. `details` is an
+	//   InvalidCreationTimeDetails.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /projects/{id}/versions (the `PushVersion` operationId).
+	PushVersionWithBodyWithResponse(ctx context.Context, id ProjectID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PushVersionResponse, error)
+
+	// PushVersionWithResponse Push one version onto the project's line
+	//
+	// Adds one version to the end of the project's line, with the
+	// version's `publications`, and writes the audit entries
+	// `version.push` (and `publication.set` for each record). Answers 201
+	// with the version as stored. A client pushes several versions one
+	// request each, oldest first.
+	//
+	// Checks, in this order: the caller can edit the project; pixi.toml
+	// parses and pixi.lock is not empty; the ID and the content hash
+	// match the fields; the creation time is at most five minutes after
+	// the server's clock; the line rule. The line rule accepts the version
+	// when its base is the project's latest version. The check and the
+	// move of the latest version are one conditional write, so of two
+	// pushes from the same base only one is accepted.
+	//
+	// A version whose ID is already in the line, wherever it is, passes
+	// the line rule and changes nothing, its `publications` included: the
+	// answer is 200 with the version as stored, its `pushed_by` and
+	// `pushed_at` from when it was first accepted. So a client that lost
+	// the answer to a push can send it again. Records for a version that
+	// is already on the server go through `PUT
+	// /projects/{id}/publications`.
+	//
+	// Needs Can edit on the project, or a server admin.
+	//
+	// Refusals:
+	// - 400 `invalid_body`: the body is not a PushVersionRequest.
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 403 `forbidden`: the caller cannot edit the project.
+	// - 404 `not_found`: no project has that ID.
+	// - 409 `not_latest`: the version's base is not the project's latest
+	//   version. `details` is a NotLatestDetails.
+	// - 413 `body_too_large`: the body is over the server's limit.
+	// - 422 `invalid_parameter`: the ID is not a UUID.
+	// - 422 `invalid_version`: pixi.toml does not parse, or pixi.lock is
+	//   empty.
+	// - 422 `version_id_mismatch`: the ID or the content hash does not
+	//   match the version's fields.
+	// - 422 `invalid_creation_time`: the creation time is more than five
+	//   minutes after the server's clock. `details` is an
+	//   InvalidCreationTimeDetails.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /projects/{id}/versions (the `PushVersion` operationId).
+	PushVersionWithResponse(ctx context.Context, id ProjectID, body PushVersionJSONRequestBody, reqEditors ...RequestEditorFn) (*PushVersionResponse, error)
+
+	// GetVersionWithResponse Read one version with its files
+	//
+	// Returns one version of the project's line with its pixi.toml and
+	// pixi.lock.
+	//
+	// Needs Can view on the project, or a server admin.
+	//
+	// Refusals:
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 403 `forbidden`: the caller cannot view the project.
+	// - 404 `not_found`: no project has that ID, or the version is not in
+	//   the project's line. In the second case `details` is a
+	//   VersionNotFoundDetails.
+	// - 422 `invalid_parameter`: the project ID is not a UUID, or the
+	//   version ID is not 64 lowercase hex characters.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /projects/{id}/versions/{version} (the `GetVersion` operationId).
+	GetVersionWithResponse(ctx context.Context, id ProjectID, version VersionID, reqEditors ...RequestEditorFn) (*GetVersionResponse, error)
+
+	// GetServerVersionWithResponse What the server is
 	//
 	// Returns the server's build and the version of this API it serves.
 	// A client calls it before it has any credentials, so it needs no
@@ -1442,8 +4162,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
-	// Corresponds with GET /version (the `GetVersion` operationId).
-	GetVersionWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetVersionResponse, error)
+	// Corresponds with GET /version (the `GetServerVersion` operationId).
+	GetServerVersionWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetServerVersionResponse, error)
 }
 
 // ListAuditEntriesResponse401Headers the declared response headers of an HTTP 401 response for ListAuditEntries
@@ -1867,6 +4587,117 @@ func (r ListProjectsResponse) ContentType() string {
 	return ""
 }
 
+// CreateProjectResponse401Headers the declared response headers of an HTTP 401 response for CreateProject
+type CreateProjectResponse401Headers struct {
+	WWWAuthenticate string
+}
+
+type CreateProjectResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Project
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *Project
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *InvalidBody
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *NameTaken
+	// JSON413 the response for an HTTP 413 `application/json` response
+	JSON413 *BodyTooLarge
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *ErrorResponse
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *IdentityProviderUnavailable
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *UnexpectedError
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *CreateProjectResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CreateProjectResponse) GetJSON200() *Project {
+	return r.JSON200
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateProjectResponse) GetJSON201() *Project {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r CreateProjectResponse) GetJSON400() *InvalidBody {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r CreateProjectResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r CreateProjectResponse) GetJSON409() *NameTaken {
+	return r.JSON409
+}
+
+// GetJSON413 returns the response for an HTTP 413 `application/json` response
+func (r CreateProjectResponse) GetJSON413() *BodyTooLarge {
+	return r.JSON413
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r CreateProjectResponse) GetJSON422() *ErrorResponse {
+	return r.JSON422
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r CreateProjectResponse) GetJSON500() *InternalError {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r CreateProjectResponse) GetJSON503() *IdentityProviderUnavailable {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r CreateProjectResponse) GetJSONDefault() *UnexpectedError {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateProjectResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateProjectResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateProjectResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateProjectResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // DeleteProjectResponse401Headers the declared response headers of an HTTP 401 response for DeleteProject
 type DeleteProjectResponse401Headers struct {
 	WWWAuthenticate string
@@ -2054,25 +4885,885 @@ func (r GetProjectResponse) ContentType() string {
 	return ""
 }
 
-type GetVersionResponse struct {
+// DeletePublicationResponse401Headers the declared response headers of an HTTP 401 response for DeletePublication
+type DeletePublicationResponse401Headers struct {
+	WWWAuthenticate string
+}
+
+type DeletePublicationResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *InvalidParameter
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *IdentityProviderUnavailable
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *UnexpectedError
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *DeletePublicationResponse401Headers
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r DeletePublicationResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r DeletePublicationResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r DeletePublicationResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r DeletePublicationResponse) GetJSON422() *InvalidParameter {
+	return r.JSON422
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r DeletePublicationResponse) GetJSON500() *InternalError {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r DeletePublicationResponse) GetJSON503() *IdentityProviderUnavailable {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r DeletePublicationResponse) GetJSONDefault() *UnexpectedError {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r DeletePublicationResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeletePublicationResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeletePublicationResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeletePublicationResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// ListPublicationsResponse401Headers the declared response headers of an HTTP 401 response for ListPublications
+type ListPublicationsResponse401Headers struct {
+	WWWAuthenticate string
+}
+
+type ListPublicationsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *PublicationList
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *InvalidParameter
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *IdentityProviderUnavailable
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *UnexpectedError
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *ListPublicationsResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListPublicationsResponse) GetJSON200() *PublicationList {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListPublicationsResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListPublicationsResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListPublicationsResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r ListPublicationsResponse) GetJSON422() *InvalidParameter {
+	return r.JSON422
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r ListPublicationsResponse) GetJSON500() *InternalError {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r ListPublicationsResponse) GetJSON503() *IdentityProviderUnavailable {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ListPublicationsResponse) GetJSONDefault() *UnexpectedError {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListPublicationsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListPublicationsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListPublicationsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListPublicationsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// SetPublicationResponse401Headers the declared response headers of an HTTP 401 response for SetPublication
+type SetPublicationResponse401Headers struct {
+	WWWAuthenticate string
+}
+
+type SetPublicationResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Publication
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *InvalidBody
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *VersionNotFound
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *InvalidParameter
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *IdentityProviderUnavailable
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *UnexpectedError
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *SetPublicationResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetPublicationResponse) GetJSON200() *Publication {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r SetPublicationResponse) GetJSON400() *InvalidBody {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r SetPublicationResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r SetPublicationResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r SetPublicationResponse) GetJSON404() *VersionNotFound {
+	return r.JSON404
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r SetPublicationResponse) GetJSON422() *InvalidParameter {
+	return r.JSON422
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r SetPublicationResponse) GetJSON500() *InternalError {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r SetPublicationResponse) GetJSON503() *IdentityProviderUnavailable {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r SetPublicationResponse) GetJSONDefault() *UnexpectedError {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SetPublicationResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetPublicationResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetPublicationResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetPublicationResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// ListTagsResponse401Headers the declared response headers of an HTTP 401 response for ListTags
+type ListTagsResponse401Headers struct {
+	WWWAuthenticate string
+}
+
+type ListTagsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *TagList
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *InvalidParameter
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *IdentityProviderUnavailable
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *UnexpectedError
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *ListTagsResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListTagsResponse) GetJSON200() *TagList {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListTagsResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListTagsResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListTagsResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r ListTagsResponse) GetJSON422() *InvalidParameter {
+	return r.JSON422
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r ListTagsResponse) GetJSON500() *InternalError {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r ListTagsResponse) GetJSON503() *IdentityProviderUnavailable {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ListTagsResponse) GetJSONDefault() *UnexpectedError {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListTagsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListTagsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListTagsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListTagsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// DeleteTagResponse401Headers the declared response headers of an HTTP 401 response for DeleteTag
+type DeleteTagResponse401Headers struct {
+	WWWAuthenticate string
+}
+
+type DeleteTagResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *TagConflict
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *InvalidParameter
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *IdentityProviderUnavailable
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *UnexpectedError
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *DeleteTagResponse401Headers
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r DeleteTagResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r DeleteTagResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r DeleteTagResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r DeleteTagResponse) GetJSON409() *TagConflict {
+	return r.JSON409
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r DeleteTagResponse) GetJSON422() *InvalidParameter {
+	return r.JSON422
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r DeleteTagResponse) GetJSON500() *InternalError {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r DeleteTagResponse) GetJSON503() *IdentityProviderUnavailable {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r DeleteTagResponse) GetJSONDefault() *UnexpectedError {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteTagResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteTagResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteTagResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteTagResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// SetTagResponse401Headers the declared response headers of an HTTP 401 response for SetTag
+type SetTagResponse401Headers struct {
+	WWWAuthenticate string
+}
+
+type SetTagResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *TagWriteResult
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *InvalidBody
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *VersionNotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *TagConflict
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *InvalidParameter
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *IdentityProviderUnavailable
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *UnexpectedError
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *SetTagResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetTagResponse) GetJSON200() *TagWriteResult {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r SetTagResponse) GetJSON400() *InvalidBody {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r SetTagResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r SetTagResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r SetTagResponse) GetJSON404() *VersionNotFound {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r SetTagResponse) GetJSON409() *TagConflict {
+	return r.JSON409
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r SetTagResponse) GetJSON422() *InvalidParameter {
+	return r.JSON422
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r SetTagResponse) GetJSON500() *InternalError {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r SetTagResponse) GetJSON503() *IdentityProviderUnavailable {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r SetTagResponse) GetJSONDefault() *UnexpectedError {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SetTagResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetTagResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetTagResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetTagResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// ListVersionsResponse401Headers the declared response headers of an HTTP 401 response for ListVersions
+type ListVersionsResponse401Headers struct {
+	WWWAuthenticate string
+}
+
+type ListVersionsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *VersionList
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *InvalidParameter
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *IdentityProviderUnavailable
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *UnexpectedError
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *ListVersionsResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListVersionsResponse) GetJSON200() *VersionList {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListVersionsResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListVersionsResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListVersionsResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r ListVersionsResponse) GetJSON422() *InvalidParameter {
+	return r.JSON422
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r ListVersionsResponse) GetJSON500() *InternalError {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r ListVersionsResponse) GetJSON503() *IdentityProviderUnavailable {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ListVersionsResponse) GetJSONDefault() *UnexpectedError {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListVersionsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListVersionsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListVersionsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListVersionsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// PushVersionResponse401Headers the declared response headers of an HTTP 401 response for PushVersion
+type PushVersionResponse401Headers struct {
+	WWWAuthenticate string
+}
+
+type PushVersionResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	// JSON200 the response for an HTTP 200 `application/json` response
 	JSON200 *Version
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *Version
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *InvalidBody
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *NotLatest
+	// JSON413 the response for an HTTP 413 `application/json` response
+	JSON413 *BodyTooLarge
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *ErrorResponse
 	// JSON500 the response for an HTTP 500 `application/json` response
 	JSON500 *InternalError
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *IdentityProviderUnavailable
 	// JSONDefault the response for an HTTP default `application/json` response
 	JSONDefault *UnexpectedError
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *PushVersionResponse401Headers
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r GetVersionResponse) GetJSON200() *Version {
+func (r PushVersionResponse) GetJSON200() *Version {
 	return r.JSON200
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r PushVersionResponse) GetJSON201() *Version {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r PushVersionResponse) GetJSON400() *InvalidBody {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r PushVersionResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r PushVersionResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r PushVersionResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r PushVersionResponse) GetJSON409() *NotLatest {
+	return r.JSON409
+}
+
+// GetJSON413 returns the response for an HTTP 413 `application/json` response
+func (r PushVersionResponse) GetJSON413() *BodyTooLarge {
+	return r.JSON413
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r PushVersionResponse) GetJSON422() *ErrorResponse {
+	return r.JSON422
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r PushVersionResponse) GetJSON500() *InternalError {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r PushVersionResponse) GetJSON503() *IdentityProviderUnavailable {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r PushVersionResponse) GetJSONDefault() *UnexpectedError {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r PushVersionResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PushVersionResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PushVersionResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PushVersionResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// GetVersionResponse401Headers the declared response headers of an HTTP 401 response for GetVersion
+type GetVersionResponse401Headers struct {
+	WWWAuthenticate string
+}
+
+type GetVersionResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *VersionWithFiles
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *VersionNotFound
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *InvalidParameter
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *IdentityProviderUnavailable
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *UnexpectedError
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *GetVersionResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetVersionResponse) GetJSON200() *VersionWithFiles {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetVersionResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetVersionResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetVersionResponse) GetJSON404() *VersionNotFound {
+	return r.JSON404
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r GetVersionResponse) GetJSON422() *InvalidParameter {
+	return r.JSON422
 }
 
 // GetJSON500 returns the response for an HTTP 500 `application/json` response
 func (r GetVersionResponse) GetJSON500() *InternalError {
 	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetVersionResponse) GetJSON503() *IdentityProviderUnavailable {
+	return r.JSON503
 }
 
 // GetJSONDefault returns the response for an HTTP default `application/json` response
@@ -2103,6 +5794,61 @@ func (r GetVersionResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetVersionResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetServerVersionResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *VersionInfo
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *UnexpectedError
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetServerVersionResponse) GetJSON200() *VersionInfo {
+	return r.JSON200
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r GetServerVersionResponse) GetJSON500() *InternalError {
+	return r.JSON500
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetServerVersionResponse) GetJSONDefault() *UnexpectedError {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetServerVersionResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetServerVersionResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetServerVersionResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetServerVersionResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -2247,6 +5993,118 @@ func (c *ClientWithResponses) ListProjectsWithResponse(ctx context.Context, para
 	return ParseListProjectsResponse(rsp)
 }
 
+// CreateProjectWithBodyWithResponse Push the first version of a new project
+//
+// The first push. In one transaction it creates the project with the
+// name it is given, gives the caller Owner on it, records its first
+// version with the version's `publications`, and writes the audit
+// entries `project.create` and `version.push` (and
+// `publication.set` for each record). There is no other way to create
+// a project. Answers 201 with the project, as `GET /projects/{id}`
+// returns it.
+//
+// The version is checked as `POST /projects/{id}/versions` checks a
+// push, in the same order, after the name: the name follows the
+// project name rule, pixi.toml parses and pixi.lock is not empty, the
+// ID and the content hash match the fields, and the creation time is
+// at most five minutes after the server's clock. The first version
+// of a project has no base, so `base_version_id` is left out.
+//
+// A first push that is sent again, by a client that lost the answer,
+// is accepted again and changes nothing: when a project of that name
+// exists, the caller can edit it and its first version is the pushed
+// version, the answer is 200 with that project.
+//
+// Needs a valid access token, and no role: any signed-in user can
+// create a project.
+//
+// Refusals:
+//   - 400 `invalid_body`: the body is not a CreateProjectRequest.
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 409 `name_taken`: a project with that name exists on the server,
+//     whether or not the caller can view it. The refusal names no owner
+//     and no ID.
+//   - 413 `body_too_large`: the body is over the server's limit.
+//   - 422 `invalid_name`: the name does not follow the project name
+//     rule.
+//   - 422 `invalid_version`: pixi.toml does not parse, pixi.lock is
+//     empty, or the version has a base.
+//   - 422 `version_id_mismatch`: the ID or the content hash does not
+//     match the version's fields.
+//   - 422 `invalid_creation_time`: the creation time is more than five
+//     minutes after the server's clock. `details` is an
+//     InvalidCreationTimeDetails.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /projects (the `CreateProject` operationId).
+func (c *ClientWithResponses) CreateProjectWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateProjectResponse, error) {
+	rsp, err := c.CreateProjectWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateProjectResponse(rsp)
+}
+
+// CreateProjectWithResponse Push the first version of a new project
+//
+// The first push. In one transaction it creates the project with the
+// name it is given, gives the caller Owner on it, records its first
+// version with the version's `publications`, and writes the audit
+// entries `project.create` and `version.push` (and
+// `publication.set` for each record). There is no other way to create
+// a project. Answers 201 with the project, as `GET /projects/{id}`
+// returns it.
+//
+// The version is checked as `POST /projects/{id}/versions` checks a
+// push, in the same order, after the name: the name follows the
+// project name rule, pixi.toml parses and pixi.lock is not empty, the
+// ID and the content hash match the fields, and the creation time is
+// at most five minutes after the server's clock. The first version
+// of a project has no base, so `base_version_id` is left out.
+//
+// A first push that is sent again, by a client that lost the answer,
+// is accepted again and changes nothing: when a project of that name
+// exists, the caller can edit it and its first version is the pushed
+// version, the answer is 200 with that project.
+//
+// Needs a valid access token, and no role: any signed-in user can
+// create a project.
+//
+// Refusals:
+//   - 400 `invalid_body`: the body is not a CreateProjectRequest.
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 409 `name_taken`: a project with that name exists on the server,
+//     whether or not the caller can view it. The refusal names no owner
+//     and no ID.
+//   - 413 `body_too_large`: the body is over the server's limit.
+//   - 422 `invalid_name`: the name does not follow the project name
+//     rule.
+//   - 422 `invalid_version`: pixi.toml does not parse, pixi.lock is
+//     empty, or the version has a base.
+//   - 422 `version_id_mismatch`: the ID or the content hash does not
+//     match the version's fields.
+//   - 422 `invalid_creation_time`: the creation time is more than five
+//     minutes after the server's clock. `details` is an
+//     InvalidCreationTimeDetails.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /projects (the `CreateProject` operationId).
+func (c *ClientWithResponses) CreateProjectWithResponse(ctx context.Context, body CreateProjectJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateProjectResponse, error) {
+	rsp, err := c.CreateProject(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateProjectResponse(rsp)
+}
+
 // DeleteProjectWithResponse Delete a project
 //
 // Deletes the project for good, at once. In one transaction it removes
@@ -2309,7 +6167,477 @@ func (c *ClientWithResponses) GetProjectWithResponse(ctx context.Context, id Pro
 	return ParseGetProjectResponse(rsp)
 }
 
-// GetVersionWithResponse What the server is
+// DeletePublicationWithResponse Remove the record of a reference
+//
+// Removes the record of the reference `host`, `repository` and `tag`,
+// whatever version it is on, and writes `publication.remove`. Answers
+// 204 also when there is no such record; that delete writes no audit
+// entry. A client removes only the records it sent.
+//
+// Needs Can edit on the project, or a server admin.
+//
+// Refusals:
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 403 `forbidden`: the caller cannot edit the project.
+//   - 404 `not_found`: no project has that ID.
+//   - 422 `invalid_parameter`: the ID is not a UUID, or `host`,
+//     `repository` or `tag` is missing or empty.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /projects/{id}/publications (the `DeletePublication` operationId).
+func (c *ClientWithResponses) DeletePublicationWithResponse(ctx context.Context, id ProjectID, params *DeletePublicationParams, reqEditors ...RequestEditorFn) (*DeletePublicationResponse, error) {
+	rsp, err := c.DeletePublication(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeletePublicationResponse(rsp)
+}
+
+// ListPublicationsWithResponse List the project's publication records
+//
+// Returns the project's publication records, a page at a time, ordered
+// by host, then repository, then tag. A record is what a client
+// reported: the server never contacts a registry.
+//
+// Needs Can view on the project, or a server admin.
+//
+// Refusals:
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 403 `forbidden`: the caller cannot view the project.
+//   - 404 `not_found`: no project has that ID.
+//   - 422 `invalid_parameter`: the ID is not a UUID, `limit` is out of
+//     range, or `cursor` was not issued by this server.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /projects/{id}/publications (the `ListPublications` operationId).
+func (c *ClientWithResponses) ListPublicationsWithResponse(ctx context.Context, id ProjectID, params *ListPublicationsParams, reqEditors ...RequestEditorFn) (*ListPublicationsResponse, error) {
+	rsp, err := c.ListPublications(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListPublicationsResponse(rsp)
+}
+
+// SetPublicationWithBodyWithResponse Set or move the record of a reference
+//
+// Records that `version_id` was published under the reference `host`,
+// `repository` and `tag`, with `digest`. A reference names one version
+// of a project: a record of the same reference on another version is
+// moved, with no comparison and no question, because the tag in the
+// registry has already moved. The last write wins.
+//
+// The server checks that `version_id` is in the project's line and
+// nothing else. A write that changes nothing (same version and
+// digest) is accepted and writes no audit entry; otherwise it writes
+// `publication.set`. Answers 200 with the record as stored.
+//
+// Needs Can edit on the project, or a server admin.
+//
+// Refusals:
+//   - 400 `invalid_body`: the body is not a SetPublicationRequest, or
+//     `host`, `repository`, `tag` or `digest` is empty.
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 403 `forbidden`: the caller cannot edit the project.
+//   - 404 `not_found`: no project has that ID, or `version_id` is not in
+//     the project's line. In the second case `details` is a
+//     VersionNotFoundDetails.
+//   - 422 `invalid_parameter`: the ID is not a UUID.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /projects/{id}/publications (the `SetPublication` operationId).
+func (c *ClientWithResponses) SetPublicationWithBodyWithResponse(ctx context.Context, id ProjectID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetPublicationResponse, error) {
+	rsp, err := c.SetPublicationWithBody(ctx, id, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetPublicationResponse(rsp)
+}
+
+// SetPublicationWithResponse Set or move the record of a reference
+//
+// Records that `version_id` was published under the reference `host`,
+// `repository` and `tag`, with `digest`. A reference names one version
+// of a project: a record of the same reference on another version is
+// moved, with no comparison and no question, because the tag in the
+// registry has already moved. The last write wins.
+//
+// The server checks that `version_id` is in the project's line and
+// nothing else. A write that changes nothing (same version and
+// digest) is accepted and writes no audit entry; otherwise it writes
+// `publication.set`. Answers 200 with the record as stored.
+//
+// Needs Can edit on the project, or a server admin.
+//
+// Refusals:
+//   - 400 `invalid_body`: the body is not a SetPublicationRequest, or
+//     `host`, `repository`, `tag` or `digest` is empty.
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 403 `forbidden`: the caller cannot edit the project.
+//   - 404 `not_found`: no project has that ID, or `version_id` is not in
+//     the project's line. In the second case `details` is a
+//     VersionNotFoundDetails.
+//   - 422 `invalid_parameter`: the ID is not a UUID.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /projects/{id}/publications (the `SetPublication` operationId).
+func (c *ClientWithResponses) SetPublicationWithResponse(ctx context.Context, id ProjectID, body SetPublicationJSONRequestBody, reqEditors ...RequestEditorFn) (*SetPublicationResponse, error) {
+	rsp, err := c.SetPublication(ctx, id, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetPublicationResponse(rsp)
+}
+
+// ListTagsWithResponse List the project's tags
+//
+// Returns the project's tags, a page at a time, ordered by name.
+// `latest` is never among them: it is the last version of the line.
+//
+// Needs Can view on the project, or a server admin.
+//
+// Refusals:
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 403 `forbidden`: the caller cannot view the project.
+//   - 404 `not_found`: no project has that ID.
+//   - 422 `invalid_parameter`: the ID is not a UUID, `limit` is out of
+//     range, or `cursor` was not issued by this server.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /projects/{id}/tags (the `ListTags` operationId).
+func (c *ClientWithResponses) ListTagsWithResponse(ctx context.Context, id ProjectID, params *ListTagsParams, reqEditors ...RequestEditorFn) (*ListTagsResponse, error) {
+	rsp, err := c.ListTags(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListTagsResponse(rsp)
+}
+
+// DeleteTagWithResponse Remove a tag
+//
+// Removes the tag from the server. A compare and set, as `PUT` is:
+// the tag is removed only when it is where `expected_version_id`
+// says, or with `overwrite`. Leaving `expected_version_id` out says
+// the caller believes the server has no such tag, so with a tag
+// there it is a conflict unless `overwrite` is true.
+//
+// Answers 204 also when the server has no tag of that name: that
+// delete changes nothing, is accepted whatever `expected_version_id`
+// says, and writes no audit entry. A removal writes `tag.remove`.
+//
+// Needs Can edit on the project, or a server admin.
+//
+// Refusals:
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 403 `forbidden`: the caller cannot edit the project.
+//   - 404 `not_found`: no project has that ID.
+//   - 409 `tag_conflict`: the tag is not where `expected_version_id`
+//     says, and `overwrite` is false. `details` is a TagConflictDetails.
+//   - 422 `invalid_parameter`: the ID is not a UUID, the tag name is not
+//     valid or is reserved, or `expected_version_id` or `overwrite` is
+//     malformed.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /projects/{id}/tags/{tag} (the `DeleteTag` operationId).
+func (c *ClientWithResponses) DeleteTagWithResponse(ctx context.Context, id ProjectID, tag TagName, params *DeleteTagParams, reqEditors ...RequestEditorFn) (*DeleteTagResponse, error) {
+	rsp, err := c.DeleteTag(ctx, id, tag, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteTagResponse(rsp)
+}
+
+// SetTagWithBodyWithResponse Set or move a tag
+//
+// Puts the tag on `version_id`, a version of the project's line. A
+// compare and set: the server changes the tag only when it is where
+// `expected_version_id` says, on that version, or on no version when
+// `expected_version_id` is left out. The comparison and the write are
+// one conditional write. `overwrite` skips the comparison.
+//
+// A write that would change nothing, because the tag is already on
+// `version_id`, is accepted whatever `expected_version_id` says, and
+// writes no audit entry. Otherwise it writes `tag.set` (the tag was on
+// no version) or `tag.move`. The answer says which happened:
+// `changed` and `previous_version_id`.
+//
+// Needs Can edit on the project, or a server admin.
+//
+// Refusals:
+//   - 400 `invalid_body`: the body is not a SetTagRequest.
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 403 `forbidden`: the caller cannot edit the project.
+//   - 404 `not_found`: no project has that ID, or `version_id` is not in
+//     the project's line. In the second case `details` is a
+//     VersionNotFoundDetails.
+//   - 409 `tag_conflict`: the tag is not where `expected_version_id`
+//     says, and `overwrite` is false. `details` is a TagConflictDetails.
+//   - 422 `invalid_parameter`: the ID is not a UUID, or the tag name is
+//     not valid or is reserved.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /projects/{id}/tags/{tag} (the `SetTag` operationId).
+func (c *ClientWithResponses) SetTagWithBodyWithResponse(ctx context.Context, id ProjectID, tag TagName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetTagResponse, error) {
+	rsp, err := c.SetTagWithBody(ctx, id, tag, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetTagResponse(rsp)
+}
+
+// SetTagWithResponse Set or move a tag
+//
+// Puts the tag on `version_id`, a version of the project's line. A
+// compare and set: the server changes the tag only when it is where
+// `expected_version_id` says, on that version, or on no version when
+// `expected_version_id` is left out. The comparison and the write are
+// one conditional write. `overwrite` skips the comparison.
+//
+// A write that would change nothing, because the tag is already on
+// `version_id`, is accepted whatever `expected_version_id` says, and
+// writes no audit entry. Otherwise it writes `tag.set` (the tag was on
+// no version) or `tag.move`. The answer says which happened:
+// `changed` and `previous_version_id`.
+//
+// Needs Can edit on the project, or a server admin.
+//
+// Refusals:
+//   - 400 `invalid_body`: the body is not a SetTagRequest.
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 403 `forbidden`: the caller cannot edit the project.
+//   - 404 `not_found`: no project has that ID, or `version_id` is not in
+//     the project's line. In the second case `details` is a
+//     VersionNotFoundDetails.
+//   - 409 `tag_conflict`: the tag is not where `expected_version_id`
+//     says, and `overwrite` is false. `details` is a TagConflictDetails.
+//   - 422 `invalid_parameter`: the ID is not a UUID, or the tag name is
+//     not valid or is reserved.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /projects/{id}/tags/{tag} (the `SetTag` operationId).
+func (c *ClientWithResponses) SetTagWithResponse(ctx context.Context, id ProjectID, tag TagName, body SetTagJSONRequestBody, reqEditors ...RequestEditorFn) (*SetTagResponse, error) {
+	rsp, err := c.SetTag(ctx, id, tag, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetTagResponse(rsp)
+}
+
+// ListVersionsWithResponse List the project's line of versions
+//
+// Returns the project's line, a page at a time, without files: in the
+// order of the bases, the first version of the project first and the
+// latest last. Creation time plays no part in the order.
+//
+// `after` selects the versions that follow that version in the line,
+// so a client that knows the line up to a version asks only for the
+// rest. The cursor pages within that selection: send the same `after`
+// with every page of one read. A page is a keyed read, so a version
+// pushed during the read is on a later page and none is skipped or
+// repeated. An empty list with `after` means that `after` is the
+// latest version.
+//
+// Needs Can view on the project, or a server admin.
+//
+// Refusals:
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 403 `forbidden`: the caller cannot view the project.
+//   - 404 `not_found`: no project has that ID.
+//   - 422 `invalid_parameter`: the ID is not a UUID, `limit` is out of
+//     range, `cursor` was not issued by this server or not for this
+//     `after`, or `after` is not a version of the project's line. That
+//     last is not a 404, which would read as the project being gone.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /projects/{id}/versions (the `ListVersions` operationId).
+func (c *ClientWithResponses) ListVersionsWithResponse(ctx context.Context, id ProjectID, params *ListVersionsParams, reqEditors ...RequestEditorFn) (*ListVersionsResponse, error) {
+	rsp, err := c.ListVersions(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListVersionsResponse(rsp)
+}
+
+// PushVersionWithBodyWithResponse Push one version onto the project's line
+//
+// Adds one version to the end of the project's line, with the
+// version's `publications`, and writes the audit entries
+// `version.push` (and `publication.set` for each record). Answers 201
+// with the version as stored. A client pushes several versions one
+// request each, oldest first.
+//
+// Checks, in this order: the caller can edit the project; pixi.toml
+// parses and pixi.lock is not empty; the ID and the content hash
+// match the fields; the creation time is at most five minutes after
+// the server's clock; the line rule. The line rule accepts the version
+// when its base is the project's latest version. The check and the
+// move of the latest version are one conditional write, so of two
+// pushes from the same base only one is accepted.
+//
+// A version whose ID is already in the line, wherever it is, passes
+// the line rule and changes nothing, its `publications` included: the
+// answer is 200 with the version as stored, its `pushed_by` and
+// `pushed_at` from when it was first accepted. So a client that lost
+// the answer to a push can send it again. Records for a version that
+// is already on the server go through `PUT
+// /projects/{id}/publications`.
+//
+// Needs Can edit on the project, or a server admin.
+//
+// Refusals:
+//   - 400 `invalid_body`: the body is not a PushVersionRequest.
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 403 `forbidden`: the caller cannot edit the project.
+//   - 404 `not_found`: no project has that ID.
+//   - 409 `not_latest`: the version's base is not the project's latest
+//     version. `details` is a NotLatestDetails.
+//   - 413 `body_too_large`: the body is over the server's limit.
+//   - 422 `invalid_parameter`: the ID is not a UUID.
+//   - 422 `invalid_version`: pixi.toml does not parse, or pixi.lock is
+//     empty.
+//   - 422 `version_id_mismatch`: the ID or the content hash does not
+//     match the version's fields.
+//   - 422 `invalid_creation_time`: the creation time is more than five
+//     minutes after the server's clock. `details` is an
+//     InvalidCreationTimeDetails.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /projects/{id}/versions (the `PushVersion` operationId).
+func (c *ClientWithResponses) PushVersionWithBodyWithResponse(ctx context.Context, id ProjectID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PushVersionResponse, error) {
+	rsp, err := c.PushVersionWithBody(ctx, id, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePushVersionResponse(rsp)
+}
+
+// PushVersionWithResponse Push one version onto the project's line
+//
+// Adds one version to the end of the project's line, with the
+// version's `publications`, and writes the audit entries
+// `version.push` (and `publication.set` for each record). Answers 201
+// with the version as stored. A client pushes several versions one
+// request each, oldest first.
+//
+// Checks, in this order: the caller can edit the project; pixi.toml
+// parses and pixi.lock is not empty; the ID and the content hash
+// match the fields; the creation time is at most five minutes after
+// the server's clock; the line rule. The line rule accepts the version
+// when its base is the project's latest version. The check and the
+// move of the latest version are one conditional write, so of two
+// pushes from the same base only one is accepted.
+//
+// A version whose ID is already in the line, wherever it is, passes
+// the line rule and changes nothing, its `publications` included: the
+// answer is 200 with the version as stored, its `pushed_by` and
+// `pushed_at` from when it was first accepted. So a client that lost
+// the answer to a push can send it again. Records for a version that
+// is already on the server go through `PUT
+// /projects/{id}/publications`.
+//
+// Needs Can edit on the project, or a server admin.
+//
+// Refusals:
+//   - 400 `invalid_body`: the body is not a PushVersionRequest.
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 403 `forbidden`: the caller cannot edit the project.
+//   - 404 `not_found`: no project has that ID.
+//   - 409 `not_latest`: the version's base is not the project's latest
+//     version. `details` is a NotLatestDetails.
+//   - 413 `body_too_large`: the body is over the server's limit.
+//   - 422 `invalid_parameter`: the ID is not a UUID.
+//   - 422 `invalid_version`: pixi.toml does not parse, or pixi.lock is
+//     empty.
+//   - 422 `version_id_mismatch`: the ID or the content hash does not
+//     match the version's fields.
+//   - 422 `invalid_creation_time`: the creation time is more than five
+//     minutes after the server's clock. `details` is an
+//     InvalidCreationTimeDetails.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /projects/{id}/versions (the `PushVersion` operationId).
+func (c *ClientWithResponses) PushVersionWithResponse(ctx context.Context, id ProjectID, body PushVersionJSONRequestBody, reqEditors ...RequestEditorFn) (*PushVersionResponse, error) {
+	rsp, err := c.PushVersion(ctx, id, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePushVersionResponse(rsp)
+}
+
+// GetVersionWithResponse Read one version with its files
+//
+// Returns one version of the project's line with its pixi.toml and
+// pixi.lock.
+//
+// Needs Can view on the project, or a server admin.
+//
+// Refusals:
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 403 `forbidden`: the caller cannot view the project.
+//   - 404 `not_found`: no project has that ID, or the version is not in
+//     the project's line. In the second case `details` is a
+//     VersionNotFoundDetails.
+//   - 422 `invalid_parameter`: the project ID is not a UUID, or the
+//     version ID is not 64 lowercase hex characters.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /projects/{id}/versions/{version} (the `GetVersion` operationId).
+func (c *ClientWithResponses) GetVersionWithResponse(ctx context.Context, id ProjectID, version VersionID, reqEditors ...RequestEditorFn) (*GetVersionResponse, error) {
+	rsp, err := c.GetVersion(ctx, id, version, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetVersionResponse(rsp)
+}
+
+// GetServerVersionWithResponse What the server is
 //
 // Returns the server's build and the version of this API it serves.
 // A client calls it before it has any credentials, so it needs no
@@ -2317,13 +6645,13 @@ func (c *ClientWithResponses) GetProjectWithResponse(ctx context.Context, id Pro
 //
 // Returns a wrapper object for the known response body format(s).
 //
-// Corresponds with GET /version (the `GetVersion` operationId).
-func (c *ClientWithResponses) GetVersionWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetVersionResponse, error) {
-	rsp, err := c.GetVersion(ctx, reqEditors...)
+// Corresponds with GET /version (the `GetServerVersion` operationId).
+func (c *ClientWithResponses) GetServerVersionWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetServerVersionResponse, error) {
+	rsp, err := c.GetServerVersion(ctx, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
-	return ParseGetVersionResponse(rsp)
+	return ParseGetServerVersionResponse(rsp)
 }
 
 // ParseListAuditEntriesResponse parses an HTTP response from a ListAuditEntriesWithResponse call
@@ -2675,6 +7003,108 @@ func ParseListProjectsResponse(rsp *http.Response) (*ListProjectsResponse, error
 	return response, nil
 }
 
+// ParseCreateProjectResponse parses an HTTP response from a CreateProjectWithResponse call
+func ParseCreateProjectResponse(rsp *http.Response) (*CreateProjectResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateProjectResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Project
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest Project
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest InvalidBody
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest NameTaken
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest BodyTooLarge
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON413 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest IdentityProviderUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest UnexpectedError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers CreateProjectResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
 // ParseDeleteProjectResponse parses an HTTP response from a DeleteProjectWithResponse call
 func ParseDeleteProjectResponse(rsp *http.Response) (*DeleteProjectResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -2847,6 +7277,758 @@ func ParseGetProjectResponse(rsp *http.Response) (*GetProjectResponse, error) {
 	return response, nil
 }
 
+// ParseDeletePublicationResponse parses an HTTP response from a DeletePublicationWithResponse call
+func ParseDeletePublicationResponse(rsp *http.Response) (*DeletePublicationResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeletePublicationResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest InvalidParameter
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest IdentityProviderUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest UnexpectedError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers DeletePublicationResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseListPublicationsResponse parses an HTTP response from a ListPublicationsWithResponse call
+func ParseListPublicationsResponse(rsp *http.Response) (*ListPublicationsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListPublicationsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest PublicationList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest InvalidParameter
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest IdentityProviderUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest UnexpectedError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers ListPublicationsResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseSetPublicationResponse parses an HTTP response from a SetPublicationWithResponse call
+func ParseSetPublicationResponse(rsp *http.Response) (*SetPublicationResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetPublicationResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Publication
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest InvalidBody
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest VersionNotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest InvalidParameter
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest IdentityProviderUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest UnexpectedError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers SetPublicationResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseListTagsResponse parses an HTTP response from a ListTagsWithResponse call
+func ParseListTagsResponse(rsp *http.Response) (*ListTagsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListTagsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest TagList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest InvalidParameter
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest IdentityProviderUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest UnexpectedError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers ListTagsResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseDeleteTagResponse parses an HTTP response from a DeleteTagWithResponse call
+func ParseDeleteTagResponse(rsp *http.Response) (*DeleteTagResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteTagResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest TagConflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest InvalidParameter
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest IdentityProviderUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest UnexpectedError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers DeleteTagResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseSetTagResponse parses an HTTP response from a SetTagWithResponse call
+func ParseSetTagResponse(rsp *http.Response) (*SetTagResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetTagResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest TagWriteResult
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest InvalidBody
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest VersionNotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest TagConflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest InvalidParameter
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest IdentityProviderUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest UnexpectedError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers SetTagResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseListVersionsResponse parses an HTTP response from a ListVersionsWithResponse call
+func ParseListVersionsResponse(rsp *http.Response) (*ListVersionsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListVersionsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest VersionList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest InvalidParameter
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest IdentityProviderUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest UnexpectedError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers ListVersionsResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParsePushVersionResponse parses an HTTP response from a PushVersionWithResponse call
+func ParsePushVersionResponse(rsp *http.Response) (*PushVersionResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PushVersionResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Version
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest Version
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest InvalidBody
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest NotLatest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest BodyTooLarge
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON413 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest IdentityProviderUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest UnexpectedError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers PushVersionResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
 // ParseGetVersionResponse parses an HTTP response from a GetVersionWithResponse call
 func ParseGetVersionResponse(rsp *http.Response) (*GetVersionResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -2862,7 +8044,95 @@ func ParseGetVersionResponse(rsp *http.Response) (*GetVersionResponse, error) {
 
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Version
+		var dest VersionWithFiles
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest VersionNotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest InvalidParameter
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest IdentityProviderUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest UnexpectedError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers GetVersionResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseGetServerVersionResponse parses an HTTP response from a GetServerVersionWithResponse call
+func ParseGetServerVersionResponse(rsp *http.Response) (*GetServerVersionResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetServerVersionResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest VersionInfo
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

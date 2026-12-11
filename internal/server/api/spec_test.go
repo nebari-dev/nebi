@@ -216,3 +216,11 @@ func walkSchema(ref *openapi3.SchemaRef, seen map[*openapi3.Schema]bool, prop fu
 		}
 	}
 }
+
+// TestServerAPIVersionIsTheSpecVersion keeps ServerAPIVersion, which GET
+// /version returns, equal to the spec's info.version.
+func TestServerAPIVersionIsTheSpecVersion(t *testing.T) {
+	if v := loadSpec(t).Info.Version; v != ServerAPIVersion {
+		t.Errorf("openapi.yaml info.version = %q, ServerAPIVersion = %q: change both together", v, ServerAPIVersion)
+	}
+}

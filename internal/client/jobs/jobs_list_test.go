@@ -94,7 +94,7 @@ func TestStatusAndTypeValid(t *testing.T) {
 			t.Errorf("%q.Valid() = false", typ)
 		}
 	}
-	if len(Statuses()) != 5 || len(Types()) != 9 {
+	if len(Statuses()) != 5 || len(Types()) != 10 {
 		t.Errorf("Statuses() = %v, Types() = %v", Statuses(), Types())
 	}
 	if Status("done").Valid() || Status("").Valid() {

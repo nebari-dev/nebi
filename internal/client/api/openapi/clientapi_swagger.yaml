@@ -321,6 +321,7 @@ definitions:
         - unpublish
         - registry_import
         - server_import
+        - push
         example: install
         type: string
       version_id:
@@ -1242,7 +1243,8 @@ paths:
         name: status
         type: string
       - description: 'Comma-separated types, and may be repeated: create, create_version,
-          install, uninstall, delete_files, publish, unpublish, registry_import, server_import'
+          install, uninstall, delete_files, publish, unpublish, registry_import, server_import,
+          push'
         in: query
         name: type
         type: string

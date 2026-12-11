@@ -130,3 +130,55 @@ func TestSubmitWhenIdle(t *testing.T) {
 		t.Fatalf("SubmitWhenIdle on a closed runner = %v, undone %v; want ErrClosed and the undo's error", err, undone)
 	}
 }
+
+// SubmitUnlessBusy refuses only while a job of the named types is active:
+// a job of another type makes the new job wait its turn, and the runner
+// starts it once that job has ended.
+func TestSubmitUnlessBusy(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	p, job, err := h.svc.CreateProject(ctx, specRequest("unlessbusy"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.wait(job)
+	busyTypes := []jobs.Type{jobs.TypePush}
+
+	if _, err := h.svc.SubmitUnlessBusy(ctx, uuid.New(), busyTypes, func() (*IdleJob, error) { t.Error("prepare ran for no project"); return nil, nil }); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("SubmitUnlessBusy for no project = %v, want ErrNotFound", err)
+	}
+	want := errors.New("from prepare")
+	if job, err := h.svc.SubmitUnlessBusy(ctx, p.ID, busyTypes, func() (*IdleJob, error) { return nil, want }); err != want || job != nil {
+		t.Fatalf("SubmitUnlessBusy = %v, %v; want prepare's error and no job", job, err)
+	}
+
+	// A running publish job does not refuse a push: the push waits.
+	releasePublish := make(chan struct{})
+	publish, err := h.svc.SubmitWhenIdle(ctx, p.ID, func() (*IdleJob, error) {
+		return &IdleJob{Type: jobs.TypePublish, Run: func(context.Context, io.Writer) error { <-releasePublish; return nil }}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pushed := make(chan struct{})
+	push, err := h.svc.SubmitUnlessBusy(ctx, p.ID, busyTypes, func() (*IdleJob, error) {
+		return &IdleJob{Type: jobs.TypePush, Run: func(context.Context, io.Writer) error { close(pushed); return nil }}, nil
+	})
+	if err != nil || push.Status != jobs.StatusPending {
+		t.Fatalf("SubmitUnlessBusy behind a publish = %+v, %v; want a pending job", push, err)
+	}
+	// A second push is refused while the first is pending, naming it.
+	var busy *BusyError
+	if _, err := h.svc.SubmitUnlessBusy(ctx, p.ID, busyTypes, func() (*IdleJob, error) { t.Error("prepare ran for a busy project"); return nil, nil }); !errors.As(err, &busy) || len(busy.JobIDs) != 1 || busy.JobIDs[0] != push.ID {
+		t.Fatalf("SubmitUnlessBusy while a push is pending = %v, want a BusyError naming %s", err, push.ID)
+	}
+	select {
+	case <-pushed:
+		t.Fatal("the push ran while the publish job was running")
+	default:
+	}
+	close(releasePublish)
+	h.wait(publish)
+	h.wait(push)
+	<-pushed
+}

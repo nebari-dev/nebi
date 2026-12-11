@@ -10,6 +10,9 @@ import (
 // apiPath is where a nebi server's routes are, under its base URL.
 const apiPath = "/api/v1"
 
+// defaultPorts are the ports a scheme uses when a URL names none.
+var defaultPorts = map[string]int{"http": 80, "https": 443}
+
 // serverURL is a normalized server URL: the server's identity on this
 // machine.
 type serverURL struct {
@@ -30,7 +33,10 @@ func (s serverURL) APIBase() string { return s.String() + apiPath }
 // normalizeURL turns what a user typed into a server's base URL:
 //
 //   - A URL with no scheme gets https://. http:// is kept, for a local server.
-//   - The scheme and the host are lowercased. A port is kept as typed.
+//   - The scheme and the host are lowercased. An empty port and the
+//     scheme's default port (443 for https, 80 for http) are dropped, and
+//     another port loses its leading zeros, so each spelling of one server
+//     is one identity.
 //   - A path is kept, for a server behind a base path, and trailing
 //     slashes are dropped.
 //   - User info, a query or a fragment is ErrInvalidURL, as are a URL with
@@ -65,12 +71,23 @@ func normalizeURL(raw string) (serverURL, error) {
 	if u.Opaque != "" || u.Hostname() == "" {
 		return serverURL{}, fmt.Errorf("%w: the URL has no host", ErrInvalidURL)
 	}
+	// The host without its port: u.Host up to the colon of the port, which
+	// keeps the brackets of an IPv6 address and its zone as typed.
+	host := u.Host
+	if i := strings.LastIndex(host, ":"); i >= 0 && !strings.Contains(host[i:], "]") {
+		host = host[:i]
+	}
+	host = strings.ToLower(host)
 	if port := u.Port(); port != "" {
-		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
 			return serverURL{}, fmt.Errorf("%w: the port is not between 1 and 65535", ErrInvalidURL)
 		}
+		if n != defaultPorts[scheme] {
+			host += ":" + strconv.Itoa(n)
+		}
 	}
-	out := &url.URL{Scheme: scheme, Host: strings.ToLower(u.Host)}
+	out := &url.URL{Scheme: scheme, Host: host}
 	if path := strings.TrimRight(u.Path, "/"); path != "" {
 		out.Path = path
 		if raw := strings.TrimRight(u.RawPath, "/"); raw != "" {

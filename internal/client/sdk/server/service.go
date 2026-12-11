@@ -126,7 +126,8 @@ type Options struct {
 	// secrets.MemoryStore.
 	Secrets secrets.Store
 	// HTTPClient is used for every call to the server and the identity
-	// provider. Nil uses a client with a timeout of DefaultHTTPTimeout.
+	// provider. Nil uses a client that waits at most a minute for the
+	// headers of a response, and DefaultHTTPTimeout for a whole request.
 	//
 	// The service uses copies of it with redirect policies of its own, and
 	// never changes it: a call to the server follows no redirect, so its
@@ -137,9 +138,33 @@ type Options struct {
 	Now func() time.Time
 }
 
-// DefaultHTTPTimeout is the timeout of the HTTP client a Service uses when
-// Options.HTTPClient is nil.
-const DefaultHTTPTimeout = time.Minute
+// DefaultHTTPTimeout is the limit on a whole request, the reading of its
+// response included, of the HTTP client a Service uses when
+// Options.HTTPClient is nil. It is generous, for the bodies of several
+// MiB later parts send and read over slow links: a request that runs out
+// of time counts as an unreachable server. A server that does not start
+// to answer is caught sooner, by defaultResponseHeaderTimeout.
+const DefaultHTTPTimeout = 15 * time.Minute
+
+// defaultResponseHeaderTimeout is how long the default HTTP client waits
+// for the headers of a response once the request, its body included, is
+// sent.
+const defaultResponseHeaderTimeout = time.Minute
+
+// defaultHTTPClient is the HTTP client of a Service when
+// Options.HTTPClient is nil: http.DefaultTransport's settings (proxy from
+// the environment, dial and TLS handshake timeouts), a limit on the wait
+// for a response's headers, and DefaultHTTPTimeout for a whole request.
+func defaultHTTPClient() *http.Client {
+	var transport *http.Transport
+	if t, ok := http.DefaultTransport.(*http.Transport); ok {
+		transport = t.Clone()
+	} else {
+		transport = &http.Transport{Proxy: http.ProxyFromEnvironment}
+	}
+	transport.ResponseHeaderTimeout = defaultResponseHeaderTimeout
+	return &http.Client{Transport: transport, Timeout: DefaultHTTPTimeout}
+}
 
 // Service is the server SDK.
 type Service struct {
@@ -202,7 +227,7 @@ func New(opts Options) (*Service, error) {
 	}
 	base := opts.HTTPClient
 	if base == nil {
-		base = &http.Client{Timeout: DefaultHTTPTimeout}
+		base = defaultHTTPClient()
 	}
 	serverClient, providerClient := *base, *base
 	serverClient.CheckRedirect = refuseRedirect

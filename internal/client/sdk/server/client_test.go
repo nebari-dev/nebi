@@ -481,6 +481,33 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 	}
 }
 
+// TestDefaultHTTPClient: with no HTTP client passed in, a request has a
+// generous overall limit, and a short one on the wait for the headers of
+// its response.
+func TestDefaultHTTPClient(t *testing.T) {
+	t.Parallel()
+	svc, err := New(Options{DB: openTestDB(t), Secrets: secrets.NewMemoryStore(secrets.KindKeyring)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]*http.Client{"server": svc.http, "identity provider": svc.providerHTTP} {
+		if c.Timeout != DefaultHTTPTimeout || c.Timeout < 10*time.Minute {
+			t.Errorf("%s: Timeout = %v", name, c.Timeout)
+		}
+		if c.CheckRedirect == nil {
+			t.Errorf("%s: no redirect policy", name)
+		}
+	}
+	transport, ok := svc.http.Transport.(*http.Transport)
+	if !ok || transport.ResponseHeaderTimeout != defaultResponseHeaderTimeout || transport.Proxy == nil {
+		t.Errorf("server transport = %#v", svc.http.Transport)
+	}
+	capped, ok := svc.providerHTTP.Transport.(cappedTransport)
+	if !ok || capped.next != svc.http.Transport {
+		t.Errorf("identity provider transport = %#v", svc.providerHTTP.Transport)
+	}
+}
+
 // TestProviderRedirects: a call to the identity provider follows the
 // redirects of a GET, and of nothing else, and never from https to http.
 func TestProviderRedirects(t *testing.T) {

@@ -81,7 +81,7 @@ func testOptionsFull(t *testing.T, runnerOpts jobs.Options, pixi local.PixiRunne
 	}
 	runner := jobs.NewMemory(runnerOpts)
 	t.Cleanup(runner.Close)
-	svc, err := local.New(local.Options{DB: db, Jobs: runner, Pixi: pixi, ProjectsDir: t.TempDir(),
+	svc, err := local.New(local.Options{DB: db, Jobs: runner, Pixi: pixi, DataDir: t.TempDir(), ProjectsDir: t.TempDir(),
 		DeleteHooks: []local.DeleteHook{registry.DeletePublications}})
 	if err != nil {
 		t.Fatal(err)

@@ -69,7 +69,7 @@ func newOwner(t *testing.T) owner {
 	}
 	runner := jobs.NewMemory(jobs.Options{})
 	t.Cleanup(runner.Close)
-	svc, err := local.New(local.Options{DB: db, Jobs: runner, Pixi: fakePixi{}, ProjectsDir: t.TempDir()})
+	svc, err := local.New(local.Options{DB: db, Jobs: runner, Pixi: fakePixi{}, DataDir: t.TempDir(), ProjectsDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}

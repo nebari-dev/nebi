@@ -186,7 +186,7 @@ func (s *server) projectRename(w http.ResponseWriter, r *http.Request) error {
 // projectDelete godoc
 //
 //	@Summary		Delete a project
-//	@Description	Deletes the project's records and answers 204; its files stay on disk. With delete_files=true it also removes the whole project directory, including files nebi did not write, whether nebi created the directory or the project was created on an existing one, and answers 202 with the job that removes it. The API does not ask for confirmation. A directory that is a filesystem root, or that is or contains the home directory or the projects directory, is refused with 409 protected_path; the same request without delete_files deletes the records and leaves the files. A project with a pending or running job is refused with 409 project_busy, whose details carry project_id and the job_ids to cancel first.
+//	@Description	Deletes the project's records and answers 204; its files stay on disk. With delete_files=true it also removes the whole project directory, including files nebi did not write, whether nebi created the directory or the project was created on an existing one, and answers 202 with the job that removes it. The API does not ask for confirmation. A directory that is a filesystem root, or that is or contains the home directory, the projects directory or the nebi data directory, is refused with 409 protected_path; the same request without delete_files deletes the records and leaves the files. A project with a pending or running job is refused with 409 project_busy, whose details carry project_id and the job_ids to cancel first.
 //	@Tags			projects
 //	@Produce		json
 //	@Security		SessionToken

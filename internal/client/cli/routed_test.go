@@ -101,7 +101,7 @@ func runOwnerHelper() error {
 	runner := jobs.NewMemory(jobs.Options{})
 	defer runner.Close()
 
-	svc, err := local.New(local.Options{DB: db, Jobs: runner, Pixi: fakePixi{}, ProjectsDir: setup.ProjectsDir(),
+	svc, err := local.New(local.Options{DB: db, Jobs: runner, Pixi: fakePixi{}, DataDir: dataDir, ProjectsDir: setup.ProjectsDir(),
 		DeleteHooks: []local.DeleteHook{registry.DeletePublications}})
 	if err != nil {
 		return err

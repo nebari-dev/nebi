@@ -30,7 +30,8 @@ const (
 	// pixi.toml.
 	CodePathNotEmpty = "path_not_empty"
 	// CodeProtectedPath: the project directory is a filesystem root, or is
-	// or contains the home directory or the projects directory. A create
+	// or contains the home directory, the projects directory or the nebi
+	// data directory. A create
 	// returns it, and so does a delete with delete_files, which can be sent
 	// again without delete_files to delete the records and leave the files.
 	// The message names the directory and why it is protected.
@@ -67,8 +68,8 @@ type CreateProjectRequest struct {
 	// the default path, which GET /projects/default-path returns. It may be
 	// an existing directory with no pixi.toml; a delete with delete_files
 	// then removes that directory with everything in it. A filesystem root,
-	// or a directory that is or contains the home directory or the projects
-	// directory, is refused with protected_path.
+	// or a directory that is or contains the home directory, the projects
+	// directory or the nebi data directory, is refused with protected_path.
 	Path string       `json:"path,omitempty" example:"/home/me/nebi-projects/data-science"`
 	Spec *ProjectSpec `json:"spec,omitempty"`
 	// Manifest is a raw pixi.toml.

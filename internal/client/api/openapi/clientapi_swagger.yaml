@@ -84,8 +84,8 @@ definitions:
           the default path, which GET /projects/default-path returns. It may be
           an existing directory with no pixi.toml; a delete with delete_files
           then removes that directory with everything in it. A filesystem root,
-          or a directory that is or contains the home directory or the projects
-          directory, is refused with protected_path.
+          or a directory that is or contains the home directory, the projects
+          directory or the nebi data directory, is refused with protected_path.
         example: /home/me/nebi-projects/data-science
         type: string
       spec:
@@ -1163,11 +1163,11 @@ paths:
         including files nebi did not write, whether nebi created the directory or
         the project was created on an existing one, and answers 202 with the job that
         removes it. The API does not ask for confirmation. A directory that is a filesystem
-        root, or that is or contains the home directory or the projects directory,
-        is refused with 409 protected_path; the same request without delete_files
-        deletes the records and leaves the files. A project with a pending or running
-        job is refused with 409 project_busy, whose details carry project_id and the
-        job_ids to cancel first.
+        root, or that is or contains the home directory, the projects directory or
+        the nebi data directory, is refused with 409 protected_path; the same request
+        without delete_files deletes the records and leaves the files. A project with
+        a pending or running job is refused with 409 project_busy, whose details carry
+        project_id and the job_ids to cancel first.
       parameters:
       - description: Project ID
         format: uuid

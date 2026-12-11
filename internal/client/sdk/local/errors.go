@@ -35,8 +35,9 @@ var (
 	// ErrProtectedPath: the project directory is one nebi must not own,
 	// because deleting it with its files would remove too much: a
 	// filesystem root, or a directory that is or contains the home
-	// directory or the projects directory. CreateProject refuses such a
-	// path, and DeleteProject refuses to delete its files.
+	// directory, the projects directory or the nebi data directory.
+	// CreateProject and ImportProject refuse such a path, and
+	// DeleteProject refuses to delete its files.
 	ErrProtectedPath = errors.New("project directory is protected")
 	// ErrProjectBusy: a job for the project is pending or running. The
 	// returned error is a *BusyError carrying the job IDs.

@@ -18,8 +18,10 @@ package local
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os/user"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -116,11 +118,18 @@ func isStaleLock(err error) bool {
 // that deletes the project row.
 type DeleteHook func(tx *gorm.DB, projectID uuid.UUID) error
 
-// Options configures a Service. DB, Jobs and Pixi are required.
+// Options configures a Service. DB, Jobs, Pixi and DataDir are required.
 type Options struct {
 	DB   *gorm.DB
 	Jobs JobRunner
 	Pixi PixiRunner
+
+	// DataDir is the nebi data directory, which holds the client database
+	// and the owner lock. It must be an absolute path. A project directory
+	// that is or contains it is refused, so deleting a project with its
+	// files can never remove the database. The SDK reads no environment
+	// variables; entrypoints pass the directory they took the owner lock in.
+	DataDir string
 
 	// ProjectsDir is where projects go when no path is given. Empty means
 	// ~/nebi-projects. The SDK reads no environment variables; entrypoints
@@ -146,6 +155,7 @@ type Service struct {
 	jobs        JobRunner
 	pixi        PixiRunner
 	projectsDir string
+	dataDir     string
 	sizeTTL     time.Duration
 	deleteHooks []DeleteHook
 	author      string
@@ -177,6 +187,10 @@ func New(opts Options) (*Service, error) {
 		return nil, errors.New("local: Options.Jobs is required")
 	case opts.Pixi == nil:
 		return nil, errors.New("local: Options.Pixi is required")
+	case opts.DataDir == "":
+		return nil, errors.New("local: Options.DataDir is required")
+	case !filepath.IsAbs(opts.DataDir):
+		return nil, fmt.Errorf("local: Options.DataDir %q is not an absolute path", opts.DataDir)
 	}
 	ttl := opts.SizeTTL
 	if ttl <= 0 {
@@ -188,6 +202,7 @@ func New(opts Options) (*Service, error) {
 		jobs:        opts.Jobs,
 		pixi:        opts.Pixi,
 		projectsDir: opts.ProjectsDir,
+		dataDir:     opts.DataDir,
 		sizeTTL:     ttl,
 		deleteHooks: opts.DeleteHooks,
 		author:      versionAuthor(opts.Author),

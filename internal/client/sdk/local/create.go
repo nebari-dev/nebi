@@ -32,7 +32,8 @@ type CreateProjectRequest struct {
 	// It may be an existing directory; nebi owns it once the project is
 	// created, so DeleteProject can remove it with everything in it. A
 	// filesystem root, or a directory that is or contains the home
-	// directory or the projects directory, is refused with ErrProtectedPath.
+	// directory, the projects directory or the nebi data directory, is
+	// refused with ErrProtectedPath.
 	Path string
 
 	// Exactly one of Spec (structured input) or Manifest (raw pixi.toml) is set.

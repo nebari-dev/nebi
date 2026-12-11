@@ -181,6 +181,7 @@ func newTestEnvOn(t *testing.T, db *gorm.DB, mods ...func(*Options)) *testEnv {
 		DB:          db,
 		Jobs:        e.runner,
 		Pixi:        e.pixi,
+		DataDir:     t.TempDir(),
 		ProjectsDir: e.projectsDir,
 		Author:      "tester",
 		DeleteHooks: []local.DeleteHook{DeletePublications},

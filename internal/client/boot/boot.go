@@ -270,6 +270,7 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 		DB:          inst.db,
 		Jobs:        inst.runner,
 		Pixi:        pixi,
+		DataDir:     owner.Dir(),
 		ProjectsDir: opts.ProjectsDir,
 		DeleteHooks: []local.DeleteHook{registry.DeletePublications},
 	}); err != nil {

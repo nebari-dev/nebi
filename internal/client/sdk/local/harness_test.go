@@ -359,6 +359,7 @@ type harness struct {
 	pixi        *fakePixi
 	versions    *versionProbe
 	projectsDir string // as configured (may contain symlinks on macOS)
+	dataDir     string // as configured (may contain symlinks on macOS)
 }
 
 func newHarness(t *testing.T, mods ...func(*Options)) *harness {
@@ -380,11 +381,13 @@ func newHarnessWithRunner(t *testing.T, ro jobs.Options, mods ...func(*Options))
 		pixi:        &fakePixi{},
 		versions:    newVersionProbe(t, db),
 		projectsDir: filepath.Join(t.TempDir(), "projects"),
+		dataDir:     filepath.Join(t.TempDir(), "data"),
 	}
 	opts := Options{
 		DB:          db,
 		Jobs:        h.runner,
 		Pixi:        h.pixi,
+		DataDir:     h.dataDir,
 		ProjectsDir: h.projectsDir,
 		Author:      "tester",
 	}

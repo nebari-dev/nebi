@@ -108,6 +108,7 @@ func newService(ctx context.Context, owner *jobs.Owner) (_ *service, err error) 
 		DB:          s.db,
 		Jobs:        s.runner,
 		Pixi:        pixi,
+		DataDir:     owner.Dir(),
 		ProjectsDir: setup.ProjectsDir(),
 		// A project's publications go in the transaction that deletes
 		// the project.

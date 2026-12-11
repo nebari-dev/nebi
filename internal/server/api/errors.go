@@ -92,9 +92,19 @@ type errorMapping struct {
 // ErrorCode in openapi.yaml. The message is the error's text: core's
 // errors are written for people and hold no secret.
 var coreErrors = []errorMapping{
-	{target: core.ErrNotFound, status: http.StatusNotFound, code: apigen.ErrorCodeNotFound},
+	{target: core.ErrNotFound, status: http.StatusNotFound, code: apigen.ErrorCodeNotFound, details: notFoundDetails},
 	{target: core.ErrForbidden, status: http.StatusForbidden, code: apigen.ErrorCodeForbidden},
 	{target: core.ErrInvalidParameter, status: http.StatusUnprocessableEntity, code: apigen.ErrorCodeInvalidParameter, details: invalidParameterDetails},
+	// The refusals of https://github.com/nebari-dev/nebi/issues/733
+	// (versionerrors.go).
+	{target: core.ErrInvalidField, status: http.StatusBadRequest, code: apigen.ErrorCodeInvalidBody, details: invalidFieldDetails},
+	{target: core.ErrNotLatest, status: http.StatusConflict, code: apigen.ErrorCodeNotLatest, details: notLatestDetails},
+	{target: core.ErrTagConflict, status: http.StatusConflict, code: apigen.ErrorCodeTagConflict, details: tagConflictDetails},
+	{target: core.ErrNameTaken, status: http.StatusConflict, code: apigen.ErrorCodeNameTaken},
+	{target: core.ErrVersionIDMismatch, status: http.StatusUnprocessableEntity, code: apigen.ErrorCodeVersionIDMismatch},
+	{target: core.ErrInvalidCreationTime, status: http.StatusUnprocessableEntity, code: apigen.ErrorCodeInvalidCreationTime, details: creationTimeDetails},
+	{target: core.ErrInvalidVersion, status: http.StatusUnprocessableEntity, code: apigen.ErrorCodeInvalidVersion},
+	{target: core.ErrInvalidName, status: http.StatusUnprocessableEntity, code: apigen.ErrorCodeInvalidName},
 }
 
 // invalidParameterDetails are the details of a 422 invalid_parameter: the

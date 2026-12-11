@@ -70,6 +70,13 @@ var statusOfCode = map[apigen.ErrorCode]int{
 	apigen.ErrorCodeInvalidParameter:            http.StatusUnprocessableEntity,
 	apigen.ErrorCodeNotImplemented:              http.StatusNotImplemented,
 	apigen.ErrorCodeInternalError:               http.StatusInternalServerError,
+	apigen.ErrorCodeNotLatest:                   http.StatusConflict,
+	apigen.ErrorCodeTagConflict:                 http.StatusConflict,
+	apigen.ErrorCodeNameTaken:                   http.StatusConflict,
+	apigen.ErrorCodeVersionIDMismatch:           http.StatusUnprocessableEntity,
+	apigen.ErrorCodeInvalidCreationTime:         http.StatusUnprocessableEntity,
+	apigen.ErrorCodeInvalidVersion:              http.StatusUnprocessableEntity,
+	apigen.ErrorCodeInvalidName:                 http.StatusUnprocessableEntity,
 }
 
 // errorOf decodes an error response, checks it has the error shape, a

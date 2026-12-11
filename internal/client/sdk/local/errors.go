@@ -82,14 +82,17 @@ var (
 	// version, no failed install and no .pixi/envs.
 	ErrNotInstalled = errors.New("project is not installed")
 	// ErrVersionNotHead: DeleteVersion was asked for a version that another
-	// version is based on. Delete the newest first.
+	// version is based on, or DeleteVersions for a list that is not the
+	// newest versions of the project, newest first, with no gap. Delete the
+	// newest first.
 	ErrVersionNotHead = errors.New("another version is based on this version")
-	// ErrVersionInstalled: DeleteVersion was asked for the installed
-	// version, or for the version an install started and did not finish
-	// (Project.InstallingVersionID). Uninstall it first.
+	// ErrVersionInstalled: DeleteVersion or DeleteVersions was asked for the
+	// installed version, or for the version an install started and did not
+	// finish (Project.InstallingVersionID). Uninstall it first.
 	ErrVersionInstalled = errors.New("version is installed")
 	// ErrOnlyVersion: DeleteVersion was asked for the project's only
-	// version.
+	// version, or DeleteVersions for every version of the project. A
+	// project keeps at least one version.
 	ErrOnlyVersion = errors.New("version is the project's only version")
 	// ErrVersionOnServer: a VersionDeleteCheck refused the delete because
 	// the version is in the server's line of one of the project's links.
@@ -121,10 +124,10 @@ var (
 )
 
 // BusyError is returned by DeleteProject, CreateResolvedVersion,
-// InstallVersion, Uninstall, DeleteVersion, RecordPulledVersion and
-// RebaseVersions while jobs for the project are pending or running (the
-// last three only when they are not called from the project's running
-// job). It matches ErrProjectBusy
+// InstallVersion, Uninstall, DeleteVersion, DeleteVersions,
+// RecordPulledVersion and RebaseVersions while jobs for the project are
+// pending or running (the last four only when they are not called from the
+// project's running job). It matches ErrProjectBusy
 // with errors.Is. For CreateResolvedVersion it is an addition to #661's
 // error table; the client API maps it to 409, as for delete.
 type BusyError struct {

@@ -173,6 +173,52 @@ func TestDeleteVersionOfAPublishedVersion(t *testing.T) {
 	}
 }
 
+// TestDeleteVersionsOfPublishedVersions checks CheckVersionDelete and
+// MovePublications with sdk/local's DeleteVersions, as "take theirs" uses
+// it: when an older version of the list is published, nothing is deleted,
+// not even the newer versions; with ForgetPublications every version goes
+// with its records, and the records of other versions stay.
+func TestDeleteVersionsOfPublishedVersions(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	p, v1 := e.createProject("published-delete-several")
+	u1 := e.copyLatest(p.ID, v1.ID)
+	u2 := e.copyLatest(p.ID, v1.ID)
+	registry := uuid.New()
+	for _, pub := range []Publication{
+		newPublication(p.ID, v1.ID, &registry, "ghcr.io", "team/env", "v1"),
+		newPublication(p.ID, u1.ID, &registry, "ghcr.io", "team/env", "u1"),
+	} {
+		if err := e.db.Create(&pub).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	req := local.DeleteVersionsRequest{ProjectID: p.ID, VersionIDs: []string{u2.ID, u1.ID}}
+	err := e.local.DeleteVersions(ctx, req)
+	var pubErr *local.VersionPublishedError
+	if !errors.As(err, &pubErr) || pubErr.VersionID != u1.ID {
+		t.Fatalf("want a VersionPublishedError naming u1, got %v", err)
+	}
+	if v, err := e.local.ResolveVersion(ctx, p.ID, "latest"); err != nil || v.ID != u2.ID {
+		t.Fatalf("a refused delete must keep u2, the newer version: %v, %v", v, err)
+	}
+	if n := len(e.rows()); n != 2 {
+		t.Fatalf("a refused delete must keep every record, %d left", n)
+	}
+
+	req.ForgetPublications = true
+	if err := e.local.DeleteVersions(ctx, req); err != nil {
+		t.Fatalf("DeleteVersions with ForgetPublications: %v", err)
+	}
+	if v, err := e.local.ResolveVersion(ctx, p.ID, "latest"); err != nil || v.ID != v1.ID {
+		t.Fatalf("version 1 must be the latest again: %v, %v", v, err)
+	}
+	if left := e.rows(); len(left) != 1 || left[0].VersionID != v1.ID {
+		t.Fatalf("only version 1's record must be left, got %+v", left)
+	}
+}
+
 // A version whose only record is a failed publish is deleted without
 // ForgetPublications, and the record goes with it.
 func TestDeleteVersionWithOnlyAFailedPublication(t *testing.T) {

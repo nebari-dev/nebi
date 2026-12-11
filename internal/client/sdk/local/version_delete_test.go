@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 
@@ -341,4 +342,213 @@ func TestDeleteVersionAndTheProjectsJobs(t *testing.T) {
 		t.Fatalf("a job of another project must get the busy check: %+v", done)
 	}
 	h.wantLatest(q, w2.ID)
+}
+
+// The tests below cover DeleteVersions, the delete of several versions in
+// one transaction that "take theirs" needs
+// (https://github.com/nebari-dev/nebi/issues/733).
+
+// publishedCheck stands in for sdk/registry's CheckVersionDelete: it
+// refuses the versions in published unless the request forgets
+// publications, and records every request it sees.
+type publishedCheck struct {
+	mu        sync.Mutex
+	published map[string]bool
+	seen      []DeleteVersionRequest
+}
+
+func (c *publishedCheck) check(_ *gorm.DB, req DeleteVersionRequest) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.seen = append(c.seen, req)
+	if c.published[req.VersionID] && !req.ForgetPublications {
+		return &VersionPublishedError{ProjectID: req.ProjectID, VersionID: req.VersionID,
+			Publications: []VersionPublication{{Host: "ghcr.io", Repository: "team/env", Tag: ShortID(req.VersionID), Status: "published"}}}
+	}
+	return nil
+}
+
+func (c *publishedCheck) requests() []DeleteVersionRequest {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]DeleteVersionRequest(nil), c.seen...)
+}
+
+// deleteFixture is a project with version 1 and three unpushed versions on
+// it, u1 to u3, oldest first, each with a tag.
+type deleteFixture struct {
+	h      *harness
+	p      *Project
+	v1     ProjectVersion
+	u      []ProjectVersion // oldest first
+	hooks  *hookRecorder
+	checks *publishedCheck
+}
+
+func newDeleteFixture(t *testing.T) *deleteFixture {
+	t.Helper()
+	f := &deleteFixture{hooks: &hookRecorder{}, checks: &publishedCheck{published: map[string]bool{}}}
+	f.h = newHarness(t, func(o *Options) {
+		o.VersionHooks = []VersionHook{f.hooks.hook}
+		o.VersionDeleteChecks = []VersionDeleteCheck{f.checks.check}
+	})
+	f.p, f.v1 = f.h.newProject("delete-several", true)
+	for i, tag := range []string{"one", "two", "three"} {
+		f.u = append(f.u, f.h.copyOf(f.p, f.v1.ID, "unpushed", tag))
+		if i == 1 {
+			if _, err := f.h.svc.SetTag(context.Background(), SetTagRequest{ProjectID: f.p.ID, Name: "also-two", VersionID: f.u[1].ID}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return f
+}
+
+// ids returns the IDs of the unpushed versions at the given indexes, in
+// that order.
+func (f *deleteFixture) ids(idx ...int) []string {
+	out := make([]string, len(idx))
+	for i, n := range idx {
+		out[i] = f.u[n].ID
+	}
+	return out
+}
+
+// "Take theirs" deletes every unpushed version, newest first. When one of
+// them is refused, none is deleted, and the refusal names the version.
+func TestDeleteVersionsIsAllOrNothing(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(f *deleteFixture)
+		want  error
+		// names is the version the refusal must name, as an index of f.u.
+		names int
+	}{
+		{"the oldest is published", func(f *deleteFixture) { f.checks.published[f.u[0].ID] = true }, ErrVersionPublished, 0},
+		{"the middle one is installed", func(f *deleteFixture) {
+			f.h.setPointers(f.p.ID, map[string]any{"installed_version_id": f.u[1].ID})
+		}, ErrVersionInstalled, 1},
+		{"the middle one's install did not finish", func(f *deleteFixture) {
+			f.h.setPointers(f.p.ID, map[string]any{"installed_version_id": nil, "installing_version_id": f.u[1].ID})
+		}, ErrVersionInstalled, 1},
+	}
+	for _, c := range cases {
+		t.Run(strings.ReplaceAll(c.name, " ", "_"), func(t *testing.T) {
+			f := newDeleteFixture(t)
+			c.setup(f)
+			before := f.h.stateOf(f.p)
+			err := f.h.svc.DeleteVersions(context.Background(), DeleteVersionsRequest{ProjectID: f.p.ID, VersionIDs: f.ids(2, 1, 0)})
+			if !errors.Is(err, c.want) {
+				t.Fatalf("want %v, got %v", c.want, err)
+			}
+			if !strings.Contains(err.Error(), ShortID(f.u[c.names].ID)) {
+				t.Fatalf("the refusal must name version %s: %v", ShortID(f.u[c.names].ID), err)
+			}
+			var pubErr *VersionPublishedError
+			if errors.As(err, &pubErr) && pubErr.VersionID != f.u[c.names].ID {
+				t.Fatalf("the publication error carries version %s, want %s", ShortID(pubErr.VersionID), ShortID(f.u[c.names].ID))
+			}
+			f.h.wantState(f.p, before)
+		})
+	}
+}
+
+// A list that is not the head of the chain, newest first with no gap, or
+// that would leave the project with no version, is refused before anything
+// is deleted, and so is one with a missing or unknown ID.
+func TestDeleteVersionsRefusesAListThatIsNotTheHead(t *testing.T) {
+	f := newDeleteFixture(t)
+	before := f.h.stateOf(f.p)
+	cases := []struct {
+		name string
+		ids  []string
+		want error
+	}{
+		{"no version", nil, ErrInvalidRequest},
+		{"an empty ID", []string{f.u[2].ID, ""}, ErrInvalidRequest},
+		{"an unknown version", []string{f.u[2].ID, "abc"}, ErrNotFound},
+		{"oldest first", f.ids(1, 2), ErrVersionNotHead},
+		{"a gap", f.ids(2, 0), ErrVersionNotHead},
+		{"not starting at the latest", f.ids(1, 0), ErrVersionNotHead},
+		{"a version twice", f.ids(2, 2), ErrVersionNotHead},
+		{"every version", append(f.ids(2, 1, 0), f.v1.ID), ErrOnlyVersion},
+	}
+	for _, c := range cases {
+		err := f.h.svc.DeleteVersions(context.Background(), DeleteVersionsRequest{ProjectID: f.p.ID, VersionIDs: c.ids})
+		if !errors.Is(err, c.want) {
+			t.Fatalf("%s: want %v, got %v", c.name, c.want, err)
+		}
+		f.h.wantState(f.p, before)
+	}
+	if calls := f.hooks.seen(); len(calls) != 0 {
+		t.Fatalf("a refused list must run no hook, saw %v", calls)
+	}
+	if reqs := f.checks.requests(); len(reqs) != 0 {
+		t.Fatalf("a list refused for its shape must run no check, saw %+v", reqs)
+	}
+}
+
+// The newest versions are deleted together with their tags, the pointers
+// that named them are cleared, and each check and hook runs once per
+// version, newest first, with the request's ForgetPublications.
+func TestDeleteVersionsDeletesTheHeadOfTheChain(t *testing.T) {
+	f := newDeleteFixture(t)
+	f.checks.published[f.u[1].ID] = true
+	f.checks.published[f.u[2].ID] = true
+	f.h.setPointers(f.p.ID, map[string]any{"last_installed_version_id": f.u[1].ID, "working_copy_version_id": f.u[2].ID})
+	files := snapshotDir(t, f.p.Path)
+
+	err := f.h.svc.DeleteVersions(context.Background(), DeleteVersionsRequest{ProjectID: f.p.ID, VersionIDs: f.ids(2, 1), ForgetPublications: true})
+	if err != nil {
+		t.Fatalf("DeleteVersions: %v", err)
+	}
+	if list := f.h.versions.versionsOf(t, f.p.ID); len(list) != 2 || list[1].ID != f.u[0].ID {
+		t.Fatalf("want version 1 and u1 left, got %d versions", len(list))
+	}
+	if tags := f.h.versions.tagsOf(t, f.p.ID); !reflect.DeepEqual(tags, map[string]string{"one": f.u[0].ID}) {
+		t.Fatalf("tags = %v, want only one on u1", tags)
+	}
+	row := f.h.projectRow(f.p.ID)
+	if row.LastInstalledVersionID != nil || row.WorkingCopyVersionID != nil {
+		t.Fatalf("the pointers that named the deleted versions must be cleared: %+v", row)
+	}
+	if row.InstalledVersionID == nil || *row.InstalledVersionID != f.v1.ID {
+		t.Fatalf("version 1 must stay installed: %+v", row)
+	}
+	if got, want := f.hooks.seen(), []hookCall{{f.u[2].ID, ""}, {f.u[1].ID, ""}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("hooks saw %v, want %v", got, want)
+	}
+	want := []DeleteVersionRequest{
+		{ProjectID: f.p.ID, VersionID: f.u[2].ID, ForgetPublications: true},
+		{ProjectID: f.p.ID, VersionID: f.u[1].ID, ForgetPublications: true},
+	}
+	if got := f.checks.requests(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("checks saw %+v, want %+v", got, want)
+	}
+	wantDirUnchanged(t, f.p.Path, files)
+	f.h.wantLatest(f.p, f.u[0].ID)
+	f.h.wantNoMissingVersion(f.p)
+}
+
+// Outside a job, DeleteVersions is refused while a job of the project is
+// pending or running. From the body of the project's running job, such as
+// a reset to the server, it goes through.
+func TestDeleteVersionsAndTheProjectsJobs(t *testing.T) {
+	f := newDeleteFixture(t)
+	h, p := f.h, f.p
+	ctx := context.Background()
+	req := DeleteVersionsRequest{ProjectID: p.ID, VersionIDs: f.ids(2, 1, 0)}
+	inJob, release := h.heldJob(p, func(ctx context.Context) error { return h.svc.DeleteVersions(ctx, req) })
+	var busy *BusyError
+	if err := h.svc.DeleteVersions(ctx, req); !errors.As(err, &busy) || busy.JobIDs[0] != inJob.ID {
+		t.Fatalf("want a BusyError naming the running job, got %v", err)
+	}
+	if len(h.versions.versionsOf(t, p.ID)) != 4 {
+		t.Fatal("a refused delete must delete nothing")
+	}
+	close(release)
+	if done := h.wait(inJob); done.Status != jobs.StatusCompleted {
+		t.Fatalf("a delete from the project's running job must go through: %+v", done)
+	}
+	h.wantLatest(p, f.v1.ID)
 }

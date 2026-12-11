@@ -24,12 +24,34 @@ type DeleteVersionRequest struct {
 	ForgetPublications bool
 }
 
-// VersionDeleteCheck can refuse the delete of a version. It runs inside
-// DeleteVersion's transaction, after this package's own checks and before
-// anything is written, so it reads what the delete then removes. It returns
-// nil to let the delete go on, or the error to refuse it with, such as one
-// that wraps ErrVersionOnServer or a *VersionPublishedError. It must not
-// write.
+// DeleteVersionsRequest names the newest versions of a project, to delete
+// in one transaction.
+type DeleteVersionsRequest struct {
+	ProjectID uuid.UUID
+	// VersionIDs are the whole IDs of the versions, newest first: the
+	// latest version, then the version it is based on, and so on, with no
+	// gap. Callers that take a tag or a prefix resolve it first, with
+	// ResolveVersion.
+	VersionIDs []string
+	// ForgetPublications is DeleteVersionRequest.ForgetPublications, for
+	// every version of the list.
+	ForgetPublications bool
+}
+
+// VersionDeleteCheck can refuse the delete of a version. It runs inside the
+// transaction of DeleteVersion or DeleteVersions, once per version, newest
+// first, with a request that names that one version, after this package's
+// own checks of the version and before the version is deleted, so it reads
+// what the delete then removes. It returns nil to let the delete go on, or
+// the error to refuse it with, such as one that wraps ErrVersionOnServer or
+// a *VersionPublishedError, which names the version. A refusal undoes the
+// whole transaction, the deletes of newer versions in the same call
+// included.
+//
+// It must not write, and it reads through tx only. It runs under the locks
+// the service holds for the delete: it must not call a method of the
+// Service, which would wait for those locks, or a write through another
+// connection, which would wait for tx; either never returns.
 type VersionDeleteCheck func(tx *gorm.DB, req DeleteVersionRequest) error
 
 // VersionHook keeps the rows another part of the client holds for a version
@@ -38,92 +60,161 @@ type VersionDeleteCheck func(tx *gorm.DB, req DeleteVersionRequest) error
 // error undoes everything that transaction did. RebaseVersions calls it
 // once per moved version, with the version's old ID and the ID it was
 // recorded again under, after the new versions are recorded. DeleteVersion
-// calls it once, after the version is deleted, with newID empty.
+// and DeleteVersions call it once per deleted version, newest first, after
+// that version is deleted, with newID empty.
+//
+// It reads and writes through tx only, and runs under the locks the service
+// holds for the write: like a VersionDeleteCheck, it must not call a method
+// of the Service or write through another connection.
 type VersionHook func(tx *gorm.DB, projectID uuid.UUID, oldID, newID string) error
 
 // DeleteVersion deletes a head version of a project: one that no other
 // version is based on, which in a project's one chain is its latest
-// version. The version's row and its tags are removed; there is no soft
-// delete. No file is touched: the project directory may afterwards hold a
-// pixi.toml and pixi.lock that are in no version, which the next install
-// then treats as unsaved changes.
-//
-// It refuses, and changes nothing, with:
-//   - ErrInvalidRequest when req.VersionID is empty, and ErrNotFound for an
-//     unknown project or version;
-//   - ErrVersionNotHead when another version is based on it;
-//   - ErrOnlyVersion when it is the project's only version;
-//   - ErrVersionInstalled when it is the installed version, or the version
-//     an install started and did not finish (InstallingVersionID);
-//   - the error of the first Options.VersionDeleteChecks that refuses, such
-//     as ErrVersionOnServer or a *VersionPublishedError;
-//   - a *BusyError (errors.Is ErrProjectBusy) while a job of the project is
-//     pending or running, unless it is called from that project's running
-//     job (see exclusiveVersionTx).
-//
-// In the same transaction it clears LastInstalledVersionID and
-// WorkingCopyVersionID when they name the version, so no project pointer
-// names a missing version, and runs Options.VersionHooks with the version's
-// ID and an empty new ID. It never contacts a server or a registry: a
-// published version is not unpublished.
+// version. It is DeleteVersions with one version; see there for what it
+// removes and the errors it refuses with. ErrInvalidRequest is returned
+// when req.VersionID is empty.
 func (s *Service) DeleteVersion(ctx context.Context, req DeleteVersionRequest) error {
 	if req.VersionID == "" {
 		return fmt.Errorf("%w: a version ID is required", ErrInvalidRequest)
 	}
-	return s.exclusiveVersionTx(ctx, req.ProjectID, func(tx *gorm.DB) error {
-		return s.deleteVersion(tx, req)
+	return s.DeleteVersions(ctx, DeleteVersionsRequest{
+		ProjectID:          req.ProjectID,
+		VersionIDs:         []string{req.VersionID},
+		ForgetPublications: req.ForgetPublications,
 	})
 }
 
-// deleteVersion is DeleteVersion's transaction.
-func (s *Service) deleteVersion(tx *gorm.DB, req DeleteVersionRequest) error {
+// DeleteVersions deletes the newest versions of a project, named newest
+// first, in one transaction: either every version of the list is deleted
+// or none is. This is how a reset to the server ("take theirs") deletes
+// every unpushed version. Each version's row and its tags are removed;
+// there is no soft delete. No file is touched: the project directory may
+// afterwards hold a pixi.toml and pixi.lock that are in no version, which
+// the next install then treats as unsaved changes.
+//
+// The whole list is checked first, and refused, changing nothing, with:
+//   - ErrInvalidRequest when it is empty or has an empty ID, and
+//     ErrNotFound for an unknown project or version;
+//   - ErrVersionNotHead when it is not the head of the project's chain in
+//     order: its first version is not the latest one, or a later one is not
+//     the version the one before it is based on (out of order, a gap, or a
+//     version twice);
+//   - ErrOnlyVersion when it names every version of the project. A project
+//     keeps at least one version, so a reset to the server of a project
+//     that shares no version with the server cannot delete every unpushed
+//     version this way.
+//
+// Then, for each version, newest first, in the same transaction, it is
+// refused with ErrVersionInstalled when the version is the installed one or
+// the one an install started and did not finish (InstallingVersionID), and
+// with the error of the first Options.VersionDeleteChecks that refuses it,
+// such as ErrVersionOnServer or a *VersionPublishedError. Each refusal
+// names the version it concerns, and undoes the deletes of the newer
+// versions: nothing is deleted. Otherwise the version's tags and row are
+// deleted, LastInstalledVersionID and WorkingCopyVersionID are cleared when
+// they name it, so no project pointer names a missing version, and
+// Options.VersionHooks run with its ID and an empty new ID. An error from a
+// hook undoes everything too.
+//
+// It never contacts a server or a registry: a published version is not
+// unpublished. It refuses with a *BusyError (errors.Is ErrProjectBusy)
+// while a job of the project is pending or running, unless it is called
+// from that project's running job (see exclusiveVersionTx).
+func (s *Service) DeleteVersions(ctx context.Context, req DeleteVersionsRequest) error {
+	if len(req.VersionIDs) == 0 {
+		return fmt.Errorf("%w: the versions to delete are required", ErrInvalidRequest)
+	}
+	for _, id := range req.VersionIDs {
+		if id == "" {
+			return fmt.Errorf("%w: a version ID is required", ErrInvalidRequest)
+		}
+	}
+	return s.exclusiveVersionTx(ctx, req.ProjectID, func(tx *gorm.DB) error {
+		return s.deleteVersions(tx, req)
+	})
+}
+
+// deleteVersions is the transaction of DeleteVersions.
+func (s *Service) deleteVersions(tx *gorm.DB, req DeleteVersionsRequest) error {
 	p, err := projectIn(tx, req.ProjectID)
 	if err != nil {
 		return err
 	}
-	v, err := versionByIDCols(tx, p.ID, req.VersionID)
+	for _, id := range req.VersionIDs {
+		if _, err := versionByIDCols(tx, p.ID, id); err != nil {
+			return err
+		}
+	}
+	chain, err := versionChain(tx, p.ID, "id", "base_version_id") // newest first
 	if err != nil {
 		return err
 	}
-	var based int64
-	if err := tx.Model(&ProjectVersion{}).Where("project_id = ? AND base_version_id = ?", p.ID, v.ID).Count(&based).Error; err != nil {
-		return fmt.Errorf("checking the versions based on %s: %w", ShortID(v.ID), err)
+	if err := checkHead(p, chain, req.VersionIDs); err != nil {
+		return err
 	}
-	if based > 0 {
-		return fmt.Errorf("%w: version %s of project %s; delete the newer versions first", ErrVersionNotHead, ShortID(v.ID), p.Name)
+	if len(req.VersionIDs) >= len(chain) {
+		if len(req.VersionIDs) == 1 {
+			return fmt.Errorf("%w: version %s of project %s", ErrOnlyVersion, ShortID(req.VersionIDs[0]), p.Name)
+		}
+		return fmt.Errorf("%w: the %d versions to delete are every version of project %s, which must keep one", ErrOnlyVersion, len(req.VersionIDs), p.Name)
 	}
-	var count int64
-	if err := tx.Model(&ProjectVersion{}).Where("project_id = ?", p.ID).Count(&count).Error; err != nil {
-		return fmt.Errorf("counting versions: %w", err)
+	for _, id := range req.VersionIDs {
+		if err := s.deleteHead(tx, p, req, id); err != nil {
+			return err
+		}
 	}
-	if count == 1 {
-		return fmt.Errorf("%w: version %s of project %s", ErrOnlyVersion, ShortID(v.ID), p.Name)
+	return nil
+}
+
+// checkHead returns ErrVersionNotHead unless ids are the newest versions
+// of chain (the project's versions, newest first), in the same order.
+func checkHead(p *Project, chain []ProjectVersion, ids []string) error {
+	for i, id := range ids {
+		if i < len(chain) && chain[i].ID == id {
+			continue
+		}
+		if len(ids) == 1 {
+			return fmt.Errorf("%w: version %s of project %s; delete the newer versions first", ErrVersionNotHead, ShortID(id), p.Name)
+		}
+		at := "nothing"
+		if i < len(chain) {
+			at = ShortID(chain[i].ID)
+		}
+		return fmt.Errorf("%w: the versions to delete must be the newest %d versions of project %s, newest first, with no gap; version %d of the list is %s, and version %d of the chain is %s",
+			ErrVersionNotHead, len(ids), p.Name, i+1, ShortID(id), i+1, at)
 	}
-	if p.InstalledVersionID != nil && *p.InstalledVersionID == v.ID {
-		return fmt.Errorf("%w: version %s of project %s is installed; uninstall it first", ErrVersionInstalled, ShortID(v.ID), p.Name)
+	return nil
+}
+
+// deleteHead runs the checks of DeleteVersions for version id, the latest
+// version of p in tx, and deletes it.
+func (s *Service) deleteHead(tx *gorm.DB, p *Project, req DeleteVersionsRequest, id string) error {
+	if p.InstalledVersionID != nil && *p.InstalledVersionID == id {
+		return fmt.Errorf("%w: version %s of project %s is installed; uninstall it first", ErrVersionInstalled, ShortID(id), p.Name)
 	}
-	if p.InstallingVersionID != nil && *p.InstallingVersionID == v.ID {
-		return fmt.Errorf("%w: an install of version %s of project %s did not finish; uninstall it first", ErrVersionInstalled, ShortID(v.ID), p.Name)
+	if p.InstallingVersionID != nil && *p.InstallingVersionID == id {
+		return fmt.Errorf("%w: an install of version %s of project %s did not finish; uninstall it first", ErrVersionInstalled, ShortID(id), p.Name)
 	}
+	one := DeleteVersionRequest{ProjectID: p.ID, VersionID: id, ForgetPublications: req.ForgetPublications}
 	for _, check := range s.versionChecks {
-		if err := check(tx, req); err != nil {
+		if err := check(tx, one); err != nil {
 			return err
 		}
 	}
 
-	if err := tx.Where("project_id = ? AND version_id = ?", p.ID, v.ID).Delete(&ProjectTag{}).Error; err != nil {
-		return fmt.Errorf("deleting the tags of version %s: %w", ShortID(v.ID), err)
+	if err := tx.Where("project_id = ? AND version_id = ?", p.ID, id).Delete(&ProjectTag{}).Error; err != nil {
+		return fmt.Errorf("deleting the tags of version %s: %w", ShortID(id), err)
 	}
-	if err := tx.Where("project_id = ? AND id = ?", p.ID, v.ID).Delete(&ProjectVersion{}).Error; err != nil {
-		return fmt.Errorf("deleting version %s: %w", ShortID(v.ID), err)
+	if err := tx.Where("project_id = ? AND id = ?", p.ID, id).Delete(&ProjectVersion{}).Error; err != nil {
+		return fmt.Errorf("deleting version %s: %w", ShortID(id), err)
 	}
 	for _, col := range []string{"last_installed_version_id", "working_copy_version_id"} {
-		if err := tx.Model(&Project{}).Where("id = ? AND "+col+" = ?", p.ID, v.ID).Update(col, nil).Error; err != nil {
+		if err := tx.Model(&Project{}).Where("id = ? AND "+col+" = ?", p.ID, id).Update(col, nil).Error; err != nil {
 			return fmt.Errorf("clearing %s: %w", col, err)
 		}
 	}
 	for _, hook := range s.versionHooks {
-		if err := hook(tx, p.ID, v.ID, ""); err != nil {
+		if err := hook(tx, p.ID, id, ""); err != nil {
 			return err
 		}
 	}
@@ -159,7 +250,7 @@ func (s *Service) deleteVersion(tx *gorm.DB, req DeleteVersionRequest) error {
 //   - a write that removes or replaces versions takes them from its caller,
 //     who read them before, and checks them against the chain in fn's
 //     transaction: RebaseVersions refuses with ErrRebaseMismatch,
-//     DeleteVersion with ErrVersionNotHead and RecordPulledVersion with
+//     DeleteVersions with ErrVersionNotHead and RecordPulledVersion with
 //     ErrBaseNotLatest when a version was recorded after the caller read the
 //     chain, so no version recorded meanwhile is moved, deleted or left off
 //     the chain.

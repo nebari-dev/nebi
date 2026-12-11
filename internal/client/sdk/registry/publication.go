@@ -82,7 +82,8 @@ func DeletePublications(tx *gorm.DB, projectID uuid.UUID) error {
 // CheckVersionDelete refuses the delete of a version that has publication
 // records, with a *local.VersionPublishedError that carries them, unless the
 // request sets ForgetPublications. It is a local.VersionDeleteCheck: the
-// composition roots pass it in local.Options.VersionDeleteChecks.
+// composition roots pass it in local.Options.VersionDeleteChecks, and
+// DeleteVersions runs it once per version it deletes.
 //
 // A record whose last publish failed holds nothing in a registry, so it
 // does not refuse the delete; MovePublications deletes it with the

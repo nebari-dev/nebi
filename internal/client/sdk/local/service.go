@@ -148,18 +148,20 @@ type Options struct {
 	// project's versions are deleted.
 	DeleteHooks []DeleteHook
 
-	// VersionDeleteChecks run inside DeleteVersion's transaction, in
-	// order, before anything is deleted. The first error refuses the
-	// delete and is returned as it is. This is how the other parts of the
-	// client refuse to delete a version they know something about: a
-	// version on a server (ErrVersionOnServer) or a published one
-	// (ErrVersionPublished).
+	// VersionDeleteChecks run inside the transaction of DeleteVersion or
+	// DeleteVersions, in order, once per version, before it is deleted.
+	// The first error refuses the delete, undoes the whole transaction and
+	// is returned as it is. This is how the other parts of the client
+	// refuse to delete a version they know something about: a version on a
+	// server (ErrVersionOnServer) or a published one (ErrVersionPublished).
+	// See VersionDeleteCheck for what a check must not do.
 	VersionDeleteChecks []VersionDeleteCheck
 
 	// VersionHooks run inside the transaction that removes a version, so
 	// what they write is committed with it or not at all. RebaseVersions
 	// runs them with each moved version's old and new ID, and
-	// DeleteVersion with the deleted version's ID and an empty new ID.
+	// DeleteVersion and DeleteVersions with each deleted version's ID and
+	// an empty new ID. See VersionHook for what a hook must not do.
 	VersionHooks []VersionHook
 }
 

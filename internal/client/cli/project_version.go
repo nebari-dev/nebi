@@ -289,6 +289,10 @@ Examples:
 
 			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
 
+			if err := checkTagNames(add, remove); err != nil {
+				return fmt.Errorf("project version tag failed: %w", err)
+			}
+
 			return withHandle(cmd, "project version tag", func(ctx context.Context, s handle) error {
 				return runProjectVersionTag(ctx, s, args[0], args[1:], add, remove, move)
 			})
@@ -593,23 +597,6 @@ type tagChange struct {
 }
 
 func runProjectVersionTag(ctx context.Context, s handle, ref string, args, add, remove []string, move bool) error {
-	// Every name is checked with the SDK's own rules before anything else,
-	// so a command with one name that is sure to be refused makes no
-	// change, and says the same on both paths. Checking here also keeps
-	// "", "." and "..", which the HTTP router cleans out of the path, from
-	// reaching the API.
-	for _, t := range add {
-		if err := local.ValidateTagName(t); err != nil {
-			return err
-		}
-	}
-
-	for _, t := range remove {
-		if err := local.ValidateTagDelete(t); err != nil {
-			return err
-		}
-	}
-
 	p, id, err := projectArg(ctx, s, args)
 	if err != nil {
 		return err
@@ -678,6 +665,27 @@ func runProjectVersionTag(ctx context.Context, s handle, ref string, args, add, 
 			fmt.Fprintf(os.Stderr, "Tag %s is already on version %s\n", c.name, short)
 		default:
 			fmt.Fprintf(os.Stderr, "Moved tag %s from version %s to version %s\n", c.name, local.ShortID(on), short)
+		}
+	}
+
+	return nil
+}
+
+// checkTagNames checks every name of a tag command with the SDK's own
+// rules, before the command opens the database or calls the client API, so
+// a command with one name that is sure to be refused makes no change and
+// says the same on both paths. It also keeps "", "." and "..", which the
+// HTTP router cleans out of the path, from reaching the API.
+func checkTagNames(add, remove []string) error {
+	for _, t := range add {
+		if err := local.ValidateTagName(t); err != nil {
+			return err
+		}
+	}
+
+	for _, t := range remove {
+		if err := local.ValidateTagDelete(t); err != nil {
+			return err
 		}
 	}
 

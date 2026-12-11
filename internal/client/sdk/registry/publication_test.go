@@ -6,10 +6,12 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"github.com/nebari-dev/nebi/internal/artifact"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 )
@@ -216,5 +218,52 @@ func TestMovePublicationsMovesTheRecordsOfAVersion(t *testing.T) {
 	want := map[uuid.UUID]string{rows[0].ID: "new", rows[1].ID: "new", rows[2].ID: "kept", rows[3].ID: "old"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("versions of the records = %v, want %v", got, want)
+	}
+}
+
+// TestRebaseMovesThePublicationsOfAVersion checks MovePublications as the
+// hook of sdk/local's RebaseVersions: a rebased version keeps its
+// publication record under its new ID, the registry is not contacted, and
+// the version can still be unpublished.
+func TestRebaseMovesThePublicationsOfAVersion(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	p, v1 := e.createProject("rebased-published")
+	v2 := e.copyLatest(p.ID, v1.ID)
+	reg, mem := e.addMemRegistry("ghcr", "ghcr.io", "team")
+	if done := e.publish(p.ID, v2.ID, PublishTarget{RegistryID: reg.ID, Repository: "team/env", Tag: "v2"}); done.Status != jobs.StatusCompleted {
+		t.Fatalf("publish: %+v\n%s", done, e.logs(done.ID))
+	}
+	before := e.row(p.ID, v2.ID, reg.ID)
+	calls := len(mem.Calls())
+
+	// The server holds a version on version 1 that this machine lacks.
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	theirs := local.PulledVersion{
+		BaseVersionID:            &v1.ID,
+		EnvironmentSpecification: local.EnvironmentSpecification{Manifest: v1.Manifest + "# theirs\n", Lock: v1.Lock},
+		Author:                   "alice",
+		CreatedAt:                at,
+	}
+	theirs.ID = artifact.VersionID(artifact.VersionInputs{Base: &v1.ID, Manifest: theirs.Manifest, Lock: theirs.Lock, Author: "alice", CreatedAt: at})
+	moved, err := e.local.RebaseVersions(ctx, local.RebaseRequest{
+		ProjectID: p.ID, ServerVersions: []local.PulledVersion{theirs}, Unpushed: []string{v2.ID}, Onto: theirs.ID,
+	})
+	if err != nil {
+		t.Fatalf("RebaseVersions: %v", err)
+	}
+	after := e.rows()
+	if len(after) != 1 || after[0].ID != before.ID || after[0].VersionID != moved[0].NewID ||
+		after[0].Digest != before.Digest || after[0].Status != PublicationPublished {
+		t.Fatalf("the record must follow version 2 to %s: %+v", local.ShortID(moved[0].NewID), after)
+	}
+	if got := len(mem.Calls()); got != calls {
+		t.Fatalf("the rebase must contact no registry, saw %v", mem.Calls()[calls:])
+	}
+	if done := e.unpublish(before.ID); done.Status != jobs.StatusCompleted {
+		t.Fatalf("the rebased version must still unpublish: %+v\n%s", done, e.logs(done.ID))
+	}
+	if left := e.rows(); len(left) != 0 {
+		t.Fatalf("unpublish must delete the record, left %+v", left)
 	}
 }

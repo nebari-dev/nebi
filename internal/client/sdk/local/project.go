@@ -29,7 +29,8 @@ type Project struct {
 	// Path/.pixi. Nil when nothing is installed. Written only after an
 	// install succeeds, by installStep (run by the create, create_version
 	// and install jobs). CreateResolvedVersion never sets it. State is
-	// installed only when it is set and .pixi/envs exists. A reinstall or
+	// installed only when it is set and .pixi/envs exists. RebaseVersions
+	// moves it to the new ID of the version it names. A reinstall or
 	// uninstall must clear it before touching .pixi, so a crash midway does
 	// not leave the old version reported as installed, and must do so
 	// inside its job body, never before Submit, so a read that sees it
@@ -39,8 +40,9 @@ type Project struct {
 	// LastInstalledVersionID is the version most recently installed with
 	// success. It is kept when the project is uninstalled, so the projects
 	// list can offer to install it again. installStep sets it together with
-	// InstalledVersionID, and DeleteVersion clears it when it deletes the
-	// version it names; nothing else writes it.
+	// InstalledVersionID, DeleteVersion clears it when it deletes the
+	// version it names, and RebaseVersions moves it to the version's new
+	// ID; nothing else writes it.
 	LastInstalledVersionID *string `gorm:"type:text" json:"last_installed_version_id,omitempty"`
 
 	// InstallingVersionID is the version an install started and has not
@@ -50,6 +52,7 @@ type Project struct {
 	// install's job lives only in memory, so this is what reports a failed
 	// or interrupted install as install_failed after a restart, and tells
 	// it apart from a .pixi/envs created by running pixi outside nebi.
+	// RebaseVersions moves it to the new ID of the version it names.
 	InstallingVersionID *string `gorm:"type:text" json:"installing_version_id,omitempty"`
 
 	// WorkingCopyVersionID is the version whose pixi.toml and pixi.lock
@@ -58,7 +61,7 @@ type Project struct {
 	// version is recorded on the latest version. An in-place solve puts
 	// the files back, and an uninstall keeps them, so neither changes it.
 	// DeleteVersion clears it when it deletes the version it names, and
-	// leaves the files.
+	// leaves the files; RebaseVersions moves it to the version's new ID.
 	WorkingCopyVersionID *string `gorm:"type:text" json:"working_copy_version_id,omitempty"`
 
 	CreatedAt time.Time `json:"created_at"`

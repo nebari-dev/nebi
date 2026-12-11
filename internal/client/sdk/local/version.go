@@ -734,7 +734,8 @@ func (s *Service) versionCounts(ctx context.Context, projectID uuid.UUID) (versi
 
 // deleteProjectVersions deletes every tag and version of the project
 // inside tx, the transaction that deletes the project row. Apart from it,
-// only DeleteVersion deletes a version, one head version at a time.
+// only DeleteVersion, one head version at a time, and RebaseVersions, which
+// records the versions it deletes again, delete versions.
 func deleteProjectVersions(tx *gorm.DB, projectID uuid.UUID) error {
 	if err := tx.Where("project_id = ?", projectID).Delete(&ProjectTag{}).Error; err != nil {
 		return fmt.Errorf("deleting tags: %w", err)

@@ -110,12 +110,20 @@ var (
 	// versions, or a base on a project that has none. A pull can only make
 	// the project's chain longer.
 	ErrBaseNotLatest = errors.New("version is not based on the project's latest version")
+	// ErrRebaseMismatch: a RebaseRequest does not match the project's
+	// versions: the versions to move are not the head of its chain in
+	// order, the server's versions do not chain from the version they are
+	// based on, or the chain would not end on RebaseRequest.Onto. The
+	// project's versions changed since the caller read them, or the caller
+	// read them wrong; read them again.
+	ErrRebaseMismatch = errors.New("rebase does not match the project's versions")
 )
 
 // BusyError is returned by DeleteProject, CreateResolvedVersion,
-// InstallVersion, Uninstall and DeleteVersion while jobs for the project are
-// pending or running (DeleteVersion only when it is not called from the
-// project's running job). It matches ErrProjectBusy
+// InstallVersion, Uninstall, DeleteVersion, RecordPulledVersion and
+// RebaseVersions while jobs for the project are pending or running (the
+// last three only when they are not called from the project's running
+// job). It matches ErrProjectBusy
 // with errors.Is. For CreateResolvedVersion it is an addition to #661's
 // error table; the client API maps it to 409, as for delete.
 type BusyError struct {

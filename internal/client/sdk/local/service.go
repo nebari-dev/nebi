@@ -157,8 +157,9 @@ type Options struct {
 	VersionDeleteChecks []VersionDeleteCheck
 
 	// VersionHooks run inside the transaction that removes a version, so
-	// what they write is committed with it or not at all. DeleteVersion
-	// runs them after the version is deleted, with an empty new ID.
+	// what they write is committed with it or not at all. RebaseVersions
+	// runs them with each moved version's old and new ID, and
+	// DeleteVersion with the deleted version's ID and an empty new ID.
 	VersionHooks []VersionHook
 }
 

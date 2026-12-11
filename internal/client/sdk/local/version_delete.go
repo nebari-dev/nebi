@@ -35,8 +35,10 @@ type VersionDeleteCheck func(tx *gorm.DB, req DeleteVersionRequest) error
 // VersionHook keeps the rows another part of the client holds for a version
 // (for example its publication records) in step when the version is
 // removed. It runs inside the transaction that removes the version, and an
-// error undoes everything that transaction did. DeleteVersion calls it once,
-// after the version is deleted, with newID empty.
+// error undoes everything that transaction did. RebaseVersions calls it
+// once per moved version, with the version's old ID and the ID it was
+// recorded again under, after the new versions are recorded. DeleteVersion
+// calls it once, after the version is deleted, with newID empty.
 type VersionHook func(tx *gorm.DB, projectID uuid.UUID, oldID, newID string) error
 
 // DeleteVersion deletes a head version of a project: one that no other

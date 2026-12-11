@@ -451,3 +451,114 @@ func TestAnonymous(t *testing.T) {
 		}
 	})
 }
+
+// TestSignInConcurrentClaims checks that parallel sign-ins of one identity
+// with different claims are applied one after the other: the user's row
+// and group rows end equal to the claims of one of them, never a mix of
+// the two and never neither, and the Caller each call returns agrees with
+// the rows as that call left them. Half the rounds are of a user who has
+// signed in before, half of two first sign-ins; in half of each the two
+// differ in their groups only.
+func TestSignInConcurrentClaims(t *testing.T) {
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		t.Parallel()
+		svc, db := d.Service(t, core.Options{AdminGroups: []string{"a"}})
+		ctx := context.Background()
+		const rounds = 40
+		for i := range rounds {
+			sub := fmt.Sprintf("s-%d", i)
+			existing, groupsOnly := i%2 == 0, i%4 < 2
+			if existing {
+				signIn(t, svc, core.Claims{Issuer: issuer, Subject: sub, PreferredUsername: fmt.Sprintf("x%d", i), Groups: []string{"a", "b"}})
+			}
+			x := core.Claims{Issuer: issuer, Subject: sub, PreferredUsername: fmt.Sprintf("x%d", i), Groups: []string{"a"}}
+			y := core.Claims{Issuer: issuer, Subject: sub, PreferredUsername: fmt.Sprintf("x%d", i), Groups: []string{"b"}}
+			if !groupsOnly {
+				x.Email, x.EmailVerified, x.Picture = "x@example.com", true, "https://img/x"
+				y.PreferredUsername, y.Email, y.EmailVerified, y.Picture = fmt.Sprintf("y%d", i), "y@example.com", true, "https://img/y"
+			}
+			var (
+				wg     sync.WaitGroup
+				cx, cy core.Caller
+				ex, ey error
+			)
+			wg.Go(func() { cx, ex = svc.SignIn(ctx, x) })
+			wg.Go(func() { cy, ey = svc.SignIn(ctx, y) })
+			wg.Wait()
+			if ex != nil || ey != nil {
+				t.Fatalf("round %d: SignIn: %v, %v", i, ex, ey)
+			}
+
+			var row core.User
+			if err := db.Take(&row, "id = (SELECT user_id FROM identities WHERE issuer = ? AND subject = ?)", issuer, sub).Error; err != nil {
+				t.Fatalf("round %d: %v", i, err)
+			}
+			groups := groupsOf(t, db, row.ID)
+			state := func(c core.Claims) string {
+				return fmt.Sprint(c.PreferredUsername, " ", c.Email, " ", c.Picture, " ", c.Groups)
+			}
+			got := fmt.Sprint(row.Username, " ", row.Email, " ", row.AvatarURL, " ", groups)
+			var last core.Caller
+			switch got {
+			case state(x):
+				last = cx
+			case state(y):
+				last = cy
+			default:
+				t.Fatalf("round %d (signed in before: %v, groups only: %v): the user ended as %q, which is neither %q nor %q", i, existing, groupsOnly, got, state(x), state(y))
+			}
+			if last.User.ID != row.ID || last.User.Username != row.Username || last.Admin != slices.Contains(groups, "a") {
+				t.Errorf("round %d: the last sign-in returned %+v, the rows say %q", i, last, got)
+			}
+			if cx.User.ID != row.ID || cy.User.ID != row.ID || !cx.Admin || cy.Admin {
+				t.Errorf("round %d: callers %+v and %+v", i, cx, cy)
+			}
+			if lc, err := svc.LoadCaller(ctx, row.ID); err != nil || lc.Admin != slices.Contains(groups, "a") {
+				t.Errorf("round %d: LoadCaller %+v, %v", i, lc, err)
+			}
+		}
+		if n := count(t, db, &core.User{}); n != rounds {
+			t.Errorf("%d users for %d identities", n, rounds)
+		}
+	})
+}
+
+// TestVisibleProjectsAfterLeavingGroup checks that a project shared with a
+// group leaves the visible-projects list of a user whose next token no
+// longer lists the group, and comes back when a later token does.
+func TestVisibleProjectsAfterLeavingGroup(t *testing.T) {
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		t.Parallel()
+		svc, db := d.Service(t, core.Options{})
+		ctx := context.Background()
+		creator := coretest.AddUser(t, db, "creator")
+		ada := signIn(t, svc, claims("s-1", "ada", "data", "ml")).User
+		var data core.Group
+		if err := db.Take(&data, "name = ?", "data").Error; err != nil {
+			t.Fatal(err)
+		}
+		p := coretest.AddProject(t, db, "shared", creator)
+		coretest.AddUserShare(t, db, p, creator, core.RoleOwner)
+		coretest.AddGroupShare(t, db, p, data, core.RoleEdit)
+
+		visible := func() []string {
+			t.Helper()
+			caller, err := svc.LoadCaller(ctx, ada.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return names(readAll(t, svc, caller, 10, nil))
+		}
+		if got := visible(); !slices.Equal(got, []string{"shared"}) {
+			t.Fatalf("a member of data sees %v", got)
+		}
+		signIn(t, svc, claims("s-1", "ada", "ml"))
+		if got := visible(); len(got) != 0 {
+			t.Errorf("after leaving data: sees %v", got)
+		}
+		signIn(t, svc, claims("s-1", "ada", "/data", "ml"))
+		if got := visible(); !slices.Equal(got, []string{"shared"}) {
+			t.Errorf("after joining data again: sees %v", got)
+		}
+	})
+}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // AnonymousUsername is the username of the built-in user every request
@@ -60,7 +61,9 @@ func (u User) Ref() UserRef { return UserRef{ID: u.ID, Username: u.Username} }
 // entries, is one transaction. Claims that change nothing write nothing.
 //
 // It is safe when the same new identity arrives in parallel requests: they
-// end with one user. It returns ErrInvalidClaims when the issuer or the
+// end with one user. Parallel sign-ins of one user are applied one at a
+// time, so the user's row and group rows end equal to the claims of one of
+// them, never a mix. It returns ErrInvalidClaims when the issuer or the
 // subject is empty.
 func (s *Service) SignIn(ctx context.Context, claims Claims) (Caller, error) {
 	if s.authDisabled {
@@ -85,7 +88,8 @@ func (s *Service) SignIn(ctx context.Context, claims Claims) (Caller, error) {
 	if err != nil {
 		return Caller{}, fmt.Errorf("signing in: %w", err)
 	}
-	// The group rows now equal c.Groups.
+	// The group rows equalled c.Groups when the transaction committed: it
+	// held the user's row, so no other sign-in changed them in between.
 	return Caller{User: user, Admin: s.isAdmin(c.Groups)}, nil
 }
 
@@ -284,8 +288,19 @@ func applyUser(t tx, c Claims) (User, error) {
 	if err != nil {
 		return User{}, err
 	}
+	// Lock the user's row until the transaction ends, so the sign-ins of
+	// one user are applied one at a time: under Postgres's read committed
+	// two of them would otherwise both read the same group rows and each
+	// delete the group the other keeps, leaving the user in neither. Every
+	// read below sees what the one before committed, so the rows end equal
+	// to the claims of the sign-in that commits last. SQLite has no row
+	// locks and the driver drops the clause: BEGIN IMMEDIATE already runs
+	// one write transaction at a time there. A first sign-in needs no lock:
+	// no other transaction sees the user until it commits, and a parallel
+	// first sign-in of the same identity waits on the identity's key and
+	// then runs again as a sign-in of an existing user.
 	var u User
-	if err := t.Take(&u, "id = ?", id.UserID).Error; err != nil {
+	if err := t.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).Take(&u, "id = ?", id.UserID).Error; err != nil {
 		return User{}, fmt.Errorf("the user of an identity: %w", err)
 	}
 
@@ -385,7 +400,9 @@ func memberGroups(db *gorm.DB, userID uuid.UUID) ([]Group, error) {
 // Groups are never deleted. It writes group.create, group.member_add and
 // group.member_remove for what it changes, and nothing when nothing
 // changes. Rows are written in name order, so parallel requests do not
-// deadlock.
+// deadlock. The caller holds the user's row (applyUser), so no other
+// transaction changes the user's group rows between the read and the
+// writes.
 func applyGroups(t tx, u User, names []string) error {
 	current, err := memberGroups(t.DB, u.ID)
 	if err != nil {

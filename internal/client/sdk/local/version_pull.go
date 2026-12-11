@@ -48,7 +48,13 @@ type PulledVersion struct {
 // when set, runs in the same transaction after the version is inserted,
 // with the version as stored, so what it writes (such as emptying the
 // files of the server's copy of the line) is committed with the version or
-// not at all; an error from it undoes the record.
+// not at all; an error from it undoes the record. It reads and writes
+// through tx only, and runs under the locks the service holds for the
+// write (on the path outside a job, also the lock every job submission
+// holds, as WhenIdle's fn does): it must not call a method of this Service,
+// such as one that writes versions, submits a job or calls WhenIdle, and
+// must not write through another connection, which would wait for tx.
+// Either never returns.
 //
 // The version is checked, and nothing is recorded, when:
 //   - its ID does not hash from its base, files, author and creation time

@@ -180,7 +180,11 @@ func TestSignInAppliesConcurrentTokenOnce(t *testing.T) {
 }
 
 // TestSignInAppliesClaimsAgainAfterFiveMinutes checks the five-minute
-// rule with the server's clock, and that a change of groups takes effect.
+// rule with the server's clock, and that a change of groups takes effect
+// with the next new token. It also shows the limit of the rule: a token
+// issued before the change, and still valid, restores its groups when it
+// is applied again, so the change holds within five minutes only for
+// tokens that live no longer than that.
 func TestSignInAppliesClaimsAgainAfterFiveMinutes(t *testing.T) {
 	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
 		t.Parallel()

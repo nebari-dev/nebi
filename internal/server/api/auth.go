@@ -66,8 +66,14 @@ var errSigningKeysUnavailable = &apiError{
 // The sign-in rules.
 const (
 	// claimsTTL is the longest a verified token is remembered before its
-	// claims are applied again, so a change in the identity provider, such
-	// as a user's groups, takes effect within it.
+	// claims are applied again. A change in the identity provider, such as
+	// a user's groups, takes effect within it only for tokens that live no
+	// longer than it: a token issued before the change, still valid when
+	// its entry runs out, is applied again on its next request and
+	// restores the claims it carries, groups and so admin included, until
+	// it expires. A newer token undoes that when it is applied. The design
+	// (https://github.com/nebari-dev/nebi/issues/737, "Sign-in") states
+	// the five minutes without that condition.
 	claimsTTL = 5 * time.Minute
 	// maxCachedTokens caps the token cache.
 	maxCachedTokens = 10000

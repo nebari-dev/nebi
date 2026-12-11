@@ -131,19 +131,38 @@ func (s *Service) deleteVersion(tx *gorm.DB, req DeleteVersionRequest) error {
 }
 
 // exclusiveVersionTx runs fn in a version transaction (see versionTx) for a
-// write that no other job of the project may overlap, because a job holds
-// versions it read before it started: an install of a version that is
-// deleted or replaced would name a version that is gone.
+// write that no other job of the project may overlap, because a running
+// job holds the versions it read when it started: an install of a version
+// that is deleted or replaced while it runs would name a version that is
+// gone.
 //
 // Called from the body of the project's running job (ctx is the job's,
 // see jobs.IDFromContext), it runs fn at once: the runner runs one job of a
 // project at a time, so no other job of the project runs meanwhile. This is
 // how jobs such as a pull, a rebase or a reset to the server write versions.
-// Jobs of the project that are pending wait behind the calling job and read
-// the project when they start. Called from anywhere else, it refuses with a
-// *BusyError while a job of the project is pending or running, and holds
-// the lock every job submission holds until fn returns, so no job can start
-// for the project in between. It returns ErrNotFound for an unknown project.
+// Called from anywhere else, it refuses with a *BusyError while a job of the
+// project is pending or running, and holds the lock every job submission
+// holds until fn returns, so no job can start for the project in between.
+// It returns ErrNotFound for an unknown project.
+//
+// The in-job path is safe for the jobs of the project that are pending
+// behind the calling job, although they were submitted before fn moved or
+// removed versions they name. CreateVersion submits such jobs while a job
+// runs, and records an unchanged copy at once. Two things make it safe:
+//   - every job body reads the versions it works on when it starts, not
+//     when it is submitted, and fails with ErrNotFound when one is gone (see
+//     jobVersion; installStep and createVersionJob are the bodies that name
+//     an existing version). Once it runs, nothing removes or replaces a
+//     version until it ends: such writes come only through this function,
+//     which no other job of the project can reach while it runs and which
+//     refuses everything else while it is active;
+//   - a write that removes or replaces versions takes them from its caller,
+//     who read them before, and checks them against the chain in fn's
+//     transaction: RebaseVersions refuses with ErrRebaseMismatch,
+//     DeleteVersion with ErrVersionNotHead and RecordPulledVersion with
+//     ErrBaseNotLatest when a version was recorded after the caller read the
+//     chain, so no version recorded meanwhile is moved, deleted or left off
+//     the chain.
 func (s *Service) exclusiveVersionTx(ctx context.Context, projectID uuid.UUID, fn func(tx *gorm.DB) error) error {
 	inJob, err := s.inRunningJob(ctx, projectID)
 	if err != nil {

@@ -102,7 +102,11 @@ type CreateVersionResult struct {
 //
 // The project directory is checked up front only when the project has no
 // pending or running job; otherwise the submitted job checks it when it
-// starts and fails with ErrWorkingCopyModified.
+// starts and fails with ErrWorkingCopyModified. The same goes for the
+// versions: a job reads the version it starts from or installs when it
+// starts, and fails with ErrNotFound when an earlier job of the project,
+// such as a rebase or a reset to the server, deleted or rebased it
+// meanwhile (see jobVersion).
 //
 // Tags are checked before anything runs: an invalid one returns
 // ErrInvalidTag, and one already on another version ErrTagExists.
@@ -265,7 +269,8 @@ type versionJob struct {
 	dir       string // the project directory
 	// from is the version the new one starts from; the solve starts from
 	// its pixi.lock. The new version is recorded on the latest version
-	// when the job records it, not on from.
+	// when the job records it, not on from. The job reads from again when
+	// it starts and fails when it is gone (see jobVersion).
 	from        *ProjectVersion
 	manifest    string
 	description string
@@ -273,12 +278,14 @@ type versionJob struct {
 	install     bool
 }
 
-// createVersionJob is the body of a create_version job. It solves the new
-// pixi.toml starting from the from version's pixi.lock, so unrelated
-// packages stay pinned, and records the result in one transaction with its
-// tags, on the latest version at that moment, which can be newer than the
-// latest when the job was submitted. With install it then runs the install
-// step.
+// createVersionJob is the body of a create_version job. It reads the from
+// version again, and fails with ErrNotFound when an earlier job of the
+// project deleted or rebased it while this one waited (see jobVersion).
+// It solves the new pixi.toml starting from the from version's pixi.lock,
+// so unrelated packages stay pinned, and records the result in one
+// transaction with its tags, on the latest version at that moment, which
+// can be newer than the latest when the job was submitted. With install it
+// then runs the install step.
 //
 // The solve runs in the project directory, where relative paths in the
 // manifest resolve, and puts the original files back afterwards, so the
@@ -286,6 +293,11 @@ type versionJob struct {
 // (see solveInPlace).
 func (s *Service) createVersionJob(j versionJob) jobs.Func {
 	return func(ctx context.Context, log io.Writer) error {
+		from, err := s.jobVersion(ctx, j.projectID, j.from.ID, "create the version again from one of the project's versions")
+		if err != nil {
+			return err
+		}
+		j.from = from
 		jobs.ReportStage(ctx, StageLock)
 		solved, err := s.solveInPlace(ctx, j, log)
 		if err != nil {
@@ -558,6 +570,11 @@ func (s *Service) recordedVersionID(ctx context.Context, projectID uuid.UUID, wc
 // installStep installs version v into the project directory dir: the step
 // the create job, a create_version job and an install job share.
 //
+// v names the version; installStep reads it again first, and fails with
+// ErrNotFound, changing nothing, when an earlier job of the project deleted
+// or rebased it while this job waited (see jobVersion). An install job
+// that CreateVersion queues behind a running job is such a job.
+//
 // It refuses when pixi.toml or pixi.lock in dir hold changes that are in
 // no recorded version, unless force is set, in which case they are
 // overwritten; it refuses with ErrWorkingCopyMissing either way when the
@@ -580,6 +597,10 @@ func (s *Service) recordedVersionID(ctx context.Context, projectID uuid.UUID, wc
 // WorkingCopyVersionID back, since the directory still holds what it held
 // before.
 func (s *Service) installStep(ctx context.Context, projectID uuid.UUID, dir string, v *ProjectVersion, force bool, log io.Writer) error {
+	v, err := s.jobVersion(ctx, projectID, v.ID, "choose the version to install again from the project's versions")
+	if err != nil {
+		return err
+	}
 	if err := s.checkInstallable(ctx, projectID, dir, force); err != nil {
 		return err
 	}
@@ -628,6 +649,22 @@ func (s *Service) installStep(ctx context.Context, projectID uuid.UUID, dir stri
 		return fmt.Errorf("marking version %s installed: %w", ShortID(v.ID), err)
 	}
 	return nil
+}
+
+// jobVersion reads version id of the project for a job that was submitted
+// naming it, when the job starts. A job reads the versions it works on then,
+// not when it is submitted: while it waited, an earlier job of the project,
+// such as a rebase or a reset to the server, may have deleted the version,
+// or rebased it, which records it again under a new ID. Once the job runs,
+// the version stays until the job ends (see exclusiveVersionTx). When the
+// version is gone it returns an error that wraps ErrNotFound, says why, and
+// ends with next, what the user can do instead.
+func (s *Service) jobVersion(ctx context.Context, projectID uuid.UUID, id, next string) (*ProjectVersion, error) {
+	v, err := versionByID(s.db.WithContext(ctx), projectID, id)
+	if errors.Is(err, ErrNotFound) {
+		return nil, fmt.Errorf("%w: version %s was deleted or rebased while this job waited to start; %s", ErrNotFound, ShortID(id), next)
+	}
+	return v, err
 }
 
 // setWorkingCopyVersion records inside tx that the project directory holds

@@ -4,14 +4,18 @@
 //
 // It reads and writes pixi.toml manifests: the subset the local project
 // SDK needs to create a project (issue #660) and a new version of one
-// (issue #661), a structured Spec and its renderer, a manifest parser, a
-// helper that sets [workspace].name and [workspace].description in a raw
-// manifest, and a helper that applies a Spec to an existing manifest. The
-// editors leave the rest of the file as the user wrote it. Full form
-// round-trip and validation of pixi.toml is tracked separately.
+// (issue #661), a structured Spec and its renderer, a manifest parser that
+// also returns a version's environment specification (channels, platforms
+// and requested packages), a helper that sets [workspace].name and
+// [workspace].description in a raw manifest, and a helper that applies a
+// Spec to an existing manifest. The editors leave the rest of the file as
+// the user wrote it. Full form round-trip and validation of pixi.toml is
+// tracked separately.
 //
 // It also computes the version hash, VersionID, which the client records
-// and the server checks (issue #733).
+// and the server checks (issue #733), and compares the requested packages
+// of two manifests (DiffRequirements). The environment specification and
+// the comparison are for https://github.com/nebari-dev/nebi/issues/733.
 package artifact
 
 import (
@@ -52,12 +56,32 @@ type Spec struct {
 }
 
 // Manifest is what ParseManifest reads from a pixi.toml: the fields of the
-// [workspace] table (or the legacy [project] table) that nebi uses. Channels
-// are not read: nebi does not check them, and pixi lock reports a bad one.
+// [workspace] table (or the legacy [project] table) that nebi uses, and the
+// requested packages of the default feature. It is a version's environment
+// specification, and the client API serves it as it is. The lists are
+// never nil, so they encode as [] in JSON.
+//
+// Channels and dependencies are read but not checked: pixi lock reports a
+// bad one, and the server must accept every pixi.toml that pixi accepts.
+// What cannot be read is named in UnreadTables instead of making the
+// manifest invalid.
 type Manifest struct {
-	Name        string
-	Description string
-	Platforms   []string
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	// Platforms are the workspace platforms, as written.
+	Platforms []string `json:"platforms"`
+	// Channels are the workspace channels, in the order written.
+	Channels []Channel `json:"channels"`
+	// Dependencies are the requested packages of the default feature: the
+	// top-level [dependencies] (conda) and [pypi-dependencies] tables.
+	// Conda packages come first, then PyPI packages, each sorted by
+	// normalized name (lower case; for PyPI also with runs of '-', '_'
+	// and '.' as one '-').
+	Dependencies []Requirement `json:"dependencies"`
+	// UnreadTables names, as sorted dotted TOML paths, what ParseManifest
+	// did not read, so a screen can say what it does not show. See
+	// unreadTables for the exact rule.
+	UnreadTables []string `json:"unread_tables"`
 }
 
 // ValidatePlatforms checks that no platform is listed twice. It does not
@@ -112,17 +136,24 @@ func (p Package) VersionSpec() (string, error) {
 }
 
 // ParseManifest parses a pixi.toml and returns its [workspace] fields,
-// falling back to the legacy [project] table.
+// falling back to the legacy [project] table, and the requested packages
+// of the default feature.
+//
+// A manifest is invalid (ErrInvalid) when it is not TOML, has neither a
+// [workspace] nor a [project] table, or its name, description or platforms
+// are not strings. Nothing else makes it invalid: the server checks a
+// pushed pixi.toml with this function and must not refuse one that pixi
+// accepts.
 func ParseManifest(content string) (*Manifest, error) {
 	var doc map[string]any
 	if err := toml.Unmarshal([]byte(content), &doc); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
-	table, ok := workspaceTable(doc)
+	tableKey, table, ok := workspaceTableKey(doc)
 	if !ok {
 		return nil, fmt.Errorf("%w: missing [workspace] table", ErrInvalid)
 	}
-	m := &Manifest{}
+	m := &Manifest{Platforms: []string{}}
 	var err error
 	if m.Name, err = optionalString(table, "name"); err != nil {
 		return nil, err
@@ -143,16 +174,27 @@ func ParseManifest(content string) (*Manifest, error) {
 			m.Platforms = append(m.Platforms, s)
 		}
 	}
+	unread := newPathSet()
+	m.Channels = readChannels(table, tableKey, unread)
+	m.Dependencies = readDependencies(doc, unread)
+	m.UnreadTables = unreadTables(doc, tableKey, table, unread)
 	return m, nil
 }
 
 func workspaceTable(doc map[string]any) (map[string]any, bool) {
+	_, table, ok := workspaceTableKey(doc)
+	return table, ok
+}
+
+// workspaceTableKey returns the [workspace] table, or the legacy [project]
+// table when there is no [workspace] table, and its key.
+func workspaceTableKey(doc map[string]any) (string, map[string]any, bool) {
 	for _, key := range []string{"workspace", "project"} {
 		if t, ok := doc[key].(map[string]any); ok {
-			return t, true
+			return key, t, true
 		}
 	}
-	return nil, false
+	return "", nil, false
 }
 
 func optionalString(table map[string]any, key string) (string, error) {

@@ -101,7 +101,10 @@ func TestParseManifest(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := &Manifest{Name: "a", Description: "d", Platforms: []string{"linux-64", "osx-arm64"}}
+		want := &Manifest{
+			Name: "a", Description: "d", Platforms: []string{"linux-64", "osx-arm64"},
+			Channels: []Channel{}, Dependencies: []Requirement{}, UnreadTables: []string{},
+		}
 		if !reflect.DeepEqual(m, want) {
 			t.Fatalf("got %+v, want %+v", m, want)
 		}
@@ -158,23 +161,33 @@ func TestPackageVersionSpec(t *testing.T) {
 	}
 }
 
-// TestParseManifestLeavesChannelsToPixi checks that channels are not read
-// or checked: any form, including one pixi would reject, parses, and pixi
-// lock reports the problem.
+// TestParseManifestLeavesChannelsToPixi checks that channels are read but
+// not checked: any form, including one pixi would reject, parses, pixi
+// lock reports the problem, and what cannot be read is named in
+// UnreadTables.
 func TestParseManifestLeavesChannelsToPixi(t *testing.T) {
-	for name, content := range map[string]string{
-		"names and tables":      "[workspace]\nchannels = [\"conda-forge\", { channel = \"bioconda\", priority = 1 }]\nplatforms = [\"linux-64\"]\n",
-		"empty":                 "[workspace]\nchannels = []\nplatforms = [\"linux-64\"]\n",
-		"channels not a list":   "[workspace]\nchannels = \"conda-forge\"\nplatforms = [\"linux-64\"]\n",
-		"channel table no name": "[workspace]\nchannels = [{ priority = 1 }]\nplatforms = [\"linux-64\"]\n",
+	one := int64(1)
+	for name, c := range map[string]struct {
+		content  string
+		channels []Channel
+		unread   []string
+	}{
+		"names and tables":      {"[workspace]\nchannels = [\"conda-forge\", { channel = \"bioconda\", priority = 1 }]\nplatforms = [\"linux-64\"]\n", []Channel{{Name: "conda-forge"}, {Name: "bioconda", Priority: &one}}, []string{}},
+		"empty":                 {"[workspace]\nchannels = []\nplatforms = [\"linux-64\"]\n", []Channel{}, []string{}},
+		"channels not a list":   {"[workspace]\nchannels = \"conda-forge\"\nplatforms = [\"linux-64\"]\n", []Channel{}, []string{"workspace.channels"}},
+		"channel table no name": {"[workspace]\nchannels = [{ priority = 1 }, \"conda-forge\"]\nplatforms = [\"linux-64\"]\n", []Channel{{Name: "conda-forge"}}, []string{"workspace.channels"}},
+		"channel not a string":  {"[project]\nchannels = [3]\nplatforms = [\"linux-64\"]\n", []Channel{}, []string{"project.channels"}},
 	} {
-		m, err := ParseManifest(content)
+		m, err := ParseManifest(c.content)
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
 			continue
 		}
 		if !reflect.DeepEqual(m.Platforms, []string{"linux-64"}) {
 			t.Errorf("%s: platforms = %v", name, m.Platforms)
+		}
+		if !reflect.DeepEqual(m.Channels, c.channels) || !reflect.DeepEqual(m.UnreadTables, c.unread) {
+			t.Errorf("%s: channels = %+v, unread = %q; want %+v, %q", name, m.Channels, m.UnreadTables, c.channels, c.unread)
 		}
 	}
 }

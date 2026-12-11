@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"sync"
 	"time"
@@ -76,10 +77,18 @@ func (p *pendingSignIn) result() (*Connection, error) {
 // Nothing is stored until the sign-in is approved and the server accepts
 // the token.
 //
-// It returns ErrInvalidURL, ErrUnreachable, ErrUnsupportedServer,
-// ErrAuthNotSupported (the server has authentication disabled) and
-// secrets.ErrNoSecretStore (there is no keyring and no NEBI_SECRETS_KEY,
-// so the tokens could not be kept).
+// The verification URIs and the user code come from the identity
+// provider, which the server names: a caller prints them and opens the
+// page in a browser. StartSignIn checks them first (see
+// checkDeviceAuthorization), so a caller never gets a page that is not an
+// http or https URL, or text that a terminal would take for a control
+// sequence.
+//
+// It returns ErrInvalidURL, ErrUnreachable, ErrUnsupportedServer (also for
+// an identity provider whose verification URI or user code fails those
+// checks), ErrAuthNotSupported (the server has authentication disabled)
+// and secrets.ErrNoSecretStore (there is no keyring and no
+// NEBI_SECRETS_KEY, so the tokens could not be kept).
 func (s *Service) StartSignIn(ctx context.Context, rawURL string) (*SignIn, error) {
 	u, err := normalizeURL(rawURL)
 	if err != nil {
@@ -107,6 +116,9 @@ func (s *Service) StartSignIn(ctx context.Context, rawURL string) (*SignIn, erro
 	device, err := oidcclient.StartDeviceAuthorization(octx, oauthCfg)
 	if err != nil {
 		return nil, providerError(ctx, cfg.IssuerURL, err)
+	}
+	if err := checkDeviceAuthorization(device); err != nil {
+		return nil, fmt.Errorf("%w: %s %w", ErrUnsupportedServer, providerName(cfg.IssuerURL), err)
 	}
 
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
@@ -261,4 +273,78 @@ func (s *Service) pendingSignIn(id uuid.UUID) *pendingSignIn {
 		return nil
 	}
 	return s.signIn
+}
+
+// maxUserCodeLength caps the user code. RFC 8628 codes are meant to be
+// typed, so real ones are a handful of characters, such as "WDJB-MJHT".
+const maxUserCodeLength = 64
+
+// checkDeviceAuthorization refuses a device authorization whose page or
+// code a caller could not open or print safely. The identity provider
+// sends them, and the server names the provider, so a hostile or broken
+// server controls them:
+//
+//   - verification_uri, and verification_uri_complete when there is one,
+//     must be absolute http or https URLs with a host and no user info,
+//     written in printable ASCII with no spaces. A page that is a file:
+//     URL, an application, or a value that a program opening it would read
+//     as an option never reaches a caller. Plain http is allowed, as it is
+//     for the server itself, for an identity provider in development: the
+//     page is printed with its scheme, so the user sees it.
+//   - user_code must be 1 to maxUserCodeLength characters of printable
+//     ASCII, with no space at either end. Letters, digits, '-' and a space
+//     inside the code, which real providers use, pass.
+//
+// The error never quotes the value it refuses: it could hold terminal
+// control sequences.
+func checkDeviceAuthorization(d *oidcclient.DeviceAuthorization) error {
+	if err := checkVerificationURI(d.VerificationURI); err != nil {
+		return fmt.Errorf("sent a verification_uri that %w", err)
+	}
+	if d.VerificationURIComplete != "" {
+		if err := checkVerificationURI(d.VerificationURIComplete); err != nil {
+			return fmt.Errorf("sent a verification_uri_complete that %w", err)
+		}
+	}
+	code := d.UserCode
+	switch {
+	case code == "" || len(code) > maxUserCodeLength:
+		return fmt.Errorf("sent a user_code that is empty or over %d characters", maxUserCodeLength)
+	case !isPrintableASCII(code, true) || code[0] == ' ' || code[len(code)-1] == ' ':
+		return errors.New("sent a user_code that is not printable ASCII, or starts or ends with a space")
+	}
+	return nil
+}
+
+// checkVerificationURI checks one verification URI, as
+// checkDeviceAuthorization says. The error completes "sent a ... that".
+func checkVerificationURI(raw string) error {
+	if !isPrintableASCII(raw, false) {
+		return errors.New("is empty, or not printable ASCII without spaces")
+	}
+	u, err := url.Parse(raw)
+	switch {
+	case err != nil:
+		return errors.New("is not a URL")
+	case u.Scheme != "http" && u.Scheme != "https", u.Opaque != "", u.Hostname() == "":
+		return errors.New("is not an absolute http or https URL with a host")
+	case u.User != nil:
+		return errors.New("holds a user name or password")
+	}
+	return nil
+}
+
+// isPrintableASCII reports whether s is not empty and holds only printable
+// ASCII, with spaces only when spaces is set.
+func isPrintableASCII(s string, spaces bool) bool {
+	if s == "" {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if c < ' ' || c > '~' || (c == ' ' && !spaces) {
+			return false
+		}
+	}
+	return true
 }

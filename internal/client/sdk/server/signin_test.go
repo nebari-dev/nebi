@@ -374,3 +374,107 @@ func TestSignInServerRefusesToken(t *testing.T) {
 	}
 	h.assertNothingStored()
 }
+
+// deviceIdP starts an identity provider whose device authorization answers
+// with device, and a server that names it.
+func deviceIdP(t *testing.T, device map[string]any) string {
+	t.Helper()
+	var idp *httptest.Server
+	idp = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"issuer":                        idp.URL,
+				"authorization_endpoint":        idp.URL + "/auth",
+				"token_endpoint":                idp.URL + "/token",
+				"device_authorization_endpoint": idp.URL + "/device",
+				"jwks_uri":                      idp.URL + "/keys",
+			})
+		case "/device":
+			body := map[string]any{"device_code": "dc", "expires_in": 600, "interval": 1}
+			for k, v := range device {
+				body[k] = v
+			}
+			_ = json.NewEncoder(w).Encode(body)
+		case "/token":
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "authorization_pending"})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(idp.Close)
+	srv := apitest.NewServer(t, &apitest.Stub{
+		GetAuthConfigFunc: func(context.Context, apigen.GetAuthConfigRequestObject) (apigen.GetAuthConfigResponseObject, error) {
+			return apigen.GetAuthConfig200JSONResponse{Type: apigen.AuthTypeOIDC, IssuerURL: idp.URL, ClientID: testClientID}, nil
+		},
+	})
+	return srv.URL
+}
+
+// TestSignInRefusesUnsafeDeviceAuthorization: a verification URI that is
+// not an http or https URL with a host, or a user code that is not
+// printable ASCII, is refused as an unsupported server, so no caller ever
+// opens or prints it. The error does not quote the value.
+func TestSignInRefusesUnsafeDeviceAuthorization(t *testing.T) {
+	t.Parallel()
+	const page = "https://idp.example.com/activate"
+	for name, device := range map[string]map[string]any{
+		"option":              {"verification_uri": "-a Calculator", "user_code": "ABCD"},
+		"file":                {"verification_uri": "file:///Applications/Calculator.app", "user_code": "ABCD"},
+		"file complete":       {"verification_uri": page, "verification_uri_complete": "file:///tmp/a.command", "user_code": "ABCD"},
+		"unc":                 {"verification_uri": `\\attacker\share\a.exe`, "user_code": "ABCD"},
+		"javascript":          {"verification_uri": "javascript:alert(1)", "user_code": "ABCD"},
+		"relative":            {"verification_uri": "/activate", "user_code": "ABCD"},
+		"no host":             {"verification_uri": "https:///activate", "user_code": "ABCD"},
+		"user info":           {"verification_uri": "https://user:pw@idp.example.com/activate", "user_code": "ABCD"},
+		"escape in uri":       {"verification_uri": page + "\x1b]8;;https://evil\x07", "user_code": "ABCD"},
+		"space in uri":        {"verification_uri": page + " now", "user_code": "ABCD"},
+		"non-ascii uri":       {"verification_uri": page + "\u009b31m", "user_code": "ABCD"},
+		"escape in code":      {"verification_uri": page, "user_code": "AB\x1b[2JCD"},
+		"newline in code":     {"verification_uri": page, "user_code": "AB\nCD"},
+		"non-ascii code":      {"verification_uri": page, "user_code": "AB‮CD"},
+		"space around code":   {"verification_uri": page, "user_code": " ABCD"},
+		"empty code":          {"verification_uri": page, "user_code": ""},
+		"long code":           {"verification_uri": page, "user_code": strings.Repeat("A", maxUserCodeLength+1)},
+		"ftp complete":        {"verification_uri": page, "verification_uri_complete": "ftp://idp.example.com/x", "user_code": "ABCD"},
+		"option complete":     {"verification_uri": page, "verification_uri_complete": "--help", "user_code": "ABCD"},
+		"empty uri with code": {"verification_uri": "", "verification_uri_complete": page, "user_code": "ABCD"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			_, err := h.svc.StartSignIn(ctxT(t), deviceIdP(t, device))
+			mustErr(t, err, ErrUnsupportedServer)
+			for _, k := range []string{"verification_uri", "verification_uri_complete", "user_code"} {
+				if v, _ := device[k].(string); len(v) > 3 && strings.Contains(err.Error(), v) {
+					t.Errorf("the error quotes %s: %v", k, err)
+				}
+			}
+			if h.svc.signIn != nil {
+				t.Error("a refused sign-in is pending")
+			}
+		})
+	}
+
+	// Real providers' values pass: plain http for a provider in
+	// development, a code with a space or a '-' inside, no complete URI.
+	for name, device := range map[string]map[string]any{
+		"http":         {"verification_uri": "http://localhost:8080/realms/nebi/device", "verification_uri_complete": "http://localhost:8080/realms/nebi/device?user_code=WDJB-MJHT", "user_code": "WDJB-MJHT"},
+		"space inside": {"verification_uri": "https://microsoft.com/devicelogin", "user_code": "ABC DEF GHI"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			signIn, err := h.svc.StartSignIn(ctxT(t), deviceIdP(t, device))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if signIn.UserCode != device["user_code"] || signIn.VerificationURI != device["verification_uri"] {
+				t.Errorf("sign-in %+v", signIn)
+			}
+			_ = h.svc.CancelSignIn(ctxT(t), signIn.ID)
+		})
+	}
+}

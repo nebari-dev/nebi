@@ -671,10 +671,7 @@ func providerError(ctx context.Context, issuerURL string, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	host := "the identity provider"
-	if u, perr := url.Parse(issuerURL); perr == nil && u.Host != "" {
-		host = "identity provider " + strings.ToLower(u.Host)
-	}
+	host := providerName(issuerURL)
 	var urlErr *url.Error
 	if errors.As(err, &urlErr) {
 		return fmt.Errorf("%w: %s: %w", ErrUnreachable, host, urlErr.Err)
@@ -684,6 +681,15 @@ func providerError(ctx context.Context, issuerURL string, err error) error {
 		return fmt.Errorf("%w: %s answered %d", ErrUnreachable, host, re.Response.StatusCode)
 	}
 	return fmt.Errorf("%w: %s did not answer as the client expects", ErrUnsupportedServer, host)
+}
+
+// providerName names the identity provider at issuerURL in a message: by
+// its host, or as "the identity provider".
+func providerName(issuerURL string) string {
+	if u, err := url.Parse(issuerURL); err == nil && u.Host != "" {
+		return "identity provider " + strings.ToLower(u.Host)
+	}
+	return "the identity provider"
 }
 
 // secretStoreError wraps an error of the secret store. It names no token.

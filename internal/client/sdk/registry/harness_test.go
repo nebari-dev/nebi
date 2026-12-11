@@ -179,13 +179,15 @@ func newTestEnvOn(t *testing.T, db *gorm.DB, mods ...func(*Options)) *testEnv {
 	}
 	var err error
 	e.local, err = local.New(local.Options{
-		DB:          db,
-		Jobs:        e.runner,
-		Pixi:        e.pixi,
-		DataDir:     t.TempDir(),
-		ProjectsDir: e.projectsDir,
-		Author:      "tester",
-		DeleteHooks: []local.DeleteHook{DeletePublications},
+		DB:                  db,
+		Jobs:                e.runner,
+		Pixi:                e.pixi,
+		DataDir:             t.TempDir(),
+		ProjectsDir:         e.projectsDir,
+		Author:              "tester",
+		DeleteHooks:         []local.DeleteHook{DeletePublications},
+		VersionDeleteChecks: []local.VersionDeleteCheck{CheckVersionDelete},
+		VersionHooks:        []local.VersionHook{MovePublications},
 	})
 	if err != nil {
 		t.Fatalf("local.New: %v", err)

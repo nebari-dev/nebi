@@ -60,9 +60,10 @@ type service struct {
 //
 // TODO: the order of the steps here and in close still mirrors boot.Start
 // and boot's closeRunner and closeStore by hand, and so does the registry
-// SDK: registry.Migrate, the DeleteHooks and the secret store from
-// setup.OpenSecretStore (registrySDK). If they drift apart, move the
-// runner and service setup into setup as well.
+// SDK: registry.Migrate, the DeleteHooks, VersionDeleteChecks and
+// VersionHooks, and the secret store from setup.OpenSecretStore
+// (registrySDK). If they drift apart, move the runner and service setup
+// into setup as well.
 func newService(ctx context.Context, owner *jobs.Owner) (_ *service, err error) {
 	s := &service{owner: owner}
 	defer func() {
@@ -111,8 +112,11 @@ func newService(ctx context.Context, owner *jobs.Owner) (_ *service, err error) 
 		DataDir:     owner.Dir(),
 		ProjectsDir: setup.ProjectsDir(),
 		// A project's publications go in the transaction that deletes
-		// the project.
-		DeleteHooks: []local.DeleteHook{registry.DeletePublications},
+		// the project, and a version's in the one that deletes it, which
+		// a published version needs confirmed.
+		DeleteHooks:         []local.DeleteHook{registry.DeletePublications},
+		VersionDeleteChecks: []local.VersionDeleteCheck{registry.CheckVersionDelete},
+		VersionHooks:        []local.VersionHook{registry.MovePublications},
 	})
 	if err != nil {
 		return nil, err

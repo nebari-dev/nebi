@@ -259,19 +259,22 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 	step("database")
 
 	// 6. The runner, pixi and the SDKs. A project's publications go in
-	// the transaction that deletes the project.
+	// the transaction that deletes the project, and a version's in the
+	// one that deletes it, which a published version needs confirmed.
 	inst.runner = jobs.NewMemory(jobs.Options{})
 	pixi, err := newPixiRunner(ctx, opts.PixiPath)
 	if err != nil {
 		return nil, err
 	}
 	if inst.svc, err = local.New(local.Options{
-		DB:          inst.db,
-		Jobs:        inst.runner,
-		Pixi:        pixi,
-		DataDir:     owner.Dir(),
-		ProjectsDir: opts.ProjectsDir,
-		DeleteHooks: []local.DeleteHook{registry.DeletePublications},
+		DB:                  inst.db,
+		Jobs:                inst.runner,
+		Pixi:                pixi,
+		DataDir:             owner.Dir(),
+		ProjectsDir:         opts.ProjectsDir,
+		DeleteHooks:         []local.DeleteHook{registry.DeletePublications},
+		VersionDeleteChecks: []local.VersionDeleteCheck{registry.CheckVersionDelete},
+		VersionHooks:        []local.VersionHook{registry.MovePublications},
 	}); err != nil {
 		return nil, err
 	}

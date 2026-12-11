@@ -174,7 +174,9 @@ func runOwnerHelper() error {
 	defer runner.Close()
 
 	svc, err := local.New(local.Options{DB: db, Jobs: runner, Pixi: helperPixi(), DataDir: dataDir, ProjectsDir: setup.ProjectsDir(),
-		DeleteHooks: []local.DeleteHook{registry.DeletePublications}})
+		DeleteHooks:         []local.DeleteHook{registry.DeletePublications},
+		VersionDeleteChecks: []local.VersionDeleteCheck{registry.CheckVersionDelete},
+		VersionHooks:        []local.VersionHook{registry.MovePublications}})
 	if err != nil {
 		return err
 	}

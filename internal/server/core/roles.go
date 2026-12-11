@@ -1,0 +1,230 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+// rank orders the roles: Owner above Can edit above Can view. An unknown
+// role ranks 0, below every role.
+func (r Role) rank() int {
+	switch r {
+	case RoleOwner:
+		return 3
+	case RoleEdit:
+		return 2
+	case RoleView:
+		return 1
+	}
+	return 0
+}
+
+// Valid says whether r is one of the three roles.
+func (r Role) Valid() bool { return r.rank() > 0 }
+
+// roleOfRank is the role with the rank, or "" for none.
+func roleOfRank(n int) Role {
+	for _, r := range []Role{RoleOwner, RoleEdit, RoleView} {
+		if r.rank() == n {
+			return r
+		}
+	}
+	return ""
+}
+
+// roleRankSQL is the rank of a project_shares row, as Role.rank has it.
+const roleRankSQL = `CASE project_shares.role WHEN 'owner' THEN 3 WHEN 'edit' THEN 2 WHEN 'view' THEN 1 ELSE 0 END`
+
+// sharesOfUser are the project_shares rows that apply to the user: the
+// user's own and those of the groups the user is a member of.
+func sharesOfUser(db *gorm.DB, userID uuid.UUID) *gorm.DB {
+	return db.Table("project_shares").Where(
+		"((project_shares.subject_kind = ? AND project_shares.subject_id = ?) OR "+
+			"(project_shares.subject_kind = ? AND project_shares.subject_id IN (SELECT group_id FROM group_members WHERE user_id = ?)))",
+		SubjectUser, userID, SubjectGroup, userID)
+}
+
+// requireAdmin is the admin check: ErrForbidden for a caller who is not an
+// admin.
+func requireAdmin(caller Caller) error {
+	if !caller.Admin {
+		return fmt.Errorf("admins only: %w", ErrForbidden)
+	}
+	return nil
+}
+
+// Authorize returns the project and the caller's role on it, when that
+// role is need or higher. The role is the highest of the caller's own
+// share and the shares of the caller's groups. An admin passes every check
+// and is told RoleOwner. It returns ErrNotFound when no project has that
+// ID, and ErrForbidden when the caller has no role on it or a lower one.
+//
+// Functions of core run the same check on their transaction with
+// authorize, as the first thing they do.
+func (s *Service) Authorize(ctx context.Context, caller Caller, projectID uuid.UUID, need Role) (*Project, Role, error) {
+	return authorize(s.db.WithContext(ctx), caller, projectID, need)
+}
+
+// authorize is Authorize on db, which may be a transaction's (t.DB): a
+// first push runs it as the first check inside the transaction of its
+// conditional write.
+func authorize(db *gorm.DB, caller Caller, projectID uuid.UUID, need Role) (*Project, Role, error) {
+	if !need.Valid() {
+		return nil, "", fmt.Errorf("core: authorize for an unknown role %q", need)
+	}
+	var p Project
+	if err := db.Take(&p, "id = ?", projectID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, "", fmt.Errorf("project %s: %w", projectID, ErrNotFound)
+		}
+		return nil, "", err
+	}
+	if caller.Admin {
+		return &p, RoleOwner, nil
+	}
+	var rank int
+	if err := sharesOfUser(db, caller.User.ID).
+		Where("project_shares.project_id = ?", projectID).
+		Select("COALESCE(MAX(" + roleRankSQL + "), 0)").
+		Scan(&rank).Error; err != nil {
+		return nil, "", err
+	}
+	role := roleOfRank(rank)
+	if rank < need.rank() {
+		return nil, "", fmt.Errorf("project %s: role %q, need %q: %w", projectID, role, need, ErrForbidden)
+	}
+	return &p, role, nil
+}
+
+// VisibleProject is a project a caller can view, with the caller's role on
+// it.
+type VisibleProject struct {
+	Project Project
+	Role    Role
+}
+
+// projectsList names the cursors of VisibleProjects.
+const projectsList = "projects"
+
+// VisibleProjects returns a page of the projects the caller can view, with
+// the caller's role on each, in name order and then ID order. For an
+// admin it is every project, with RoleOwner. It is one query.
+// https://github.com/nebari-dev/nebi/issues/734 adds each project's latest
+// version and its owners (projectOwners) to build its list.
+func (s *Service) VisibleProjects(ctx context.Context, caller Caller, req PageRequest) (Page[VisibleProject], error) {
+	return visibleProjects(s.db.WithContext(ctx), caller, req)
+}
+
+// visibleRow is a row of the visible-projects query.
+type visibleRow struct {
+	Project  `gorm:"embedded"`
+	RoleRank int
+}
+
+func visibleProjects(db *gorm.DB, caller Caller, req PageRequest) (Page[VisibleProject], error) {
+	q, err := parsePage(projectsList, 2, req)
+	if err != nil {
+		return Page[VisibleProject]{}, err
+	}
+	name, id := byteSort(db, "projects.name"), byteSort(db, "projects.id")
+	query := db.Model(&Project{})
+	if caller.Admin {
+		// A constant, not a parameter: Postgres would take a parameter
+		// here for text.
+		query = query.Select(fmt.Sprintf("projects.*, %d AS role_rank", RoleOwner.rank()))
+	} else {
+		ranks := sharesOfUser(db, caller.User.ID).
+			Select("project_shares.project_id, MAX(" + roleRankSQL + ") AS role_rank").
+			Group("project_shares.project_id")
+		query = query.Select("projects.*, r.role_rank").
+			Joins("JOIN (?) AS r ON r.project_id = projects.id AND r.role_rank > 0", ranks)
+	}
+	if q.after != nil {
+		afterID, err := uuid.Parse(q.after[1])
+		if err != nil {
+			return Page[VisibleProject]{}, q.invalidCursor()
+		}
+		query = query.Where("("+name+" > ? OR ("+name+" = ? AND "+id+" > ?))", q.after[0], q.after[0], afterID.String())
+	}
+	var rows []visibleRow
+	if err := query.Order(name + ", " + id).Limit(q.limit + 1).Scan(&rows).Error; err != nil {
+		return Page[VisibleProject]{}, err
+	}
+	out := make([]VisibleProject, len(rows))
+	for i, r := range rows {
+		out[i] = VisibleProject{Project: r.Project, Role: roleOfRank(r.RoleRank)}
+	}
+	return page(q, out, func(p VisibleProject) []string {
+		return []string{p.Project.Name, p.Project.ID.String()}
+	}), nil
+}
+
+// byteSort is the text column as an expression that sorts and compares
+// byte by byte, as Go compares strings, on both drivers. SQLite does so
+// already; Postgres would use the database's collation. A keyed read
+// compares and orders with the same expression.
+func byteSort(db *gorm.DB, column string) string {
+	if db.Dialector.Name() == string(DriverPostgres) {
+		return column + ` COLLATE "C"`
+	}
+	return column
+}
+
+// projectOwners returns, for each of the projects, the users who were
+// given Owner on it, in username order. A project with no owner has no
+// entry. It does not check the caller: it is for a function that has
+// already checked the projects, such as the list of
+// https://github.com/nebari-dev/nebi/issues/734 over visibleProjects.
+func projectOwners(db *gorm.DB, projectIDs []uuid.UUID) (map[uuid.UUID][]UserRef, error) {
+	out := map[uuid.UUID][]UserRef{}
+	if len(projectIDs) == 0 {
+		return out, nil
+	}
+	var rows []struct {
+		ProjectID uuid.UUID
+		ID        uuid.UUID
+		Username  string
+	}
+	if err := db.Table("project_shares").
+		Select("project_shares.project_id, users.id, users.username").
+		Joins("JOIN users ON users.id = project_shares.subject_id").
+		Where("project_shares.subject_kind = ? AND project_shares.role = ? AND project_shares.project_id IN ?", SubjectUser, RoleOwner, projectIDs).
+		Order(byteSort(db, "users.username")).
+		Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		out[r.ProjectID] = append(out[r.ProjectID], UserRef{ID: r.ID, Username: r.Username})
+	}
+	return out, nil
+}
+
+// createShare gives a user or a group a role on a project, in t. A first
+// push calls it to give the pusher Owner in the transaction that creates
+// the project. It writes no audit entry: the action of the function that
+// calls it records the share (project.create for the first push; the
+// sharing issue adds its share.* actions). It returns ErrGroupOwner for a
+// group share with Owner, which the database refuses too.
+func createShare(t tx, projectID uuid.UUID, kind string, subjectID uuid.UUID, role Role, by uuid.UUID) (ProjectShare, error) {
+	if !role.Valid() {
+		return ProjectShare{}, fmt.Errorf("core: a share with the unknown role %q", role)
+	}
+	switch kind {
+	case SubjectUser:
+	case SubjectGroup:
+		if role == RoleOwner {
+			return ProjectShare{}, ErrGroupOwner
+		}
+	default:
+		return ProjectShare{}, fmt.Errorf("core: a share with the unknown subject kind %q", kind)
+	}
+	sh := ProjectShare{ProjectID: projectID, SubjectKind: kind, SubjectID: subjectID, Role: role, CreatedBy: by}
+	if err := t.Create(&sh).Error; err != nil {
+		return ProjectShare{}, err
+	}
+	return sh, nil
+}

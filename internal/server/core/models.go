@@ -88,13 +88,19 @@ const (
 // ProjectShare gives a user or a group a role on a project. A project
 // always has at least one share with RoleOwner, and a share with
 // RoleOwner is always a user's.
+//
+// The database refuses a share with another kind or role, and a group's
+// share with Owner (acceptance criterion Roles of
+// https://github.com/nebari-dev/nebi/issues/737), whichever way it is
+// written. The last check sits on SubjectID because gorm takes one check
+// per field.
 type ProjectShare struct {
 	ProjectID uuid.UUID `gorm:"type:text;primaryKey"`
 	// SubjectKind is "user" or "group", and SubjectID the user's or the
 	// group's ID.
-	SubjectKind string    `gorm:"primaryKey"`
-	SubjectID   uuid.UUID `gorm:"type:text;primaryKey;index"`
-	Role        Role      `gorm:"not null"`
+	SubjectKind string    `gorm:"primaryKey;check:chk_project_shares_kind,subject_kind IN ('user', 'group')"`
+	SubjectID   uuid.UUID `gorm:"type:text;primaryKey;index;check:chk_project_shares_owner_is_user,subject_kind = 'user' OR role <> 'owner'"`
+	Role        Role      `gorm:"not null;check:chk_project_shares_role,role IN ('owner', 'edit', 'view')"`
 	CreatedBy   uuid.UUID `gorm:"type:text;not null"`
 	CreatedAt   time.Time
 }

@@ -19,6 +19,9 @@ var (
 	// invalid_parameter. Returned as an *InvalidParameterError, which says
 	// which parameter.
 	ErrInvalidParameter = errors.New("invalid parameter")
+	// ErrGroupOwner: a group cannot be given Owner, only a user can
+	// (assumption 19 of https://github.com/nebari-dev/nebi/issues/737).
+	ErrGroupOwner = errors.New("only a user can be given Owner, not a group")
 	// ErrInvalidClaims: the verified claims of a token cannot name a user,
 	// because the issuer or the subject is empty. A 401 unauthorized.
 	ErrInvalidClaims = errors.New("the token has no issuer or no subject")

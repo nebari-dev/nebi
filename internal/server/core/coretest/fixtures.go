@@ -68,3 +68,26 @@ func mustCreate(t testing.TB, db *gorm.DB, v any) {
 		t.Fatalf("inserting %T: %v", v, err)
 	}
 }
+
+// AddProject inserts a project with the name, created by createdBy. It
+// gives nobody a role on it: add shares with AddUserShare and
+// AddGroupShare.
+func AddProject(t testing.TB, db *gorm.DB, name string, createdBy core.User) core.Project {
+	t.Helper()
+	p := core.Project{ID: uuid.New(), CreatedBy: createdBy.ID, Name: name}
+	mustCreate(t, db, &p)
+	return p
+}
+
+// AddUserShare gives the user the role on the project.
+func AddUserShare(t testing.TB, db *gorm.DB, p core.Project, u core.User, role core.Role) {
+	t.Helper()
+	mustCreate(t, db, &core.ProjectShare{ProjectID: p.ID, SubjectKind: core.SubjectUser, SubjectID: u.ID, Role: role, CreatedBy: p.CreatedBy})
+}
+
+// AddGroupShare gives the group the role on the project. The role is
+// RoleEdit or RoleView: the database refuses a group share with Owner.
+func AddGroupShare(t testing.TB, db *gorm.DB, p core.Project, g core.Group, role core.Role) {
+	t.Helper()
+	mustCreate(t, db, &core.ProjectShare{ProjectID: p.ID, SubjectKind: core.SubjectGroup, SubjectID: g.ID, Role: role, CreatedBy: p.CreatedBy})
+}

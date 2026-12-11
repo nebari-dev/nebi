@@ -1,0 +1,230 @@
+// Package server is the client SDK for the nebi server this machine is
+// connected to (https://github.com/nebari-dev/nebi/issues/734): the one
+// connection, its tokens and every call the client makes to a nebi server.
+// Later parts add the copy of the server project list, import from a
+// server, and the links, push and pull of
+// https://github.com/nebari-dev/nebi/issues/733.
+//
+// Every call to a nebi server goes through the client generated from
+// internal/server/api/openapi.yaml, in the subpackage serverapi, over an
+// HTTP client that adds the stored token, refreshes it and keeps the
+// connection's AuthExpired and UnreachableSince up to date (see
+// Service.connected). No call to a server is written by hand.
+//
+// internal/client/server, the client API's HTTP server, has the same
+// package name. A file that imports both imports this package as
+// sdkserver:
+//
+//	sdkserver "github.com/nebari-dev/nebi/internal/client/sdk/server"
+//
+// The package reads no environment variable. The composition roots open
+// the secret store and pass it in, as they do for sdk/registry.
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/nebari-dev/nebi/internal/client/sdk/local"
+	"github.com/nebari-dev/nebi/internal/client/secrets"
+	"gorm.io/gorm"
+)
+
+// AuthKind is how the client authenticates to the server.
+type AuthKind string
+
+const (
+	// AuthNone: the server has authentication disabled.
+	AuthNone AuthKind = "none"
+	// AuthSignIn: device sign-in, with a refresh token.
+	AuthSignIn AuthKind = "oidc"
+	// AuthToken: an access token the caller passed in. It is never
+	// refreshed.
+	AuthToken AuthKind = "token"
+)
+
+// Connection is the server this machine is connected to. There is at most
+// one row. It holds no token: the tokens are in the secret store, under
+// secrets.ServerAccessKey and secrets.ServerRefreshKey of its ID.
+type Connection struct {
+	ID uuid.UUID `gorm:"type:text;primaryKey" json:"id"`
+	// URL is the server's base URL: scheme, host, optional port and
+	// optional path, with no trailing slash.
+	URL  string   `gorm:"not null" json:"url"`
+	Auth AuthKind `gorm:"not null" json:"auth"`
+	// Username and Email are who the server says the client is, as of
+	// VerifiedAt. Both are empty when Auth is AuthNone.
+	Username string `json:"username"`
+	Email    string `json:"email"`
+	// IssuerURL and ClientID are the identity provider settings the server
+	// published when the user signed in. They are needed to refresh.
+	// Empty unless Auth is AuthSignIn.
+	IssuerURL string `json:"-"`
+	ClientID  string `json:"-"`
+	// TokenExpiry is when the stored access token expires, when known.
+	TokenExpiry *time.Time `json:"token_expiry,omitempty"`
+	// AuthExpired is set when the server refused the stored credentials
+	// and they could not be refreshed. The user has to sign in again.
+	AuthExpired bool `gorm:"not null" json:"auth_expired"`
+	// UnreachableSince is set by a call that could not reach the server
+	// and cleared by the next call the server answers.
+	UnreachableSince *time.Time `json:"unreachable_since,omitempty"`
+	// ProjectsSyncedAt is the last time the whole server project list was
+	// read with success. Nil until the first refresh.
+	ProjectsSyncedAt *time.Time `json:"projects_synced_at,omitempty"`
+	ConnectedAt      time.Time  `json:"connected_at"`
+	VerifiedAt       time.Time  `json:"verified_at"`
+}
+
+// TableName keeps the client table apart from the server's tables.
+func (Connection) TableName() string { return "client_server_connections" }
+
+// SignedInAs is who the connection is signed in as, for "Signed in as" and
+// the client API's signed_in_as: Email when the server returned one,
+// Username otherwise. It is empty when Auth is AuthNone.
+func (c *Connection) SignedInAs() string {
+	if c.Auth == AuthNone {
+		return ""
+	}
+	if c.Email != "" {
+		return c.Email
+	}
+	return c.Username
+}
+
+// Migrate creates the client_server_connections table when it is missing.
+// It is idempotent.
+func Migrate(db *gorm.DB) error {
+	for _, model := range []any{&Connection{}} {
+		if db.Migrator().HasTable(model) {
+			continue
+		}
+		if err := db.Migrator().CreateTable(model); err != nil {
+			return fmt.Errorf("migrating client server tables: %w", err)
+		}
+	}
+	return nil
+}
+
+// Options configures a Service. DB and Secrets are required.
+type Options struct {
+	DB *gorm.DB
+	// Local is the project SDK over the same database. An import creates
+	// its project through it. Nothing in the connection needs it, so it
+	// may be nil until the parts that import are built. sdk/local does not
+	// import this package.
+	Local *local.Service
+	// Secrets keeps the connection's tokens, under secrets.ServerAccessKey
+	// and secrets.ServerRefreshKey of the connection's ID. The composition
+	// roots pass the store secrets.OpenLazily opens; tests pass a
+	// secrets.MemoryStore.
+	Secrets secrets.Store
+	// HTTPClient is used for every call to the server and the identity
+	// provider. Nil uses a client with a timeout of DefaultHTTPTimeout.
+	HTTPClient *http.Client
+	// Now is the clock. Nil uses time.Now.
+	Now func() time.Time
+}
+
+// DefaultHTTPTimeout is the timeout of the HTTP client a Service uses when
+// Options.HTTPClient is nil.
+const DefaultHTTPTimeout = time.Minute
+
+// Service is the server SDK.
+type Service struct {
+	db      *gorm.DB
+	local   *local.Service
+	secrets secrets.Store
+	http    *http.Client
+	now     func() time.Time
+
+	// maxResponseBytes caps the body of every response from a server.
+	maxResponseBytes int64
+
+	// connMu serializes the operations that write the connection row and
+	// its tokens: connecting, a sign-in that stores its connection, and
+	// disconnecting.
+	connMu sync.Mutex
+
+	// credMu guards cred, and is held for a whole refresh, so parallel
+	// requests share one refresh.
+	credMu sync.Mutex
+	cred   *credentials
+
+	// stateMu guards state, and is held while it is written to the row.
+	stateMu sync.Mutex
+	state   *connState
+
+	// signInMu guards signIn, the one pending sign-in.
+	signInMu sync.Mutex
+	signIn   *pendingSignIn
+
+	// The two seams of the server project list, a later part of
+	// https://github.com/nebari-dev/nebi/issues/734. New sets them to the
+	// methods emptyProjectCopy and refreshProjectsAfterConnect, which that
+	// part fills in; they are fields only so tests can see when they run.
+	emptyProjects   func(tx *gorm.DB) error
+	refreshProjects func(ctx context.Context) error
+}
+
+// New returns a Service. Its tables must exist; see Migrate.
+func New(opts Options) (*Service, error) {
+	switch {
+	case opts.DB == nil:
+		return nil, errors.New("server: Options.DB is required")
+	case opts.Secrets == nil:
+		return nil, errors.New("server: Options.Secrets is required")
+	}
+	httpClient := opts.HTTPClient
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: DefaultHTTPTimeout}
+	}
+	now := opts.Now
+	if now == nil {
+		now = time.Now
+	}
+	s := &Service{
+		db:               opts.DB,
+		local:            opts.Local,
+		secrets:          opts.Secrets,
+		http:             httpClient,
+		now:              now,
+		maxResponseBytes: defaultMaxResponseBytes,
+	}
+	s.emptyProjects = s.emptyProjectCopy
+	s.refreshProjects = s.refreshProjectsAfterConnect
+	return s, nil
+}
+
+// SecretStoreKind is the Kind of the secret store the tokens are kept in,
+// which GET /api/v1/server reports as secret_store.
+func (s *Service) SecretStoreKind() string { return s.secrets.Kind() }
+
+// emptyProjectCopy empties this machine's copy of the server project list
+// (client_server_projects). It runs inside tx, the transaction that
+// replaces or deletes the connection, so the copy never outlives the
+// connection it was read through: the list belongs to one user on one
+// server (assumption 37 of https://github.com/nebari-dev/nebi/issues/734).
+//
+// The copy is a later part of that issue, which fills this in. The
+// connection's ProjectsSyncedAt goes with the row it is on.
+func (s *Service) emptyProjectCopy(tx *gorm.DB) error {
+	_ = tx
+	return nil
+}
+
+// refreshProjectsAfterConnect refreshes the copy of the server project
+// list after a successful Connect or sign-in, which then succeeds whatever
+// this returns.
+//
+// The list is a later part of https://github.com/nebari-dev/nebi/issues/734,
+// which fills this in with RefreshServerProjects.
+func (s *Service) refreshProjectsAfterConnect(ctx context.Context) error {
+	_ = ctx
+	return nil
+}

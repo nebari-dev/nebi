@@ -1,0 +1,408 @@
+package server
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/nebari-dev/nebi/internal/client/secrets"
+	"github.com/nebari-dev/nebi/internal/server/api/apigen"
+	"github.com/nebari-dev/nebi/internal/server/api/apitest"
+)
+
+func TestRefreshExpiringToken(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	ctx := ctxT(t)
+	ts := newTestServer(t, apigen.AuthTypeOIDC)
+	conn := h.signIn(ts)
+	access0, _ := h.store.Stored(secrets.ServerAccessKey(conn.ID))
+	refresh0, _ := h.store.Stored(secrets.ServerRefreshKey(conn.ID))
+	h.net.reset()
+
+	// Well before the expiry the token is used as it is.
+	h.clock.Advance(4 * time.Minute)
+	if _, err := h.svc.Verify(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := h.net.count(ts.idpHost(), ""); n != 0 {
+		t.Fatalf("the identity provider was asked %d times before the token was expiring", n)
+	}
+	if got := ts.lastAuthorization(); got != "Bearer "+access0 {
+		t.Fatal("the stored token was not sent")
+	}
+
+	// Within the margin before the expiry it is refreshed, and the rotated
+	// refresh token is saved.
+	h.clock.Advance(50 * time.Second)
+	if _, err := h.svc.Verify(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := h.net.count(ts.idpHost(), "/token"); n != 1 {
+		t.Fatalf("%d refreshes, want 1", n)
+	}
+	access1, _ := h.store.Stored(secrets.ServerAccessKey(conn.ID))
+	refresh1, _ := h.store.Stored(secrets.ServerRefreshKey(conn.ID))
+	if access1 == access0 || refresh1 == refresh0 || refresh1 == "" {
+		t.Fatal("the refreshed tokens were not saved")
+	}
+	if got := ts.lastAuthorization(); got != "Bearer "+access1 {
+		t.Error("the refreshed token was not sent")
+	}
+	if want := h.clock.Now().Add(5 * time.Minute); !timePtrEqual(h.row().TokenExpiry, &want) {
+		t.Errorf("TokenExpiry = %v, want %v", h.row().TokenExpiry, want)
+	}
+
+	// Another process reads the saved tokens, and refreshes with the
+	// rotated refresh token, which the provider still accepts.
+	other := h.newService()
+	h.clock.Advance(6 * time.Minute)
+	if _, err := other.Verify(ctx); err != nil {
+		t.Fatalf("Verify in a new process with the saved refresh token: %v", err)
+	}
+	if h.row().AuthExpired {
+		t.Error("AuthExpired is set")
+	}
+}
+
+// TestParallelRequestsShareOneRefresh: requests that run while the token is
+// expiring cause exactly one refresh.
+func TestParallelRequestsShareOneRefresh(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	ctx := ctxT(t)
+	ts := newTestServer(t, apigen.AuthTypeOIDC)
+	h.signIn(ts)
+	h.net.reset()
+	h.clock.Advance(5 * time.Minute)
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := h.svc.Verify(ctx); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if n := h.net.count(ts.idpHost(), "/token"); n != 1 {
+		t.Errorf("%d refreshes for 8 parallel requests, want 1", n)
+	}
+	if n := h.net.count(ts.host(), "/api/v1/auth/me"); n != 8 {
+		t.Errorf("%d requests reached the server, want 8", n)
+	}
+}
+
+// TestRefusedRefreshExpires: a refresh the identity provider refuses sets
+// AuthExpired and returns ErrAuthExpired, and keeps the connection and its
+// URL.
+func TestRefusedRefreshExpires(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	ctx := ctxT(t)
+	ts := newTestServer(t, apigen.AuthTypeOIDC)
+	conn := h.signIn(ts)
+	// The refresh token was revoked: the provider does not know it.
+	if err := h.store.Set(secrets.ServerRefreshKey(conn.ID), "revoked-refresh-token"); err != nil {
+		t.Fatal(err)
+	}
+	svc := h.newService()
+	h.clock.Advance(5 * time.Minute)
+	h.net.reset()
+
+	_, err := svc.Verify(ctx)
+	mustErr(t, err, ErrAuthExpired)
+	row := h.row()
+	if !row.AuthExpired || row.ID != conn.ID || row.URL != conn.URL || row.UnreachableSince != nil {
+		t.Errorf("after a refused refresh: %+v", row)
+	}
+	if n := h.net.count(ts.host(), ""); n != 0 {
+		t.Errorf("the server was asked %d times with an expiring token", n)
+	}
+	// The refusal is remembered: the next call does not ask again.
+	h.net.reset()
+	_, err = svc.Verify(ctx)
+	mustErr(t, err, ErrAuthExpired)
+	if n := h.net.count(ts.idpHost(), "/token"); n != 0 {
+		t.Errorf("the refused refresh token was sent again %d times", n)
+	}
+	got, err := svc.GetConnection(ctx)
+	if err != nil || !got.AuthExpired {
+		t.Errorf("GetConnection = %s, %v", describe(got), err)
+	}
+
+	// Signing in again clears it.
+	h.svc = svc
+	if conn := h.signIn(ts); conn.AuthExpired {
+		t.Error("AuthExpired is still set after signing in again")
+	}
+}
+
+// TestSignedInRefusedTokenIsRefreshed: a signed-in connection whose token
+// the server refuses refreshes once and sends the request again.
+func TestSignedInRefusedTokenIsRefreshed(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	ctx := ctxT(t)
+	ts := newTestServer(t, apigen.AuthTypeOIDC)
+	conn := h.signIn(ts)
+	access0, _ := h.store.Stored(secrets.ServerAccessKey(conn.ID))
+	ts.revoke(access0)
+	h.net.reset()
+
+	if _, err := h.svc.Verify(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := h.net.count(ts.idpHost(), "/token"); n != 1 {
+		t.Errorf("%d refreshes, want 1", n)
+	}
+	if n := h.net.count(ts.host(), "/api/v1/auth/me"); n != 2 {
+		t.Errorf("%d requests, want the refused one and its retry", n)
+	}
+	if h.row().AuthExpired {
+		t.Error("AuthExpired is set after a successful retry")
+	}
+
+	// When the refreshed token is refused too, the credentials have expired.
+	ts.answer(func(w http.ResponseWriter, _ *http.Request) {
+		apitest.WriteError(w, http.StatusUnauthorized, apigen.ErrorCodeUnauthorized, "no", nil)
+	})
+	_, err := h.svc.Verify(ctx)
+	mustErr(t, err, ErrAuthExpired)
+	if !h.row().AuthExpired {
+		t.Error("AuthExpired is not set")
+	}
+}
+
+// TestTokenConnection401Expires: a token connection is never refreshed, and
+// a 401 sets AuthExpired.
+func TestTokenConnection401Expires(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	ctx := ctxT(t)
+	ts := newTestServer(t, apigen.AuthTypeOIDC)
+	token := ts.idp.Token(alice)
+	if _, err := h.svc.Connect(ctx, ConnectRequest{URL: ts.URL(), Token: token}); err != nil {
+		t.Fatal(err)
+	}
+	h.net.reset()
+
+	// Past the token's expiry by the client's clock, the token is still
+	// sent as it is: the server decides.
+	h.clock.Advance(time.Hour)
+	if _, err := h.svc.Verify(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := ts.lastAuthorization(); got != "Bearer "+token {
+		t.Error("the token was not sent as it is")
+	}
+
+	ts.revoke(token)
+	_, err := h.svc.Verify(ctx)
+	mustErr(t, err, ErrAuthExpired)
+	if row := h.row(); !row.AuthExpired || row.UnreachableSince != nil {
+		t.Errorf("after a 401: %+v", row)
+	}
+	if n := h.net.count(ts.idpHost(), ""); n != 0 {
+		t.Errorf("a token connection asked the identity provider %d times", n)
+	}
+
+	// A 401 in the body of a server at the head of PR 599 is the same.
+	ts.answer(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":"invalid or expired token"}`))
+	})
+	_, err = h.svc.Verify(ctx)
+	mustErr(t, err, ErrAuthExpired)
+
+	// A 2xx clears it.
+	ts.answer(nil)
+	if _, err := h.svc.Connect(ctx, ConnectRequest{URL: ts.URL(), Token: ts.idp.Token(alice)}); err != nil {
+		t.Fatal(err)
+	}
+	h.db.Model(&Connection{}).Where("1 = 1").Update("auth_expired", true)
+	if _, err := h.svc.Verify(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if h.row().AuthExpired {
+		t.Error("AuthExpired is still set after the server accepted the token")
+	}
+}
+
+// TestUnreachable: a server that cannot be reached sets UnreachableSince and
+// not AuthExpired, and the next answer, with any status, clears it.
+func TestUnreachable(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	ctx := ctxT(t)
+	ts := newTestServer(t, apigen.AuthTypeOIDC)
+	h.signIn(ts)
+	since := h.clock.Now()
+
+	ts.down.Store(true)
+	_, err := h.svc.Verify(ctx)
+	mustErr(t, err, ErrUnreachable)
+	if !strings.Contains(err.Error(), ts.host()) {
+		t.Errorf("message %q does not name the host", err)
+	}
+	row := h.row()
+	if row.UnreachableSince == nil || !row.UnreachableSince.Equal(since) || row.AuthExpired {
+		t.Fatalf("after an unreachable server: %+v", row)
+	}
+	// A later failure keeps the first time.
+	h.clock.Advance(time.Minute)
+	_, err = h.svc.Verify(ctx)
+	mustErr(t, err, ErrUnreachable)
+	if got := h.row().UnreachableSince; got == nil || !got.Equal(since) {
+		t.Errorf("UnreachableSince = %v, want %v", got, since)
+	}
+	// A proxy that cannot reach the server answers 503 with a body that is
+	// not the server's.
+	ts.down.Store(false)
+	ts.answer(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "<html>Service Unavailable</html>", http.StatusServiceUnavailable)
+	})
+	_, err = h.svc.Verify(ctx)
+	mustErr(t, err, ErrUnreachable)
+	if got := h.row().UnreachableSince; got == nil || !got.Equal(since) {
+		t.Errorf("UnreachableSince = %v after a 503, want %v", got, since)
+	}
+
+	// An answer with an error status clears it.
+	ts.answer(func(w http.ResponseWriter, _ *http.Request) {
+		apitest.WriteError(w, http.StatusInternalServerError, apigen.ErrorCodeInternalError, "boom", nil)
+	})
+	_, err = h.svc.Verify(ctx)
+	var serverErr *ServerError
+	if !errors.As(err, &serverErr) || serverErr.Status != 500 || serverErr.Code != "internal_error" {
+		t.Fatalf("got %v, want a ServerError 500 internal_error", err)
+	}
+	if row := h.row(); row.UnreachableSince != nil || row.AuthExpired {
+		t.Errorf("after an answer: %+v", row)
+	}
+
+	// The identity provider that cannot be reached during a refresh is
+	// unreachable too, and not expired.
+	ts.answer(nil)
+	ts.idp.Close()
+	h.clock.Advance(5 * time.Minute)
+	_, err = h.svc.Verify(ctx)
+	mustErr(t, err, ErrUnreachable)
+	if row := h.row(); row.UnreachableSince == nil || row.AuthExpired {
+		t.Errorf("after an unreachable identity provider: %+v", row)
+	}
+}
+
+// TestErrorBodyFallback: the code of an error is taken from the status when
+// the body is not the server's error shape.
+func TestErrorBodyFallback(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	ctx := ctxT(t)
+	ts := newTestServer(t, apigen.AuthTypeNone)
+	if _, err := h.svc.Connect(ctx, ConnectRequest{URL: ts.URL()}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := h.svc.connected(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name        string
+		status      int
+		contentType string
+		body        string
+		code        string
+	}{
+		{"html 404", 404, "text/html", "<html>Not Found</html>", "not_found"},
+		{"599 shape 403", 403, "application/json", `{"error":"forbidden"}`, "forbidden"},
+		{"empty 418", 418, "", "", ""},
+		{"server shape", 404, "application/json", `{"error":{"code":"not_found","message":"no project","details":{"id":"x"}}}`, "not_found"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts.answer(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.contentType != "" {
+					w.Header().Set("Content-Type", tc.contentType)
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			})
+			resp, err := c.api.GetProjectWithResponse(ctx, "0b6e5d8a-0f5c-4c55-8d0e-3c6f7e2a9b10")
+			err = c.check(resp, err)
+			var serverErr *ServerError
+			if !errors.As(err, &serverErr) || serverErr.Status != tc.status || serverErr.Code != tc.code {
+				t.Fatalf("got %v, want a ServerError %d %q", err, tc.status, tc.code)
+			}
+			if tc.name == "server shape" && serverErr.Details["id"] != "x" {
+				t.Errorf("details = %v", serverErr.Details)
+			}
+		})
+	}
+	ts.answer(nil)
+}
+
+// TestResponseSizeLimit: a body over the limit is refused.
+func TestResponseSizeLimit(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	ctx := ctxT(t)
+	ts := newTestServer(t, apigen.AuthTypeNone)
+	if _, err := h.svc.Connect(ctx, ConnectRequest{URL: ts.URL()}); err != nil {
+		t.Fatal(err)
+	}
+	h.svc.maxResponseBytes = 64
+	ts.answer(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"x","username":"` + strings.Repeat("a", 1000) + `","email":"","avatar_url":"","admin":true}`))
+	})
+	_, err := h.svc.Verify(ctx)
+	mustErr(t, err, ErrUnsupportedServer)
+	mustErr(t, err, errResponseTooLarge)
+
+	// A body of exactly the limit is read.
+	body := `{"id":"x","username":"anonymous","email":"","admin":true}`
+	h.svc.maxResponseBytes = int64(len(body))
+	ts.answer(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body))
+	})
+	if _, err := h.svc.Verify(ctx); err != nil {
+		t.Fatalf("a body of exactly the limit: %v", err)
+	}
+}
+
+// TestMissingTokensExpire: a connection whose tokens are not in the store
+// (NEBI_SECRETS_KEY changed, for example) reads as expired.
+func TestMissingTokensExpire(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	ctx := ctxT(t)
+	ts := newTestServer(t, apigen.AuthTypeOIDC)
+	conn, err := h.svc.Connect(ctx, ConnectRequest{URL: ts.URL(), Token: ts.idp.Token(alice)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.Delete(secrets.ServerAccessKey(conn.ID)); err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.newService().Verify(ctx)
+	mustErr(t, err, ErrAuthExpired)
+	if !h.row().AuthExpired {
+		t.Error("AuthExpired is not set")
+	}
+
+	// A store that cannot be read is its own error, and expires nothing.
+	h.db.Model(&Connection{}).Where("1 = 1").Update("auth_expired", false)
+	h.store.FailGet(errStoreBroken)
+	_, err = h.newService().Verify(ctx)
+	mustErr(t, err, secrets.ErrSecretStore)
+	if h.row().AuthExpired {
+		t.Error("a store that cannot be read set AuthExpired")
+	}
+}

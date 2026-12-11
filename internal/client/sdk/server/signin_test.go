@@ -1,0 +1,221 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/nebari-dev/nebi/internal/server/api/apigen"
+	"github.com/nebari-dev/nebi/internal/server/api/apitest"
+)
+
+func TestSignInOneAtATime(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	ctx := ctxT(t)
+	ts := newTestServer(t, apigen.AuthTypeOIDC)
+
+	first, err := h.svc.StartSignIn(ctx, ts.URL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.UserCode == "" || first.VerificationURI == "" || first.VerificationURIComplete == "" {
+		t.Errorf("sign-in = %+v", first)
+	}
+	// authtest's codes expire after 600 seconds.
+	if d := first.ExpiresAt.Sub(h.clock.Now()); d < 590*time.Second || d > 600*time.Second {
+		t.Errorf("ExpiresAt is %v after the service's now, want about 600s", d)
+	}
+	second, err := h.svc.StartSignIn(ctx, ts.URL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.ID == first.ID || second.UserCode == first.UserCode {
+		t.Fatal("the second sign-in is the first one")
+	}
+	// The first one was dropped: waiting for it, or approving its code,
+	// stores nothing.
+	_, err = h.svc.WaitSignIn(ctx, first.ID)
+	mustErr(t, err, ErrSignInNotFound)
+	if err := ts.idp.ApproveDevice(first.UserCode, alice); err != nil {
+		t.Fatal(err)
+	}
+	if err := ts.idp.ApproveDevice(second.UserCode, alice); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := h.svc.WaitSignIn(ctx, second.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.row().ID != conn.ID {
+		t.Error("the second sign-in did not store its connection")
+	}
+	// A finished sign-in keeps its outcome.
+	again, err := h.svc.WaitSignIn(ctx, second.ID)
+	if err != nil || again.ID != conn.ID {
+		t.Errorf("WaitSignIn again = %s, %v", describe(again), err)
+	}
+	_, err = h.svc.WaitSignIn(ctx, uuid.New())
+	mustErr(t, err, ErrSignInNotFound)
+}
+
+func TestWaitSignInAgainAfterContextEnds(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	ts := newTestServer(t, apigen.AuthTypeOIDC)
+	signIn, err := h.svc.StartSignIn(ctxT(t), ts.URL())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// An ended context asks without waiting.
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = h.svc.WaitSignIn(ended, signIn.ID)
+	mustErr(t, err, context.Canceled)
+
+	short, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	_, err = h.svc.WaitSignIn(short, signIn.ID)
+	mustErr(t, err, context.DeadlineExceeded)
+	h.assertNothingStored()
+
+	if err := ts.idp.ApproveDevice(signIn.UserCode, alice); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := h.svc.WaitSignIn(ctxT(t), signIn.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if conn.Auth != AuthSignIn || h.row().ID != conn.ID {
+		t.Errorf("connection = %s", describe(conn))
+	}
+}
+
+func TestCancelSignIn(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	ctx := ctxT(t)
+	ts := newTestServer(t, apigen.AuthTypeOIDC)
+	signIn, err := h.svc.StartSignIn(ctx, ts.URL())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	waited := make(chan error, 1)
+	go func() {
+		_, err := h.svc.WaitSignIn(ctx, signIn.ID)
+		waited <- err
+	}()
+	if err := h.svc.CancelSignIn(ctx, signIn.ID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-waited:
+		mustErr(t, err, ErrSignInNotFound)
+	case <-ctx.Done():
+		t.Fatal("a waiter was not released by the cancel")
+	}
+	_, err = h.svc.WaitSignIn(ctx, signIn.ID)
+	mustErr(t, err, ErrSignInNotFound)
+	mustErr(t, h.svc.CancelSignIn(ctx, signIn.ID), ErrSignInNotFound)
+
+	// Approving the dropped code afterwards stores nothing.
+	if err := ts.idp.ApproveDevice(signIn.UserCode, alice); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1500 * time.Millisecond) // longer than one poll interval
+	h.assertNothingStored()
+}
+
+func TestSignInDenied(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	ctx := ctxT(t)
+	ts := newTestServer(t, apigen.AuthTypeOIDC)
+	signIn, err := h.svc.StartSignIn(ctx, ts.URL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ts.idp.DenyDevice(signIn.UserCode); err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.svc.WaitSignIn(ctx, signIn.ID)
+	mustErr(t, err, ErrSignInDenied)
+	h.assertNothingStored()
+}
+
+func TestSignInExpired(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	ctx := ctxT(t)
+	// An identity provider whose codes have expired by the first poll.
+	var idp *httptest.Server
+	idp = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"issuer":                        idp.URL,
+				"authorization_endpoint":        idp.URL + "/auth",
+				"token_endpoint":                idp.URL + "/token",
+				"device_authorization_endpoint": idp.URL + "/device",
+				"jwks_uri":                      idp.URL + "/keys",
+			})
+		case "/device":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"device_code": "dc", "user_code": "CODE", "verification_uri": idp.URL + "/activate",
+				"expires_in": 600, "interval": 1,
+			})
+		case "/token":
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "expired_token"})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(idp.Close)
+	srv := apitest.NewServer(t, &apitest.Stub{
+		GetAuthConfigFunc: func(context.Context, apigen.GetAuthConfigRequestObject) (apigen.GetAuthConfigResponseObject, error) {
+			return apigen.GetAuthConfig200JSONResponse{Type: apigen.AuthTypeOIDC, IssuerURL: idp.URL, ClientID: testClientID}, nil
+		},
+	})
+
+	signIn, err := h.svc.StartSignIn(ctx, srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.svc.WaitSignIn(ctx, signIn.ID)
+	mustErr(t, err, ErrSignInExpired)
+	h.assertNothingStored()
+}
+
+// TestSignInServerRefusesToken: a sign-in whose token the server refuses
+// stores nothing.
+func TestSignInServerRefusesToken(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	ctx := ctxT(t)
+	ts := newTestServer(t, apigen.AuthTypeOIDC)
+	signIn, err := h.svc.StartSignIn(ctx, ts.URL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts.answer(func(w http.ResponseWriter, r *http.Request) {
+		apitest.WriteError(w, http.StatusUnauthorized, apigen.ErrorCodeUnauthorized, "no", nil)
+	})
+	if err := ts.idp.ApproveDevice(signIn.UserCode, alice); err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.svc.WaitSignIn(ctx, signIn.ID)
+	if !errors.Is(err, ErrAuthFailed) {
+		t.Fatalf("got %v, want ErrAuthFailed", err)
+	}
+	h.assertNothingStored()
+}

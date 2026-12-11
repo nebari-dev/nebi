@@ -1,0 +1,650 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/nebari-dev/nebi/internal/client/sdk/server/serverapi"
+	"github.com/nebari-dev/nebi/internal/client/secrets"
+	"github.com/nebari-dev/nebi/internal/oidcclient"
+	"golang.org/x/oauth2"
+	"gorm.io/gorm"
+)
+
+const (
+	// defaultMaxResponseBytes caps the body of a response from a server.
+	// The largest a later part reads is a version with its pixi.toml and
+	// pixi.lock, which a server caps at 1 MiB and 16 MiB.
+	defaultMaxResponseBytes = 64 << 20
+	// refreshMargin is how long before its expiry a signed-in connection's
+	// access token is refreshed.
+	refreshMargin = 30 * time.Second
+)
+
+// errResponseTooLarge is returned by a read past the size limit of a
+// response.
+var errResponseTooLarge = errors.New("the response is larger than the client accepts")
+
+// apiClient is the generated client for one server, with the mapping of
+// its answers to this package's errors. Get one with Service.connected for
+// the stored connection, and run every call's result through check or
+// decoded:
+//
+//	c, err := s.connected(ctx)
+//	if err != nil {
+//		return err
+//	}
+//	resp, err := c.api.GetCurrentUserWithResponse(ctx)
+//	user, err := decoded(c, resp, err, func() *serverapi.CurrentUser { return resp.JSON200 })
+type apiClient struct {
+	api *serverapi.ClientWithResponses
+	// host is the server's normalized host, the only part of its URL an
+	// error names.
+	host string
+	// conn is the stored connection the client is for, as it was read.
+	// Nil for a client of Probe, Connect or a sign-in, which keeps no
+	// state.
+	conn *Connection
+	// unauthorized is the error a 401 is: ErrAuthExpired for the stored
+	// connection, ErrAuthFailed for credentials being tried.
+	unauthorized error
+}
+
+// connected returns a client for the stored connection. It reads the
+// database, and the secret store the first time a connection is used in
+// this process, and makes no network call. It returns ErrNotConnected when
+// there is no connection, ErrAuthExpired when its tokens are not in the
+// store, and the store's errors.
+//
+// Every request of the client carries the access token. A signed-in
+// connection's token is refreshed shortly before it expires, once for all
+// the requests that need it, and a rotated refresh token is saved. A
+// token connection's is never refreshed. The client keeps the connection's
+// AuthExpired and UnreachableSince up to date:
+//
+//   - A refresh the identity provider refuses, and a 401 the server gives
+//     after a refresh (or at all, for a token connection), set AuthExpired;
+//     the call returns ErrAuthExpired. Any 2xx clears it.
+//   - A request that cannot reach the server, or the identity provider, or
+//     that the server answers 502, 503 or 504, sets UnreachableSince if it
+//     is not set; the call returns ErrUnreachable. Any other answer clears
+//     it. ErrUnreachable never sets AuthExpired.
+//
+// Run the result of each call through check or decoded, which turn it into
+// this package's errors.
+func (s *Service) connected(ctx context.Context) (*apiClient, error) {
+	conn, err := readConnection(s.db.WithContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	u, err := normalizeURL(conn.URL)
+	if err != nil {
+		return nil, fmt.Errorf("the stored connection: %w", err)
+	}
+	if conn.Auth != AuthNone {
+		s.credMu.Lock()
+		_, err := s.loadCredentialsLocked(ctx, conn, u.Host())
+		s.credMu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return s.newAPIClient(u, &doer{s: s, host: u.Host(), conn: conn}, conn, ErrAuthExpired)
+}
+
+// candidate returns a client for a server that is not the stored
+// connection, which sends token ("" for none) and keeps no state. A 401 is
+// ErrAuthFailed.
+func (s *Service) candidate(u serverURL, token string) (*apiClient, error) {
+	return s.newAPIClient(u, &doer{s: s, host: u.Host(), token: token}, nil, ErrAuthFailed)
+}
+
+func (s *Service) newAPIClient(u serverURL, d *doer, conn *Connection, unauthorized error) (*apiClient, error) {
+	api, err := serverapi.NewClientWithResponses(u.APIBase(), serverapi.WithHTTPClient(d))
+	if err != nil {
+		return nil, fmt.Errorf("building the server client for %s: %w", u.Host(), err)
+	}
+	return &apiClient{api: api, host: u.Host(), conn: conn, unauthorized: unauthorized}, nil
+}
+
+// response is what every generated response has.
+type response interface {
+	StatusCode() int
+	GetBody() []byte
+}
+
+// check turns the result of a generated call into this package's errors.
+// It is the one place that does, for every call:
+//
+//   - An error the HTTP client returned is passed on: it already is
+//     ErrUnreachable, ErrAuthExpired, a secret store error or the caller's
+//     context's error. Any other error is a body the generated code could
+//     not read, which is ErrUnsupportedServer.
+//   - 2xx is nil. 401 is c.unauthorized. 502, 503 and 504 are
+//     ErrUnreachable. Any other status is ErrUnsupportedServer below 400
+//     and a *ServerError from 400 up, with the code from the server's body,
+//     or from the status when the body is not the server's error shape
+//     (https://github.com/nebari-dev/nebi/issues/737, "Error format").
+func (c *apiClient) check(resp response, err error) error {
+	if err != nil {
+		return c.callError(err)
+	}
+	status := resp.StatusCode()
+	switch {
+	case status >= 200 && status < 300:
+		return nil
+	case status == http.StatusUnauthorized:
+		return fmt.Errorf("%w: %s", c.unauthorized, c.host)
+	case unavailable(status):
+		return fmt.Errorf("%w: %s answered %d", ErrUnreachable, c.host, status)
+	case status < 400:
+		return fmt.Errorf("%w: %s answered %d", ErrUnsupportedServer, c.host, status)
+	}
+	code, details := errorCode(status, resp.GetBody())
+	return &ServerError{Host: c.host, Status: status, Code: code, Details: details}
+}
+
+// decoded is check for a call whose success has a JSON body: get returns
+// it, and a success without one is ErrUnsupportedServer.
+func decoded[T any](c *apiClient, resp response, err error, get func() *T) (*T, error) {
+	if err := c.check(resp, err); err != nil {
+		return nil, err
+	}
+	if v := get(); v != nil {
+		return v, nil
+	}
+	return nil, fmt.Errorf("%w: %s did not answer in the shape the API defines", ErrUnsupportedServer, c.host)
+}
+
+func (c *apiClient) callError(err error) error {
+	for _, known := range []error{
+		ErrUnreachable, ErrUnsupportedServer, ErrAuthExpired, ErrAuthFailed, ErrNotConnected,
+		secrets.ErrSecretStore, secrets.ErrNoSecretStore, secrets.ErrSecretKey,
+		context.Canceled, context.DeadlineExceeded,
+	} {
+		if errors.Is(err, known) {
+			return err
+		}
+	}
+	if errors.Is(err, errResponseTooLarge) {
+		return fmt.Errorf("%w: %s: %w", ErrUnsupportedServer, c.host, errResponseTooLarge)
+	}
+	return fmt.Errorf("%w: %s answered with a body the client cannot read", ErrUnsupportedServer, c.host)
+}
+
+// unavailable reports whether a status says that the server could not be
+// reached: a proxy that cannot reach it, or a server that is not ready.
+func unavailable(status int) bool {
+	return status == http.StatusBadGateway || status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout
+}
+
+// statusCodes are the codes of the server's error shape that a status
+// stands for, used when a body is not in that shape. 503 is left out: it
+// is ErrUnreachable whatever the body says.
+var statusCodes = map[int]serverapi.ErrorCode{
+	http.StatusBadRequest:            serverapi.ErrorCodeInvalidBody,
+	http.StatusUnauthorized:          serverapi.ErrorCodeUnauthorized,
+	http.StatusForbidden:             serverapi.ErrorCodeForbidden,
+	http.StatusNotFound:              serverapi.ErrorCodeNotFound,
+	http.StatusMethodNotAllowed:      serverapi.ErrorCodeMethodNotAllowed,
+	http.StatusRequestEntityTooLarge: serverapi.ErrorCodeBodyTooLarge,
+	http.StatusUnprocessableEntity:   serverapi.ErrorCodeInvalidParameter,
+	http.StatusInternalServerError:   serverapi.ErrorCodeInternalError,
+	http.StatusNotImplemented:        serverapi.ErrorCodeNotImplemented,
+}
+
+// errorCode returns the code and details of an error body in the server's
+// shape, or the code status stands for and no details.
+func errorCode(status int, body []byte) (string, map[string]any) {
+	if e, ok := parseErrorBody(body); ok {
+		return string(e.Error.Code), e.Error.Details
+	}
+	return string(statusCodes[status]), nil
+}
+
+// parseErrorBody reads body as the server's error shape, which has a code.
+func parseErrorBody(body []byte) (*serverapi.ErrorResponse, bool) {
+	var e serverapi.ErrorResponse
+	if err := json.Unmarshal(body, &e); err != nil || e.Error.Code == "" {
+		return nil, false
+	}
+	return &e, true
+}
+
+// doer is the HTTP client the generated client is given. For the stored
+// connection (conn set) it adds the access token, refreshes it and keeps
+// the connection's state; see Service.connected. For a candidate it sends
+// token and keeps nothing. Either way it caps the size of a response, and
+// hides an error body that is not the server's shape from the generated
+// code, which would fail on it, so check can take the code from the status.
+type doer struct {
+	s    *Service
+	host string
+	conn *Connection
+	// token is a candidate's token, "" for none.
+	token string
+}
+
+// Do implements serverapi.HttpRequestDoer.
+func (d *doer) Do(req *http.Request) (*http.Response, error) {
+	ctx := req.Context()
+	token, err := d.accessToken(ctx, "")
+	if err != nil {
+		return nil, d.failed(ctx, err)
+	}
+	resp, err := d.send(req, req.Body, token)
+	if err != nil {
+		return nil, d.failed(ctx, err)
+	}
+	// A signed-in connection whose token the server refuses gets one
+	// refresh, and the request is sent again, when it can be. Parallel
+	// requests refused the same token share the refresh.
+	replayable := req.Body == nil || req.Body == http.NoBody || req.GetBody != nil
+	if resp.StatusCode == http.StatusUnauthorized && d.conn != nil && d.conn.Auth == AuthSignIn && replayable {
+		drain(resp)
+		token, err = d.accessToken(ctx, token)
+		if err != nil {
+			return nil, d.failed(ctx, err)
+		}
+		var body io.ReadCloser
+		if req.GetBody != nil {
+			if body, err = req.GetBody(); err != nil {
+				return nil, err
+			}
+		}
+		if resp, err = d.send(req, body, token); err != nil {
+			return nil, d.failed(ctx, err)
+		}
+	}
+	d.answered(ctx, resp.StatusCode)
+	return d.limit(resp), nil
+}
+
+// accessToken returns the token to send. rejected is a token the server
+// just refused, which forces a refresh unless another request already
+// replaced it.
+func (d *doer) accessToken(ctx context.Context, rejected string) (string, error) {
+	if d.conn == nil {
+		return d.token, nil
+	}
+	if d.conn.Auth == AuthNone {
+		return "", nil
+	}
+	return d.s.token(ctx, d.conn, d.host, rejected)
+}
+
+func (d *doer) send(req *http.Request, body io.ReadCloser, token string) (*http.Response, error) {
+	r := req.Clone(req.Context())
+	r.Body = body
+	if token != "" {
+		r.Header.Set("Authorization", "Bearer "+token)
+	}
+	return d.s.http.Do(r)
+}
+
+// failed turns the error of a request into this package's errors, and
+// records an unreachable server. The caller's context ending is its own
+// error, and records nothing.
+func (d *doer) failed(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		err = fmt.Errorf("%w: %s: %w", ErrUnreachable, d.host, urlErr.Err)
+	}
+	if d.conn != nil && errors.Is(err, ErrUnreachable) {
+		d.s.markUnreachable(ctx, d.conn)
+	}
+	return err
+}
+
+// answered records what an answer says about the stored connection.
+func (d *doer) answered(ctx context.Context, status int) {
+	if d.conn == nil {
+		return
+	}
+	if unavailable(status) {
+		d.s.markUnreachable(ctx, d.conn)
+		return
+	}
+	d.s.markAnswered(ctx, d.conn, status)
+}
+
+// limit caps the response's body, and, for a status of 400 or more, reads
+// it and hides a body that is not the server's error shape behind a
+// content type the generated code does not decode.
+func (d *doer) limit(resp *http.Response) *http.Response {
+	resp.Body = &limitedBody{rc: resp.Body, left: d.s.maxResponseBytes, host: d.host}
+	if resp.StatusCode < 400 {
+		return resp
+	}
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		// The status is enough to map the error.
+		body = nil
+	}
+	if _, ok := parseErrorBody(body); !ok {
+		resp.Header.Set("Content-Type", "text/plain; charset=utf-8")
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	return resp
+}
+
+// drain reads what is left of a response the caller does not use, so the
+// connection can be reused, and closes it.
+func drain(resp *http.Response) {
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	_ = resp.Body.Close()
+}
+
+// limitedBody fails a read past left bytes with errResponseTooLarge, and a
+// read the connection broke with ErrUnreachable.
+type limitedBody struct {
+	rc   io.ReadCloser
+	left int64
+	host string
+}
+
+func (b *limitedBody) Read(p []byte) (int, error) {
+	if b.left <= 0 {
+		// One byte more tells a body of exactly the limit from a larger one.
+		var one [1]byte
+		n, err := b.rc.Read(one[:])
+		if n > 0 {
+			return 0, errResponseTooLarge
+		}
+		return 0, b.readError(err)
+	}
+	if int64(len(p)) > b.left {
+		p = p[:b.left]
+	}
+	n, err := b.rc.Read(p)
+	b.left -= int64(n)
+	return n, b.readError(err)
+}
+
+func (b *limitedBody) readError(err error) error {
+	if err == nil || errors.Is(err, io.EOF) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	return fmt.Errorf("%w: %s: reading the response: %w", ErrUnreachable, b.host, err)
+}
+
+func (b *limitedBody) Close() error { return b.rc.Close() }
+
+// credentials are the tokens of the stored connection, read from the
+// secret store once per process (assumption 4 of
+// https://github.com/nebari-dev/nebi/issues/734: no other process
+// refreshes them).
+type credentials struct {
+	connID  uuid.UUID
+	access  string
+	refresh string
+	expiry  *time.Time
+	// oauth is the identity provider's configuration, discovered at the
+	// first refresh, or kept from the sign-in.
+	oauth *oauth2.Config
+	// refused is set when the identity provider refused the refresh token,
+	// so later requests fail without asking it again.
+	refused bool
+}
+
+// setCredentials makes cred the credentials of the stored connection, or
+// forgets them when cred is nil.
+func (s *Service) setCredentials(cred *credentials) {
+	s.credMu.Lock()
+	defer s.credMu.Unlock()
+	s.cred = cred
+}
+
+// loadCredentialsLocked returns the credentials of conn, reading them from
+// the secret store unless they are in memory. s.credMu must be held.
+func (s *Service) loadCredentialsLocked(ctx context.Context, conn *Connection, host string) (*credentials, error) {
+	if s.cred != nil && s.cred.connID == conn.ID {
+		return s.cred, nil
+	}
+	access, err := s.secrets.Get(secrets.ServerAccessKey(conn.ID))
+	if errors.Is(err, secrets.ErrNoSecret) {
+		s.markAuthExpired(ctx, conn)
+		return nil, fmt.Errorf("%w: %s: no token is stored for the connection", ErrAuthExpired, host)
+	}
+	if err != nil {
+		return nil, secretStoreError("reading", err)
+	}
+	var refresh string
+	if conn.Auth == AuthSignIn {
+		refresh, err = s.secrets.Get(secrets.ServerRefreshKey(conn.ID))
+		if err != nil && !errors.Is(err, secrets.ErrNoSecret) {
+			return nil, secretStoreError("reading", err)
+		}
+	}
+	s.cred = &credentials{connID: conn.ID, access: access, refresh: refresh, expiry: conn.TokenExpiry}
+	return s.cred, nil
+}
+
+// token returns the access token of conn, refreshed first when it is a
+// signed-in connection's and expires within refreshMargin, or when it is
+// rejected, the token the server just refused.
+func (s *Service) token(ctx context.Context, conn *Connection, host, rejected string) (string, error) {
+	s.credMu.Lock()
+	defer s.credMu.Unlock()
+	cred, err := s.loadCredentialsLocked(ctx, conn, host)
+	if err != nil {
+		return "", err
+	}
+	if conn.Auth != AuthSignIn {
+		return cred.access, nil
+	}
+	if rejected != "" {
+		if cred.access != rejected {
+			return cred.access, nil
+		}
+	} else if cred.expiry == nil || s.now().Before(cred.expiry.Add(-refreshMargin)) {
+		return cred.access, nil
+	}
+	if cred.refused {
+		return "", fmt.Errorf("%w: %s: the identity provider refused the refresh token", ErrAuthExpired, host)
+	}
+	return s.refreshLocked(ctx, conn, host, cred)
+}
+
+// refreshLocked trades cred's refresh token for a new access token, saves
+// both, and returns the access token. s.credMu must be held.
+func (s *Service) refreshLocked(ctx context.Context, conn *Connection, host string, cred *credentials) (string, error) {
+	if cred.refresh == "" {
+		cred.refused = true
+		s.markAuthExpired(ctx, conn)
+		return "", fmt.Errorf("%w: %s: no refresh token is stored for the connection", ErrAuthExpired, host)
+	}
+	octx := oidcclient.WithHTTPClient(ctx, s.http)
+	if cred.oauth == nil {
+		cfg, err := oidcclient.Discover(octx, conn.IssuerURL, conn.ClientID, nil)
+		if err != nil {
+			return "", providerError(ctx, conn.IssuerURL, err)
+		}
+		cred.oauth = cfg
+	}
+	tok, err := oidcclient.Refresh(octx, cred.oauth, cred.refresh)
+	if errors.Is(err, oidcclient.ErrRefreshRefused) {
+		cred.refused = true
+		s.markAuthExpired(ctx, conn)
+		return "", fmt.Errorf("%w: %s: the identity provider refused the refresh token", ErrAuthExpired, host)
+	}
+	if err != nil {
+		return "", providerError(ctx, conn.IssuerURL, err)
+	}
+	if tok.AccessToken == "" {
+		return "", fmt.Errorf("%w: the identity provider of %s issued no access token", ErrUnsupportedServer, host)
+	}
+	// The tokens in memory are the ones that work from now on: a rotated
+	// refresh token replaces the old one at the provider. Saving them comes
+	// after, and a failure to save fails this request only.
+	rotated := tok.RefreshToken != "" && tok.RefreshToken != cred.refresh
+	if rotated {
+		cred.refresh = tok.RefreshToken
+	}
+	cred.access = tok.AccessToken
+	cred.expiry = s.tokenExpiry(tok)
+	if rotated {
+		if err := s.secrets.Set(secrets.ServerRefreshKey(conn.ID), cred.refresh); err != nil {
+			return "", secretStoreError("saving", err)
+		}
+	}
+	if err := s.secrets.Set(secrets.ServerAccessKey(conn.ID), cred.access); err != nil {
+		return "", secretStoreError("saving", err)
+	}
+	// Bookkeeping, as in setState: the token is saved, and the expiry is
+	// read again from it when it is next used in this process.
+	_ = s.db.WithContext(context.WithoutCancel(ctx)).Model(&Connection{}).Where("id = ?", conn.ID).
+		Update("token_expiry", cred.expiry).Error
+	return cred.access, nil
+}
+
+// tokenExpiry is when tok expires, by the service's clock, when known.
+func (s *Service) tokenExpiry(tok *oauth2.Token) *time.Time {
+	var at time.Time
+	switch {
+	case tok.ExpiresIn > 0:
+		at = s.now().Add(time.Duration(tok.ExpiresIn) * time.Second)
+	case !tok.Expiry.IsZero():
+		at = tok.Expiry
+	default:
+		return nil
+	}
+	return &at
+}
+
+// providerError turns an error of a call to the identity provider at
+// issuerURL into this package's errors. The message names the provider's
+// host only.
+func providerError(ctx context.Context, issuerURL string, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	host := "the identity provider"
+	if u, perr := url.Parse(issuerURL); perr == nil && u.Host != "" {
+		host = "identity provider " + strings.ToLower(u.Host)
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return fmt.Errorf("%w: %s: %w", ErrUnreachable, host, urlErr.Err)
+	}
+	var re *oauth2.RetrieveError
+	if errors.As(err, &re) && re.Response != nil && re.Response.StatusCode >= 500 {
+		return fmt.Errorf("%w: %s answered %d", ErrUnreachable, host, re.Response.StatusCode)
+	}
+	return fmt.Errorf("%w: %s did not answer as the client expects", ErrUnsupportedServer, host)
+}
+
+// secretStoreError wraps an error of the secret store. It names no token.
+// secrets.ErrNoSecretStore and secrets.ErrSecretKey are not failures of a
+// store to read or write, so they are not also made secrets.ErrSecretStore.
+func secretStoreError(action string, err error) error {
+	if errors.Is(err, secrets.ErrNoSecretStore) || errors.Is(err, secrets.ErrSecretKey) {
+		return fmt.Errorf("%s the server tokens: %w", action, err)
+	}
+	return fmt.Errorf("%w: %s the server tokens: %w", secrets.ErrSecretStore, action, err)
+}
+
+// connState is what this process last knew of the stored connection's
+// UnreachableSince and AuthExpired. Only the process that owns the database
+// writes them (assumption 4 of https://github.com/nebari-dev/nebi/issues/734),
+// so the row is written only when one changes, not on every request.
+type connState struct {
+	id          uuid.UUID
+	unreachable bool
+	expired     bool
+}
+
+// markAuthExpired sets the connection's AuthExpired.
+func (s *Service) markAuthExpired(ctx context.Context, conn *Connection) {
+	expired := true
+	s.setState(ctx, conn, nil, &expired)
+}
+
+// markUnreachable sets the connection's UnreachableSince if it is not set.
+func (s *Service) markUnreachable(ctx context.Context, conn *Connection) {
+	unreachable := true
+	s.setState(ctx, conn, &unreachable, nil)
+}
+
+// markAnswered records an answer of the server with status: it clears
+// UnreachableSince, and sets AuthExpired on a 401 or clears it on a 2xx.
+func (s *Service) markAnswered(ctx context.Context, conn *Connection, status int) {
+	unreachable := false
+	var expired *bool
+	switch {
+	case status == http.StatusUnauthorized:
+		refused := true
+		expired = &refused
+	case status >= 200 && status < 300:
+		accepted := false
+		expired = &accepted
+	}
+	s.setState(ctx, conn, &unreachable, expired)
+}
+
+// setState writes the connection's UnreachableSince and AuthExpired when
+// they differ from what they are, as far as this process knows: conn as it
+// was read, until this process writes them. A nil value is left alone.
+//
+// The write is bookkeeping: it runs when the caller's context has ended,
+// and a failure is not the caller's, and is tried again at the next
+// request. When the connection was replaced or removed since conn was read,
+// nothing is written.
+func (s *Service) setState(ctx context.Context, conn *Connection, unreachable, expired *bool) {
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
+	st := s.state
+	if st == nil || st.id != conn.ID {
+		st = &connState{id: conn.ID, unreachable: conn.UnreachableSince != nil, expired: conn.AuthExpired}
+		s.state = st
+	}
+	updates := map[string]any{}
+	if unreachable != nil && *unreachable != st.unreachable {
+		if *unreachable {
+			updates["unreachable_since"] = s.now()
+		} else {
+			updates["unreachable_since"] = nil
+		}
+	}
+	if expired != nil && *expired != st.expired {
+		updates["auth_expired"] = *expired
+	}
+	if len(updates) == 0 {
+		return
+	}
+	err := s.db.WithContext(context.WithoutCancel(ctx)).Model(&Connection{}).Where("id = ?", conn.ID).Updates(updates).Error
+	if err != nil {
+		return
+	}
+	if unreachable != nil {
+		st.unreachable = *unreachable
+	}
+	if expired != nil {
+		st.expired = *expired
+	}
+}
+
+// readConnection returns the stored connection, or ErrNotConnected.
+func readConnection(db *gorm.DB) (*Connection, error) {
+	var conn Connection
+	if err := db.Order("connected_at DESC").First(&conn).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNotConnected
+		}
+		return nil, fmt.Errorf("reading the server connection: %w", err)
+	}
+	return &conn, nil
+}

@@ -17,19 +17,28 @@ import (
 	"gorm.io/gorm"
 )
 
-// CreateVersionRequest describes a new version made from a base version.
+// CreateVersionRequest describes a new version made from an existing
+// version of the project. Whatever version it starts from, the new version
+// is recorded on the project's latest version (see recordVersion).
 type CreateVersionRequest struct {
-	ProjectID     uuid.UUID
-	BaseVersionID string // required
+	ProjectID uuid.UUID
+	// FromVersionID is the version the new one starts from (required).
+	// Its pixi.toml is the starting point for the Spec or the copy, and
+	// its pixi.lock the starting point for the solve. It is not the base
+	// that is recorded.
+	FromVersionID string
 
-	// AllowOlderBase must be true when the base is not the latest version.
-	// Without it, CreateVersion returns ErrOlderBase, so every caller has to
-	// confirm.
+	// AllowOlderBase must be true to create a changed version from a
+	// version that is not the latest. Such a version starts from an older
+	// version's files and leaves out what later versions changed. Without
+	// it, CreateVersion returns ErrOlderBase, so every caller has to
+	// confirm. An unchanged copy of an older version needs no confirmation.
 	AllowOlderBase bool
 
 	// At most one of Spec (structured input) or Manifest (raw pixi.toml) is set.
-	// Neither means an unchanged copy of the base: no solve, the base's
-	// lock is reused, and the copy becomes the latest version.
+	// Neither means an unchanged copy of the version named in
+	// FromVersionID: no solve, its lock is reused, and the copy becomes
+	// the latest version.
 	Spec     *artifact.Spec
 	Manifest string
 
@@ -63,21 +72,28 @@ type CreateVersionResult struct {
 	InstallError string `json:"install_error,omitempty"`
 }
 
-// CreateVersion makes a new version of a project from a base version.
+// CreateVersion makes a new version of a project from one of its
+// versions, the "from" version named in req.FromVersionID. The new version
+// is always recorded on the project's latest version at the moment it is
+// recorded, so the project's versions stay one chain.
 //
-//  1. The base must be a version of the project. When it is not the latest
-//     version, req.AllowOlderBase must be set, or ErrOlderBase is returned.
-//  2. The new pixi.toml is the Spec applied to the base's pixi.toml
-//     (tables the Spec does not cover are kept), or req.Manifest as given,
-//     or the base's own when neither is set.
-//  3. When the pixi.toml is unchanged from the base, the version is
-//     recorded at once with the base's lock and no solve. This is how an
-//     older version becomes the newest one again.
-//  4. Otherwise a create_version job solves the lock file in the project
-//     directory and records the version and its tags in one transaction
-//     (see createVersionJob). The solve writes pixi.toml and pixi.lock
-//     there, so it is refused with ErrWorkingCopyModified when they hold
-//     changes that are in no recorded version.
+//  1. The from version must be a version of the project.
+//  2. The new pixi.toml is the Spec applied to the from version's
+//     pixi.toml (tables the Spec does not cover are kept), or req.Manifest
+//     as given, or the from version's own when neither is set.
+//  3. When the from version is not the latest and the new pixi.toml
+//     differs from its pixi.toml, req.AllowOlderBase must be set, or
+//     ErrOlderBase is returned: the new version would leave out what later
+//     versions changed.
+//  4. When the pixi.toml is unchanged from the from version, the version
+//     is recorded at once with its lock and no solve. This is how an older
+//     version becomes the latest one again, with no confirmation.
+//  5. Otherwise a create_version job solves the lock file in the project
+//     directory, starting from the from version's pixi.lock, and records
+//     the version and its tags in one transaction (see createVersionJob).
+//     The solve writes pixi.toml and pixi.lock there, so it is refused with
+//     ErrWorkingCopyModified when they hold changes that are in no
+//     recorded version.
 //
 // With req.Install the recorded version is then installed into the project
 // directory. Install replaces pixi.toml and pixi.lock there, so it is
@@ -92,7 +108,7 @@ type CreateVersionResult struct {
 // ErrInvalidTag, and one already on another version ErrTagExists.
 //
 // Besides the errors in #661's table, CreateVersion returns
-// ErrInvalidRequest when BaseVersionID is not set, ErrWorkingCopyModified
+// ErrInvalidRequest when FromVersionID is not set, ErrWorkingCopyModified
 // (#682) as above, and ErrWorkingCopyMissing when Install is asked for and
 // the project directory is gone.
 func (s *Service) CreateVersion(ctx context.Context, req CreateVersionRequest) (*CreateVersionResult, error) {
@@ -107,24 +123,26 @@ func (s *Service) CreateVersion(ctx context.Context, req CreateVersionRequest) (
 	if err != nil {
 		return nil, err
 	}
-	if req.BaseVersionID == "" {
-		return nil, fmt.Errorf("%w: a base version is required", ErrInvalidRequest)
+	if req.FromVersionID == "" {
+		return nil, fmt.Errorf("%w: the version to create from is required", ErrInvalidRequest)
 	}
 	db := s.db.WithContext(ctx)
-	base, err := versionByID(db, p.ID, req.BaseVersionID)
+	from, err := versionByID(db, p.ID, req.FromVersionID)
 	if err != nil {
 		return nil, err
 	}
-	latest, err := latestVersion(db, p.ID, summaryColumns...)
+	manifest, err := versionManifest(from.Manifest, req)
 	if err != nil {
 		return nil, err
 	}
-	if latest != nil && base.ID != latest.ID && !req.AllowOlderBase {
-		return nil, fmt.Errorf("%w: version %s is not the latest version (%s); confirm to create from it", ErrOlderBase, ShortID(base.ID), ShortID(latest.ID))
-	}
-	manifest, err := versionManifest(base.Manifest, req)
-	if err != nil {
-		return nil, err
+	if manifest != from.Manifest && !req.AllowOlderBase {
+		latest, err := latestVersion(db, p.ID, "id")
+		if err != nil {
+			return nil, err
+		}
+		if latest != nil && from.ID != latest.ID {
+			return nil, fmt.Errorf("%w: version %s is not the latest version (%s), and a changed version made from it leaves out what later versions changed; confirm to create from it", ErrOlderBase, ShortID(from.ID), ShortID(latest.ID))
+		}
 	}
 	if err := tagsFree(db, p.ID, "", tags); err != nil {
 		return nil, err
@@ -146,8 +164,8 @@ func (s *Service) CreateVersion(ctx context.Context, req CreateVersionRequest) (
 		}
 	}
 
-	if manifest == base.Manifest {
-		return s.copyVersion(ctx, p, base, req, tags)
+	if manifest == from.Manifest {
+		return s.copyVersion(ctx, p, from, req, tags)
 	}
 
 	if checkDir {
@@ -158,7 +176,7 @@ func (s *Service) CreateVersion(ctx context.Context, req CreateVersionRequest) (
 	job, err := s.jobs.Submit(ctx, p.ID, jobs.TypeCreateVersion, s.createVersionJob(versionJob{
 		projectID:   p.ID,
 		dir:         p.Path,
-		base:        base,
+		from:        from,
 		manifest:    manifest,
 		description: req.Description,
 		tags:        tags,
@@ -170,16 +188,16 @@ func (s *Service) CreateVersion(ctx context.Context, req CreateVersionRequest) (
 	return &CreateVersionResult{Job: job}, nil
 }
 
-// copyVersion records an unchanged copy of base, with base's lock and no
-// solve, and submits an install job for it when asked.
-func (s *Service) copyVersion(ctx context.Context, p *Project, base *ProjectVersion, req CreateVersionRequest, tags []string) (*CreateVersionResult, error) {
+// copyVersion records an unchanged copy of from, with its lock and no
+// solve, on the project's latest version, and submits an install job for
+// it when asked.
+func (s *Service) copyVersion(ctx context.Context, p *Project, from *ProjectVersion, req CreateVersionRequest, tags []string) (*CreateVersionResult, error) {
 	var v *ProjectVersion
 	err := s.versionTx(ctx, func(tx *gorm.DB) error {
 		var err error
 		v, err = s.recordVersion(tx, recordVersionRequest{
 			ProjectID:                p.ID,
-			BaseVersionID:            &base.ID,
-			EnvironmentSpecification: base.EnvironmentSpecification,
+			EnvironmentSpecification: from.EnvironmentSpecification,
 			Origin:                   OriginCreated,
 			Author:                   s.author,
 			Description:              req.Description,
@@ -207,8 +225,9 @@ func (s *Service) copyVersion(ctx context.Context, p *Project, base *ProjectVers
 }
 
 // versionManifest returns the pixi.toml of the new version: the Spec
-// applied to the base's, the raw Manifest as given, or the base's own.
-func versionManifest(base string, req CreateVersionRequest) (string, error) {
+// applied to from (the pixi.toml of the version it starts from), the raw
+// Manifest as given, or from unchanged.
+func versionManifest(from string, req CreateVersionRequest) (string, error) {
 	hasSpec := req.Spec != nil
 	hasManifest := strings.TrimSpace(req.Manifest) != ""
 	switch {
@@ -218,7 +237,7 @@ func versionManifest(base string, req CreateVersionRequest) (string, error) {
 		if !hasPlatform(req.Spec.Platforms) {
 			return "", ErrNoPlatform
 		}
-		out, err := artifact.ApplySpec(base, *req.Spec)
+		out, err := artifact.ApplySpec(from, *req.Spec)
 		if err != nil {
 			return "", fmt.Errorf("%w: %v", ErrInvalidManifest, err)
 		}
@@ -236,15 +255,18 @@ func versionManifest(base string, req CreateVersionRequest) (string, error) {
 		}
 		return req.Manifest, nil
 	default:
-		return base, nil
+		return from, nil
 	}
 }
 
 // versionJob is what a create_version job needs.
 type versionJob struct {
-	projectID   uuid.UUID
-	dir         string // the project directory
-	base        *ProjectVersion
+	projectID uuid.UUID
+	dir       string // the project directory
+	// from is the version the new one starts from; the solve starts from
+	// its pixi.lock. The new version is recorded on the latest version
+	// when the job records it, not on from.
+	from        *ProjectVersion
 	manifest    string
 	description string
 	tags        []string
@@ -252,9 +274,11 @@ type versionJob struct {
 }
 
 // createVersionJob is the body of a create_version job. It solves the new
-// pixi.toml starting from the base's pixi.lock, so unrelated packages stay
-// pinned, and records the result in one transaction with its tags. With
-// install it then runs the install step.
+// pixi.toml starting from the from version's pixi.lock, so unrelated
+// packages stay pinned, and records the result in one transaction with its
+// tags, on the latest version at that moment, which can be newer than the
+// latest when the job was submitted. With install it then runs the install
+// step.
 //
 // The solve runs in the project directory, where relative paths in the
 // manifest resolve, and puts the original files back afterwards, so the
@@ -273,7 +297,6 @@ func (s *Service) createVersionJob(j versionJob) jobs.Func {
 			var err error
 			v, err = s.recordVersion(tx, recordVersionRequest{
 				ProjectID:                j.projectID,
-				BaseVersionID:            &j.base.ID,
 				EnvironmentSpecification: solved.EnvironmentSpecification,
 				Origin:                   OriginCreated,
 				Author:                   s.author,
@@ -446,17 +469,42 @@ func (s *Service) isRecorded(ctx context.Context, projectID uuid.UUID, wc workin
 	return id != "", err
 }
 
-// recordedVersionID returns the ID of the newest version of the project
-// that wc matches as isRecorded does, or "" when there is none.
+// recordedVersionID returns the ID of the version of the project that wc
+// matches as isRecorded does, or "" when there is none. When several
+// versions match, it returns the one nearest the latest in the chain (see
+// versionChain).
 func (s *Service) recordedVersionID(ctx context.Context, projectID uuid.UUID, wc workingCopy) (string, error) {
-	q := s.db.WithContext(ctx).Model(&ProjectVersion{}).Where("project_id = ?", projectID)
-	if wc.HasLock {
-		q = q.Where("content_hash = ?", wc.Hash())
-	} else {
-		q = q.Where("manifest = ?", wc.Manifest)
-	}
 	var ids []string
-	if err := q.Order(newestFirst).Limit(1).Pluck("id", &ids).Error; err != nil {
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		q := tx.Model(&ProjectVersion{}).Where("project_id = ?", projectID)
+		if wc.HasLock {
+			q = q.Where("content_hash = ?", wc.Hash())
+		} else {
+			q = q.Where("manifest = ?", wc.Manifest)
+		}
+		if err := q.Pluck("id", &ids).Error; err != nil {
+			return err
+		}
+		if len(ids) < 2 {
+			return nil
+		}
+		chain, err := versionChain(tx, projectID, "id", "base_version_id")
+		if err != nil {
+			return err
+		}
+		matches := make(map[string]bool, len(ids))
+		for _, id := range ids {
+			matches[id] = true
+		}
+		for _, v := range chain {
+			if matches[v.ID] {
+				ids = []string{v.ID}
+				return nil
+			}
+		}
+		return nil
+	})
+	if err != nil {
 		return "", fmt.Errorf("checking the working copy: %w", err)
 	}
 	if len(ids) == 0 {
@@ -627,11 +675,13 @@ func writeFileAtomic(path, content string) error {
 // write these files, and holds off new jobs for the project until the
 // version is recorded.
 //
-// The version's origin is resolved and its base is the version whose
-// files nebi last put in the project directory (WorkingCopyVersionID).
-// WorkingCopyVersionID is then set to the new version, whose files the
-// directory now holds. InstalledVersionID is not changed: the environment
-// on disk may not match until the version is installed.
+// The version's origin is resolved and, like every new version, it is
+// recorded on the project's latest version, also when the files in the
+// project directory came from an older version: they are what the user
+// chose to record, so no confirmation is asked for. WorkingCopyVersionID
+// is then set to the new version, whose files the directory now holds; it
+// is not read as a base. InstalledVersionID is not changed: the
+// environment on disk may not match until the version is installed.
 func (s *Service) CreateResolvedVersion(ctx context.Context, projectID uuid.UUID, description string, tags []string) (*CreateVersionResult, error) {
 	// Held until the version is recorded, so no job that writes these files
 	// can be submitted between the idle check and the write.
@@ -682,14 +732,9 @@ func (s *Service) CreateResolvedVersion(ctx context.Context, projectID uuid.UUID
 
 	var v *ProjectVersion
 	err = s.versionTx(ctx, func(tx *gorm.DB) error {
-		// The version on disk as of the write, not of the first read.
-		current, err := projectIn(tx, p.ID)
-		if err != nil {
-			return err
-		}
+		var err error
 		v, err = s.recordVersion(tx, recordVersionRequest{
 			ProjectID:                p.ID,
-			BaseVersionID:            current.WorkingCopyVersionID,
 			EnvironmentSpecification: wc.EnvironmentSpecification,
 			Origin:                   OriginResolved,
 			Author:                   s.author,

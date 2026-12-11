@@ -73,8 +73,8 @@ type ProjectSummary struct {
 	// Unlike InstalledVersion it is kept by an uninstall and a failed
 	// install, so the list can offer to install it again.
 	LastInstalledVersion *string `json:"last_installed_version"`
-	// LatestVersion is the newest version's ID; nil when there are no
-	// versions.
+	// LatestVersion is the latest version's ID, the one no other version
+	// of the project is based on; nil when there are no versions.
 	LatestVersion *string `json:"latest_version"`
 
 	// SizeBytes is the cached size of Path on disk. Nil until it has been

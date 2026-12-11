@@ -43,7 +43,7 @@ var (
 	// returned error is a *BusyError carrying the job IDs.
 	ErrProjectBusy = errors.New("project has a job in progress")
 	// ErrInvalidRequest: a required field of the request is missing, such
-	// as CreateVersionRequest.BaseVersionID, or a version to record has no
+	// as CreateVersionRequest.FromVersionID, or a version to record has no
 	// pixi.lock. Not in #661's error table; the client API maps it to 422,
 	// like the other validation errors.
 	ErrInvalidRequest = errors.New("invalid request")
@@ -55,9 +55,13 @@ var (
 	// ErrAmbiguousVersion: a version ID prefix matches more than one
 	// version of the project.
 	ErrAmbiguousVersion = errors.New("version ID prefix matches more than one version")
-	// ErrOlderBase: the base version is not the latest and AllowOlderBase
-	// is false.
-	ErrOlderBase = errors.New("base version is not the latest version")
+	// ErrOlderBase: CreateVersion was asked for a changed version made from
+	// a version that is not the latest, and AllowOlderBase is false. The
+	// new version would be recorded on the latest version but start from
+	// the older version's files, leaving out what later versions changed.
+	// An unchanged copy of an older version does not need the
+	// confirmation.
+	ErrOlderBase = errors.New("the version to create from is not the latest version")
 	// ErrTagExists: the tag is on another version and Move is false.
 	ErrTagExists = errors.New("tag is already on another version")
 	// ErrLockStale: the pixi.lock given to CreateResolvedVersion doesn't

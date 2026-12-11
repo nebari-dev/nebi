@@ -53,9 +53,9 @@ type Project struct {
 
 	// WorkingCopyVersionID is the version whose pixi.toml and pixi.lock
 	// nebi last put in Path: the first version, the version an install
-	// wrote, or the last resolved version. CreateResolvedVersion bases the
-	// next version on it. An in-place solve puts the files back, and an
-	// uninstall keeps them, so neither changes it.
+	// wrote, or the last resolved version. It is not a base: every new
+	// version is recorded on the latest version. An in-place solve puts
+	// the files back, and an uninstall keeps them, so neither changes it.
 	WorkingCopyVersionID *string `gorm:"type:text" json:"working_copy_version_id,omitempty"`
 
 	CreatedAt time.Time `json:"created_at"`

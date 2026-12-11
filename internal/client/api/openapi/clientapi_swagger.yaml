@@ -330,8 +330,9 @@ definitions:
         example: 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
         type: string
       latest_version_id:
-        description: LatestVersionID is the ID of the newest version; null with no
-          versions.
+        description: |-
+          LatestVersionID is the ID of the latest version, the one no other
+          version of the project is based on; null with no versions.
         example: 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
         type: string
       name:
@@ -435,8 +436,9 @@ definitions:
         example: 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
         type: string
       latest_version_id:
-        description: LatestVersionID is the ID of the newest version; null with no
-          versions.
+        description: |-
+          LatestVersionID is the ID of the latest version, the one no other
+          version of the project is based on; null with no versions.
         example: 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
         type: string
       name:

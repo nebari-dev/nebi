@@ -127,7 +127,6 @@ func testRealPixiInstallUninstall(t *testing.T, r *sdkexec.Runner, platform stri
 		var err error
 		v2, err = h.svc.recordVersion(tx, recordVersionRequest{
 			ProjectID:                p.ID,
-			BaseVersionID:            &v1.ID,
 			EnvironmentSpecification: EnvironmentSpecification{Manifest: manifest2, Lock: v1.Lock},
 			Origin:                   OriginResolved,
 			Author:                   "tester",

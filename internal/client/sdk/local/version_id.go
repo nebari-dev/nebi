@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -18,11 +17,6 @@ const ShortIDLength = 7
 
 // minPrefixLength is the shortest version ID prefix resolveRef accepts.
 const minPrefixLength = 4
-
-// newestFirst orders versions newest first. CreatedAt is strictly
-// increasing per project (see nextCreatedAt); the ID only breaks ties
-// between versions written by other code, such as tests.
-const newestFirst = "created_at DESC, id DESC"
 
 var idPrefixPattern = regexp.MustCompile(`^[0-9a-f]{1,64}$`)
 
@@ -52,22 +46,6 @@ func ShortID(id string) string {
 		return id
 	}
 	return id[:ShortIDLength]
-}
-
-// nextCreatedAt is the creation time of a new version of the project: now,
-// in UTC at microsecond precision, or one microsecond after the project's
-// newest version when the clock has not moved past it (for example after
-// it was set back). A new version is then always the latest one.
-func nextCreatedAt(tx *gorm.DB, projectID uuid.UUID, now time.Time) (time.Time, error) {
-	now = now.UTC().Truncate(time.Microsecond)
-	newest, err := latestVersion(tx, projectID, "id", "created_at")
-	if err != nil {
-		return time.Time{}, err
-	}
-	if newest != nil && !now.After(newest.CreatedAt) {
-		return newest.CreatedAt.UTC().Add(time.Microsecond), nil
-	}
-	return now, nil
 }
 
 // resolveRef returns the ID of the version of p that ref names: "latest",

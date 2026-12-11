@@ -50,7 +50,7 @@ func TestRecordedVersionIDIsTheHashOfItsInputs(t *testing.T) {
 	if want := newVersionID(nil, v1.EnvironmentSpecification, v1.Author, v1.CreatedAt); v1.ID != want {
 		t.Fatalf("version 1 ID = %s, want the hash of its inputs %s", v1.ID, want)
 	}
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, BaseVersionID: v1.ID, Spec: newerSpec()})
+	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
 	v2 := h.versions.versionsOf(t, p.ID)[1]
 	if want := newVersionID(&v1.ID, v2.EnvironmentSpecification, v2.Author, v2.CreatedAt); v2.ID != want {
 		t.Fatalf("version 2 ID = %s, want the hash of its inputs with base %s", v2.ID, ShortID(v1.ID))
@@ -60,30 +60,12 @@ func TestRecordedVersionIDIsTheHashOfItsInputs(t *testing.T) {
 func TestUnchangedCopyGetsItsOwnID(t *testing.T) {
 	h := newHarness(t)
 	p, v1 := h.newProject("copied", false)
-	res, err := h.svc.CreateVersion(context.Background(), CreateVersionRequest{ProjectID: p.ID, BaseVersionID: v1.ID})
+	res, err := h.svc.CreateVersion(context.Background(), CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID})
 	if err != nil || res.Version == nil {
 		t.Fatalf("copy = %+v, %v", res, err)
 	}
 	if res.Version.ID == v1.ID || res.Version.ContentHash != v1.ContentHash {
 		t.Fatalf("a copy keeps the content hash (%s) and gets a new ID, got ID %s", v1.ContentHash, res.Version.ID)
-	}
-}
-
-func TestCreationTimeStepsPastAClockThatWentBack(t *testing.T) {
-	h := newHarness(t)
-	p, v1 := h.newProject("rewound", false)
-	h.svc.now = func() time.Time { return v1.CreatedAt.Add(-time.Hour) }
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, BaseVersionID: v1.ID})
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, BaseVersionID: h.versions.nth(t, p.ID, 2).ID})
-	list := h.versions.versionsOf(t, p.ID)
-	for i := 1; i < len(list); i++ {
-		if want := list[i-1].CreatedAt.Add(time.Microsecond); !list[i].CreatedAt.Equal(want) {
-			t.Fatalf("version %d created at %s, want %s, one microsecond after the newest", i+1, list[i].CreatedAt, want)
-		}
-	}
-	latest, err := h.svc.ResolveVersion(context.Background(), p.ID, LatestTag)
-	if err != nil || latest.ID != list[2].ID {
-		t.Fatalf("latest = %v, %v; want the last recorded version", latest, err)
 	}
 }
 
@@ -123,7 +105,7 @@ func TestShortID(t *testing.T) {
 func TestGetVersionByReference(t *testing.T) {
 	h := newHarness(t)
 	p, v1 := h.newProject("refs", false)
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, BaseVersionID: v1.ID, Spec: newerSpec(), Tags: []string{"beta"}})
+	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec(), Tags: []string{"beta"}})
 	v2 := h.versions.versionsOf(t, p.ID)[1]
 	ctx := context.Background()
 

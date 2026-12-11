@@ -127,7 +127,8 @@ type ProjectSummary struct {
 	// installed with success, kept by an uninstall and a failed install.
 	// Null when none was.
 	LastInstalledVersionID *string `json:"last_installed_version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
-	// LatestVersionID is the ID of the newest version; null with no versions.
+	// LatestVersionID is the ID of the latest version, the one no other
+	// version of the project is based on; null with no versions.
 	LatestVersionID *string `json:"latest_version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
 	// SizeBytes is the cached size on disk; null until it is computed.
 	SizeBytes *int64      `json:"size_bytes" example:"734003200"`

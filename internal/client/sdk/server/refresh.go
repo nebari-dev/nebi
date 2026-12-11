@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -216,17 +217,17 @@ func (s *Service) readServer(ctx context.Context, c *apiClient, link *ProjectLin
 // or whole when after is nil, every page of it.
 func (s *Service) readVersions(ctx context.Context, c *apiClient, serverProjectID string, after *string) ([]ServerVersion, error) {
 	var out []ServerVersion
-	err := pages(c, func(cursor *string) (string, error) {
+	err := s.pages(c, func(cursor *string) (int, string, error) {
 		limit := pageLimit
 		resp, err := c.api.ListVersionsWithResponse(ctx, serverProjectID, &serverapi.ListVersionsParams{After: after, Limit: &limit, Cursor: cursor})
 		list, err := decoded(c, resp, err, func() *serverapi.VersionList { return resp.JSON200 })
 		if err != nil {
-			return "", err
+			return 0, "", err
 		}
 		for _, v := range list.Versions {
 			out = append(out, serverVersionOf(v))
 		}
-		return list.NextCursor, nil
+		return len(list.Versions), list.NextCursor, nil
 	})
 	if err != nil {
 		return nil, err
@@ -241,17 +242,17 @@ func (s *Service) readVersions(ctx context.Context, c *apiClient, serverProjectI
 // readTags reads the server project's tags, every page, by name.
 func (s *Service) readTags(ctx context.Context, c *apiClient, serverProjectID string) (map[string]string, error) {
 	out := make(map[string]string)
-	err := pages(c, func(cursor *string) (string, error) {
+	err := s.pages(c, func(cursor *string) (int, string, error) {
 		limit := pageLimit
 		resp, err := c.api.ListTagsWithResponse(ctx, serverProjectID, &serverapi.ListTagsParams{Limit: &limit, Cursor: cursor})
 		list, err := decoded(c, resp, err, func() *serverapi.TagList { return resp.JSON200 })
 		if err != nil {
-			return "", err
+			return 0, "", err
 		}
 		for _, t := range list.Tags {
 			out[t.Name] = t.VersionID
 		}
-		return list.NextCursor, nil
+		return len(list.Tags), list.NextCursor, nil
 	})
 	return out, err
 }
@@ -260,38 +261,67 @@ func (s *Service) readTags(ctx context.Context, c *apiClient, serverProjectID st
 // page.
 func (s *Service) readPublications(ctx context.Context, c *apiClient, serverProjectID string) ([]ServerPublication, error) {
 	var out []ServerPublication
-	err := pages(c, func(cursor *string) (string, error) {
+	err := s.pages(c, func(cursor *string) (int, string, error) {
 		limit := pageLimit
 		resp, err := c.api.ListPublicationsWithResponse(ctx, serverProjectID, &serverapi.ListPublicationsParams{Limit: &limit, Cursor: cursor})
 		list, err := decoded(c, resp, err, func() *serverapi.PublicationList { return resp.JSON200 })
 		if err != nil {
-			return "", err
+			return 0, "", err
 		}
 		for _, p := range list.Publications {
 			out = append(out, serverPublicationOf(p))
 		}
-		return list.NextCursor, nil
+		return len(list.Publications), list.NextCursor, nil
 	})
 	return out, err
 }
 
+// The bounds of one read of a list (a line, the tags or the publication
+// records of one project). No real project comes near them: a line of
+// 100,000 versions would also mean 100,000 pixi.lock files to fetch
+// (assumption 46 of https://github.com/nebari-dev/nebi/issues/733), and
+// at the spec's 500 entries a page 10,000 pages hold 5,000,000 entries. A
+// server that pages past them, or that sends a cursor it sent before in
+// the same read, would page forever: that is ErrUnsupportedServer, and
+// what was read so far is dropped.
+const (
+	// maxListPages is the most pages one read of a list requests.
+	maxListPages = 10_000
+	// maxListEntries is the most entries one read of a list holds.
+	maxListEntries = 100_000
+)
+
 // pages calls read for each page of a list, starting with no cursor and
-// then with each next cursor read returns, until one is empty. A server
-// that returns the cursor it was given would page forever: that is
-// ErrUnsupportedServer.
-func pages(c *apiClient, read func(cursor *string) (string, error)) error {
+// then with each next cursor read returns, until one is empty. read
+// returns the number of entries of its page. A cursor that was already
+// sent in this read, more than maxListPages pages or more than
+// maxListEntries entries are ErrUnsupportedServer (s.listBounds, which
+// tests lower).
+func (s *Service) pages(c *apiClient, read func(cursor *string) (entries int, next string, err error)) error {
+	maxPages, maxEntries := s.listBounds.pages, s.listBounds.entries
 	var cursor *string
-	for {
-		next, err := read(cursor)
+	seen := make(map[[sha256.Size]byte]bool)
+	total := 0
+	for page := 1; ; page++ {
+		n, next, err := read(cursor)
 		if err != nil {
 			return err
+		}
+		total += n
+		if total > maxEntries {
+			return fmt.Errorf("%w: %s listed more than %d entries", ErrUnsupportedServer, c.host, maxEntries)
 		}
 		if next == "" {
 			return nil
 		}
-		if cursor != nil && *cursor == next {
-			return fmt.Errorf("%w: %s returned the same page cursor twice", ErrUnsupportedServer, c.host)
+		if page == maxPages {
+			return fmt.Errorf("%w: %s listed more than %d pages", ErrUnsupportedServer, c.host, maxPages)
 		}
+		key := sha256.Sum256([]byte(next))
+		if seen[key] {
+			return fmt.Errorf("%w: %s returned a page cursor it had returned before", ErrUnsupportedServer, c.host)
+		}
+		seen[key] = true
 		cursor = &next
 	}
 }

@@ -203,6 +203,9 @@ type Service struct {
 
 	// maxResponseBytes caps the body of every response from a server.
 	maxResponseBytes int64
+	// listBounds caps one read of a list: maxListPages and
+	// maxListEntries. Tests lower them.
+	listBounds struct{ pages, entries int }
 
 	// connMu serializes the operations that write the connection row and
 	// its tokens: connecting, a sign-in that stores its connection, and
@@ -286,6 +289,7 @@ func New(opts Options) (*Service, error) {
 		retired:          map[uuid.UUID]bool{},
 		orphans:          map[uuid.UUID]bool{},
 	}
+	s.listBounds.pages, s.listBounds.entries = maxListPages, maxListEntries
 	s.emptyProjects = s.emptyProjectCopy
 	s.refreshProjects = s.refreshProjectsAfterConnect
 	return s, nil

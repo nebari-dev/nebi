@@ -33,33 +33,3 @@ func (notBuilt) GetProject(context.Context, apigen.GetProjectRequestObject) (api
 func (notBuilt) DeleteProject(context.Context, apigen.DeleteProjectRequestObject) (apigen.DeleteProjectResponseObject, error) {
 	return nil, errNotImplemented
 }
-
-// GetHealth is built by part 3 of https://github.com/nebari-dev/nebi/issues/737.
-func (notBuilt) GetHealth(context.Context, apigen.GetHealthRequestObject) (apigen.GetHealthResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// GetVersion is built by part 3 of https://github.com/nebari-dev/nebi/issues/737.
-func (notBuilt) GetVersion(context.Context, apigen.GetVersionRequestObject) (apigen.GetVersionResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// GetOpenAPISpec is built by part 3 of https://github.com/nebari-dev/nebi/issues/737.
-func (notBuilt) GetOpenAPISpec(context.Context, apigen.GetOpenAPISpecRequestObject) (apigen.GetOpenAPISpecResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// GetAuthConfig is built by part 3 of https://github.com/nebari-dev/nebi/issues/737.
-func (notBuilt) GetAuthConfig(context.Context, apigen.GetAuthConfigRequestObject) (apigen.GetAuthConfigResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// GetCurrentUser is built by part 3 of https://github.com/nebari-dev/nebi/issues/737.
-func (notBuilt) GetCurrentUser(context.Context, apigen.GetCurrentUserRequestObject) (apigen.GetCurrentUserResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// ListAuditEntries is built by part 3 of https://github.com/nebari-dev/nebi/issues/737.
-func (notBuilt) ListAuditEntries(context.Context, apigen.ListAuditEntriesRequestObject) (apigen.ListAuditEntriesResponseObject, error) {
-	return nil, errNotImplemented
-}

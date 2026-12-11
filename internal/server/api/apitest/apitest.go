@@ -18,6 +18,9 @@
 // A test that needs to see or refuse a request before it reaches an
 // operation, such as one that checks the Authorization header, wraps
 // Stub.Handler in its own http.Handler.
+//
+// A test that needs the real server, with its database, sign-in and
+// rules, starts it with internal/server/servertest instead.
 package apitest
 
 import (

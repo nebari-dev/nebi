@@ -68,6 +68,50 @@ func TestRefreshExpiringToken(t *testing.T) {
 	}
 }
 
+// TestFailedSaveOfRotatedTokensIsRetried: when the tokens of a refresh
+// cannot be saved, that request fails, and a later one saves them, so the
+// rotated refresh token survives a restart of the process.
+func TestFailedSaveOfRotatedTokensIsRetried(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	ctx := ctxT(t)
+	ts := newTestServer(t, apigen.AuthTypeOIDC)
+	conn := h.signIn(ts)
+	refresh0, _ := h.store.Stored(secrets.ServerRefreshKey(conn.ID))
+	h.clock.Advance(5 * time.Minute)
+	h.net.reset()
+
+	h.store.FailSet(errStoreBroken)
+	_, err := h.svc.Verify(ctx)
+	mustErr(t, err, secrets.ErrSecretStore)
+	// While the store still fails, every request tries again and fails.
+	_, err = h.svc.Verify(ctx)
+	mustErr(t, err, secrets.ErrSecretStore)
+	h.store.FailSet(nil)
+
+	if _, err := h.svc.Verify(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := h.net.count(ts.idpHost(), "/token"); n != 1 {
+		t.Errorf("%d refreshes, want 1", n)
+	}
+	refresh1, _ := h.store.Stored(secrets.ServerRefreshKey(conn.ID))
+	if refresh1 == refresh0 || refresh1 == "" {
+		t.Fatal("the rotated refresh token was not saved once the store worked again")
+	}
+	if want := h.clock.Now().Add(5 * time.Minute); !timePtrEqual(h.row().TokenExpiry, &want) {
+		t.Errorf("TokenExpiry = %v, want %v", h.row().TokenExpiry, want)
+	}
+
+	// A new process refreshes with the saved token: the provider no longer
+	// accepts the first one.
+	other := h.newService()
+	h.clock.Advance(6 * time.Minute)
+	if _, err := other.Verify(ctx); err != nil {
+		t.Fatalf("Verify in a new process with the saved refresh token: %v", err)
+	}
+}
+
 // TestParallelRequestsShareOneRefresh: requests that run while the token is
 // expiring cause exactly one refresh.
 func TestParallelRequestsShareOneRefresh(t *testing.T) {

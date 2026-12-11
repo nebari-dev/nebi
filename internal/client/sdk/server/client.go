@@ -67,8 +67,10 @@ type apiClient struct {
 //
 // Every request of the client carries the access token. A signed-in
 // connection's token is refreshed shortly before it expires, once for all
-// the requests that need it, and a rotated refresh token is saved. A
-// token connection's is never refreshed. The client keeps the connection's
+// the requests that need it, and a rotated refresh token is saved. When
+// the tokens cannot be saved, that request fails, and each later request
+// saves them first, failing until the store takes them. A token
+// connection's is never refreshed. The client keeps the connection's
 // AuthExpired and UnreachableSince up to date:
 //
 //   - A refresh the identity provider refuses, and a 401 the server gives
@@ -400,6 +402,12 @@ type credentials struct {
 	// refused is set when the identity provider refused the refresh token,
 	// so later requests fail without asking it again.
 	refused bool
+	// unsaved is set while the tokens in memory are newer than the stored
+	// ones: a refresh got them and they could not be saved. Every later
+	// use of the credentials tries to save them again until it succeeds,
+	// because a provider that rotates refresh tokens no longer accepts the
+	// stored one, and the next process would start from it.
+	unsaved bool
 	// refreshing is the refresh in flight, nil when there is none.
 	refreshing *refreshCall
 }
@@ -475,6 +483,12 @@ func (s *Service) token(ctx context.Context, conn *Connection, host, rejected st
 	if err != nil {
 		s.credMu.unlock()
 		return "", err
+	}
+	if cred.unsaved {
+		if err := s.saveCredentialsLocked(ctx, cred); err != nil {
+			s.credMu.unlock()
+			return "", err
+		}
 	}
 	if conn.Auth != AuthSignIn || !s.needsRefresh(cred, rejected) {
 		access := cred.access
@@ -572,26 +586,39 @@ func (s *Service) finishRefreshLocked(ctx context.Context, conn *Connection, hos
 	}
 	// The tokens in memory are the ones that work from now on: a rotated
 	// refresh token replaces the old one at the provider. Saving them comes
-	// after, and a failure to save fails this request only.
-	rotated := tok.RefreshToken != "" && tok.RefreshToken != cred.refresh
-	if rotated {
+	// after. A failure to save fails this request, and the next use of the
+	// credentials saves them again (see credentials.unsaved).
+	if tok.RefreshToken != "" {
 		cred.refresh = tok.RefreshToken
 	}
 	cred.access = tok.AccessToken
 	cred.expiry = s.tokenExpiry(tok)
-	if rotated {
-		if err := s.secrets.Set(secrets.ServerRefreshKey(conn.ID), cred.refresh); err != nil {
-			return "", secretStoreError("saving", err)
+	cred.unsaved = true
+	if err := s.saveCredentialsLocked(ctx, cred); err != nil {
+		return "", err
+	}
+	return cred.access, nil
+}
+
+// saveCredentialsLocked saves the tokens of cred, and the connection's
+// TokenExpiry, and clears cred.unsaved. The refresh token is saved before
+// the access token; a failure leaves cred.unsaved set, and the next call
+// saves both again. s.credMu must be held, and cred must be s.cred.
+func (s *Service) saveCredentialsLocked(ctx context.Context, cred *credentials) error {
+	if cred.refresh != "" {
+		if err := s.secrets.Set(secrets.ServerRefreshKey(cred.connID), cred.refresh); err != nil {
+			return secretStoreError("saving", err)
 		}
 	}
-	if err := s.secrets.Set(secrets.ServerAccessKey(conn.ID), cred.access); err != nil {
-		return "", secretStoreError("saving", err)
+	if err := s.secrets.Set(secrets.ServerAccessKey(cred.connID), cred.access); err != nil {
+		return secretStoreError("saving", err)
 	}
+	cred.unsaved = false
 	// Bookkeeping, as in setState: the token is saved, and the expiry is
 	// read again from it when it is next used in this process.
-	_ = s.db.WithContext(context.WithoutCancel(ctx)).Model(&Connection{}).Where("id = ?", conn.ID).
+	_ = s.db.WithContext(context.WithoutCancel(ctx)).Model(&Connection{}).Where("id = ?", cred.connID).
 		Update("token_expiry", cred.expiry).Error
-	return cred.access, nil
+	return nil
 }
 
 // tokenExpiry is when tok expires, by the service's clock, when known.

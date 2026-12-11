@@ -117,6 +117,45 @@ func TestGetVersion_Errors(t *testing.T) {
 	}
 }
 
+// ambiguousPrefix records unchanged copies of the project's latest version
+// until two of its versions share their first 4 characters, and returns
+// those 4 characters. Version IDs are hashes, so that takes a few hundred
+// copies.
+func (e jobEnv) ambiguousPrefix(t *testing.T, projectID uuid.UUID) string {
+	t.Helper()
+
+	latest := *e.listedProjectLatest(t, projectID)
+	seen := map[string]bool{latest[:4]: true}
+	for range 5000 {
+		res, err := e.opts.Service.CreateVersion(context.Background(), local.CreateVersionRequest{ProjectID: projectID, FromVersionID: latest})
+		if err != nil {
+			t.Fatal(err)
+		}
+		latest = res.Version.ID
+		if seen[latest[:4]] {
+			return latest[:4]
+		}
+		seen[latest[:4]] = true
+	}
+	t.Fatal("no two versions share a 4-character prefix")
+	return ""
+}
+
+// A prefix that matches several versions is refused with
+// ambiguous_version by every route that takes a version.
+func TestVersionAmbiguousPrefix(t *testing.T) {
+	e := newJobEnv(t)
+	p := e.createProject(t, "ambiguous")
+	prefix := e.ambiguousPrefix(t, p.ID)
+
+	for _, path := range []string{versionURL(p.ID, prefix), versionURL(p.ID, prefix) + "/pixi.toml", tagURL(p.ID, prefix)} {
+		body := wantError(t, do(e.h, http.MethodGet, path), http.StatusConflict, api.CodeAmbiguousVersion)
+		if want := `"` + prefix + `" matches more than one version of project ambiguous`; !strings.Contains(body.Message, want) {
+			t.Errorf("GET %s: message %q, want %q", path, body.Message, want)
+		}
+	}
+}
+
 // listedProjectLatest returns the project's latest version ID from the
 // project route.
 func (e jobEnv) listedProjectLatest(t *testing.T, id uuid.UUID) *string {

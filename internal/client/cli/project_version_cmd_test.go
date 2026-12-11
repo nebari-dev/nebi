@@ -597,3 +597,90 @@ func TestVersionTagRemoveChecksTheVersion(t *testing.T) {
 		})
 	}
 }
+
+// ambiguousPrefix records unchanged copies of the latest version of the
+// project demo through a handle, in this process or through the owner's
+// client API, until two of its versions share their first 4 characters,
+// and returns those 4 characters. Version IDs are hashes, so that takes a
+// few hundred copies.
+func ambiguousPrefix(t *testing.T, latest string) string {
+	t.Helper()
+
+	s, err := openHandle(t.Context(), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() {
+		if err := s.close(); err != nil {
+			t.Fatal(err)
+		}
+	}()
+
+	p, id, err := projectArg(t.Context(), s, []string{"demo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	seen := map[string]bool{latest[:4]: true}
+	for range 5000 {
+		res, err := s.CreateVersion(t.Context(), local.CreateVersionRequest{ProjectID: id, FromVersionID: latest})
+		if err != nil {
+			t.Fatalf("copying the latest version of %s: %v", p.Name, err)
+		}
+
+		latest = res.Version.ID
+		if seen[latest[:4]] {
+			return latest[:4]
+		}
+
+		seen[latest[:4]] = true
+	}
+
+	t.Fatal("no two versions share a 4-character prefix")
+
+	return ""
+}
+
+// TestVersionAmbiguousPrefix: a prefix that matches several versions is
+// refused with ErrAmbiguousVersion, the same message and exit code 1, in
+// this process and routed.
+func TestVersionAmbiguousPrefix(t *testing.T) {
+	var results [2][]commandResult
+
+	for path, routed := range []bool{false, true} {
+		dataDir := setupCLI(t)
+		if routed {
+			startOwnerHelper(t)
+		}
+
+		normalize := normalizer(dataDir, os.Getenv(setup.EnvProjectsDir))
+		p := createDemo(t, "demo")
+		prefix := ambiguousPrefix(t, *p.LatestVersionID)
+
+		for _, args := range [][]string{
+			{"project", "version", "show", prefix, "demo"},
+			{"project", "version", "show", prefix, "demo", "--manifest"},
+			{"project", "version", "tag", prefix, "demo", "--add", "x"},
+			{"project", "version", "create", "demo", "--from", prefix},
+		} {
+			stdout, stderr, _, err := runCLIFull(t, t.Context(), strings.NewReader(""), args...)
+
+			want := `version ID prefix matches more than one version: "` + prefix + `" matches more than one version of project demo; use more characters`
+			if !errors.Is(err, local.ErrAmbiguousVersion) || !strings.Contains(err.Error(), want) || exitCode(err) != 1 {
+				t.Fatalf("routed %v: %v: error %v (exit %d), want ErrAmbiguousVersion with %q", routed, args, err, exitCode(err), want)
+			}
+
+			results[path] = append(results[path], commandResult{
+				stdout: normalize(stdout), stderr: normalize(stderr),
+				err: strings.ReplaceAll(normalize(err.Error()), prefix, "<prefix>"), exit: exitCode(err),
+			})
+		}
+	}
+
+	for i := range results[0] {
+		if results[0][i] != results[1][i] {
+			t.Errorf("command %d differs:\nin process: %+v\nrouted:     %+v", i, results[0][i], results[1][i])
+		}
+	}
+}

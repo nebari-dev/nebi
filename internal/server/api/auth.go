@@ -205,8 +205,8 @@ func bearerToken(header string) (string, error) {
 
 // start runs discovery until it has succeeded once or ctx is done,
 // retrying with a doubling wait. Until it succeeds, every authenticated
-// request is a 503 identity_provider_unavailable. go-oidc keeps ctx to
-// fetch the provider's keys later, so ctx lives as long as the server.
+// request is a 503 identity_provider_unavailable. The key set keeps ctx
+// to fetch the provider's keys later, so ctx lives as long as the server.
 func (a *oidcAuth) start(ctx context.Context) {
 	wait := a.opts.DiscoveryRetry
 	if wait <= 0 {
@@ -237,23 +237,40 @@ func (a *oidcAuth) start(ctx context.Context) {
 // discover fetches the provider's configuration and makes the verifier.
 // When DiscoveryURL is set, the configuration is fetched from it, for a
 // provider the server reaches under another host name than users do, and
-// the issuer of tokens is still checked against IssuerURL.
+// the issuer of tokens is still checked against IssuerURL. The signing
+// keys are fetched later, by keySet, from the document's jwks_uri.
 func (a *oidcAuth) discover(ctx context.Context) error {
 	client := a.opts.HTTPClient
 	if client == nil {
 		client = &http.Client{Timeout: providerTimeout}
 	}
-	ctx = oidc.ClientContext(ctx, client)
+	discoveryCtx := oidc.ClientContext(ctx, client)
 	url := a.opts.IssuerURL
 	if a.opts.DiscoveryURL != "" && a.opts.DiscoveryURL != a.opts.IssuerURL {
 		url = a.opts.DiscoveryURL
-		ctx = oidc.InsecureIssuerURLContext(ctx, a.opts.IssuerURL)
+		discoveryCtx = oidc.InsecureIssuerURLContext(discoveryCtx, a.opts.IssuerURL)
 	}
-	provider, err := oidc.NewProvider(ctx, url)
+	provider, err := oidc.NewProvider(discoveryCtx, url)
 	if err != nil {
 		return err
 	}
-	a.verifier.Store(provider.Verifier(&oidc.Config{ClientID: a.opts.ClientID, Now: a.now}))
+	var doc struct {
+		JWKSURL    string   `json:"jwks_uri"`
+		Algorithms []string `json:"id_token_signing_alg_values_supported"`
+	}
+	if err := provider.Claims(&doc); err != nil {
+		return fmt.Errorf("reading the discovery document: %w", err)
+	}
+	if doc.JWKSURL == "" {
+		return errors.New("the discovery document has no jwks_uri")
+	}
+	algs := signingAlgs(doc.Algorithms)
+	keys := newKeySet(ctx, doc.JWKSURL, client, algs, a.now)
+	a.verifier.Store(oidc.NewVerifier(a.opts.IssuerURL, keys, &oidc.Config{
+		ClientID:             a.opts.ClientID,
+		SupportedSigningAlgs: algs,
+		Now:                  a.now,
+	}))
 	return nil
 }
 

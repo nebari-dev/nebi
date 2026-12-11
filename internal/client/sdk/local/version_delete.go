@@ -49,9 +49,11 @@ type DeleteVersionsRequest struct {
 // included.
 //
 // It must not write, and it reads through tx only. It runs under the locks
-// the service holds for the delete: it must not call a method of the
-// Service, which would wait for those locks, or a write through another
-// connection, which would wait for tx; either never returns.
+// the service holds for the delete (on the path outside a job, also the
+// lock every job submission holds, as WhenIdle's fn does), so it must not
+// call a method of the Service that writes a version, a tag or a project
+// row, or submits a job: that method would wait for those locks and never
+// return.
 type VersionDeleteCheck func(tx *gorm.DB, req DeleteVersionRequest) error
 
 // VersionHook keeps the rows another part of the client holds for a version
@@ -63,9 +65,10 @@ type VersionDeleteCheck func(tx *gorm.DB, req DeleteVersionRequest) error
 // and DeleteVersions call it once per deleted version, newest first, after
 // that version is deleted, with newID empty.
 //
-// It reads and writes through tx only, and runs under the locks the service
-// holds for the write: like a VersionDeleteCheck, it must not call a method
-// of the Service or write through another connection.
+// It reads and writes through tx only: a write through another connection
+// would wait for tx to end. It runs under the locks the service holds for
+// the write, so like a VersionDeleteCheck it must not call a method of the
+// Service that writes or submits a job, which would never return.
 type VersionHook func(tx *gorm.DB, projectID uuid.UUID, oldID, newID string) error
 
 // DeleteVersion deletes a head version of a project: one that no other

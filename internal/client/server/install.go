@@ -21,7 +21,7 @@ func modifiedDetails(err error) map[string]any {
 // projectInstall godoc
 //
 //	@Summary		Install a version of a project
-//	@Description	Starts the install job, which writes the version's pixi.toml and pixi.lock into the project directory and runs pixi install. One version is installed at a time: installing another replaces it, and installing the installed one again repairs it. Without version_id it installs the version installed last, or the latest version when none was. version_id is a full version ID; GET /projects/{id}/versions/{version} turns a tag, latest or a prefix into one.
+//	@Description	Starts the install job, which writes the version's pixi.toml and pixi.lock into the project directory and runs pixi install. One version is installed at a time: installing another replaces it, and installing the installed one again repairs it. Without version_id it installs the version installed last; when none was, the version whose install did not finish, or else the latest version. version_id is a full version ID; GET /projects/{id}/versions/{version} turns a tag, latest or a prefix into one.
 //	@Description
 //	@Description	The install overwrites pixi.toml and pixi.lock, so without force it is refused when they hold changes that are in no version. The job checks the files again when it starts, and fails with the same reason, changing nothing, when they were edited while it waited: read the job's error.
 //	@Tags			projects

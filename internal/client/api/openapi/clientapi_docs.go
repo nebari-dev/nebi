@@ -981,7 +981,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Starts the install job, which writes the version's pixi.toml and pixi.lock into the project directory and runs pixi install. One version is installed at a time: installing another replaces it, and installing the installed one again repairs it. Without version_id it installs the version installed last, or the latest version when none was. version_id is a full version ID; GET /projects/{id}/versions/{version} turns a tag, latest or a prefix into one.\n\nThe install overwrites pixi.toml and pixi.lock, so without force it is refused when they hold changes that are in no version. The job checks the files again when it starts, and fails with the same reason, changing nothing, when they were edited while it waited: read the job's error.",
+                "description": "Starts the install job, which writes the version's pixi.toml and pixi.lock into the project directory and runs pixi install. One version is installed at a time: installing another replaces it, and installing the installed one again repairs it. Without version_id it installs the version installed last; when none was, the version whose install did not finish, or else the latest version. version_id is a full version ID; GET /projects/{id}/versions/{version} turns a tag, latest or a prefix into one.\n\nThe install overwrites pixi.toml and pixi.lock, so without force it is refused when they hold changes that are in no version. The job checks the files again when it starts, and fails with the same reason, changing nothing, when they were edited while it waited: read the job's error.",
                 "consumes": [
                     "application/json"
                 ],
@@ -3683,7 +3683,7 @@ const docTemplateclientapi = `{
                     "example": false
                 },
                 "version_id": {
-                    "description": "VersionID is the full ID of the version to install. Empty installs\nthe version installed last, or the latest version when none was.",
+                    "description": "VersionID is the full ID of the version to install. Empty installs\nthe version installed last; when none was, the version whose install\ndid not finish, or else the latest version.",
                     "type": "string",
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 }

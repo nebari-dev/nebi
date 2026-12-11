@@ -3,6 +3,7 @@ package local
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -930,6 +931,92 @@ func TestInstallNamesModifiedFiles(t *testing.T) {
 			if !strings.Contains(err.Error(), strings.Join(tt.want, " and ")+" in "+p.Path) {
 				t.Errorf("error %q does not name %v", err, tt.want)
 			}
+		})
+	}
+}
+
+// An install with no version named installs the last installed version.
+// When nothing was ever installed, it retries the version whose install
+// did not finish (InstallingVersionID), not the latest; once an uninstall
+// has cleared that, it installs the latest. The last installed version
+// coming first after a failed install is covered by
+// TestInstallFailureKeepsLastInstalled.
+func TestInstallRetriesTheUnfinishedInstall(t *testing.T) {
+	h := newHarness(t)
+	p, v1 := h.newProject("retry", false)
+	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
+
+	// The install of version 1, which is not the latest, fails.
+	h.setPixi(func(f *fakePixi) { f.installErr = errors.New("download failed") })
+	if done := h.install(InstallRequest{ProjectID: p.ID, VersionID: &v1.ID}); done.Status != jobs.StatusFailed {
+		t.Fatalf("want a failed install, got %+v", done)
+	}
+	h.setPixi(func(f *fakePixi) { f.installErr = nil })
+	if id := h.installingVersionID(p.ID); id == nil || *id != v1.ID {
+		t.Fatalf("installing version = %v, want version 1", deref(id))
+	}
+
+	// No version: version 1 again, not the latest.
+	if done := h.install(InstallRequest{ProjectID: p.ID}); done.Status != jobs.StatusCompleted {
+		t.Fatalf("retry: %+v", done)
+	}
+	h.wantInstalled(p, v1)
+
+	// On another project, nothing installed: after a failed install and an
+	// uninstall, no version means the latest.
+	q, w1 := h.newProject("retry-after-uninstall", false)
+	h.createVersion(CreateVersionRequest{ProjectID: q.ID, FromVersionID: w1.ID, Spec: newerSpec()})
+	w2 := h.versions.versionsOf(t, q.ID)[1]
+	h.setPixi(func(f *fakePixi) { f.installErr = errors.New("download failed") })
+	if done := h.install(InstallRequest{ProjectID: q.ID, VersionID: &w1.ID}); done.Status != jobs.StatusFailed {
+		t.Fatalf("want a failed install, got %+v", done)
+	}
+	h.setPixi(func(f *fakePixi) { f.installErr = nil })
+	h.uninstall(q.ID)
+	if done := h.install(InstallRequest{ProjectID: q.ID}); done.Status != jobs.StatusCompleted {
+		t.Fatalf("install after the uninstall: %+v", done)
+	}
+	h.wantInstalled(q, w2)
+}
+
+// The same after an import of a line that wrote an older version to the
+// directory and failed to install it: nothing was ever installed, and no
+// version means the version whose install failed, not the latest.
+func TestInstallRetriesTheUnfinishedInstallOfAnImport(t *testing.T) {
+	for _, cancel := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cancelled %v", cancel), func(t *testing.T) {
+			h := newHarness(t)
+			if cancel {
+				h.pixi.installGate = make(chan struct{})
+				h.pixi.installStarted = make(chan struct{}, 1)
+			} else {
+				h.pixi.installErr = errors.New("download failed")
+			}
+			line := serverLine(3)
+			req := lineRequest("from-server", (&lineFetch{line: line, checkout: line[1].ID}).fetch)
+			req.Install = true
+			p, job := h.startImport(req)
+			if cancel {
+				waitStarted(t, h.pixi.installStarted)
+				if err := h.runner.Cancel(context.Background(), job.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if done := h.wait(job); done.Status == jobs.StatusCompleted {
+				t.Fatalf("import = %+v, want its install failed or cancelled", done)
+			}
+			if row := h.projectRow(p.ID); row.LastInstalledVersionID != nil {
+				t.Fatalf("last installed = %s, want none", *row.LastInstalledVersionID)
+			}
+			h.setPixi(func(f *fakePixi) { f.installErr, f.installGate, f.installStarted = nil, nil, nil })
+			if done := h.install(InstallRequest{ProjectID: p.ID}); done.Status != jobs.StatusCompleted {
+				t.Fatalf("retry: %+v", done)
+			}
+			v, err := versionByID(h.db, p.ID, line[1].ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.wantInstalled(p, *v)
 		})
 	}
 }

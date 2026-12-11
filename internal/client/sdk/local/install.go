@@ -17,7 +17,8 @@ import (
 type InstallRequest struct {
 	ProjectID uuid.UUID
 	// VersionID is the version to install. Nil means the last installed
-	// version, or the latest version when nothing was installed before.
+	// version; when nothing was installed before, the version whose
+	// install did not finish (InstallingVersionID); else the latest.
 	VersionID *string
 	// Force installs even when the working copy has changes that are not
 	// in any recorded version. Those changes are overwritten.
@@ -30,9 +31,11 @@ type InstallRequest struct {
 // runs pixi again, which repairs a damaged environment.
 //
 //  1. It resolves the version: req.VersionID, or else the last installed
-//     version, or else the latest. It returns ErrNotFound for an unknown
-//     project or version, and ErrNoVersions when no version is given and
-//     the project has none.
+//     version, or else, when nothing was installed before, the version
+//     whose install failed, was cancelled or was interrupted and was not
+//     followed by an uninstall (InstallingVersionID), or else the latest.
+//     It returns ErrNotFound for an unknown project or version, and
+//     ErrNoVersions when no version is given and the project has none.
 //  2. It refuses with a *BusyError (errors.Is ErrProjectBusy) while a job
 //     for the project is pending or running, so a second click cannot
 //     queue a duplicate install, and while the project's import has not
@@ -91,18 +94,28 @@ func (s *Service) InstallVersion(ctx context.Context, req InstallRequest) (*jobs
 }
 
 // versionToInstall returns the whole version InstallVersion installs: the
-// one with ID id, or when id is nil the last installed version, or the
-// latest one when none was installed.
+// one with ID id, or when id is nil the last installed version, or else
+// the version whose install did not finish, or else the latest one.
+//
+// The last installed version comes first: after a failed install, an
+// install with no version goes back to the version that worked. When none
+// ever did, a retry installs the version whose install did not finish,
+// whose files are the ones in the project directory, rather than the
+// latest: an import of a line that writes an older version and fails to
+// install it leaves exactly that.
 func (s *Service) versionToInstall(ctx context.Context, p *Project, id *string) (*ProjectVersion, error) {
 	db := s.db.WithContext(ctx)
 	if id != nil {
 		return versionByID(db, p.ID, *id)
 	}
-	if p.LastInstalledVersionID != nil {
-		v, err := versionByID(db, p.ID, *p.LastInstalledVersionID)
-		// DeleteVersion clears the pointer with the version it names, so
-		// the last installed one is always there; fall back to the latest
-		// anyway.
+	for _, ptr := range []*string{p.LastInstalledVersionID, p.InstallingVersionID} {
+		if ptr == nil {
+			continue
+		}
+		v, err := versionByID(db, p.ID, *ptr)
+		// DeleteVersion refuses to delete the version an install did not
+		// finish, and clears LastInstalledVersionID with the version it
+		// names, so both are always there; fall back anyway.
 		if !errors.Is(err, ErrNotFound) {
 			return v, err
 		}

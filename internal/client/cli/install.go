@@ -30,8 +30,8 @@ installed at a time: installing another replaces it, and installing the
 installed version again repairs its environment.
 
 --version names the version: latest, a tag, a full version ID or a unique
-prefix of one. Without it, the version installed last is installed, or the
-latest version when none was.
+prefix of one. Without it, the version installed last is installed; when none
+was, the version whose install did not finish, or else the latest version.
 
 The install overwrites pixi.toml and pixi.lock, so it is refused when they hold
 changes that are in no version. --force overwrites them; 'nebi project version
@@ -66,7 +66,7 @@ Examples:
 	}
 
 	f := cmd.Flags()
-	f.StringVar(&version, "version", "", "Version to install: latest, a tag, a full version ID or a unique prefix of one (default: the version installed last, or the latest)")
+	f.StringVar(&version, "version", "", "Version to install: latest, a tag, a full version ID or a unique prefix of one (default: the version installed last, else one whose install did not finish, else the latest)")
 	f.BoolVarP(&force, "force", "f", false, "Overwrite changes in pixi.toml and pixi.lock that are in no version")
 
 	return cmd

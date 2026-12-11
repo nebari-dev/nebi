@@ -4,6 +4,9 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
+
+	"gorm.io/gorm"
 
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/server/api/apigen"
@@ -116,4 +119,57 @@ func TestRefreshTagOnVersionPushedDuringTheRead(t *testing.T) {
 	if got := tagsOf(ps); !equal(got, []string{tagLine("stable", TagChangedOnServer, "", v2.ID)}) {
 		t.Fatalf("tags: %v", got)
 	}
+}
+
+// TestRefreshComparesKnownVersions: a server version with the ID of a
+// version on this machine, or of one in the copy, and another author,
+// creation time or content hash is ErrVersionRejected, and the copy is not
+// changed.
+func TestRefreshComparesKnownVersions(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		tamper func(v *apigen.Version)
+	}{
+		{"author", func(v *apigen.Version) { v.Author = "mallory" }},
+		{"creation time", func(v *apigen.Version) { v.CreatedAt = v.CreatedAt.Add(time.Second) }},
+		{"content hash", func(v *apigen.Version) { v.ContentHash = "sha-000000000000" }},
+	} {
+		t.Run("a version here with another "+tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newLinkHarness(t)
+			p, v1 := h.createProject("demo")
+			serverID := h.fake.addProject("demo")
+			h.push(serverID, v1)
+			link := h.linkOnly(p, serverID)
+			h.tamperList(func(v *apigen.Version) {
+				if v.ID == v1.ID {
+					tc.tamper(v)
+				}
+			})
+			_, err := h.svc.Refresh(ctxT(t), p.ID)
+			mustErr(t, err, ErrVersionRejected)
+			if got := h.copyIDs(link.ID); len(got) != 0 {
+				t.Fatalf("copy: %v", got)
+			}
+		})
+	}
+	t.Run("a version of the copy with another author", func(t *testing.T) {
+		t.Parallel()
+		h := newLinkHarness(t)
+		p, v1, serverID := h.linkedProject("demo")
+		v2 := h.fake.commit(serverID, testManifest("demo", "numpy >=2"), "")
+		link := h.refresh(p.ID).Link
+		before := h.snapshot(link.ID)
+		row := copyRowOf(v2)
+		row.Author = "mallory"
+		err := h.db.Transaction(func(tx *gorm.DB) error {
+			_, err := applyLine(tx, link, &v1.ID, []ServerVersion{row})
+			return err
+		})
+		mustErr(t, err, ErrVersionRejected)
+		if after := h.snapshot(link.ID); after != before {
+			t.Fatalf("the copy changed:\n%s\nwas\n%s", after, before)
+		}
+	})
 }

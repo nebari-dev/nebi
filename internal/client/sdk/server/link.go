@@ -379,7 +379,8 @@ func orderLine(rows []ServerVersion) ([]ServerVersion, error) {
 // copy has other versions after it than versions, and
 // ErrUnsupportedServer when versions are not one line in the order of
 // their bases following after, which a server that keeps the spec never
-// answers.
+// answers, and ErrVersionRejected when one of them has the ID of a version
+// on this machine or in the copy and other fields (checkKnown).
 func applyLine(tx *gorm.DB, link *ProjectLink, after *string, versions []ServerVersion) ([]ServerVersion, error) {
 	current, err := copyLine(tx, link.ID)
 	if err != nil {
@@ -402,6 +403,9 @@ func applyLine(tx *gorm.DB, link *ProjectLink, after *string, versions []ServerV
 	if err := checkChain(line); err != nil {
 		return nil, err
 	}
+	if err := checkKnown(tx, link.ProjectID, current, versions); err != nil {
+		return nil, err
+	}
 	if after != nil {
 		for k, v := range tail {
 			if k < len(versions) {
@@ -414,6 +418,49 @@ func applyLine(tx *gorm.DB, link *ProjectLink, after *string, versions []ServerV
 		}
 	}
 	return writeLine(tx, link, current, line)
+}
+
+// checkKnown returns ErrVersionRejected when one of versions has the ID
+// of a version of the copy (current) or of a version on this machine, and
+// another base, author, creation time or content hash. The ID is the hash
+// of the base, the files, the author and the creation time, so a server
+// that answers so is wrong, and its answer would give a version here
+// another base in the copy.
+func checkKnown(tx *gorm.DB, projectID uuid.UUID, current, versions []ServerVersion) error {
+	if len(versions) == 0 {
+		return nil
+	}
+	ids := make([]string, len(versions))
+	for i, v := range versions {
+		ids[i] = v.ID
+	}
+	var here []local.ProjectVersion
+	if err := tx.Select("id", "base_version_id", "author", "created_at", "content_hash").
+		Where("project_id = ? AND id IN ?", projectID, ids).Find(&here).Error; err != nil {
+		return fmt.Errorf("reading the project's versions: %w", err)
+	}
+	type known struct {
+		base              *string
+		author, hash, src string
+		created           time.Time
+	}
+	byID := make(map[string][]known, len(here)+len(current))
+	for _, v := range here {
+		byID[v.ID] = append(byID[v.ID], known{v.BaseVersionID, v.Author, v.ContentHash, "this machine", v.CreatedAt})
+	}
+	for _, v := range current {
+		byID[v.ID] = append(byID[v.ID], known{v.BaseVersionID, v.Author, v.ContentHash, "the copy of the server's line", v.CreatedAt})
+	}
+	micro := func(t time.Time) time.Time { return t.UTC().Truncate(time.Microsecond) }
+	for _, v := range versions {
+		for _, k := range byID[v.ID] {
+			if !sameID(k.base, v.BaseVersionID) || k.author != v.Author || k.hash != v.ContentHash || !micro(k.created).Equal(micro(v.CreatedAt)) {
+				return fmt.Errorf("%w: the server's version %s has another base, author, creation time or content hash than the version of that ID on %s",
+					ErrVersionRejected, local.ShortID(v.ID), k.src)
+			}
+		}
+	}
+	return nil
 }
 
 // checkChain returns ErrUnsupportedServer unless line is one chain in the

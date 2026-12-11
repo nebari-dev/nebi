@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -43,6 +42,10 @@ type TagWrite struct {
 	// Changed is false when the tag was already on the version: nothing
 	// was written.
 	Changed bool
+	// PreviousVersionID is the version the tag was on before the write:
+	// nil when the project had no tag of that name (a set), another
+	// version for a move, and the version itself when nothing changed.
+	PreviousVersionID *string
 }
 
 // RemoveTagRequest removes a tag.
@@ -85,14 +88,15 @@ func (s *Service) ListTags(ctx context.Context, caller Caller, projectID uuid.UU
 // SetTag sets a tag on a version of the project's line, or moves it there,
 // as a compare and set. It needs Can edit. The checks, in order: the
 // caller can edit the project; the name follows the tag name rule (an
-// *InvalidParameterError for "tag", "latest" included); the version is in
-// the line (ErrNotFound). Then:
+// *InvalidParameterError for "tag", "latest" included); a version is
+// named (an *InvalidFieldError for "version_id") and is in the line (a
+// *VersionNotFoundError). Then:
 //
 //   - a tag that is already on the version is accepted and nothing is
 //     written, whatever ExpectedVersionID says;
 //   - else, unless Overwrite is set, the tag must be where
 //     ExpectedVersionID says, on no version when it is nil: otherwise a
-//     *TagConflictError with the version the tag is on;
+//     *TagConflictError with the tag as the project has it;
 //   - the tag is then set (tag.set) or moved (tag.move) by one write that
 //     is conditional on the tag being where it was compared, so two
 //     writes that arrive together with the same expectation cannot both
@@ -108,12 +112,15 @@ func (s *Service) SetTag(ctx context.Context, caller Caller, projectID uuid.UUID
 		if err := checkTagName(req.Name); err != nil {
 			return err
 		}
+		if req.VersionID == "" {
+			return invalidField("version_id", "a tag needs a version")
+		}
 		in, err := versionExists(t.DB, p.ID, req.VersionID)
 		if err != nil {
 			return err
 		}
 		if !in {
-			return fmt.Errorf("version %s of project %s: %w", req.VersionID, p.ID, ErrNotFound)
+			return versionNotFound(p.ID, req.VersionID)
 		}
 		cur, err := lockedTag(t, p.ID, req.Name)
 		if err != nil {
@@ -121,11 +128,11 @@ func (s *Service) SetTag(ctx context.Context, caller Caller, projectID uuid.UUID
 		}
 		if cur != nil && cur.VersionID == req.VersionID {
 			tag, err := readTag(t.DB, p.ID, req.Name)
-			out = &TagWrite{Tag: tag}
+			out = &TagWrite{Tag: tag, PreviousVersionID: &tag.VersionID}
 			return err
 		}
 		if !req.Overwrite && !sameVersionID(tagVersion(cur), expected) {
-			return &TagConflictError{Tag: req.Name, VersionID: tagVersion(cur)}
+			return tagConflict(t.DB, p.ID, req.Name, cur)
 		}
 		now := t.now()
 		if cur == nil {
@@ -162,8 +169,9 @@ func (s *Service) SetTag(ctx context.Context, caller Caller, projectID uuid.UUID
 			}
 		}
 		out = &TagWrite{
-			Tag:     Tag{Name: req.Name, VersionID: req.VersionID, UpdatedBy: caller.User.Ref(), UpdatedAt: now},
-			Changed: true,
+			Tag:               Tag{Name: req.Name, VersionID: req.VersionID, UpdatedBy: caller.User.Ref(), UpdatedAt: now},
+			Changed:           true,
+			PreviousVersionID: tagVersion(cur),
 		}
 		return nil
 	})
@@ -198,7 +206,7 @@ func (s *Service) RemoveTag(ctx context.Context, caller Caller, projectID uuid.U
 			return err
 		}
 		if !req.Overwrite && !sameVersionID(&cur.VersionID, expected) {
-			return &TagConflictError{Tag: req.Name, VersionID: &cur.VersionID}
+			return tagConflict(t.DB, p.ID, req.Name, cur)
 		}
 		res := t.Where("project_id = ? AND name = ? AND version_id = ?", p.ID, req.Name, cur.VersionID).Delete(&ProjectTag{})
 		if res.Error != nil {
@@ -217,6 +225,20 @@ func (s *Service) RemoveTag(ctx context.Context, caller Caller, projectID uuid.U
 		return false, err
 	}
 	return removed, nil
+}
+
+// tagConflict is the *TagConflictError of a write that found the tag at
+// cur, nil for no tag, read in db.
+func tagConflict(db *gorm.DB, projectID uuid.UUID, name string, cur *ProjectTag) error {
+	e := &TagConflictError{Tag: name, VersionID: tagVersion(cur)}
+	if cur != nil {
+		tag, err := readTag(db, projectID, name)
+		if err != nil {
+			return err
+		}
+		e.Current = &tag
+	}
+	return e
 }
 
 // checkTagName applies the tag name rule the client applies,

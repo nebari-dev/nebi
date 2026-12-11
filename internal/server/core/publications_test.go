@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -151,20 +152,24 @@ func TestPublicationRefusals(t *testing.T) {
 			{"no role", f.none, f.project.ID, with(func(r *core.SetPublicationRequest) { r.VersionID = "nope" }), core.ErrForbidden, ""},
 			{"view only", f.viewer, f.project.ID, with(func(r *core.SetPublicationRequest) { r.Host = "" }), core.ErrForbidden, ""},
 			{"a version not in the line", f.editor, f.project.ID, with(func(r *core.SetPublicationRequest) { r.VersionID = otherLine[1].ID }), core.ErrNotFound, ""},
-			{"no version", f.editor, f.project.ID, with(func(r *core.SetPublicationRequest) { r.VersionID = "" }), core.ErrNotFound, ""},
-			{"no host", f.editor, f.project.ID, with(func(r *core.SetPublicationRequest) { r.Host = "" }), core.ErrInvalidParameter, "host"},
-			{"no repository", f.editor, f.project.ID, with(func(r *core.SetPublicationRequest) { r.Repository = "" }), core.ErrInvalidParameter, "repository"},
-			{"no tag", f.editor, f.project.ID, with(func(r *core.SetPublicationRequest) { r.Tag = "" }), core.ErrInvalidParameter, "tag"},
-			{"no digest", f.editor, f.project.ID, with(func(r *core.SetPublicationRequest) { r.Digest = "" }), core.ErrInvalidParameter, "digest"},
+			{"no version", f.editor, f.project.ID, with(func(r *core.SetPublicationRequest) { r.VersionID = "" }), core.ErrInvalidField, "version_id"},
+			{"no host", f.editor, f.project.ID, with(func(r *core.SetPublicationRequest) { r.Host = "" }), core.ErrInvalidField, "host"},
+			{"no repository", f.editor, f.project.ID, with(func(r *core.SetPublicationRequest) { r.Repository = "" }), core.ErrInvalidField, "repository"},
+			{"no tag", f.editor, f.project.ID, with(func(r *core.SetPublicationRequest) { r.Tag = "" }), core.ErrInvalidField, "tag"},
+			{"no digest", f.editor, f.project.ID, with(func(r *core.SetPublicationRequest) { r.Digest = "" }), core.ErrInvalidField, "digest"},
 		} {
 			_, err := f.svc.SetPublication(ctx, c.caller, c.project, c.req)
 			if !errors.Is(err, c.want) {
 				t.Errorf("%s: got %v, want %v", c.name, err, c.want)
 				continue
 			}
-			var ip *core.InvalidParameterError
-			if c.param != "" && (!errors.As(err, &ip) || ip.Name != c.param) {
-				t.Errorf("%s: %v, want the parameter %s", c.name, err, c.param)
+			var fe *core.InvalidFieldError
+			if c.param != "" && (!errors.As(err, &fe) || fe.Name != c.param) {
+				t.Errorf("%s: %v, want the field %s", c.name, err, c.param)
+			}
+			var vnf *core.VersionNotFoundError
+			if errors.Is(c.want, core.ErrNotFound) && c.project == f.project.ID && (!errors.As(err, &vnf) || vnf.VersionID != c.req.VersionID) {
+				t.Errorf("%s: %v, want the version %s not found", c.name, err, c.req.VersionID)
 			}
 		}
 		for _, c := range []struct {
@@ -177,10 +182,15 @@ func TestPublicationRefusals(t *testing.T) {
 			{"no project", f.admin, uuid.New(), good.PublicationRef, core.ErrNotFound},
 			{"no role", f.none, f.project.ID, good.PublicationRef, core.ErrForbidden},
 			{"view only", f.viewer, f.project.ID, ref("", "", ""), core.ErrForbidden},
+			{"no host", f.editor, f.project.ID, ref("", "r", "t"), core.ErrInvalidParameter},
 			{"no tag", f.editor, f.project.ID, ref("h", "r", ""), core.ErrInvalidParameter},
 		} {
-			if _, err := f.svc.RemovePublication(ctx, c.caller, c.project, c.ref); !errors.Is(err, c.want) {
+			_, err := f.svc.RemovePublication(ctx, c.caller, c.project, c.ref)
+			if !errors.Is(err, c.want) {
 				t.Errorf("remove, %s: got %v, want %v", c.name, err, c.want)
+			}
+			if ip, ok := errors.AsType[*core.InvalidParameterError](err); ok && ip.Name != strings.TrimPrefix(c.name, "no ") {
+				t.Errorf("remove, %s: the parameter %s", c.name, ip.Name)
 			}
 		}
 		if n := count(t, f.db, &core.ProjectPublication{}); n != 0 {

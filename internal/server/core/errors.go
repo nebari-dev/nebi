@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // The errors core returns for the HTTP layer to map with errors.Is. Every
@@ -20,6 +22,12 @@ var (
 	// invalid_parameter. Returned as an *InvalidParameterError, which says
 	// which parameter.
 	ErrInvalidParameter = errors.New("invalid parameter")
+	// ErrInvalidField: a field of what the caller sent is not valid, such
+	// as a publication record with no digest. A 400 invalid_body: the body
+	// is not what the operation takes. Returned as an *InvalidFieldError,
+	// which says which field. A query or path parameter that is not valid
+	// is an ErrInvalidParameter instead.
+	ErrInvalidField = errors.New("invalid field")
 	// ErrGroupOwner: a group cannot be given Owner, only a user can
 	// (assumption 19 of https://github.com/nebari-dev/nebi/issues/737).
 	ErrGroupOwner = errors.New("only a user can be given Owner, not a group")
@@ -55,6 +63,45 @@ func invalidParameter(name, value, reason string) error {
 	return &InvalidParameterError{Name: name, Value: value, Reason: reason}
 }
 
+// InvalidFieldError is an ErrInvalidField for one field.
+type InvalidFieldError struct {
+	// Name is the field's name, as the API spells it, such as
+	// "publications[0].digest".
+	Name string
+	// Reason says what is wrong with it, for people.
+	Reason string
+}
+
+func (e *InvalidFieldError) Error() string {
+	return fmt.Sprintf("invalid field %s: %s", e.Name, e.Reason)
+}
+
+// Is makes errors.Is(err, ErrInvalidField) true.
+func (e *InvalidFieldError) Is(target error) bool { return target == ErrInvalidField }
+
+func invalidField(name, reason string) error {
+	return &InvalidFieldError{Name: name, Reason: reason}
+}
+
+// VersionNotFoundError is the ErrNotFound of a version that is not in the
+// line of a project that exists. It names the version, so the HTTP layer
+// can tell it from a project that does not exist.
+type VersionNotFoundError struct {
+	ProjectID uuid.UUID
+	VersionID string
+}
+
+func (e *VersionNotFoundError) Error() string {
+	return fmt.Sprintf("version %s is not in the line of project %s: %v", e.VersionID, e.ProjectID, ErrNotFound)
+}
+
+// Is makes errors.Is(err, ErrNotFound) true.
+func (e *VersionNotFoundError) Is(target error) bool { return target == ErrNotFound }
+
+func versionNotFound(projectID uuid.UUID, versionID string) error {
+	return &VersionNotFoundError{ProjectID: projectID, VersionID: versionID}
+}
+
 // The refusals of the version, tag and publication endpoints of
 // https://github.com/nebari-dev/nebi/issues/733. The status and code each
 // stands for is the one of its refusals table.
@@ -84,6 +131,10 @@ var (
 	// server, whether or not the caller can see it. A 409 name_taken. It
 	// names no owner and no ID.
 	ErrNameTaken = errors.New("a project with that name exists on the server")
+	// ErrInvalidName: a first push names its project with a name that
+	// breaks the project name rule (artifact.CheckProjectName). A 422
+	// invalid_name.
+	ErrInvalidName = errors.New("the project name is not valid")
 )
 
 // NotLatestError is the ErrNotLatest of a push.
@@ -121,6 +172,9 @@ type TagConflictError struct {
 	// VersionID is the version the tag is on, or nil when the project has
 	// no tag of that name.
 	VersionID *string
+	// Current is the tag as the project has it, or nil when it has no tag
+	// of that name. Its VersionID is VersionID.
+	Current *Tag
 }
 
 func (e *TagConflictError) Error() string {

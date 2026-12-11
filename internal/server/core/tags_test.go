@@ -94,6 +94,12 @@ func TestSetTag(t *testing.T) {
 				if !errors.As(err, &tce) || !errors.Is(err, core.ErrTagConflict) || tce.Tag != name || !sameID(tce.VersionID, tc.on) {
 					t.Errorf("%s: got %v, want a conflict on %s", tc.name, err, describe(tc.on))
 				}
+				switch {
+				case tc.on == nil && tce.Current != nil:
+					t.Errorf("%s: a conflict on no tag carries %+v", tc.name, tce.Current)
+				case tc.on != nil && (tce.Current == nil || tce.Current.Name != name || tce.Current.VersionID != *tc.on || tce.Current.UpdatedBy != f.owner.User.Ref()):
+					t.Errorf("%s: the conflict carries %+v, want the tag on %s set by the owner", tc.name, tce.Current, *tc.on)
+				}
 				if len(es) != 0 {
 					t.Errorf("%s: a conflict wrote %v", tc.name, actions(es))
 				}
@@ -103,8 +109,8 @@ func TestSetTag(t *testing.T) {
 				t.Errorf("%s: %v", tc.name, err)
 				continue
 			}
-			if w.Changed != tc.changed || w.Tag.Name != name || w.Tag.VersionID != tc.to {
-				t.Errorf("%s: answer %+v", tc.name, w)
+			if w.Changed != tc.changed || w.Tag.Name != name || w.Tag.VersionID != tc.to || !sameID(w.PreviousVersionID, tc.on) {
+				t.Errorf("%s: answer %+v, want the previous version %s", tc.name, w, describe(tc.on))
 			}
 			if !tc.changed {
 				if len(es) != 0 {
@@ -172,7 +178,8 @@ func TestRemoveTag(t *testing.T) {
 			es := entries(t, f.db)[before:]
 			if tc.conflict {
 				var tce *core.TagConflictError
-				if !errors.As(err, &tce) || tce.Tag != name || !sameID(tce.VersionID, tc.on) || len(es) != 0 || !sameID(tagOn(t, f, name), tc.on) {
+				if !errors.As(err, &tce) || tce.Tag != name || !sameID(tce.VersionID, tc.on) || tce.Current == nil || tce.Current.VersionID != *tc.on ||
+					len(es) != 0 || !sameID(tagOn(t, f, name), tc.on) {
 					t.Errorf("%s: got %v, entries %v", tc.name, err, actions(es))
 				}
 				continue
@@ -225,7 +232,7 @@ func TestTagRefusals(t *testing.T) {
 			{"empty", f.editor, f.project.ID, core.SetTagRequest{Name: "", VersionID: v}, core.ErrInvalidParameter},
 			{"too long", f.editor, f.project.ID, core.SetTagRequest{Name: strings.Repeat("a", 129), VersionID: v}, core.ErrInvalidParameter},
 			{"another project's version", f.editor, f.project.ID, core.SetTagRequest{Name: "v1", VersionID: otherLine[1].ID}, core.ErrNotFound},
-			{"no version", f.editor, f.project.ID, core.SetTagRequest{Name: "v1"}, core.ErrNotFound},
+			{"no version", f.editor, f.project.ID, core.SetTagRequest{Name: "v1"}, core.ErrInvalidField},
 		} {
 			_, err := f.svc.SetTag(ctx, c.caller, c.project, c.req)
 			if !errors.Is(err, c.want) {
@@ -237,7 +244,7 @@ func TestTagRefusals(t *testing.T) {
 			}
 			_, err = f.svc.RemoveTag(ctx, c.caller, c.project, core.RemoveTagRequest{Name: c.req.Name, Overwrite: true})
 			want := c.want
-			if errors.Is(want, core.ErrNotFound) && c.project == f.project.ID {
+			if (errors.Is(want, core.ErrNotFound) || errors.Is(want, core.ErrInvalidField)) && c.project == f.project.ID {
 				want = nil // a remove names no version
 			}
 			if !errors.Is(err, want) {

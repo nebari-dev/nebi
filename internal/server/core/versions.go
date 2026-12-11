@@ -93,25 +93,35 @@ type CreateProjectRequest struct {
 
 // CreatedProject is the answer to a first push.
 type CreatedProject struct {
-	// Project is the new project. Its LatestVersionID is Version.ID.
+	// Project is the project. When Created, its LatestVersionID is
+	// Version.ID.
 	Project Project
-	// Role is the caller's role on it: RoleOwner.
+	// Role is the caller's role on it: RoleOwner when Created, and the
+	// role the caller holds when the push was sent again.
 	Role Role
-	// Owners are the users who were given Owner: the caller.
+	// Owners are the users who were given Owner: the caller when Created.
 	Owners []UserRef
-	// Version is the project's first, and so latest, version. The project
-	// has one version.
+	// Version is the project's first version, the one the push sent.
 	Version VersionSummary
+	// Latest is the project's latest version: Version when Created.
+	Latest VersionSummary
+	// VersionCount is how many versions the project's line has: 1 when
+	// Created.
+	VersionCount int
 	// Publications are the first version's publication records.
 	Publications []Publication
+	// Created is false when the first push was sent again: the project
+	// existed with the pushed version as its first version, and nothing
+	// was written.
+	Created bool
 }
 
 // ListVersionsRequest asks for a page of a project's line.
 type ListVersionsRequest struct {
 	// After, when set, is a version of the line: the list holds only the
 	// versions that follow it. Empty lists the line from its first
-	// version. A version that is not in the line is an
-	// *InvalidParameterError for "after".
+	// version. A version that is not in the line is a
+	// *VersionNotFoundError.
 	After string
 	// Page is the page. A cursor is issued for one project and one After,
 	// and is refused with another (see ListVersions).
@@ -125,22 +135,29 @@ type ListVersionsRequest struct {
 // entries project.create, version.push and publication.set. Any signed-in
 // caller may create a project.
 //
-// The checks, in order: the name follows the project name rule (an
-// *InvalidParameterError for "name"); the version has no base and is valid
-// (see PushVersion, checks 2 to 4); its publication records name a
-// reference and a digest; and no project on the server has the name,
-// whether or not the caller can see it (ErrNameTaken). Two first pushes
-// of one name that arrive together create one project: the other gets
-// ErrNameTaken.
+// The checks, in order: the name follows the project name rule
+// (ErrInvalidName); the version has no base and is valid (see
+// PushVersion, checks 2 to 4); its publication records name a reference
+// and a digest (an *InvalidFieldError); and no project on the server has
+// the name, whether or not the caller can see it (ErrNameTaken). Two
+// first pushes of one name that arrive together create one project: the
+// other gets ErrNameTaken.
+//
+// A first push that is sent again is accepted again and changes nothing:
+// when the project of that name has the pushed version as its first
+// version and the caller can edit it, the answer is the project as it is
+// now, with Created false, and nothing is written, no audit entry
+// included. A project of that name with another first version, or one
+// the caller cannot edit, is ErrNameTaken, which names no owner and no ID.
 func (s *Service) CreateProject(ctx context.Context, caller Caller, req CreateProjectRequest) (*CreatedProject, error) {
 	if err := artifact.CheckProjectName(req.Name); err != nil {
-		return nil, invalidParameter("name", req.Name, err.Error())
+		return nil, invalidNameError{err}
 	}
 	v := normalizePushed(req.Version)
 	if v.BaseVersionID != nil {
 		return nil, fmt.Errorf("%w: the first version of a project has no base, and this one is based on %s", ErrInvalidVersion, *v.BaseVersionID)
 	}
-	if err := s.checkPushed(v); err != nil {
+	if err := s.checkPushed(v, "version."); err != nil {
 		return nil, err
 	}
 	var out *CreatedProject
@@ -151,7 +168,15 @@ func (s *Service) CreateProject(ctx context.Context, caller Caller, req CreatePr
 			return err
 		}
 		if !created {
-			return fmt.Errorf("%w: %q", ErrNameTaken, req.Name)
+			again, err := repeatedFirstPush(t.DB, caller, req.Name, v.ID)
+			if err != nil {
+				return err
+			}
+			if again == nil {
+				return fmt.Errorf("%w: %q", ErrNameTaken, req.Name)
+			}
+			out = again
+			return nil
 		}
 		if _, err := createShare(t, p.ID, SubjectUser, caller.User.ID, RoleOwner, caller.User.ID); err != nil {
 			return err
@@ -171,12 +196,16 @@ func (s *Service) CreateProject(ctx context.Context, caller Caller, req CreatePr
 		if err != nil {
 			return err
 		}
+		first := summaryOf(row, caller.User.Ref())
 		out = &CreatedProject{
 			Project:      p,
 			Role:         RoleOwner,
 			Owners:       []UserRef{caller.User.Ref()},
-			Version:      summaryOf(row, caller.User.Ref()),
+			Version:      first,
+			Latest:       first,
+			VersionCount: 1,
 			Publications: pubs,
+			Created:      true,
 		}
 		return nil
 	})
@@ -184,6 +213,75 @@ func (s *Service) CreateProject(ctx context.Context, caller Caller, req CreatePr
 		return nil, err
 	}
 	return out, nil
+}
+
+// invalidNameError is the ErrInvalidName of a first push: the name rule's
+// own error, which says what the rule is.
+type invalidNameError struct{ err error }
+
+func (e invalidNameError) Error() string   { return e.err.Error() }
+func (e invalidNameError) Unwrap() []error { return []error{ErrInvalidName, e.err} }
+
+// repeatedFirstPush returns the answer to a first push of the version
+// firstID to the project named name, which exists, when that push was
+// sent before: the project's first version is firstID and the caller can
+// edit the project. It returns nil when it was not, for ErrNameTaken. It
+// writes nothing.
+func repeatedFirstPush(db *gorm.DB, caller Caller, name, firstID string) (*CreatedProject, error) {
+	var p Project
+	err := db.Take(&p, "name = ?", name).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		// Deleted since the insert found it: the name is not the
+		// caller's project either.
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	_, role, err := authorize(db, caller, p.ID, RoleEdit)
+	if errors.Is(err, ErrForbidden) || errors.Is(err, ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	first, err := readSummary(db, p.ID, firstID)
+	if errors.Is(err, ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if first.BaseVersionID != nil || p.LatestVersionID == nil {
+		return nil, nil // in the line, and not its first version
+	}
+	latest, err := readSummary(db, p.ID, *p.LatestVersionID)
+	if err != nil {
+		return nil, err
+	}
+	// The line only grows and holds every version of the project, so its
+	// length is the number of rows.
+	var n int64
+	if err := db.Model(&ProjectVersion{}).Where("project_id = ?", p.ID).Count(&n).Error; err != nil {
+		return nil, err
+	}
+	owners, err := projectOwners(db, []uuid.UUID{p.ID})
+	if err != nil {
+		return nil, err
+	}
+	pubs, err := versionPublications(db, p.ID, firstID)
+	if err != nil {
+		return nil, err
+	}
+	return &CreatedProject{
+		Project:      p,
+		Role:         role,
+		Owners:       owners[p.ID],
+		Version:      *first,
+		Latest:       *latest,
+		VersionCount: int(n),
+		Publications: pubs,
+	}, nil
 }
 
 // PushVersion pushes one version to a project's line, with its
@@ -201,7 +299,7 @@ func (s *Service) CreateProject(ctx context.Context, caller Caller, req CreatePr
 //     *NotLatestError).
 //
 // A publication record without a reference or a digest is an
-// *InvalidParameterError, checked after 4.
+// *InvalidFieldError, checked after 4.
 //
 // The line rule is one conditional write, the move of the project's
 // LatestVersionID from the base to the version, in the transaction that
@@ -219,7 +317,7 @@ func (s *Service) PushVersion(ctx context.Context, caller Caller, projectID uuid
 		return nil, err
 	}
 	v := normalizePushed(pushed)
-	if err := s.checkPushed(v); err != nil {
+	if err := s.checkPushed(v, ""); err != nil {
 		return nil, err
 	}
 	var out *PushResult
@@ -344,9 +442,11 @@ func normalizePushed(v PushedVersion) PushedVersion {
 }
 
 // checkPushed runs checks 2 to 4 of PushVersion on v, and checks its
-// publication records. Nothing in an error quotes the files beyond what
-// the pixi.toml parser reports to the caller who sent them.
-func (s *Service) checkPushed(v PushedVersion) error {
+// publication records. field starts the names of v's fields in the
+// request, such as "version." in a first push. Nothing in an error quotes
+// the files beyond what the pixi.toml parser reports to the caller who
+// sent them.
+func (s *Service) checkPushed(v PushedVersion, field string) error {
 	if _, err := artifact.ParseManifest(v.Manifest); err != nil {
 		return fmt.Errorf("%w: pixi.toml: %w", ErrInvalidVersion, err)
 	}
@@ -370,8 +470,8 @@ func (s *Service) checkPushed(v PushedVersion) error {
 		return &CreationTimeError{CreatedAt: v.CreatedAt, ServerTime: now}
 	}
 	for i, rp := range v.Publications {
-		if err := rp.check(fmt.Sprintf("publications[%d].", i)); err != nil {
-			return err
+		if part := rp.emptyPart(); part != "" {
+			return invalidField(fmt.Sprintf("%spublications[%d].%s", field, i, part), recordNeeds)
 		}
 	}
 	return nil
@@ -452,7 +552,7 @@ func (s *Service) ListVersions(ctx context.Context, caller Caller, projectID uui
 			return Page[VersionSummary]{}, err
 		}
 		if !in {
-			return Page[VersionSummary]{}, invalidParameter("after", req.After, "not a version of the project")
+			return Page[VersionSummary]{}, versionNotFound(projectID, req.After)
 		}
 		start = &req.After
 	}
@@ -474,8 +574,8 @@ func (s *Service) ListVersions(ctx context.Context, caller Caller, projectID uui
 }
 
 // GetVersion returns one version of a project's line with its files. It
-// needs Can view, and returns ErrNotFound for a version that is not in
-// the line.
+// needs Can view, and returns a *VersionNotFoundError for a version that
+// is not in the line.
 func (s *Service) GetVersion(ctx context.Context, caller Caller, projectID uuid.UUID, versionID string) (*Version, error) {
 	db := s.db.WithContext(ctx)
 	if _, _, err := authorize(db, caller, projectID, RoleView); err != nil {
@@ -492,7 +592,7 @@ func (s *Service) GetVersion(ctx context.Context, caller Caller, projectID uuid.
 		return nil, res.Error
 	}
 	if res.RowsAffected == 0 {
-		return nil, fmt.Errorf("version %s of project %s: %w", versionID, projectID, ErrNotFound)
+		return nil, versionNotFound(projectID, versionID)
 	}
 	return &Version{VersionSummary: row.summary(), Manifest: row.Manifest, Lock: row.Lock}, nil
 }

@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -55,28 +54,33 @@ type PublicationWrite struct {
 	Changed bool
 }
 
-// check refuses a reference with an empty part. prefix starts the names
-// of the parameters, such as "publications[0]." in a push.
-func (r PublicationRef) check(prefix string) error {
+// recordNeeds is the reason a record or a reference with an empty part
+// is refused.
+const recordNeeds = "a publication record needs a host, a repository, a tag and a digest"
+
+// emptyPart is the name of the first empty part of the reference, or ""
+// when it has none.
+func (r PublicationRef) emptyPart() string {
 	for _, f := range []struct{ name, value string }{
 		{"host", r.Host}, {"repository", r.Repository}, {"tag", r.Tag},
 	} {
 		if f.value == "" {
-			return invalidParameter(prefix+f.name, f.value, "a publication record needs a host, a repository and a tag")
+			return f.name
 		}
 	}
-	return nil
+	return ""
 }
 
-// check refuses a record with an empty reference part or no digest.
-func (r ReportedPublication) check(prefix string) error {
-	if err := r.PublicationRef.check(prefix); err != nil {
-		return err
+// emptyPart is the name of the first empty part of the record, its digest
+// included, or "" when it has none.
+func (r ReportedPublication) emptyPart() string {
+	if part := r.PublicationRef.emptyPart(); part != "" {
+		return part
 	}
 	if r.Digest == "" {
-		return invalidParameter(prefix+"digest", r.Digest, "a publication record needs a digest")
+		return "digest"
 	}
-	return nil
+	return ""
 }
 
 // publicationsListName names the cursors of ListPublications for one
@@ -112,9 +116,9 @@ func (s *Service) ListPublications(ctx context.Context, caller Caller, projectID
 
 // SetPublication sets the record of a reference on a version of the
 // project's line, or moves it there from another version, with the
-// digest. It needs Can edit. A version that is not in the line is
-// ErrNotFound, and a reference or digest with an empty part an
-// *InvalidParameterError. There is no comparison: the last write wins, as
+// digest. It needs Can edit. A version that is not in the line is a
+// *VersionNotFoundError, and an empty version ID, reference part or digest
+// an *InvalidFieldError. There is no comparison: the last write wins, as
 // the tag in the registry has already moved. A write that changes nothing
 // is accepted and writes nothing; any other writes publication.set.
 func (s *Service) SetPublication(ctx context.Context, caller Caller, projectID uuid.UUID, req SetPublicationRequest) (*PublicationWrite, error) {
@@ -125,15 +129,18 @@ func (s *Service) SetPublication(ctx context.Context, caller Caller, projectID u
 		if err != nil {
 			return err
 		}
-		if err := rp.check(""); err != nil {
-			return err
+		if req.VersionID == "" {
+			return invalidField("version_id", "a publication record needs a version")
+		}
+		if part := rp.emptyPart(); part != "" {
+			return invalidField(part, recordNeeds)
 		}
 		in, err := versionExists(t.DB, p.ID, req.VersionID)
 		if err != nil {
 			return err
 		}
 		if !in {
-			return fmt.Errorf("version %s of project %s: %w", req.VersionID, p.ID, ErrNotFound)
+			return versionNotFound(p.ID, req.VersionID)
 		}
 		pub, changed, err := setPublication(t, caller, *p, req.VersionID, rp)
 		if err != nil {
@@ -149,9 +156,10 @@ func (s *Service) SetPublication(ctx context.Context, caller Caller, projectID u
 }
 
 // RemovePublication removes the record of a reference. It needs Can edit.
-// It succeeds when the project has no record of the reference, and then
-// writes nothing; else it writes publication.remove. It says whether it
-// removed a record.
+// A reference with an empty part is an *InvalidParameterError: the
+// reference is the query of the delete. It succeeds when the project has
+// no record of the reference, and then writes nothing; else it writes
+// publication.remove. It says whether it removed a record.
 func (s *Service) RemovePublication(ctx context.Context, caller Caller, projectID uuid.UUID, ref PublicationRef) (bool, error) {
 	var removed bool
 	err := s.transactRetrying(ctx, func(t tx) error {
@@ -160,8 +168,8 @@ func (s *Service) RemovePublication(ctx context.Context, caller Caller, projectI
 		if err != nil {
 			return err
 		}
-		if err := ref.check(""); err != nil {
-			return err
+		if part := ref.emptyPart(); part != "" {
+			return invalidParameter(part, "", "a reference needs a host, a repository and a tag")
 		}
 		cur, err := lockedPublication(t, p.ID, ref)
 		if err != nil || cur == nil {

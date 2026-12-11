@@ -240,13 +240,13 @@ func TestCreateProjectRefusals(t *testing.T) {
 			req    core.CreateProjectRequest
 			want   error
 		}{
-			{"invalid name", ada, core.CreateProjectRequest{Name: "Demo", Version: good}, core.ErrInvalidParameter},
-			{"empty name", ada, core.CreateProjectRequest{Name: "", Version: good}, core.ErrInvalidParameter},
+			{"invalid name", ada, core.CreateProjectRequest{Name: "Demo", Version: good}, core.ErrInvalidName},
+			{"empty name", ada, core.CreateProjectRequest{Name: "", Version: good}, core.ErrInvalidName},
 			{"a base", ada, core.CreateProjectRequest{Name: "demo", Version: withBase}, core.ErrInvalidVersion},
 			{"bad pixi.toml", ada, core.CreateProjectRequest{Name: "demo", Version: badManifest}, core.ErrInvalidVersion},
 			{"wrong ID", ada, core.CreateProjectRequest{Name: "demo", Version: wrongID}, core.ErrVersionIDMismatch},
 			{"ahead", ada, core.CreateProjectRequest{Name: "demo", Version: ahead}, core.ErrInvalidCreationTime},
-			{"a record with no tag", ada, core.CreateProjectRequest{Name: "demo", Version: badPub}, core.ErrInvalidParameter},
+			{"a record with no tag", ada, core.CreateProjectRequest{Name: "demo", Version: badPub}, core.ErrInvalidField},
 			{"name taken, not visible", ada, core.CreateProjectRequest{Name: "taken", Version: good}, core.ErrNameTaken},
 			{"name taken, own", bob, core.CreateProjectRequest{Name: "taken", Version: good}, core.ErrNameTaken},
 			{"name taken, admin", root, core.CreateProjectRequest{Name: "taken", Version: good}, core.ErrNameTaken},
@@ -260,9 +260,12 @@ func TestCreateProjectRefusals(t *testing.T) {
 				t.Errorf("%s: name_taken names the project or its owner: %v", c.name, err)
 			}
 		}
-		var ip *core.InvalidParameterError
-		if _, err := svc.CreateProject(context.Background(), ada, core.CreateProjectRequest{Name: "Demo", Version: good}); !errors.As(err, &ip) || ip.Name != "name" {
-			t.Errorf("invalid name: %v", err)
+		if _, err := svc.CreateProject(context.Background(), ada, core.CreateProjectRequest{Name: "Demo", Version: good}); !strings.Contains(fmt.Sprint(err), "lowercase") {
+			t.Errorf("invalid name does not say the rule: %v", err)
+		}
+		var fe *core.InvalidFieldError
+		if _, err := svc.CreateProject(context.Background(), ada, core.CreateProjectRequest{Name: "demo", Version: badPub}); !errors.As(err, &fe) || fe.Name != "version.publications[0].tag" {
+			t.Errorf("a record with no tag: %v", err)
 		}
 		if n := count(t, db, &core.Project{}); n != 1 {
 			t.Errorf("%d projects after refusals", n)
@@ -272,6 +275,132 @@ func TestCreateProjectRefusals(t *testing.T) {
 		}
 		if n := len(entries(t, db)); n != before {
 			t.Errorf("refusals wrote %d entries", n-before)
+		}
+	})
+}
+
+// TestCreateProjectSentAgain checks that a first push sent again by a
+// caller who can edit the project is accepted again, changes nothing and
+// answers the project as it is now, and that anyone else, or another
+// first version, still gets name_taken.
+func TestCreateProjectSentAgain(t *testing.T) {
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		t.Parallel()
+		clock := coretest.NewClock(clockAt)
+		svc, db := d.Service(t, core.Options{Now: clock.Now})
+		ctx := context.Background()
+		ada := core.Caller{User: coretest.AddUser(t, db, "ada")}
+		editor := core.Caller{User: coretest.AddUser(t, db, "editor")}
+		viewer := core.Caller{User: coretest.AddUser(t, db, "viewer")}
+		stranger := core.Caller{User: coretest.AddUser(t, db, "stranger")}
+		root := core.Caller{User: coretest.AddUser(t, db, "root"), Admin: true}
+		first := coretest.VersionOn(nil, 1)
+		first.Publications = []core.ReportedPublication{{PublicationRef: core.PublicationRef{Host: "ghcr.io", Repository: "org/demo", Tag: "v1"}, Digest: "sha256:1"}}
+		req := core.CreateProjectRequest{Name: "demo", Version: first}
+		created, err := svc.CreateProject(ctx, ada, req)
+		if err != nil || !created.Created || created.VersionCount != 1 || created.Latest.ID != first.ID {
+			t.Fatalf("first push: %+v, %v", created, err)
+		}
+		clock.Advance(time.Minute)
+		second, err := svc.PushVersion(ctx, ada, created.Project.ID, coretest.VersionOn(&first.ID, 2))
+		if err != nil {
+			t.Fatal(err)
+		}
+		coretest.AddUserShare(t, db, created.Project, editor.User, core.RoleEdit)
+		coretest.AddUserShare(t, db, created.Project, viewer.User, core.RoleView)
+		clock.Advance(time.Minute)
+		before := len(entries(t, db))
+
+		for _, c := range []struct {
+			name   string
+			caller core.Caller
+			role   core.Role
+		}{
+			{"the creator", ada, core.RoleOwner},
+			{"an editor", editor, core.RoleEdit},
+			{"an admin", root, core.RoleOwner},
+		} {
+			// The records sent again differ: they change nothing either.
+			again := req
+			again.Version.Publications = []core.ReportedPublication{{PublicationRef: core.PublicationRef{Host: "quay.io", Repository: "x", Tag: "y"}, Digest: "sha256:9"}}
+			got, err := svc.CreateProject(ctx, c.caller, again)
+			if err != nil {
+				t.Errorf("%s: %v", c.name, err)
+				continue
+			}
+			if got.Created || got.Project.ID != created.Project.ID || got.Role != c.role || got.VersionCount != 2 ||
+				got.Version.ID != first.ID || got.Latest.ID != second.Version.ID || !sameVersion(got.Version, created.Version) ||
+				!slices.Equal(got.Owners, []core.UserRef{ada.User.Ref()}) || len(got.Publications) != 1 || got.Publications[0].Host != "ghcr.io" {
+				t.Errorf("%s: answer %+v", c.name, got)
+			}
+			if got.Project.LatestVersionID == nil || *got.Project.LatestVersionID != second.Version.ID {
+				t.Errorf("%s: the project's latest version %v", c.name, got.Project.LatestVersionID)
+			}
+		}
+
+		other := coretest.VersionOn(nil, 3)
+		for _, c := range []struct {
+			name   string
+			caller core.Caller
+			req    core.CreateProjectRequest
+		}{
+			{"a viewer", viewer, req},
+			{"a stranger", stranger, req},
+			{"another first version", ada, core.CreateProjectRequest{Name: "demo", Version: other}},
+			{"another first version, by an admin", root, core.CreateProjectRequest{Name: "demo", Version: other}},
+		} {
+			_, err := svc.CreateProject(ctx, c.caller, c.req)
+			if !errors.Is(err, core.ErrNameTaken) {
+				t.Errorf("%s: got %v, want name_taken", c.name, err)
+				continue
+			}
+			if strings.Contains(err.Error(), created.Project.ID.String()) || strings.Contains(err.Error(), "ada") {
+				t.Errorf("%s: name_taken names the project or its owner: %v", c.name, err)
+			}
+		}
+
+		if n := len(entries(t, db)); n != before {
+			t.Errorf("first pushes sent again wrote %d entries", n-before)
+		}
+		if p, v, pub := count(t, db, &core.Project{}), count(t, db, &core.ProjectVersion{}), count(t, db, &core.ProjectPublication{}); p != 1 || v != 2 || pub != 1 {
+			t.Errorf("%d projects, %d versions, %d records", p, v, pub)
+		}
+	})
+}
+
+// TestCreateProjectSentAgainConcurrent checks that one first push sent
+// twice at once creates the project once and answers the other as sent
+// again, not name_taken.
+func TestCreateProjectSentAgainConcurrent(t *testing.T) {
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		t.Parallel()
+		svc, db := d.Service(t, core.Options{Now: coretest.NewClock(clockAt).Now})
+		ada := core.Caller{User: coretest.AddUser(t, db, "ada")}
+		const n = 6
+		results := make([]*core.CreatedProject, n)
+		errs := make([]error, n)
+		var wg sync.WaitGroup
+		for i := range n {
+			wg.Go(func() {
+				results[i], errs[i] = svc.CreateProject(context.Background(), ada, core.CreateProjectRequest{Name: "demo", Version: coretest.VersionOn(nil, 1)})
+			})
+		}
+		wg.Wait()
+		created := 0
+		for i, err := range errs {
+			if err != nil {
+				t.Errorf("push %d: %v", i, err)
+				continue
+			}
+			if results[i].Created {
+				created++
+			}
+		}
+		if created != 1 {
+			t.Errorf("%d pushes created the project", created)
+		}
+		if got := actions(entries(t, db)); !slices.Equal(got, []string{"project.create demo", "version.push demo"}) {
+			t.Errorf("entries %v", got)
 		}
 	})
 }
@@ -413,7 +542,7 @@ func TestPushRefusals(t *testing.T) {
 			{"on an older version", f.editor, f.project.ID, onOlder, core.ErrNotLatest},
 			{"no base", f.editor, f.project.ID, noBase, core.ErrNotLatest},
 			{"an unknown base", f.editor, f.project.ID, unknownBase, core.ErrNotLatest},
-			{"a record with no digest", f.editor, f.project.ID, badPub, core.ErrInvalidParameter},
+			{"a record with no digest", f.editor, f.project.ID, badPub, core.ErrInvalidField},
 		} {
 			if _, err := f.svc.PushVersion(ctx, c.caller, c.project, c.v); !errors.Is(err, c.want) {
 				t.Errorf("%s: got %v, want %v", c.name, err, c.want)
@@ -426,8 +555,8 @@ func TestPushRefusals(t *testing.T) {
 			t.Errorf("creation time error %+v", err)
 		}
 		_, err = f.svc.PushVersion(ctx, f.editor, f.project.ID, badPub)
-		var ip *core.InvalidParameterError
-		if !errors.As(err, &ip) || ip.Name != "publications[0].digest" {
+		var fe *core.InvalidFieldError
+		if !errors.As(err, &fe) || fe.Name != "publications[0].digest" {
 			t.Errorf("record error %v", err)
 		}
 
@@ -784,8 +913,6 @@ func TestListVersions(t *testing.T) {
 			req   core.ListVersionsRequest
 			param string
 		}{
-			{"after not in the line", core.ListVersionsRequest{After: strings.Repeat("e", 64)}, "after"},
-			{"after in another project", core.ListVersionsRequest{After: otherCursor.Items[0].ID + "x"}, "after"},
 			{"another project's cursor", core.ListVersionsRequest{Page: core.PageRequest{Cursor: otherCursor.NextCursor}}, "cursor"},
 			{"the project list's cursor", core.ListVersionsRequest{Page: core.PageRequest{Cursor: projectsCursor.NextCursor}}, "cursor"},
 			{"a cursor of another after", core.ListVersionsRequest{Page: core.PageRequest{Cursor: afterCursor.NextCursor}}, "cursor"},
@@ -800,6 +927,15 @@ func TestListVersions(t *testing.T) {
 			var ip *core.InvalidParameterError
 			if !errors.As(err, &ip) || ip.Name != c.param || !errors.Is(err, core.ErrInvalidParameter) {
 				t.Errorf("%s: got %v, want an invalid %s", c.name, err, c.param)
+			}
+		}
+		// An after that is not in the line is a version that is not found,
+		// not a project.
+		for _, after := range []string{strings.Repeat("e", 64), otherCursor.Items[0].ID, otherCursor.Items[0].ID + "x"} {
+			_, err := f.svc.ListVersions(ctx, f.viewer, f.project.ID, core.ListVersionsRequest{After: after})
+			var vnf *core.VersionNotFoundError
+			if !errors.As(err, &vnf) || vnf.VersionID != after || vnf.ProjectID != f.project.ID || !errors.Is(err, core.ErrNotFound) {
+				t.Errorf("after %s: got %v, want a version that is not found", after, err)
 			}
 		}
 		// The same after with its cursor continues.

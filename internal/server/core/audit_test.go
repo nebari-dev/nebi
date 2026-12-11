@@ -2,7 +2,10 @@ package core_test
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -181,6 +184,144 @@ func TestDuplicateKeyHelpers(t *testing.T) {
 		}
 		if count(t, db, &core.User{}, "username = ?", "bob") != 1 {
 			t.Error("bob was not inserted")
+		}
+	})
+}
+
+// TestAuditLog checks the read of the audit log: admins only, newest
+// first, each actor as a UserRef, details as a JSON object.
+func TestAuditLog(t *testing.T) {
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		t.Parallel()
+		ctx := context.Background()
+		clock := coretest.NewClock(time.Time{})
+		svc, db := d.Service(t, core.Options{Now: clock.Now, AdminGroups: []string{"admins"}})
+		ada := signIn(t, svc, claims("s-1", "ada", "admins"))
+		clock.Advance(time.Second)
+		bob := signIn(t, svc, claims("s-2", "bob"))
+
+		if _, err := svc.AuditLog(ctx, bob, core.PageRequest{}); !errors.Is(err, core.ErrForbidden) {
+			t.Errorf("a user who is not an admin: %v, want ErrForbidden", err)
+		}
+		p, err := svc.AuditLog(ctx, ada, core.PageRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.NextCursor != "" || len(p.Items) != 4 {
+			t.Fatalf("page %+v", p)
+		}
+		first := p.Items[0]
+		if first.Action != core.ActionUserCreate || first.Actor != bob.User.Ref() || first.TargetName != "bob" || first.TargetID != bob.User.ID.String() || first.TargetKind != core.TargetUser {
+			t.Errorf("newest entry %+v", first)
+		}
+		if !first.At.Equal(clock.Now()) || first.At.Location() != time.UTC {
+			t.Errorf("newest entry at %s, want %s", first.At, clock.Now())
+		}
+		var details map[string]any
+		if err := json.Unmarshal(first.Details, &details); err != nil || details["username"] != "bob" {
+			t.Errorf("details %s: %v", first.Details, err)
+		}
+		for _, r := range p.Items[1:] {
+			if r.Actor != ada.User.Ref() || r.At.After(first.At) {
+				t.Errorf("entry %+v", r)
+			}
+		}
+
+		// The actor resolves to the current username.
+		signIn(t, svc, claims("s-2", "robert"))
+		p, err = svc.AuditLog(ctx, ada, core.PageRequest{})
+		if err != nil || p.Items[0].Actor.Username != "robert" || p.Items[1].Actor.Username != "robert" {
+			t.Errorf("after a rename: %+v, %v", p.Items[:2], err)
+		}
+
+		coretest.AddProject(t, db, "a", ada.User)
+		coretest.AddProject(t, db, "b", ada.User)
+		projects, err := svc.VisibleProjects(ctx, ada, core.PageRequest{Limit: ptr(1)})
+		if err != nil || projects.NextCursor == "" {
+			t.Fatalf("projects: %+v, %v", projects, err)
+		}
+		b64 := func(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
+		for _, cursor := range []string{
+			projects.NextCursor,
+			b64(`{"l":"audit_log","k":["yesterday","` + uuid.NewString() + `"]}`),
+			b64(`{"l":"audit_log","k":["2030-01-01T00:00:00Z","x"]}`),
+		} {
+			var ip *core.InvalidParameterError
+			if _, err := svc.AuditLog(ctx, ada, core.PageRequest{Cursor: cursor}); !errors.As(err, &ip) || ip.Name != "cursor" {
+				t.Errorf("cursor %q: %v, want an invalid cursor", cursor, err)
+			}
+		}
+		var ip *core.InvalidParameterError
+		if _, err := svc.AuditLog(ctx, ada, core.PageRequest{Limit: ptr(501)}); !errors.As(err, &ip) || ip.Name != "limit" {
+			t.Errorf("limit 501: %v", err)
+		}
+	})
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// TestAuditLogPaging checks acceptance criterion Paging on the audit log:
+// it is read to the end with no entry missing or twice, newest first, also
+// when entries are written during the read, with entries that share a
+// time and times with any number of fractional digits.
+func TestAuditLogPaging(t *testing.T) {
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		t.Parallel()
+		ctx := context.Background()
+		clock := coretest.NewClock(time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC))
+		svc, _ := d.Service(t, core.Options{Now: clock.Now})
+		admin := core.Caller{Admin: true}
+		write := func(i int) uuid.UUID {
+			t.Helper()
+			id := uuid.New()
+			if err := core.WriteAudit(svc, uuid.New(), core.ActionProjectDelete, core.TargetProject, id.String(), fmt.Sprint(i), nil); err != nil {
+				t.Fatal(err)
+			}
+			return id
+		}
+		steps := []time.Duration{0, time.Microsecond, 10 * time.Microsecond, time.Millisecond, 100 * time.Millisecond, time.Second, 0, 999999 * time.Microsecond}
+		start := map[string]bool{}
+		for i := range 45 {
+			clock.Advance(steps[i%len(steps)])
+			start[write(i).String()] = true
+		}
+
+		seen := map[string]int{}
+		var last time.Time
+		req := core.PageRequest{Limit: ptr(6)}
+		for pageNo := 0; ; pageNo++ {
+			p, err := svc.AuditLog(ctx, admin, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range p.Items {
+				seen[r.TargetID]++
+				if !last.IsZero() && r.At.After(last) {
+					t.Errorf("not newest first: %s after %s", r.At, last)
+				}
+				last = r.At
+			}
+			if p.NextCursor == "" {
+				break
+			}
+			// Entries written during the read are newer than every entry
+			// read so far, so they come before the cursor.
+			clock.Advance(time.Millisecond)
+			write(100 + pageNo)
+			req.Cursor = p.NextCursor
+		}
+		for id := range start {
+			if seen[id] != 1 {
+				t.Errorf("entry %s read %d times", id, seen[id])
+			}
+		}
+		for id, n := range seen {
+			if n != 1 {
+				t.Errorf("entry %s read %d times", id, n)
+			}
+		}
+		if len(seen) != len(start) {
+			t.Errorf("read %d entries, want the %d there at the start", len(seen), len(start))
 		}
 	})
 }

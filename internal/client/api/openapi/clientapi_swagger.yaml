@@ -322,6 +322,7 @@ definitions:
         - registry_import
         - server_import
         - push
+        - pull
         example: install
         type: string
       version_id:
@@ -1244,7 +1245,7 @@ paths:
         type: string
       - description: 'Comma-separated types, and may be repeated: create, create_version,
           install, uninstall, delete_files, publish, unpublish, registry_import, server_import,
-          push'
+          push, pull'
         in: query
         name: type
         type: string

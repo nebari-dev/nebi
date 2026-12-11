@@ -136,7 +136,7 @@ func splitList(v string) []string {
 //	@Produce		json
 //	@Security		SessionToken
 //	@Param			status		query		string	false	"Comma-separated statuses, and may be repeated: pending, running, completed, failed, cancelled"
-//	@Param			type		query		string	false	"Comma-separated types, and may be repeated: create, create_version, install, uninstall, delete_files, publish, unpublish, registry_import, server_import, push"
+//	@Param			type		query		string	false	"Comma-separated types, and may be repeated: create, create_version, install, uninstall, delete_files, publish, unpublish, registry_import, server_import, push, pull"
 //	@Param			project_id	query		string	false	"Only the jobs of this project"	format(uuid)
 //	@Param			limit		query		int		false	"The most jobs returned"		minimum(1)
 //	@Success		200			{object}	api.JobList

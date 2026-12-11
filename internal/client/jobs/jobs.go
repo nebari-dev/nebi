@@ -53,6 +53,11 @@ const (
 	// publication records to the nebi server it is linked to, creating the
 	// server project on a first push.
 	TypePush Type = "push"
+	// TypePull records a nebi server's versions that are not on this
+	// machine in a linked project's history, from the copy of the server's
+	// line, and brings the server's tag changes down. It installs nothing
+	// and writes no file.
+	TypePull Type = "pull"
 )
 
 // Cancellable reports whether jobs of this type can be cancelled. A file
@@ -65,7 +70,7 @@ func (t Type) Cancellable() bool {
 // Types returns every job type. The client API's spec lists the same
 // values for a job's type.
 func Types() []Type {
-	return []Type{TypeCreate, TypeCreateVersion, TypeInstall, TypeUninstall, TypeDeleteFiles, TypePublish, TypeUnpublish, TypeRegistryImport, TypeServerImport, TypePush}
+	return []Type{TypeCreate, TypeCreateVersion, TypeInstall, TypeUninstall, TypeDeleteFiles, TypePublish, TypeUnpublish, TypeRegistryImport, TypeServerImport, TypePush, TypePull}
 }
 
 // Valid reports whether t is one of Types.

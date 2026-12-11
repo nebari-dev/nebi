@@ -266,6 +266,8 @@ type ErrorBody struct {
 	// - `not_found` (404): nothing has that ID, or the path is not a route.
 	// - `method_not_allowed` (405): the route does not take that method.
 	// - `invalid_body` (400): the body is not the JSON the route takes.
+	//   When one field is wrong, `details` has `field`, its name, such as
+	//   `publications[0].digest`.
 	// - `body_too_large` (413): the body is over the server's limit.
 	// - `invalid_parameter` (422): a query or path parameter is not valid.
 	// - `not_implemented` (501): the operation is in this spec and not
@@ -316,6 +318,8 @@ type ErrorBody struct {
 //   - `not_found` (404): nothing has that ID, or the path is not a route.
 //   - `method_not_allowed` (405): the route does not take that method.
 //   - `invalid_body` (400): the body is not the JSON the route takes.
+//     When one field is wrong, `details` has `field`, its name, such as
+//     `publications[0].digest`.
 //   - `body_too_large` (413): the body is over the server's limit.
 //   - `invalid_parameter` (422): a query or path parameter is not valid.
 //   - `not_implemented` (501): the operation is in this spec and not
@@ -369,14 +373,28 @@ type NextCursor = string
 // NotLatestDetails The `details` of a 409 `not_latest`: what the pushed version is
 // missing.
 type NotLatestDetails struct {
+	// BaseInLine Whether the pushed version's base is a version of the line. False
+	// for a version with no base pushed to a project that has versions,
+	// and for a base the server does not have: then `missing` starts at
+	// the first version of the line.
+	BaseInLine bool `json:"base_in_line"`
+
 	// LatestVersionID The ID of the project's latest version.
 	LatestVersionID string `json:"latest_version_id"`
 
-	// Missing The versions of the line after the pushed version's base, in the
-	// order of the line, the earliest first, without files: every
-	// version the push would have to be rebased onto. The whole line
-	// when the base is not in it. Never null.
+	// Missing The versions of the line after the pushed version's base (from
+	// the first version of the line when `base_in_line` is false), in
+	// the order of the line, the earliest first, without files: the
+	// versions the push would have to be rebased onto. At most 100, the
+	// ones right after the base; when `missing_count` is larger, the
+	// rest are read with `GET /projects/{id}/versions` and `after` the
+	// last one here. Never null.
 	Missing []Version `json:"missing"`
+
+	// MissingCount How many versions follow the base (or make up the line, when
+	// `base_in_line` is false): the length of `missing` when it is 100
+	// or fewer.
+	MissingCount int `json:"missing_count"`
 }
 
 // Project A project on the server, as the list and `GET /projects/{id}` return it.
@@ -921,8 +939,9 @@ type DeleteTagParams struct {
 // ListVersionsParams defines parameters for ListVersions.
 type ListVersionsParams struct {
 	// After A version's ID. Only the versions that follow it in the line are
-	// listed. Not given for the whole line. One that is not in the
-	// project's line is a 422 `invalid_parameter`.
+	// listed. Not given for the whole line. One that is not 64 lowercase
+	// hex characters is a 422 `invalid_parameter`, and one that is not in
+	// the project's line a 404 `not_found` with VersionNotFoundDetails.
 	After *AfterVersion `form:"after,omitempty" json:"after,omitempty"`
 
 	// Limit The most entries a page holds. 100 when it is not given, 500 at
@@ -1131,18 +1150,23 @@ type ClientInterface interface {
 	// A first push that is sent again, by a client that lost the answer,
 	// is accepted again and changes nothing: when a project of that name
 	// exists, the caller can edit it and its first version is the pushed
-	// version, the answer is 200 with that project.
+	// version, the answer is 200 with that project as it is now, and no
+	// audit entry is written. The version's `publications` are not
+	// written again either.
 	//
 	// Needs a valid access token, and no role: any signed-in user can
 	// create a project.
 	//
 	// Refusals:
-	// - 400 `invalid_body`: the body is not a CreateProjectRequest.
+	// - 400 `invalid_body`: the body is not a CreateProjectRequest, or a
+	//   record in `version.publications` has an empty part. `details` has
+	//   `field` when one field is wrong.
 	// - 401 `unauthorized`: the token is missing, expired, malformed or not
 	//   from the server's identity provider.
 	// - 409 `name_taken`: a project with that name exists on the server,
-	//   whether or not the caller can view it. The refusal names no owner
-	//   and no ID.
+	//   whether or not the caller can view it, and this is not the same
+	//   first push sent again by a caller who can edit it. The refusal
+	//   names no owner and no ID.
 	// - 413 `body_too_large`: the body is over the server's limit.
 	// - 422 `invalid_name`: the name does not follow the project name
 	//   rule.
@@ -1181,18 +1205,23 @@ type ClientInterface interface {
 	// A first push that is sent again, by a client that lost the answer,
 	// is accepted again and changes nothing: when a project of that name
 	// exists, the caller can edit it and its first version is the pushed
-	// version, the answer is 200 with that project.
+	// version, the answer is 200 with that project as it is now, and no
+	// audit entry is written. The version's `publications` are not
+	// written again either.
 	//
 	// Needs a valid access token, and no role: any signed-in user can
 	// create a project.
 	//
 	// Refusals:
-	// - 400 `invalid_body`: the body is not a CreateProjectRequest.
+	// - 400 `invalid_body`: the body is not a CreateProjectRequest, or a
+	//   record in `version.publications` has an empty part. `details` has
+	//   `field` when one field is wrong.
 	// - 401 `unauthorized`: the token is missing, expired, malformed or not
 	//   from the server's identity provider.
 	// - 409 `name_taken`: a project with that name exists on the server,
-	//   whether or not the caller can view it. The refusal names no owner
-	//   and no ID.
+	//   whether or not the caller can view it, and this is not the same
+	//   first push sent again by a caller who can edit it. The refusal
+	//   names no owner and no ID.
 	// - 413 `body_too_large`: the body is over the server's limit.
 	// - 422 `invalid_name`: the name does not follow the project name
 	//   rule.
@@ -1317,7 +1346,8 @@ type ClientInterface interface {
 	//
 	// Refusals:
 	// - 400 `invalid_body`: the body is not a SetPublicationRequest, or
-	//   `host`, `repository`, `tag` or `digest` is empty.
+	//   `version_id`, `host`, `repository`, `tag` or `digest` is empty.
+	//   `details` has `field` when one field is wrong.
 	// - 401 `unauthorized`: the token is missing, expired, malformed or not
 	//   from the server's identity provider.
 	// - 403 `forbidden`: the caller cannot edit the project.
@@ -1350,7 +1380,8 @@ type ClientInterface interface {
 	//
 	// Refusals:
 	// - 400 `invalid_body`: the body is not a SetPublicationRequest, or
-	//   `host`, `repository`, `tag` or `digest` is empty.
+	//   `version_id`, `host`, `repository`, `tag` or `digest` is empty.
+	//   `details` has `field` when one field is wrong.
 	// - 401 `unauthorized`: the token is missing, expired, malformed or not
 	//   from the server's identity provider.
 	// - 403 `forbidden`: the caller cannot edit the project.
@@ -1408,8 +1439,8 @@ type ClientInterface interface {
 	// - 409 `tag_conflict`: the tag is not where `expected_version_id`
 	//   says, and `overwrite` is false. `details` is a TagConflictDetails.
 	// - 422 `invalid_parameter`: the ID is not a UUID, the tag name is not
-	//   valid or is reserved, or `expected_version_id` or `overwrite` is
-	//   malformed.
+	//   valid or is reserved, or `expected_version_id` is not 64 lowercase
+	//   hex characters or `overwrite` is not a boolean.
 	// - 503 `identity_provider_unavailable`: the server has not reached its
 	//   identity provider yet.
 	//
@@ -1433,7 +1464,9 @@ type ClientInterface interface {
 	// Needs Can edit on the project, or a server admin.
 	//
 	// Refusals:
-	// - 400 `invalid_body`: the body is not a SetTagRequest.
+	// - 400 `invalid_body`: the body is not a SetTagRequest, or
+	//   `version_id` is missing. `details` has `field` when one field is
+	//   wrong.
 	// - 401 `unauthorized`: the token is missing, expired, malformed or not
 	//   from the server's identity provider.
 	// - 403 `forbidden`: the caller cannot edit the project.
@@ -1469,7 +1502,9 @@ type ClientInterface interface {
 	// Needs Can edit on the project, or a server admin.
 	//
 	// Refusals:
-	// - 400 `invalid_body`: the body is not a SetTagRequest.
+	// - 400 `invalid_body`: the body is not a SetTagRequest, or
+	//   `version_id` is missing. `details` has `field` when one field is
+	//   wrong.
 	// - 401 `unauthorized`: the token is missing, expired, malformed or not
 	//   from the server's identity provider.
 	// - 403 `forbidden`: the caller cannot edit the project.
@@ -1500,7 +1535,9 @@ type ClientInterface interface {
 	// with every page of one read. A page is a keyed read, so a version
 	// pushed during the read is on a later page and none is skipped or
 	// repeated. An empty list with `after` means that `after` is the
-	// latest version.
+	// latest version. An `after` that is not in the line is a 404 with
+	// VersionNotFoundDetails, which a client tells from a project that is
+	// gone by its `details`.
 	//
 	// Needs Can view on the project, or a server admin.
 	//
@@ -1508,11 +1545,12 @@ type ClientInterface interface {
 	// - 401 `unauthorized`: the token is missing, expired, malformed or not
 	//   from the server's identity provider.
 	// - 403 `forbidden`: the caller cannot view the project.
-	// - 404 `not_found`: no project has that ID.
-	// - 422 `invalid_parameter`: the ID is not a UUID, `limit` is out of
-	//   range, `cursor` was not issued by this server or not for this
-	//   `after`, or `after` is not a version of the project's line. That
-	//   last is not a 404, which would read as the project being gone.
+	// - 404 `not_found`: no project has that ID, or `after` is not in the
+	//   project's line. In the second case `details` is a
+	//   VersionNotFoundDetails.
+	// - 422 `invalid_parameter`: the ID is not a UUID, `after` is not 64
+	//   lowercase hex characters, `limit` is out of range, or `cursor` was
+	//   not issued by this server or not for this `after`.
 	// - 503 `identity_provider_unavailable`: the server has not reached its
 	//   identity provider yet.
 	//
@@ -1546,7 +1584,9 @@ type ClientInterface interface {
 	// Needs Can edit on the project, or a server admin.
 	//
 	// Refusals:
-	// - 400 `invalid_body`: the body is not a PushVersionRequest.
+	// - 400 `invalid_body`: the body is not a PushVersionRequest, or a
+	//   record in `publications` has an empty part. `details` has `field`
+	//   when one field is wrong.
 	// - 401 `unauthorized`: the token is missing, expired, malformed or not
 	//   from the server's identity provider.
 	// - 403 `forbidden`: the caller cannot edit the project.
@@ -1597,7 +1637,9 @@ type ClientInterface interface {
 	// Needs Can edit on the project, or a server admin.
 	//
 	// Refusals:
-	// - 400 `invalid_body`: the body is not a PushVersionRequest.
+	// - 400 `invalid_body`: the body is not a PushVersionRequest, or a
+	//   record in `publications` has an empty part. `details` has `field`
+	//   when one field is wrong.
 	// - 401 `unauthorized`: the token is missing, expired, malformed or not
 	//   from the server's identity provider.
 	// - 403 `forbidden`: the caller cannot edit the project.
@@ -1823,18 +1865,23 @@ func (c *Client) ListProjects(ctx context.Context, params *ListProjectsParams, r
 // A first push that is sent again, by a client that lost the answer,
 // is accepted again and changes nothing: when a project of that name
 // exists, the caller can edit it and its first version is the pushed
-// version, the answer is 200 with that project.
+// version, the answer is 200 with that project as it is now, and no
+// audit entry is written. The version's `publications` are not
+// written again either.
 //
 // Needs a valid access token, and no role: any signed-in user can
 // create a project.
 //
 // Refusals:
-//   - 400 `invalid_body`: the body is not a CreateProjectRequest.
+//   - 400 `invalid_body`: the body is not a CreateProjectRequest, or a
+//     record in `version.publications` has an empty part. `details` has
+//     `field` when one field is wrong.
 //   - 401 `unauthorized`: the token is missing, expired, malformed or not
 //     from the server's identity provider.
 //   - 409 `name_taken`: a project with that name exists on the server,
-//     whether or not the caller can view it. The refusal names no owner
-//     and no ID.
+//     whether or not the caller can view it, and this is not the same
+//     first push sent again by a caller who can edit it. The refusal
+//     names no owner and no ID.
 //   - 413 `body_too_large`: the body is over the server's limit.
 //   - 422 `invalid_name`: the name does not follow the project name
 //     rule.
@@ -1883,18 +1930,23 @@ func (c *Client) CreateProjectWithBody(ctx context.Context, contentType string, 
 // A first push that is sent again, by a client that lost the answer,
 // is accepted again and changes nothing: when a project of that name
 // exists, the caller can edit it and its first version is the pushed
-// version, the answer is 200 with that project.
+// version, the answer is 200 with that project as it is now, and no
+// audit entry is written. The version's `publications` are not
+// written again either.
 //
 // Needs a valid access token, and no role: any signed-in user can
 // create a project.
 //
 // Refusals:
-//   - 400 `invalid_body`: the body is not a CreateProjectRequest.
+//   - 400 `invalid_body`: the body is not a CreateProjectRequest, or a
+//     record in `version.publications` has an empty part. `details` has
+//     `field` when one field is wrong.
 //   - 401 `unauthorized`: the token is missing, expired, malformed or not
 //     from the server's identity provider.
 //   - 409 `name_taken`: a project with that name exists on the server,
-//     whether or not the caller can view it. The refusal names no owner
-//     and no ID.
+//     whether or not the caller can view it, and this is not the same
+//     first push sent again by a caller who can edit it. The refusal
+//     names no owner and no ID.
 //   - 413 `body_too_large`: the body is over the server's limit.
 //   - 422 `invalid_name`: the name does not follow the project name
 //     rule.
@@ -2069,7 +2121,8 @@ func (c *Client) ListPublications(ctx context.Context, id ProjectID, params *Lis
 //
 // Refusals:
 //   - 400 `invalid_body`: the body is not a SetPublicationRequest, or
-//     `host`, `repository`, `tag` or `digest` is empty.
+//     `version_id`, `host`, `repository`, `tag` or `digest` is empty.
+//     `details` has `field` when one field is wrong.
 //   - 401 `unauthorized`: the token is missing, expired, malformed or not
 //     from the server's identity provider.
 //   - 403 `forbidden`: the caller cannot edit the project.
@@ -2112,7 +2165,8 @@ func (c *Client) SetPublicationWithBody(ctx context.Context, id ProjectID, conte
 //
 // Refusals:
 //   - 400 `invalid_body`: the body is not a SetPublicationRequest, or
-//     `host`, `repository`, `tag` or `digest` is empty.
+//     `version_id`, `host`, `repository`, `tag` or `digest` is empty.
+//     `details` has `field` when one field is wrong.
 //   - 401 `unauthorized`: the token is missing, expired, malformed or not
 //     from the server's identity provider.
 //   - 403 `forbidden`: the caller cannot edit the project.
@@ -2190,8 +2244,8 @@ func (c *Client) ListTags(ctx context.Context, id ProjectID, params *ListTagsPar
 //   - 409 `tag_conflict`: the tag is not where `expected_version_id`
 //     says, and `overwrite` is false. `details` is a TagConflictDetails.
 //   - 422 `invalid_parameter`: the ID is not a UUID, the tag name is not
-//     valid or is reserved, or `expected_version_id` or `overwrite` is
-//     malformed.
+//     valid or is reserved, or `expected_version_id` is not 64 lowercase
+//     hex characters or `overwrite` is not a boolean.
 //   - 503 `identity_provider_unavailable`: the server has not reached its
 //     identity provider yet.
 //
@@ -2225,7 +2279,9 @@ func (c *Client) DeleteTag(ctx context.Context, id ProjectID, tag TagName, param
 // Needs Can edit on the project, or a server admin.
 //
 // Refusals:
-//   - 400 `invalid_body`: the body is not a SetTagRequest.
+//   - 400 `invalid_body`: the body is not a SetTagRequest, or
+//     `version_id` is missing. `details` has `field` when one field is
+//     wrong.
 //   - 401 `unauthorized`: the token is missing, expired, malformed or not
 //     from the server's identity provider.
 //   - 403 `forbidden`: the caller cannot edit the project.
@@ -2271,7 +2327,9 @@ func (c *Client) SetTagWithBody(ctx context.Context, id ProjectID, tag TagName, 
 // Needs Can edit on the project, or a server admin.
 //
 // Refusals:
-//   - 400 `invalid_body`: the body is not a SetTagRequest.
+//   - 400 `invalid_body`: the body is not a SetTagRequest, or
+//     `version_id` is missing. `details` has `field` when one field is
+//     wrong.
 //   - 401 `unauthorized`: the token is missing, expired, malformed or not
 //     from the server's identity provider.
 //   - 403 `forbidden`: the caller cannot edit the project.
@@ -2312,7 +2370,9 @@ func (c *Client) SetTag(ctx context.Context, id ProjectID, tag TagName, body Set
 // with every page of one read. A page is a keyed read, so a version
 // pushed during the read is on a later page and none is skipped or
 // repeated. An empty list with `after` means that `after` is the
-// latest version.
+// latest version. An `after` that is not in the line is a 404 with
+// VersionNotFoundDetails, which a client tells from a project that is
+// gone by its `details`.
 //
 // Needs Can view on the project, or a server admin.
 //
@@ -2320,11 +2380,12 @@ func (c *Client) SetTag(ctx context.Context, id ProjectID, tag TagName, body Set
 //   - 401 `unauthorized`: the token is missing, expired, malformed or not
 //     from the server's identity provider.
 //   - 403 `forbidden`: the caller cannot view the project.
-//   - 404 `not_found`: no project has that ID.
-//   - 422 `invalid_parameter`: the ID is not a UUID, `limit` is out of
-//     range, `cursor` was not issued by this server or not for this
-//     `after`, or `after` is not a version of the project's line. That
-//     last is not a 404, which would read as the project being gone.
+//   - 404 `not_found`: no project has that ID, or `after` is not in the
+//     project's line. In the second case `details` is a
+//     VersionNotFoundDetails.
+//   - 422 `invalid_parameter`: the ID is not a UUID, `after` is not 64
+//     lowercase hex characters, `limit` is out of range, or `cursor` was
+//     not issued by this server or not for this `after`.
 //   - 503 `identity_provider_unavailable`: the server has not reached its
 //     identity provider yet.
 //
@@ -2368,7 +2429,9 @@ func (c *Client) ListVersions(ctx context.Context, id ProjectID, params *ListVer
 // Needs Can edit on the project, or a server admin.
 //
 // Refusals:
-//   - 400 `invalid_body`: the body is not a PushVersionRequest.
+//   - 400 `invalid_body`: the body is not a PushVersionRequest, or a
+//     record in `publications` has an empty part. `details` has `field`
+//     when one field is wrong.
 //   - 401 `unauthorized`: the token is missing, expired, malformed or not
 //     from the server's identity provider.
 //   - 403 `forbidden`: the caller cannot edit the project.
@@ -2429,7 +2492,9 @@ func (c *Client) PushVersionWithBody(ctx context.Context, id ProjectID, contentT
 // Needs Can edit on the project, or a server admin.
 //
 // Refusals:
-//   - 400 `invalid_body`: the body is not a PushVersionRequest.
+//   - 400 `invalid_body`: the body is not a PushVersionRequest, or a
+//     record in `publications` has an empty part. `details` has `field`
+//     when one field is wrong.
 //   - 401 `unauthorized`: the token is missing, expired, malformed or not
 //     from the server's identity provider.
 //   - 403 `forbidden`: the caller cannot edit the project.
@@ -3628,18 +3693,23 @@ type ClientWithResponsesInterface interface {
 	// A first push that is sent again, by a client that lost the answer,
 	// is accepted again and changes nothing: when a project of that name
 	// exists, the caller can edit it and its first version is the pushed
-	// version, the answer is 200 with that project.
+	// version, the answer is 200 with that project as it is now, and no
+	// audit entry is written. The version's `publications` are not
+	// written again either.
 	//
 	// Needs a valid access token, and no role: any signed-in user can
 	// create a project.
 	//
 	// Refusals:
-	// - 400 `invalid_body`: the body is not a CreateProjectRequest.
+	// - 400 `invalid_body`: the body is not a CreateProjectRequest, or a
+	//   record in `version.publications` has an empty part. `details` has
+	//   `field` when one field is wrong.
 	// - 401 `unauthorized`: the token is missing, expired, malformed or not
 	//   from the server's identity provider.
 	// - 409 `name_taken`: a project with that name exists on the server,
-	//   whether or not the caller can view it. The refusal names no owner
-	//   and no ID.
+	//   whether or not the caller can view it, and this is not the same
+	//   first push sent again by a caller who can edit it. The refusal
+	//   names no owner and no ID.
 	// - 413 `body_too_large`: the body is over the server's limit.
 	// - 422 `invalid_name`: the name does not follow the project name
 	//   rule.
@@ -3678,18 +3748,23 @@ type ClientWithResponsesInterface interface {
 	// A first push that is sent again, by a client that lost the answer,
 	// is accepted again and changes nothing: when a project of that name
 	// exists, the caller can edit it and its first version is the pushed
-	// version, the answer is 200 with that project.
+	// version, the answer is 200 with that project as it is now, and no
+	// audit entry is written. The version's `publications` are not
+	// written again either.
 	//
 	// Needs a valid access token, and no role: any signed-in user can
 	// create a project.
 	//
 	// Refusals:
-	// - 400 `invalid_body`: the body is not a CreateProjectRequest.
+	// - 400 `invalid_body`: the body is not a CreateProjectRequest, or a
+	//   record in `version.publications` has an empty part. `details` has
+	//   `field` when one field is wrong.
 	// - 401 `unauthorized`: the token is missing, expired, malformed or not
 	//   from the server's identity provider.
 	// - 409 `name_taken`: a project with that name exists on the server,
-	//   whether or not the caller can view it. The refusal names no owner
-	//   and no ID.
+	//   whether or not the caller can view it, and this is not the same
+	//   first push sent again by a caller who can edit it. The refusal
+	//   names no owner and no ID.
 	// - 413 `body_too_large`: the body is over the server's limit.
 	// - 422 `invalid_name`: the name does not follow the project name
 	//   rule.
@@ -3822,7 +3897,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// Refusals:
 	// - 400 `invalid_body`: the body is not a SetPublicationRequest, or
-	//   `host`, `repository`, `tag` or `digest` is empty.
+	//   `version_id`, `host`, `repository`, `tag` or `digest` is empty.
+	//   `details` has `field` when one field is wrong.
 	// - 401 `unauthorized`: the token is missing, expired, malformed or not
 	//   from the server's identity provider.
 	// - 403 `forbidden`: the caller cannot edit the project.
@@ -3855,7 +3931,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// Refusals:
 	// - 400 `invalid_body`: the body is not a SetPublicationRequest, or
-	//   `host`, `repository`, `tag` or `digest` is empty.
+	//   `version_id`, `host`, `repository`, `tag` or `digest` is empty.
+	//   `details` has `field` when one field is wrong.
 	// - 401 `unauthorized`: the token is missing, expired, malformed or not
 	//   from the server's identity provider.
 	// - 403 `forbidden`: the caller cannot edit the project.
@@ -3915,8 +3992,8 @@ type ClientWithResponsesInterface interface {
 	// - 409 `tag_conflict`: the tag is not where `expected_version_id`
 	//   says, and `overwrite` is false. `details` is a TagConflictDetails.
 	// - 422 `invalid_parameter`: the ID is not a UUID, the tag name is not
-	//   valid or is reserved, or `expected_version_id` or `overwrite` is
-	//   malformed.
+	//   valid or is reserved, or `expected_version_id` is not 64 lowercase
+	//   hex characters or `overwrite` is not a boolean.
 	// - 503 `identity_provider_unavailable`: the server has not reached its
 	//   identity provider yet.
 	//
@@ -3942,7 +4019,9 @@ type ClientWithResponsesInterface interface {
 	// Needs Can edit on the project, or a server admin.
 	//
 	// Refusals:
-	// - 400 `invalid_body`: the body is not a SetTagRequest.
+	// - 400 `invalid_body`: the body is not a SetTagRequest, or
+	//   `version_id` is missing. `details` has `field` when one field is
+	//   wrong.
 	// - 401 `unauthorized`: the token is missing, expired, malformed or not
 	//   from the server's identity provider.
 	// - 403 `forbidden`: the caller cannot edit the project.
@@ -3978,7 +4057,9 @@ type ClientWithResponsesInterface interface {
 	// Needs Can edit on the project, or a server admin.
 	//
 	// Refusals:
-	// - 400 `invalid_body`: the body is not a SetTagRequest.
+	// - 400 `invalid_body`: the body is not a SetTagRequest, or
+	//   `version_id` is missing. `details` has `field` when one field is
+	//   wrong.
 	// - 401 `unauthorized`: the token is missing, expired, malformed or not
 	//   from the server's identity provider.
 	// - 403 `forbidden`: the caller cannot edit the project.
@@ -4009,7 +4090,9 @@ type ClientWithResponsesInterface interface {
 	// with every page of one read. A page is a keyed read, so a version
 	// pushed during the read is on a later page and none is skipped or
 	// repeated. An empty list with `after` means that `after` is the
-	// latest version.
+	// latest version. An `after` that is not in the line is a 404 with
+	// VersionNotFoundDetails, which a client tells from a project that is
+	// gone by its `details`.
 	//
 	// Needs Can view on the project, or a server admin.
 	//
@@ -4017,11 +4100,12 @@ type ClientWithResponsesInterface interface {
 	// - 401 `unauthorized`: the token is missing, expired, malformed or not
 	//   from the server's identity provider.
 	// - 403 `forbidden`: the caller cannot view the project.
-	// - 404 `not_found`: no project has that ID.
-	// - 422 `invalid_parameter`: the ID is not a UUID, `limit` is out of
-	//   range, `cursor` was not issued by this server or not for this
-	//   `after`, or `after` is not a version of the project's line. That
-	//   last is not a 404, which would read as the project being gone.
+	// - 404 `not_found`: no project has that ID, or `after` is not in the
+	//   project's line. In the second case `details` is a
+	//   VersionNotFoundDetails.
+	// - 422 `invalid_parameter`: the ID is not a UUID, `after` is not 64
+	//   lowercase hex characters, `limit` is out of range, or `cursor` was
+	//   not issued by this server or not for this `after`.
 	// - 503 `identity_provider_unavailable`: the server has not reached its
 	//   identity provider yet.
 	//
@@ -4057,7 +4141,9 @@ type ClientWithResponsesInterface interface {
 	// Needs Can edit on the project, or a server admin.
 	//
 	// Refusals:
-	// - 400 `invalid_body`: the body is not a PushVersionRequest.
+	// - 400 `invalid_body`: the body is not a PushVersionRequest, or a
+	//   record in `publications` has an empty part. `details` has `field`
+	//   when one field is wrong.
 	// - 401 `unauthorized`: the token is missing, expired, malformed or not
 	//   from the server's identity provider.
 	// - 403 `forbidden`: the caller cannot edit the project.
@@ -4108,7 +4194,9 @@ type ClientWithResponsesInterface interface {
 	// Needs Can edit on the project, or a server admin.
 	//
 	// Refusals:
-	// - 400 `invalid_body`: the body is not a PushVersionRequest.
+	// - 400 `invalid_body`: the body is not a PushVersionRequest, or a
+	//   record in `publications` has an empty part. `details` has `field`
+	//   when one field is wrong.
 	// - 401 `unauthorized`: the token is missing, expired, malformed or not
 	//   from the server's identity provider.
 	// - 403 `forbidden`: the caller cannot edit the project.
@@ -5498,7 +5586,7 @@ type ListVersionsResponse struct {
 	// JSON403 the response for an HTTP 403 `application/json` response
 	JSON403 *Forbidden
 	// JSON404 the response for an HTTP 404 `application/json` response
-	JSON404 *NotFound
+	JSON404 *VersionNotFound
 	// JSON422 the response for an HTTP 422 `application/json` response
 	JSON422 *InvalidParameter
 	// JSON500 the response for an HTTP 500 `application/json` response
@@ -5527,7 +5615,7 @@ func (r ListVersionsResponse) GetJSON403() *Forbidden {
 }
 
 // GetJSON404 returns the response for an HTTP 404 `application/json` response
-func (r ListVersionsResponse) GetJSON404() *NotFound {
+func (r ListVersionsResponse) GetJSON404() *VersionNotFound {
 	return r.JSON404
 }
 
@@ -6015,18 +6103,23 @@ func (c *ClientWithResponses) ListProjectsWithResponse(ctx context.Context, para
 // A first push that is sent again, by a client that lost the answer,
 // is accepted again and changes nothing: when a project of that name
 // exists, the caller can edit it and its first version is the pushed
-// version, the answer is 200 with that project.
+// version, the answer is 200 with that project as it is now, and no
+// audit entry is written. The version's `publications` are not
+// written again either.
 //
 // Needs a valid access token, and no role: any signed-in user can
 // create a project.
 //
 // Refusals:
-//   - 400 `invalid_body`: the body is not a CreateProjectRequest.
+//   - 400 `invalid_body`: the body is not a CreateProjectRequest, or a
+//     record in `version.publications` has an empty part. `details` has
+//     `field` when one field is wrong.
 //   - 401 `unauthorized`: the token is missing, expired, malformed or not
 //     from the server's identity provider.
 //   - 409 `name_taken`: a project with that name exists on the server,
-//     whether or not the caller can view it. The refusal names no owner
-//     and no ID.
+//     whether or not the caller can view it, and this is not the same
+//     first push sent again by a caller who can edit it. The refusal
+//     names no owner and no ID.
 //   - 413 `body_too_large`: the body is over the server's limit.
 //   - 422 `invalid_name`: the name does not follow the project name
 //     rule.
@@ -6071,18 +6164,23 @@ func (c *ClientWithResponses) CreateProjectWithBodyWithResponse(ctx context.Cont
 // A first push that is sent again, by a client that lost the answer,
 // is accepted again and changes nothing: when a project of that name
 // exists, the caller can edit it and its first version is the pushed
-// version, the answer is 200 with that project.
+// version, the answer is 200 with that project as it is now, and no
+// audit entry is written. The version's `publications` are not
+// written again either.
 //
 // Needs a valid access token, and no role: any signed-in user can
 // create a project.
 //
 // Refusals:
-//   - 400 `invalid_body`: the body is not a CreateProjectRequest.
+//   - 400 `invalid_body`: the body is not a CreateProjectRequest, or a
+//     record in `version.publications` has an empty part. `details` has
+//     `field` when one field is wrong.
 //   - 401 `unauthorized`: the token is missing, expired, malformed or not
 //     from the server's identity provider.
 //   - 409 `name_taken`: a project with that name exists on the server,
-//     whether or not the caller can view it. The refusal names no owner
-//     and no ID.
+//     whether or not the caller can view it, and this is not the same
+//     first push sent again by a caller who can edit it. The refusal
+//     names no owner and no ID.
 //   - 413 `body_too_large`: the body is over the server's limit.
 //   - 422 `invalid_name`: the name does not follow the project name
 //     rule.
@@ -6245,7 +6343,8 @@ func (c *ClientWithResponses) ListPublicationsWithResponse(ctx context.Context, 
 //
 // Refusals:
 //   - 400 `invalid_body`: the body is not a SetPublicationRequest, or
-//     `host`, `repository`, `tag` or `digest` is empty.
+//     `version_id`, `host`, `repository`, `tag` or `digest` is empty.
+//     `details` has `field` when one field is wrong.
 //   - 401 `unauthorized`: the token is missing, expired, malformed or not
 //     from the server's identity provider.
 //   - 403 `forbidden`: the caller cannot edit the project.
@@ -6284,7 +6383,8 @@ func (c *ClientWithResponses) SetPublicationWithBodyWithResponse(ctx context.Con
 //
 // Refusals:
 //   - 400 `invalid_body`: the body is not a SetPublicationRequest, or
-//     `host`, `repository`, `tag` or `digest` is empty.
+//     `version_id`, `host`, `repository`, `tag` or `digest` is empty.
+//     `details` has `field` when one field is wrong.
 //   - 401 `unauthorized`: the token is missing, expired, malformed or not
 //     from the server's identity provider.
 //   - 403 `forbidden`: the caller cannot edit the project.
@@ -6356,8 +6456,8 @@ func (c *ClientWithResponses) ListTagsWithResponse(ctx context.Context, id Proje
 //   - 409 `tag_conflict`: the tag is not where `expected_version_id`
 //     says, and `overwrite` is false. `details` is a TagConflictDetails.
 //   - 422 `invalid_parameter`: the ID is not a UUID, the tag name is not
-//     valid or is reserved, or `expected_version_id` or `overwrite` is
-//     malformed.
+//     valid or is reserved, or `expected_version_id` is not 64 lowercase
+//     hex characters or `overwrite` is not a boolean.
 //   - 503 `identity_provider_unavailable`: the server has not reached its
 //     identity provider yet.
 //
@@ -6389,7 +6489,9 @@ func (c *ClientWithResponses) DeleteTagWithResponse(ctx context.Context, id Proj
 // Needs Can edit on the project, or a server admin.
 //
 // Refusals:
-//   - 400 `invalid_body`: the body is not a SetTagRequest.
+//   - 400 `invalid_body`: the body is not a SetTagRequest, or
+//     `version_id` is missing. `details` has `field` when one field is
+//     wrong.
 //   - 401 `unauthorized`: the token is missing, expired, malformed or not
 //     from the server's identity provider.
 //   - 403 `forbidden`: the caller cannot edit the project.
@@ -6431,7 +6533,9 @@ func (c *ClientWithResponses) SetTagWithBodyWithResponse(ctx context.Context, id
 // Needs Can edit on the project, or a server admin.
 //
 // Refusals:
-//   - 400 `invalid_body`: the body is not a SetTagRequest.
+//   - 400 `invalid_body`: the body is not a SetTagRequest, or
+//     `version_id` is missing. `details` has `field` when one field is
+//     wrong.
 //   - 401 `unauthorized`: the token is missing, expired, malformed or not
 //     from the server's identity provider.
 //   - 403 `forbidden`: the caller cannot edit the project.
@@ -6468,7 +6572,9 @@ func (c *ClientWithResponses) SetTagWithResponse(ctx context.Context, id Project
 // with every page of one read. A page is a keyed read, so a version
 // pushed during the read is on a later page and none is skipped or
 // repeated. An empty list with `after` means that `after` is the
-// latest version.
+// latest version. An `after` that is not in the line is a 404 with
+// VersionNotFoundDetails, which a client tells from a project that is
+// gone by its `details`.
 //
 // Needs Can view on the project, or a server admin.
 //
@@ -6476,11 +6582,12 @@ func (c *ClientWithResponses) SetTagWithResponse(ctx context.Context, id Project
 //   - 401 `unauthorized`: the token is missing, expired, malformed or not
 //     from the server's identity provider.
 //   - 403 `forbidden`: the caller cannot view the project.
-//   - 404 `not_found`: no project has that ID.
-//   - 422 `invalid_parameter`: the ID is not a UUID, `limit` is out of
-//     range, `cursor` was not issued by this server or not for this
-//     `after`, or `after` is not a version of the project's line. That
-//     last is not a 404, which would read as the project being gone.
+//   - 404 `not_found`: no project has that ID, or `after` is not in the
+//     project's line. In the second case `details` is a
+//     VersionNotFoundDetails.
+//   - 422 `invalid_parameter`: the ID is not a UUID, `after` is not 64
+//     lowercase hex characters, `limit` is out of range, or `cursor` was
+//     not issued by this server or not for this `after`.
 //   - 503 `identity_provider_unavailable`: the server has not reached its
 //     identity provider yet.
 //
@@ -6522,7 +6629,9 @@ func (c *ClientWithResponses) ListVersionsWithResponse(ctx context.Context, id P
 // Needs Can edit on the project, or a server admin.
 //
 // Refusals:
-//   - 400 `invalid_body`: the body is not a PushVersionRequest.
+//   - 400 `invalid_body`: the body is not a PushVersionRequest, or a
+//     record in `publications` has an empty part. `details` has `field`
+//     when one field is wrong.
 //   - 401 `unauthorized`: the token is missing, expired, malformed or not
 //     from the server's identity provider.
 //   - 403 `forbidden`: the caller cannot edit the project.
@@ -6579,7 +6688,9 @@ func (c *ClientWithResponses) PushVersionWithBodyWithResponse(ctx context.Contex
 // Needs Can edit on the project, or a server admin.
 //
 // Refusals:
-//   - 400 `invalid_body`: the body is not a PushVersionRequest.
+//   - 400 `invalid_body`: the body is not a PushVersionRequest, or a
+//     record in `publications` has an empty part. `details` has `field`
+//     when one field is wrong.
 //   - 401 `unauthorized`: the token is missing, expired, malformed or not
 //     from the server's identity provider.
 //   - 403 `forbidden`: the caller cannot edit the project.
@@ -7863,7 +7974,7 @@ func ParseListVersionsResponse(rsp *http.Response) (*ListVersionsResponse, error
 		response.JSON403 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
-		var dest NotFound
+		var dest VersionNotFound
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

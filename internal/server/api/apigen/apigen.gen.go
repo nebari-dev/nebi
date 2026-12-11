@@ -266,6 +266,8 @@ type ErrorBody struct {
 	// - `not_found` (404): nothing has that ID, or the path is not a route.
 	// - `method_not_allowed` (405): the route does not take that method.
 	// - `invalid_body` (400): the body is not the JSON the route takes.
+	//   When one field is wrong, `details` has `field`, its name, such as
+	//   `publications[0].digest`.
 	// - `body_too_large` (413): the body is over the server's limit.
 	// - `invalid_parameter` (422): a query or path parameter is not valid.
 	// - `not_implemented` (501): the operation is in this spec and not
@@ -316,6 +318,8 @@ type ErrorBody struct {
 //   - `not_found` (404): nothing has that ID, or the path is not a route.
 //   - `method_not_allowed` (405): the route does not take that method.
 //   - `invalid_body` (400): the body is not the JSON the route takes.
+//     When one field is wrong, `details` has `field`, its name, such as
+//     `publications[0].digest`.
 //   - `body_too_large` (413): the body is over the server's limit.
 //   - `invalid_parameter` (422): a query or path parameter is not valid.
 //   - `not_implemented` (501): the operation is in this spec and not
@@ -369,14 +373,28 @@ type NextCursor = string
 // NotLatestDetails The `details` of a 409 `not_latest`: what the pushed version is
 // missing.
 type NotLatestDetails struct {
+	// BaseInLine Whether the pushed version's base is a version of the line. False
+	// for a version with no base pushed to a project that has versions,
+	// and for a base the server does not have: then `missing` starts at
+	// the first version of the line.
+	BaseInLine bool `json:"base_in_line"`
+
 	// LatestVersionID The ID of the project's latest version.
 	LatestVersionID string `json:"latest_version_id"`
 
-	// Missing The versions of the line after the pushed version's base, in the
-	// order of the line, the earliest first, without files: every
-	// version the push would have to be rebased onto. The whole line
-	// when the base is not in it. Never null.
+	// Missing The versions of the line after the pushed version's base (from
+	// the first version of the line when `base_in_line` is false), in
+	// the order of the line, the earliest first, without files: the
+	// versions the push would have to be rebased onto. At most 100, the
+	// ones right after the base; when `missing_count` is larger, the
+	// rest are read with `GET /projects/{id}/versions` and `after` the
+	// last one here. Never null.
 	Missing []Version `json:"missing"`
+
+	// MissingCount How many versions follow the base (or make up the line, when
+	// `base_in_line` is false): the length of `missing` when it is 100
+	// or fewer.
+	MissingCount int `json:"missing_count"`
 }
 
 // Project A project on the server, as the list and `GET /projects/{id}` return it.
@@ -921,8 +939,9 @@ type DeleteTagParams struct {
 // ListVersionsParams defines parameters for ListVersions.
 type ListVersionsParams struct {
 	// After A version's ID. Only the versions that follow it in the line are
-	// listed. Not given for the whole line. One that is not in the
-	// project's line is a 422 `invalid_parameter`.
+	// listed. Not given for the whole line. One that is not 64 lowercase
+	// hex characters is a 422 `invalid_parameter`, and one that is not in
+	// the project's line a 404 `not_found` with VersionNotFoundDetails.
 	After *AfterVersion `form:"after,omitempty" json:"after,omitempty"`
 
 	// Limit The most entries a page holds. 100 when it is not given, 500 at
@@ -3668,12 +3687,12 @@ func (response ListVersions403JSONResponse) VisitListVersionsResponse(w http.Res
 	return err
 }
 
-type ListVersions404JSONResponse struct{ NotFoundJSONResponse }
+type ListVersions404JSONResponse struct{ VersionNotFoundJSONResponse }
 
 func (response ListVersions404JSONResponse) VisitListVersionsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+	if err := runtime.JSONMarshalWrite(&buf, response.VersionNotFoundJSONResponse); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")

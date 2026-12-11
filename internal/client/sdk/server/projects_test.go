@@ -533,7 +533,7 @@ func TestServerProjectListUpdatesLinks(t *testing.T) {
 	h.fake.deleteProject(goneID)
 	h.fake.deny(deniedID, true)
 	sameLink := h.linkOf(same.ID)
-	before := h.fake.count("listVersions")
+	before := h.fake.count("listTags")
 	h.clock.Advance(time.Minute)
 
 	l := h.mustRefresh()
@@ -543,7 +543,7 @@ func TestServerProjectListUpdatesLinks(t *testing.T) {
 	if got := h.linkOf(same.ID); got.ServerProjectName != "renamed" || !timePtrEqual(got.SyncedAt, sameLink.SyncedAt) {
 		t.Fatalf("the renamed project's link %+v", *got)
 	}
-	if got := h.fake.count("listVersions") - before; got != 3 {
+	if got := h.fake.count("listTags") - before; got != 3 {
 		t.Fatalf("%d links refreshed, want 3 (moved, gone, denied)", got)
 	}
 	if ps := h.sync(moved.ID); ps.State != StateBehind || len(ps.Missing) != 1 || ps.Missing[0].ID != b2.ID {
@@ -569,9 +569,9 @@ func TestServerProjectListUpdatesLinks(t *testing.T) {
 		t.Fatalf("the project shared again: %+v", ps)
 	}
 	// Nothing changed: no link is refreshed.
-	before = h.fake.count("listVersions")
+	before = h.fake.count("listTags")
 	h.mustRefresh()
-	if got := h.fake.count("listVersions") - before; got != 1 {
+	if got := h.fake.count("listTags") - before; got != 1 {
 		t.Fatalf("%d links refreshed, want 1 (gone)", got)
 	}
 }

@@ -549,9 +549,9 @@ func TestUnlinkDuringRefresh(t *testing.T) {
 		gone bool
 		want error
 	}{
-		{"before the copy is written", http.MethodGet, "/publications", false, ErrNotLinked},
+		{"before the copy is written", http.MethodGet, "/versions", false, ErrNotLinked},
 		{"before the files are fetched", http.MethodGet, "", false, nil},
-		{"before a refresh finds the project gone", http.MethodGet, "/versions", true, ErrServerProjectGone},
+		{"before a refresh finds the project gone", http.MethodGet, "/tags", true, ErrServerProjectGone},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

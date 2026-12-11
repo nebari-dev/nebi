@@ -135,6 +135,13 @@ func TestRefreshPaging(t *testing.T) {
 	n2 := newFakeVersion(&n1.ID, testManifest("demo", "r-base >=4"), fakeLockFor(testManifest("demo", "r-base >=4")), "carol", "", at.Add(time.Second))
 	n3 := newFakeVersion(&n2.ID, testManifest("demo", "r-base >=4.4"), fakeLockFor(testManifest("demo", "r-base >=4.4")), "carol", "", at.Add(2*time.Second))
 	h.fake.replaceLine(serverID, []fakeVersion{n1, n2, n3})
+	// Its tags and records were on versions of the old line.
+	for _, name := range []string{"a", "b", "c"} {
+		h.fake.setTag(serverID, name, "")
+	}
+	for _, tag := range []string{"t1", "t2", "t3"} {
+		h.fake.deletePublication(serverID, "ghcr.io", "acme/demo", tag)
+	}
 	h.net.reset()
 	ps = h.refresh(p.ID)
 	if got := h.copyIDs(link.ID); !equal(got, []string{n1.ID, n2.ID, n3.ID}) {

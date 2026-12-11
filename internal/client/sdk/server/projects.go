@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -97,10 +96,6 @@ type ListServerProjectsOptions struct {
 // a page, 100,000 projects. A server that keeps returning a cursor past it
 // is not one this client can use.
 const maxProjectPages = 200
-
-// versionIDPattern is the form of a version ID: the hex SHA-256 of
-// artifact.VersionID.
-var versionIDPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // ListServerProjects reads this machine's copy of the server project list.
 // It never contacts the server, also when the copy is old, the server is

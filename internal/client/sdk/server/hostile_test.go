@@ -1,0 +1,119 @@
+package server
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/nebari-dev/nebi/internal/client/sdk/local"
+	"github.com/nebari-dev/nebi/internal/server/api/apigen"
+)
+
+// TestRefreshRefusesWhatTheSpecRulesOut: a server that lists a tag or a
+// publication record the spec rules out, or a version whose ID, base or
+// content hash is malformed, fails the refresh with ErrUnsupportedServer,
+// and the copy is not changed: no tag named "latest" is stored, and no
+// SyncedVersionID names a version that is not on the server.
+func TestRefreshRefusesWhatTheSpecRulesOut(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		setup func(h *linkHarness, p *local.Project, serverID, v1 string)
+	}{
+		{"a tag named latest", func(h *linkHarness, _ *local.Project, serverID, v1 string) {
+			h.fake.setTag(serverID, "latest", v1)
+		}},
+		{"a tag named Latest", func(h *linkHarness, _ *local.Project, serverID, v1 string) {
+			h.fake.setTag(serverID, "Latest", v1)
+		}},
+		{"a tag with a sha- prefix", func(h *linkHarness, _ *local.Project, serverID, v1 string) {
+			h.fake.setTag(serverID, "sha-0123", v1)
+		}},
+		{"a tag name outside the grammar", func(h *linkHarness, _ *local.Project, serverID, v1 string) {
+			h.fake.setTag(serverID, ".hidden", v1)
+		}},
+		{"a tag on a version that is only here", func(h *linkHarness, p *local.Project, serverID, _ string) {
+			v2 := h.createVersion(p, "numpy >=2")
+			if _, err := h.local.SetTag(ctxT(h.t), local.SetTagRequest{ProjectID: p.ID, Name: "exp", VersionID: v2.ID}); err != nil {
+				h.t.Fatal(err)
+			}
+			h.fake.setTag(serverID, "exp", v2.ID)
+		}},
+		{"a record on a version that is not in the line", func(h *linkHarness, p *local.Project, serverID, _ string) {
+			v2 := h.createVersion(p, "numpy >=2")
+			h.fake.setPublication(serverID, apigen.PublicationReference{Host: "ghcr.io", Repository: "acme/demo", Tag: "2", Digest: "sha256:2"}, v2.ID)
+		}},
+		{"a record with no digest", func(h *linkHarness, _ *local.Project, serverID, v1 string) {
+			h.fake.setPublication(serverID, apigen.PublicationReference{Host: "ghcr.io", Repository: "acme/demo", Tag: "1"}, v1)
+		}},
+		{"a record with no host", func(h *linkHarness, _ *local.Project, serverID, v1 string) {
+			h.fake.setPublication(serverID, apigen.PublicationReference{Repository: "acme/demo", Tag: "1", Digest: "sha256:1"}, v1)
+		}},
+		{"a version ID that is not 64 hex", func(h *linkHarness, _ *local.Project, serverID, _ string) {
+			h.fake.commit(serverID, testManifest("demo", "numpy >=2"), "")
+			h.tamperList(func(v *apigen.Version) { v.ID = strings.ToUpper(v.ID) })
+		}},
+		{"a base that is not a version ID", func(h *linkHarness, _ *local.Project, serverID, _ string) {
+			h.fake.commit(serverID, testManifest("demo", "numpy >=2"), "")
+			h.tamperList(func(v *apigen.Version) {
+				if v.BaseVersionID != nil {
+					b := "latest"
+					v.BaseVersionID = &b
+				}
+			})
+		}},
+		{"a malformed content hash", func(h *linkHarness, _ *local.Project, serverID, _ string) {
+			h.fake.commit(serverID, testManifest("demo", "numpy >=2"), "")
+			h.tamperList(func(v *apigen.Version) { v.ContentHash = "md5-0" })
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newLinkHarness(t)
+			p, v1, serverID := h.linkedProject("demo")
+			link := h.sync(p.ID).Link
+			before := h.snapshot(link.ID)
+			tc.setup(h, p, serverID, v1.ID)
+			_, err := h.svc.Refresh(ctxT(t), p.ID)
+			mustErr(t, err, ErrUnsupportedServer)
+			if after := h.snapshot(link.ID); after != before {
+				t.Fatalf("the copy changed:\n%s\nwas\n%s", after, before)
+			}
+		})
+	}
+}
+
+// tamperList makes the fake server's version lists answer with each
+// version changed by f.
+func (h *linkHarness) tamperList(f func(v *apigen.Version)) {
+	h.ts.stub.ListVersionsFunc = func(ctx context.Context, req apigen.ListVersionsRequestObject) (apigen.ListVersionsResponseObject, error) {
+		out, err := h.fake.listVersions(ctx, req)
+		if list, ok := out.(apigen.ListVersions200JSONResponse); ok {
+			for i := range list.Versions {
+				f(&list.Versions[i])
+			}
+		}
+		return out, err
+	}
+}
+
+// TestRefreshTagOnVersionPushedDuringTheRead: a version pushed and tagged
+// while a refresh reads the server is in the line the refresh reads after
+// the tags, so the tag is recorded on it.
+func TestRefreshTagOnVersionPushedDuringTheRead(t *testing.T) {
+	t.Parallel()
+	h := newLinkHarness(t)
+	p, _, serverID := h.linkedProject("demo")
+	var v2 fakeVersion
+	h.ts.stub.ListTagsFunc = func(ctx context.Context, req apigen.ListTagsRequestObject) (apigen.ListTagsResponseObject, error) {
+		if v2.ID == "" {
+			v2 = h.fake.commit(serverID, testManifest("demo", "numpy >=2"), "")
+			h.fake.setTag(serverID, "stable", v2.ID)
+		}
+		return h.fake.listTags(ctx, req)
+	}
+	ps := h.refresh(p.ID)
+	if got := tagsOf(ps); !equal(got, []string{tagLine("stable", TagChangedOnServer, "", v2.ID)}) {
+		t.Fatalf("tags: %v", got)
+	}
+}

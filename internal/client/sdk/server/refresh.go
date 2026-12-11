@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -26,9 +27,12 @@ const pageLimit = 500
 // project's link to the connected server, updates this machine's copy, and
 // returns the project's sync state (see GetSync).
 //
-// The line is read after the last version of the copy when the server's
-// line continues it, and whole when it does not; every list is read to its
-// last page. Then the copy is updated in one transaction: the line, where
+// The tags and the records are read first, then the line: after the last
+// version of the copy when the server's line continues it, and whole when
+// it does not; every list is read to its last page. What the spec rules
+// out (a tag named "latest", a tag or a record on a version that is not
+// in the line, a malformed ID) fails the refresh with
+// ErrUnsupportedServer and changes nothing (see readServer). Then the copy is updated in one transaction: the line, where
 // the server has each tag (with the tags both sides have on the same
 // version recorded as agreed), and the publication records. A refresh that
 // fails before that transaction changes nothing in the copy. The
@@ -181,10 +185,27 @@ func (s *Service) refreshOnce(ctx context.Context, c *apiClient, link *ProjectLi
 	})
 }
 
-// readServer reads the line, the tags and the publication records of the
+// readServer reads the tags, the publication records and the line of the
 // link's server project, every page of each. line is the copy of the line.
+//
+// The tags and the records are read before the line. The server's line
+// only grows and the server puts a tag or a record only on a version of
+// its line, so every version a tag or a record names is in the line read
+// after them, also when someone pushes, tags or publishes during the
+// read. A tag or a record on a version that is not in it, like a tag named
+// "latest" or a malformed ID, is something a server that keeps the spec
+// never answers, and fails the whole read with ErrUnsupportedServer: the
+// copy is then not changed, rather than changed from an answer that cannot
+// be trusted (checkRead).
 func (s *Service) readServer(ctx context.Context, c *apiClient, link *ProjectLink, line []ServerVersion) (*serverRead, error) {
 	read := &serverRead{}
+	var err error
+	if read.tags, err = s.readTags(ctx, c, link.ServerProjectID); err != nil {
+		return nil, err
+	}
+	if read.pubs, err = s.readPublications(ctx, c, link.ServerProjectID); err != nil {
+		return nil, err
+	}
 	if len(line) > 0 {
 		last := line[len(line)-1].ID
 		versions, err := s.readVersions(ctx, c, link.ServerProjectID, &last)
@@ -203,14 +224,68 @@ func (s *Service) readServer(ctx context.Context, c *apiClient, link *ProjectLin
 		}
 		read.versions = versions
 	}
-	var err error
-	if read.tags, err = s.readTags(ctx, c, link.ServerProjectID); err != nil {
-		return nil, err
-	}
-	if read.pubs, err = s.readPublications(ctx, c, link.ServerProjectID); err != nil {
+	if err := checkRead(c, read, line); err != nil {
 		return nil, err
 	}
 	return read, nil
+}
+
+// versionIDPattern and contentHashPattern are the spec's patterns of a
+// version ID and of a content hash.
+var (
+	versionIDPattern   = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	contentHashPattern = regexp.MustCompile(`^sha-[0-9a-f]{12}$`)
+)
+
+// checkRead returns ErrUnsupportedServer when what readServer read breaks
+// a rule of the spec: a version ID, base or content hash that does not
+// have the spec's pattern; a tag name that artifact.CheckTagName refuses
+// ("latest" among them), which the server refuses to write; a tag or a
+// publication record on a version that is not in the line (the copy up
+// to read.after and the versions read, or the versions read when the line
+// was read whole); or a record with an empty host, repository, tag or
+// digest. Such an answer is refused whole rather than in part: dropping a
+// tag would read as the server having removed it, which a pull then
+// removes here.
+func checkRead(c *apiClient, read *serverRead, copied []ServerVersion) error {
+	bad := func(format string, args ...any) error {
+		return fmt.Errorf("%w: %s %s", ErrUnsupportedServer, c.host, fmt.Sprintf(format, args...))
+	}
+	inLine := make(map[string]bool, len(copied)+len(read.versions))
+	if read.after != nil {
+		for _, v := range copied {
+			inLine[v.ID] = true
+		}
+	}
+	for _, v := range read.versions {
+		if !versionIDPattern.MatchString(v.ID) {
+			return bad("listed a version whose ID is not 64 lowercase hex characters: %q", v.ID)
+		}
+		if v.BaseVersionID != nil && !versionIDPattern.MatchString(*v.BaseVersionID) {
+			return bad("listed version %s with a base that is not a version ID: %q", local.ShortID(v.ID), *v.BaseVersionID)
+		}
+		if !contentHashPattern.MatchString(v.ContentHash) {
+			return bad("listed version %s with a malformed content hash: %q", local.ShortID(v.ID), v.ContentHash)
+		}
+		inLine[v.ID] = true
+	}
+	for name, id := range read.tags {
+		if err := artifact.CheckTagName(name); err != nil {
+			return bad("listed a tag it cannot hold: %v", err)
+		}
+		if !inLine[id] {
+			return bad("listed tag %q on version %s, which is not in its line", name, local.ShortID(id))
+		}
+	}
+	for _, p := range read.pubs {
+		if p.Host == "" || p.Repository == "" || p.Tag == "" || p.Digest == "" {
+			return bad("listed a publication record with an empty host, repository, tag or digest")
+		}
+		if !inLine[p.VersionID] {
+			return bad("listed the publication record of %s/%s:%s on version %s, which is not in its line", p.Host, p.Repository, p.Tag, local.ShortID(p.VersionID))
+		}
+	}
+	return nil
 }
 
 // readVersions reads the server project's line after the version after,

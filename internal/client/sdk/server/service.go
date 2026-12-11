@@ -5,9 +5,10 @@
 // are linked to (https://github.com/nebari-dev/nebi/issues/733): the links,
 // the copy of each server's line with its tags and publication records,
 // the refresh that updates the copy, and the sync state and tag state
-// computed from it (link.go, refresh.go, sync.go). Later parts add the copy
-// of the server project list, import from a server, and push, pull and
-// rebase.
+// computed from it (link.go, refresh.go, sync.go), and the push of a
+// project's versions, tags and publication records (push.go). Later parts
+// add the copy of the server project list, import from a server, and pull
+// and rebase.
 //
 // Every call to a nebi server goes through the client generated from
 // internal/server/api/openapi.yaml, in the subpackage serverapi, over an

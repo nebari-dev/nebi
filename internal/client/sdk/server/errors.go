@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // Errors returned by the service. Callers match them with errors.Is; the
@@ -63,7 +64,68 @@ var (
 	// ErrVersionRejected: the server refused a version's IDs, creation time
 	// or files, or a version read from the server does not match its ID.
 	ErrVersionRejected = errors.New("a version was rejected")
+	// ErrNotLatest: a push whose oldest version does not build on the
+	// server's latest version. It is returned as a *NotLatestError, which
+	// carries the versions this machine is missing.
+	ErrNotLatest = errors.New("the versions to push do not build on the server's latest version")
+	// ErrTagConflict: a push would change a tag that was also changed on the
+	// server since the two last agreed, and the push was not told to
+	// overwrite it. It is returned as a *TagConflictError, which names the
+	// tags.
+	ErrTagConflict = errors.New("a tag was changed here and on the server")
+	// ErrNothingToPush: the version, its tags and its publication records
+	// are already on the server.
+	ErrNothingToPush = errors.New("nothing to push: the version, its tags and its publication records are on the server")
+	// ErrServerNameTaken: a first push names a project that exists on the
+	// server, whether or not the user can see it.
+	ErrServerNameTaken = errors.New("the server has a project with that name")
 )
+
+// NotLatestError is ErrNotLatest with what the client is missing: the
+// versions of the server's line that are not on this machine, the first
+// first, each with who pushed it, when, and the requested packages it
+// changed (assumption 9 of https://github.com/nebari-dev/nebi/issues/733).
+type NotLatestError struct {
+	// Host is the server's normalized host.
+	Host string
+	// LatestVersionID is the server's latest version.
+	LatestVersionID string
+	// Missing is never empty.
+	Missing []MissingVersion
+}
+
+// Error says how many versions the server has that this machine lacks, and
+// the two ways out.
+func (e *NotLatestError) Error() string {
+	n := len(e.Missing)
+	noun := "versions"
+	if n == 1 {
+		noun = "version"
+	}
+	return fmt.Sprintf("%v: %s has %d %s this machine does not have; rebase the unpushed versions onto them, or discard the unpushed versions", ErrNotLatest, e.Host, n, noun)
+}
+
+// Unwrap makes errors.Is(err, ErrNotLatest) true.
+func (e *NotLatestError) Unwrap() error { return ErrNotLatest }
+
+// TagConflictError is ErrTagConflict with the tags: each as this machine
+// knows it, with where it is here (VersionID) and on the server
+// (ServerVersionID), "" for no version.
+type TagConflictError struct {
+	Tags []TagSync
+}
+
+// Error names the tags.
+func (e *TagConflictError) Error() string {
+	names := make([]string, len(e.Tags))
+	for i, t := range e.Tags {
+		names[i] = t.Name
+	}
+	return fmt.Sprintf("%v: %s; push again with the tags overwritten to replace the server's", ErrTagConflict, strings.Join(names, ", "))
+}
+
+// Unwrap makes errors.Is(err, ErrTagConflict) true.
+func (e *TagConflictError) Unwrap() error { return ErrTagConflict }
 
 // ServerError is an answer of the server with a status of 400 or more that
 // no other error of this package names, such as a 404 not_found or a 500

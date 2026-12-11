@@ -5,7 +5,8 @@
 // VisibleProjects) and the audit log (writeAudit, AuditLog), and, as
 // https://github.com/nebari-dev/nebi/issues/733 specifies them, a
 // project's line of versions with the line rule (CreateProject,
-// PushVersion, ListVersions, GetVersion) and its publication records.
+// PushVersion, ListVersions, GetVersion), its tags (ListTags, SetTag,
+// RemoveTag) and its publication records.
 //
 // Every function of core that reads or changes a project takes the Caller
 // and checks the caller's role first; nowayaround_test.go enforces it for

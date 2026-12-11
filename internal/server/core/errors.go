@@ -63,6 +63,10 @@ var (
 	// version. A 409 not_latest. Returned as a *NotLatestError, which
 	// carries the latest version and the versions the pusher is missing.
 	ErrNotLatest = errors.New("the version is not based on the server's latest version")
+	// ErrTagConflict: the tag is not where expected_version_id says, and
+	// overwrite is false. A 409 tag_conflict. Returned as a
+	// *TagConflictError, which carries the version the tag is on.
+	ErrTagConflict = errors.New("the tag is not on the version the request expects")
 	// ErrVersionIDMismatch: the version hash or the content hash a pushed
 	// version carries is not the one its fields hash to. A 422
 	// version_id_mismatch.
@@ -109,6 +113,26 @@ func (e *NotLatestError) Error() string {
 
 // Is makes errors.Is(err, ErrNotLatest) true.
 func (e *NotLatestError) Is(target error) bool { return target == ErrNotLatest }
+
+// TagConflictError is the ErrTagConflict of a tag write.
+type TagConflictError struct {
+	// Tag is the tag's name.
+	Tag string
+	// VersionID is the version the tag is on, or nil when the project has
+	// no tag of that name.
+	VersionID *string
+}
+
+func (e *TagConflictError) Error() string {
+	on := "on no version"
+	if e.VersionID != nil {
+		on = "on version " + *e.VersionID
+	}
+	return fmt.Sprintf("%v: tag %q is %s", ErrTagConflict, e.Tag, on)
+}
+
+// Is makes errors.Is(err, ErrTagConflict) true.
+func (e *TagConflictError) Is(target error) bool { return target == ErrTagConflict }
 
 // CreationTimeError is the ErrInvalidCreationTime of a push.
 type CreationTimeError struct {

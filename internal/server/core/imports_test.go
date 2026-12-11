@@ -2,6 +2,7 @@ package core_test
 
 import (
 	osexec "os/exec"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -30,15 +31,48 @@ var forbiddenForServer = []string{
 }
 
 // testIdentityProvider is the in-process identity provider of tests. A
-// test-helper package under internal/server (one whose name ends in
-// "test", such as servertest) may import it, to start the server with a
-// real sign-in; it is test code, and no other package may import such a
-// helper without importing authtest itself, which this test refuses.
+// test-helper package under internal/server (see isTestHelper) may import
+// it, to start the server with a real sign-in; it is test code, and no
+// other package may import such a helper without importing authtest
+// itself, which this test refuses.
 const testIdentityProvider = module + "/internal/auth/authtest"
 
-// isTestHelper says whether pkg is a test-helper package.
+// testHelpers are the names of the test-helper packages.
+var testHelpers = []string{"servertest", "apitest", "coretest", "authtest"}
+
+// isTestHelper says whether pkg is a test-helper package, or a package
+// inside one: one of its path elements is in testHelpers. A whole element
+// must match, so a production package such as internal/server/latest is
+// not one.
 func isTestHelper(pkg string) bool {
-	return strings.HasSuffix(pkg, "test")
+	for _, elem := range strings.Split(pkg, "/") {
+		if slices.Contains(testHelpers, elem) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestIsTestHelper(t *testing.T) {
+	cases := map[string]bool{
+		module + "/internal/server/servertest":          true,
+		module + "/internal/server/api/apitest":         true,
+		module + "/internal/server/core/coretest":       true,
+		module + "/internal/server/servertest/fixtures": true,
+		module + "/internal/auth/authtest":              true,
+		module + "/internal/server/latest":              false,
+		module + "/internal/server/api/attest":          false,
+		module + "/internal/server/contest/x":           false,
+		module + "/internal/server/servertests":         false,
+		module + "/internal/server/api":                 false,
+		module + "/internal/server/core":                false,
+		"test":                                          false,
+	}
+	for pkg, want := range cases {
+		if got := isTestHelper(pkg); got != want {
+			t.Errorf("isTestHelper(%q) = %v, want %v", pkg, got, want)
+		}
+	}
 }
 
 func matches(dep, pkg string) bool {

@@ -204,7 +204,7 @@ func (s *server) signInGet(w http.ResponseWriter, r *http.Request) error {
 // signInCancel godoc
 //
 //	@Summary		Cancel a sign-in
-//	@Description	Drops a pending sign-in: a request waiting for it gets sign_in_not_found, and approving the code afterwards connects nothing. A sign-in that was already approved keeps its connection; disconnect with DELETE /server.
+//	@Description	Drops a pending sign-in: a request waiting for it gets sign_in_not_found, and approving the code afterwards connects nothing. A sign-in that was already approved, with its connection stored, is not dropped: the answer is 409 sign_in_approved, the connection is kept, and GET /server/sign-ins/{id} still answers approved with it. Disconnect with DELETE /server.
 //	@Tags			server
 //	@Produce		json
 //	@Security		SessionToken
@@ -213,6 +213,7 @@ func (s *server) signInGet(w http.ResponseWriter, r *http.Request) error {
 //	@Failure		401	{object}	api.ErrorResponse	"unauthorized: the session token"
 //	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
 //	@Failure		404	{object}	api.ErrorResponse	"sign_in_not_found"
+//	@Failure		409	{object}	api.ErrorResponse	"sign_in_approved: the sign-in was approved before the cancel, and its connection is stored"
 //	@Router			/server/sign-ins/{id} [delete]
 func (s *server) signInCancel(w http.ResponseWriter, r *http.Request) error {
 	id, err := signInID(r)

@@ -282,9 +282,14 @@ func TestServerSignIn(t *testing.T) {
 		}
 		wantKeys(t, raw.Connection, connectionKeys)
 
-		// It keeps answering approved.
+		// It keeps answering approved, also after a cancel, which comes
+		// too late and says so.
 		if st := decodeResponse[api.SignInStatus](t, do(h, http.MethodGet, path), http.StatusOK); st.Status != api.SignInApproved {
 			t.Fatalf("status %+v, want approved", st)
+		}
+		wantError(t, do(h, http.MethodDelete, path), http.StatusConflict, api.CodeSignInApproved)
+		if st := decodeResponse[api.SignInStatus](t, do(h, http.MethodGet, path), http.StatusOK); st.Status != api.SignInApproved {
+			t.Fatalf("status %+v after a cancel, want approved", st)
 		}
 		if c := getServer(t, h).Connection; c == nil || c.Auth != api.ServerAuthSignIn {
 			t.Fatalf("GET /server = %+v", c)
@@ -366,6 +371,7 @@ func TestServerErrorMapping(t *testing.T) {
 		{sdkserver.ErrSignInNotFound, 404, "sign_in_not_found"},
 		{sdkserver.ErrSignInDenied, 409, "sign_in_denied"},
 		{sdkserver.ErrSignInExpired, 409, "sign_in_expired"},
+		{sdkserver.ErrSignInApproved, 409, "sign_in_approved"},
 		{secrets.ErrNoSecretStore, 409, "secret_store_not_configured"},
 		{secrets.ErrSecretKey, 409, "secret_key_invalid"},
 		{secrets.ErrSecretStore, 500, "secret_store_unavailable"},

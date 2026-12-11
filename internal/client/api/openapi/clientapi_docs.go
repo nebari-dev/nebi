@@ -3278,7 +3278,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Drops a pending sign-in: a request waiting for it gets sign_in_not_found, and approving the code afterwards connects nothing. A sign-in that was already approved keeps its connection; disconnect with DELETE /server.",
+                "description": "Drops a pending sign-in: a request waiting for it gets sign_in_not_found, and approving the code afterwards connects nothing. A sign-in that was already approved, with its connection stored, is not dropped: the answer is 409 sign_in_approved, the connection is kept, and GET /server/sign-ins/{id} still answers approved with it. Disconnect with DELETE /server.",
                 "produces": [
                     "application/json"
                 ],
@@ -3314,6 +3314,12 @@ const docTemplateclientapi = `{
                     },
                     "404": {
                         "description": "sign_in_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "sign_in_approved: the sign-in was approved before the cancel, and its connection is stored",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }

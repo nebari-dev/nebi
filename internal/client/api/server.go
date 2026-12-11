@@ -43,6 +43,10 @@ const (
 	CodeSignInDenied = "sign_in_denied"
 	// CodeSignInExpired: the code expired before the user approved it.
 	CodeSignInExpired = "sign_in_expired"
+	// CodeSignInApproved: a cancel that came too late. The sign-in was
+	// approved and its connection is stored, and kept: the sign-in still
+	// answers approved with it.
+	CodeSignInApproved = "sign_in_approved"
 	// CodeServerError: the server answered with an error that no other
 	// code names, such as a 500. Details carry host, the server's
 	// normalized host, status, the HTTP status it answered, and

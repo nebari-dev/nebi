@@ -260,7 +260,8 @@ func replacedText(old api.ServerConnection) string {
 
 // signIn starts a sign-in to the server info names, shows the user where to
 // approve it, and waits until it is approved. Ctrl-C cancels it: the
-// result is then an *ExitError with exitInterrupted.
+// result is then an *ExitError with exitInterrupted, unless the sign-in was
+// approved first, which connected.
 func signIn(ctx context.Context, s serverConnection, info api.ServerInfo) (api.ServerConnection, error) {
 	started, err := s.StartSignIn(ctx, info.URL)
 	if err != nil {
@@ -286,30 +287,57 @@ func signIn(ctx context.Context, s serverConnection, info api.ServerInfo) (api.S
 	for {
 		st, err := s.WaitSignIn(ctx, id, signInPollWait)
 
-		if ctx.Err() != nil {
-			// The context is over: cancel with one of its own.
-			cancelCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ownerProbeTimeout)
-			cancelErr := s.CancelSignIn(cancelCtx, id)
-
-			cancel()
-
-			if cancelErr != nil && !errors.Is(cancelErr, sdkserver.ErrSignInNotFound) {
-				return api.ServerConnection{}, &ExitError{Code: exitInterrupted, Err: errors.Join(errSignInCancelled, cancelErr)}
+		// An approval is the outcome, also when Ctrl-C came meanwhile: the
+		// connection is stored.
+		if err == nil && st.Status == api.SignInApproved && st.Connection != nil {
+			if ctx.Err() != nil {
+				fmt.Fprintln(os.Stderr, approvedBeforeCancelText)
 			}
 
-			fmt.Fprintln(os.Stderr, "\nCancelled the sign-in.")
+			return *st.Connection, nil
+		}
 
-			return api.ServerConnection{}, &ExitError{Code: exitInterrupted, Err: errSignInCancelled}
+		if ctx.Err() != nil {
+			return cancelSignIn(ctx, s, id)
 		}
 
 		if err != nil {
 			return api.ServerConnection{}, err
 		}
-
-		if st.Status == api.SignInApproved && st.Connection != nil {
-			return *st.Connection, nil
-		}
 	}
+}
+
+// approvedBeforeCancelText says why a sign-in interrupted by Ctrl-C
+// connected all the same.
+const approvedBeforeCancelText = "\nThe sign-in was approved before Ctrl-C could cancel it."
+
+// cancelSignIn cancels the sign-in id after Ctrl-C and reports what
+// happened: cancelled, an *ExitError with exitInterrupted, unless the
+// sign-in was approved first. Then its connection is stored, and kept, and
+// it returns that connection.
+func cancelSignIn(ctx context.Context, s serverConnection, id uuid.UUID) (api.ServerConnection, error) {
+	// The context is over: cancel with one of its own.
+	cancelCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ownerProbeTimeout)
+	defer cancel()
+
+	err := s.CancelSignIn(cancelCtx, id)
+	switch {
+	case errors.Is(err, sdkserver.ErrSignInApproved):
+		st, getErr := s.GetServer(cancelCtx)
+		if getErr != nil || st.Connection == nil {
+			return api.ServerConnection{}, fmt.Errorf("%w; run 'nebi server status' to see it", errors.Join(err, getErr))
+		}
+
+		fmt.Fprintln(os.Stderr, approvedBeforeCancelText)
+
+		return *st.Connection, nil
+	case err != nil && !errors.Is(err, sdkserver.ErrSignInNotFound):
+		return api.ServerConnection{}, &ExitError{Code: exitInterrupted, Err: errors.Join(errSignInCancelled, err)}
+	}
+
+	fmt.Fprintln(os.Stderr, "\nCancelled the sign-in.")
+
+	return api.ServerConnection{}, &ExitError{Code: exitInterrupted, Err: errSignInCancelled}
 }
 
 // connectHint adds what to do to the connect errors a user can act on.

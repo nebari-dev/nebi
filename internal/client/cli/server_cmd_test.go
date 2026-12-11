@@ -588,8 +588,9 @@ func TestCodeErrorsCoverServerCodes(t *testing.T) {
 		api.CodeServerAuthRequired: sdkserver.ErrAuthRequired, api.CodeServerAuthNotSupported: sdkserver.ErrAuthNotSupported,
 		api.CodeServerAuthFailed: sdkserver.ErrAuthFailed, api.CodeServerAuthExpired: sdkserver.ErrAuthExpired,
 		api.CodeSignInNotFound: sdkserver.ErrSignInNotFound, api.CodeSignInDenied: sdkserver.ErrSignInDenied,
-		api.CodeSignInExpired: sdkserver.ErrSignInExpired, api.CodeSecretStoreNotConfigured: secrets.ErrNoSecretStore,
-		api.CodeSecretKeyInvalid: secrets.ErrSecretKey, api.CodeSecretStoreUnavailable: secrets.ErrSecretStore,
+		api.CodeSignInExpired: sdkserver.ErrSignInExpired, api.CodeSignInApproved: sdkserver.ErrSignInApproved,
+		api.CodeSecretStoreNotConfigured: secrets.ErrNoSecretStore,
+		api.CodeSecretKeyInvalid:         secrets.ErrSecretKey, api.CodeSecretStoreUnavailable: secrets.ErrSecretStore,
 	} {
 		if err := error(&APIError{Code: code}); !errors.Is(err, target) {
 			t.Errorf("code %s does not match %v", code, target)

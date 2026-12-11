@@ -134,6 +134,7 @@ var codeErrors = map[string][]error{
 	api.CodeSignInNotFound:         {sdkserver.ErrSignInNotFound},
 	api.CodeSignInDenied:           {sdkserver.ErrSignInDenied},
 	api.CodeSignInExpired:          {sdkserver.ErrSignInExpired},
+	api.CodeSignInApproved:         {sdkserver.ErrSignInApproved},
 }
 
 // Is reports whether target is a runner or SDK error for e's code.

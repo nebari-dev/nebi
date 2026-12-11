@@ -1,0 +1,179 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/nebari-dev/nebi/internal/client/api"
+	sdkserver "github.com/nebari-dev/nebi/internal/client/sdk/server"
+	"github.com/nebari-dev/nebi/internal/server/api/apigen"
+)
+
+// fakeConnection is a serverConnection whose sign-in actions a test
+// scripts. The others are not called.
+type fakeConnection struct {
+	serverConnection
+
+	start  func(ctx context.Context) (api.SignIn, error)
+	wait   func(ctx context.Context) (api.SignInStatus, error)
+	cancel func(ctx context.Context) error
+	get    func(ctx context.Context) (api.ServerStatus, error)
+}
+
+func (f *fakeConnection) StartSignIn(ctx context.Context, _ string) (api.SignIn, error) {
+	return f.start(ctx)
+}
+
+func (f *fakeConnection) WaitSignIn(ctx context.Context, _ uuid.UUID, _ time.Duration) (api.SignInStatus, error) {
+	return f.wait(ctx)
+}
+
+func (f *fakeConnection) CancelSignIn(ctx context.Context, _ uuid.UUID) error { return f.cancel(ctx) }
+
+func (f *fakeConnection) GetServer(ctx context.Context) (api.ServerStatus, error) { return f.get(ctx) }
+
+// newFakeSignIn returns a fakeConnection whose sign-in starts, and whose
+// wait returns ctx's error once ctx ends.
+func newFakeSignIn() *fakeConnection {
+	return &fakeConnection{
+		start: func(context.Context) (api.SignIn, error) {
+			return api.SignIn{ID: uuid.NewString(), UserCode: "ABCD-EFGH", VerificationURI: "https://idp.example.com/device"}, nil
+		},
+		wait: func(ctx context.Context) (api.SignInStatus, error) {
+			<-ctx.Done()
+			return api.SignInStatus{}, ctx.Err()
+		},
+	}
+}
+
+// TestSignInCtrlC: after Ctrl-C the command reports what the cancel
+// found: a cancelled sign-in exits with exitInterrupted, and one that was
+// approved first is the connection, with no error.
+func TestSignInCtrlC(t *testing.T) {
+	setupCLI(t)
+	conn := api.ServerConnection{URL: "https://nebi.example.com", Auth: api.ServerAuthSignIn, SignedInAs: "alice@example.com"}
+	info := api.ServerInfo{URL: conn.URL, Auth: api.ServerAuthSignIn}
+
+	for _, tt := range []struct {
+		name      string
+		cancelErr error
+		wantConn  bool
+	}{
+		{"pending", nil, false},
+		{"gone", sdkserver.ErrSignInNotFound, false},
+		{"approved", sdkserver.ErrSignInApproved, true},
+		{"approved, routed", &APIError{Status: 409, Code: api.CodeSignInApproved, Message: "approved"}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFakeSignIn()
+			f.cancel = func(ctx context.Context) error {
+				if ctx.Err() != nil {
+					t.Error("the cancel got an ended context")
+				}
+				return tt.cancelErr
+			}
+			f.get = func(context.Context) (api.ServerStatus, error) {
+				return api.ServerStatus{Connection: &conn}, nil
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			openBrowser = func(string) error { cancel(); return nil }
+
+			got, err := signIn(ctx, f, info)
+
+			var exitErr *ExitError
+			switch {
+			case tt.wantConn && (err != nil || got != conn):
+				t.Fatalf("got %+v, %v; want the connection", got, err)
+			case !tt.wantConn && (!errors.As(err, &exitErr) || exitErr.Code != exitInterrupted || !errors.Is(err, errSignInCancelled)):
+				t.Fatalf("got %v, want an ExitError %d", err, exitInterrupted)
+			}
+		})
+	}
+
+	// An approval that the wait returned as Ctrl-C came is the outcome:
+	// nothing is cancelled.
+	f := newFakeSignIn()
+	ctx, cancel := context.WithCancel(t.Context())
+	openBrowser = func(string) error { cancel(); return nil }
+	f.wait = func(context.Context) (api.SignInStatus, error) {
+		return api.SignInStatus{Status: api.SignInApproved, Connection: &conn}, nil
+	}
+	f.cancel = func(context.Context) error {
+		t.Error("an approved sign-in was cancelled")
+		return nil
+	}
+
+	if got, err := signIn(ctx, f, info); err != nil || got != conn {
+		t.Fatalf("got %+v, %v; want the connection", got, err)
+	}
+}
+
+// TestServerSignInCtrlCAfterApproval: Ctrl-C that comes once the sign-in
+// was approved and its connection stored, before the command saw the
+// approval, reports the connection, which is stored, and succeeds, on
+// both paths with the same output.
+func TestServerSignInCtrlCAfterApproval(t *testing.T) {
+	si := newStandIn(t, apigen.AuthTypeOIDC)
+	none := newStandIn(t, apigen.AuthTypeNone)
+	results := map[bool]commandResult{}
+
+	for _, path := range serverPaths {
+		t.Run(path.name, func(t *testing.T) {
+			dataDir := setupServerPath(t, path.routed)
+			normalize := serverNormalizer(dataDir, map[string]string{si.URL(): "<oidc>", si.idp.URL: "<idp>", none.URL(): "<none>"})
+
+			if _, _, err := runCLI(t, "server", "connect", none.URL()); err != nil {
+				t.Fatal(err)
+			}
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			signInBrowser(t, func(code string) {
+				before := si.signedIn.Load()
+				if err := si.idp.ApproveDevice(code, alice); err != nil {
+					t.Error(err)
+				}
+
+				// The client checks the token with auth/me, then stores
+				// the connection.
+				for deadline := time.Now().Add(timeout); si.signedIn.Load() == before && time.Now().Before(deadline); {
+					time.Sleep(10 * time.Millisecond)
+				}
+				time.Sleep(500 * time.Millisecond)
+				cancel()
+			})
+
+			stdout, stderr, _, err := runCLIFull(t, ctx, strings.NewReader(""), "server", "connect", si.URL())
+			if err != nil {
+				t.Fatalf("connect: %v\n%s", err, stderr)
+			}
+
+			for _, want := range []string{"approved before Ctrl-C could cancel it", "Replaced the connection to " + none.URL(),
+				"Connected to " + si.URL() + ", signed in as alice@example.com"} {
+				if !strings.Contains(stderr, want) {
+					t.Errorf("connect printed %q, want %q", stderr, want)
+				}
+			}
+
+			if strings.Contains(stderr, "Cancelled") {
+				t.Errorf("connect printed %q", stderr)
+			}
+
+			if st := serverStatus(t); st.Connection == nil || st.Connection.URL != si.URL() || st.Connection.SignedInAs != alice.Email {
+				t.Fatalf("after the sign-in: %+v", st.Connection)
+			}
+
+			results[path.routed] = commandResult{stdout: normalize(stdout), stderr: normalize(stderr)}
+		})
+	}
+
+	if results[false] != results[true] {
+		t.Errorf("the paths differ:\nin process: %+v\nrouted:     %+v", results[false], results[true])
+	}
+}

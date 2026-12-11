@@ -36,6 +36,10 @@ type standIn struct {
 	fail atomic.Bool
 	// requests counts the requests it got.
 	requests atomic.Int64
+	// signedIn counts the auth/me requests it answered for a user, as it
+	// does for the token of an approved sign-in before the client stores
+	// the connection.
+	signedIn atomic.Int64
 }
 
 func newStandIn(t *testing.T, auth apigen.AuthType) *standIn {
@@ -65,6 +69,7 @@ func newStandIn(t *testing.T, auth apigen.AuthType) *standIn {
 		},
 		GetCurrentUserFunc: func(ctx context.Context, _ apigen.GetCurrentUserRequestObject) (apigen.GetCurrentUserResponseObject, error) {
 			if id, ok := ctx.Value(identityKey{}).(authtest.Identity); ok {
+				si.signedIn.Add(1)
 				return apigen.GetCurrentUser200JSONResponse{ID: "5f1c0f8e-7a43-4b55-9a51-1d3c1b2b0a01", Username: id.Username, Email: id.Email}, nil
 			}
 			return apigen.GetCurrentUser200JSONResponse{ID: "00000000-0000-0000-0000-000000000001", Username: "anonymous", Admin: true}, nil

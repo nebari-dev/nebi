@@ -15,9 +15,11 @@ import (
 // method of Service must take one. An entry is a decision: add one only
 // for a method that cannot read or change a project.
 var serviceMethodsWithoutCaller = map[string]string{
-	"SignIn":     "it makes the Caller, from the claims of a verified token",
-	"LoadCaller": "it makes the Caller, from the ID of a user whose token SignIn has applied",
-	"Anonymous":  "it makes the Caller of a server with authentication disabled",
+	"SignIn":       "it makes the Caller, from the claims of a verified token",
+	"LoadCaller":   "it makes the Caller, from the ID of a user whose token SignIn has applied",
+	"Anonymous":    "it makes the Caller of a server with authentication disabled",
+	"Ping":         "it reads no row: it says whether the database answers, for GET /health",
+	"AuthDisabled": "it reads no row: it returns the option the service was made with",
 }
 
 // TestNoWayAround checks acceptance criterion "No way around" of

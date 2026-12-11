@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -304,5 +305,57 @@ func TestServerStatusExpiredToken(t *testing.T) {
 
 	if results[false] != results[true] {
 		t.Errorf("the paths differ:\nin process: %s\nrouted:     %s", results[false], results[true])
+	}
+}
+
+// TestSecretStdinOnATerminal: --token-stdin and --password-stdin with a
+// terminal on stdin ask on stderr and read one line with no echo, rather
+// than wait for the end of the input; a pipe is read as it is.
+func TestSecretStdinOnATerminal(t *testing.T) {
+	setupCLI(t)
+	si := newStandIn(t, apigen.AuthTypeOIDC)
+	token := si.idp.Token(alice)
+
+	var answers []string
+	orig := readPasswordNoEcho
+	readPasswordNoEcho = func(io.Reader) (string, error) {
+		answer := answers[0]
+		answers = answers[1:]
+
+		return answer, nil
+	}
+	t.Cleanup(func() { readPasswordNoEcho = orig })
+
+	// A pipe: read to its end, with no prompt.
+	_, stderr, err := runWithStdin(t, token+"\n", "server", "connect", si.URL(), "--token-stdin")
+	if err != nil || strings.Contains(stderr, "Enter the") {
+		t.Fatalf("connect with a pipe: %v, printed %q", err, stderr)
+	}
+
+	answerAsTerminal(t)
+
+	answers = []string{token}
+	_, stderr, err = runWithStdin(t, "", "server", "connect", si.URL(), "--token-stdin")
+	if err != nil || !strings.Contains(stderr, "Enter the token (it is not shown): ") || strings.Contains(stderr, token) {
+		t.Fatalf("connect on a terminal: %v, printed %q", err, stderr)
+	}
+
+	answers = []string{""}
+	if _, _, err := runWithStdin(t, "", "server", "connect", si.URL(), "--token-stdin"); err == nil || !strings.Contains(err.Error(), "no token") {
+		t.Fatalf("connect with an empty answer: %v", err)
+	}
+
+	answers = []string{"typed-s3cret"}
+	_, stderr, err = runWithStdin(t, "", "registry", "add", "--name", "typed", "--url", "ghcr.io", "--username", "octocat", "--password-stdin")
+	if err != nil || !strings.Contains(stderr, "Enter the password (it is not shown): ") || strings.Contains(stderr, "typed-s3cret") {
+		t.Fatalf("registry add on a terminal: %v, printed %q", err, stderr)
+	}
+
+	if got := findListed(t, listRegistries(t), "typed"); storedSecret(t, got.ID) != "typed-s3cret" {
+		t.Fatalf("registry %+v, want the typed password stored", got)
+	}
+
+	if len(answers) != 0 {
+		t.Errorf("%d answers left", len(answers))
 	}
 }

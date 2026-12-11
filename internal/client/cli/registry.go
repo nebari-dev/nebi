@@ -469,10 +469,27 @@ const maxPasswordBytes = 64 << 10
 // that asks for it, such as --password-stdin, and drops one trailing line
 // break, as from echo. Nothing on stdin is an error. what names the
 // secret in the errors, which never hold it.
+//
+// When stdin is a terminal, it asks on stderr and reads one line with no
+// echo instead: reading to the end would wait for Ctrl-D and show what is
+// typed or pasted, which would stay in the scrollback.
 func readSecretStdin(stdin io.Reader, flag, what string) (string, error) {
-	data, err := io.ReadAll(io.LimitReader(stdin, maxPasswordBytes+1))
-	if err != nil {
-		return "", fmt.Errorf("reading the %s from stdin: %w", what, err)
+	var data []byte
+	if stdinIsTerminal(stdin) {
+		fmt.Fprintf(os.Stderr, "Enter the %s (it is not shown): ", what)
+		line, err := readPasswordNoEcho(stdin)
+		fmt.Fprintln(os.Stderr)
+
+		if err != nil {
+			return "", fmt.Errorf("reading the %s from the terminal: %w", what, err)
+		}
+
+		data = []byte(line)
+	} else {
+		var err error
+		if data, err = io.ReadAll(io.LimitReader(stdin, maxPasswordBytes+1)); err != nil {
+			return "", fmt.Errorf("reading the %s from stdin: %w", what, err)
+		}
 	}
 
 	if len(data) > maxPasswordBytes {

@@ -437,7 +437,7 @@ func printServerStatus(out io.Writer, st api.ServerStatus) error {
 
 	if c.Auth != api.ServerAuthNone {
 		fmt.Fprintf(w, "Signed in as:\t%s\n", orDash(c.SignedInAs))
-		fmt.Fprintf(w, "Credentials:\t%s\n", credentialsText(*c))
+		fmt.Fprintf(w, "Credentials:\t%s\n", credentialsText(*c, timeNow()))
 	}
 
 	reachable := "yes, as far as is known"
@@ -477,11 +477,19 @@ func authText(auth string) string {
 	}
 }
 
-// credentialsText says whether the stored credentials work, as last seen.
-func credentialsText(c api.ServerConnection) string {
+// timeNow is the CLI's clock. Tests replace it.
+var timeNow = time.Now
+
+// credentialsText says whether the stored credentials work, as last seen
+// and, for an access token, which is never refreshed, by its expiry at
+// now: a token whose expiry has passed has expired, whether or not a call
+// to the server has found that out yet.
+func credentialsText(c api.ServerConnection, now time.Time) string {
 	switch {
 	case c.AuthExpired:
 		return "expired: run 'nebi server connect " + c.URL + "' to sign in again"
+	case c.Auth == api.ServerAuthToken && c.TokenExpiry != nil && !now.Before(*c.TokenExpiry):
+		return "expired at " + timeText(c.TokenExpiry) + ": run 'nebi server connect " + c.URL + " --token-stdin' with a new token"
 	case c.Auth == api.ServerAuthToken && c.TokenExpiry != nil:
 		return "valid until " + timeText(c.TokenExpiry)
 	default:

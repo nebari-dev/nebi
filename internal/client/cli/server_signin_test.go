@@ -257,3 +257,52 @@ func TestServerSignInAppStops(t *testing.T) {
 		})
 	}
 }
+
+// TestServerStatusExpiredToken: status, without --verify and without a
+// call to the server, says that an access token whose expiry has passed
+// has expired, on both paths with the same output.
+func TestServerStatusExpiredToken(t *testing.T) {
+	si := newStandIn(t, apigen.AuthTypeOIDC)
+	results := map[bool]string{}
+
+	for _, path := range serverPaths {
+		t.Run(path.name, func(t *testing.T) {
+			dataDir := setupServerPath(t, path.routed)
+			normalize := serverNormalizer(dataDir, map[string]string{si.URL(): "<oidc>"})
+
+			if _, stderr, err := runWithStdin(t, si.idp.Token(alice)+"\n", "server", "connect", si.URL(), "--token-stdin"); err != nil {
+				t.Fatalf("connect: %v\n%s", err, stderr)
+			}
+
+			stdout, _, err := runCLI(t, "server", "status")
+			if err != nil || !strings.Contains(stdout, "valid until") {
+				t.Fatalf("status before the expiry: %v\n%s", err, stdout)
+			}
+
+			orig := timeNow
+			timeNow = func() time.Time { return time.Now().Add(time.Hour) }
+			t.Cleanup(func() { timeNow = orig })
+
+			before := si.requests.Load()
+			stdout, _, err = runCLI(t, "server", "status")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			want := "expired at " + timeText(serverStatus(t).Connection.TokenExpiry) + ": run 'nebi server connect " + si.URL() + " --token-stdin' with a new token"
+			if !strings.Contains(stdout, want) || strings.Contains(stdout, "valid") {
+				t.Errorf("status after the expiry printed %q, want %q", stdout, want)
+			}
+
+			if si.requests.Load() != before {
+				t.Error("status called the server")
+			}
+
+			results[path.routed] = normalize(stdout)
+		})
+	}
+
+	if results[false] != results[true] {
+		t.Errorf("the paths differ:\nin process: %s\nrouted:     %s", results[false], results[true])
+	}
+}

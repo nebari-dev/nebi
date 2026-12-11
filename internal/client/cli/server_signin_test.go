@@ -216,3 +216,44 @@ func TestSignInRefusesUnsafePage(t *testing.T) {
 		}
 	}
 }
+
+// TestServerSignInAppStops: when the app that holds the sign-in stops
+// while the command waits for it, as the app stops or by dying, the
+// command says that the sign-in was not completed and to run it again,
+// with no internal error and no network error.
+func TestServerSignInAppStops(t *testing.T) {
+	si := newStandIn(t, apigen.AuthTypeOIDC)
+
+	for _, kill := range []bool{false, true} {
+		t.Run(map[bool]string{false: "stops", true: "dies"}[kill], func(t *testing.T) {
+			setupCLI(t)
+			stop := startOwnerHelper(t)
+
+			signInBrowser(t, func(string) {
+				// The command holds a wait once the page is open.
+				go func() {
+					time.Sleep(time.Second)
+					stop(kill)
+				}()
+			})
+
+			start := time.Now()
+			_, _, _, err := runCLIFull(t, t.Context(), strings.NewReader(""), "server", "connect", si.URL())
+
+			want := "server connect failed: the nebi app stopped while the sign-in was pending, so the sign-in was not completed; " +
+				"run 'nebi server connect " + si.URL() + "' again"
+			if err == nil || err.Error() != want {
+				t.Fatalf("connect: %v, want %q", err, want)
+			}
+
+			var exitErr *ExitError
+			if errors.As(err, &exitErr) {
+				t.Errorf("exit code %d, want 1", exitErr.Code)
+			}
+
+			if d := time.Since(start); d > 10*time.Second {
+				t.Errorf("the command took %s to notice", d)
+			}
+		})
+	}
+}

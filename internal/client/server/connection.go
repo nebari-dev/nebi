@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -24,6 +25,13 @@ import (
 // errServerAnswered names the mapping of an *sdkserver.ServerError in
 // errorTable. The SDK never returns it: the mapping matches the type.
 var errServerAnswered = errors.New("the server answered with an error")
+
+// errAppStopping: the request's context ended while the handler held it,
+// which, with the client still there, means the app is stopping: at
+// shutdown the app cancels the requests in flight. A client that went away
+// gets the answer too, and does not read it; the router does not log it,
+// since it wraps the context's error.
+var errAppStopping = errors.New("the nebi app is stopping, and the sign-in ends with it")
 
 // isServerError reports whether err is an answer of the server that no
 // typed error of the SDK names.
@@ -174,6 +182,7 @@ func (s *server) signInStart(w http.ResponseWriter, r *http.Request) error {
 //	@Failure		422		{object}	api.ErrorResponse	"invalid_parameter: wait is not a whole number of seconds, 0 or more"
 //	@Failure		500		{object}	api.ErrorResponse	"secret_store_unavailable"
 //	@Failure		502		{object}	api.ErrorResponse	"server_unreachable, unsupported_server, or server_error"
+//	@Failure		503		{object}	api.ErrorResponse	"app_stopping: the app stopped while it held the request, and the pending sign-in, which lives in its memory, is gone"
 //	@Router			/server/sign-ins/{id} [get]
 func (s *server) signInGet(w http.ResponseWriter, r *http.Request) error {
 	id, err := signInID(r)
@@ -190,11 +199,16 @@ func (s *server) signInGet(w http.ResponseWriter, r *http.Request) error {
 	ctx, cancel := context.WithTimeout(r.Context(), wait)
 	defer cancel()
 	conn, err := s.opts.Server.WaitSignIn(ctx, id)
-	if err != nil {
-		if ctx.Err() != nil && r.Context().Err() == nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)) {
-			writeJSON(w, http.StatusOK, apiconv.SignInStatus(nil))
-			return nil
+	if err != nil && ctx.Err() != nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)) {
+		if reqErr := r.Context().Err(); reqErr != nil {
+			// The request ended, not the wait: the app is stopping, or
+			// the client went away.
+			return fmt.Errorf("%w: %w", errAppStopping, reqErr)
 		}
+		writeJSON(w, http.StatusOK, apiconv.SignInStatus(nil))
+		return nil
+	}
+	if err != nil {
 		return err
 	}
 	writeJSON(w, http.StatusOK, apiconv.SignInStatus(conn))

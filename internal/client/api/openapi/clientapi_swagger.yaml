@@ -3570,6 +3570,11 @@ paths:
           description: server_unreachable, unsupported_server, or server_error
           schema:
             $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: 'app_stopping: the app stopped while it held the request, and
+            the pending sign-in, which lives in its memory, is gone'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
       security:
       - SessionToken: []
       summary: Get or wait for a sign-in

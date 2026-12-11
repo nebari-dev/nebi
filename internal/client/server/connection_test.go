@@ -2,11 +2,13 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -458,5 +460,45 @@ func TestServerNoLeaks(t *testing.T) {
 				t.Errorf("%s leaks into %q", name, text)
 			}
 		}
+	}
+}
+
+// TestSignInWaitAtShutdown: a held wait for a sign-in that the app's
+// shutdown ends answers 503 app_stopping, and nothing is logged, as for a
+// client that went away.
+func TestSignInWaitAtShutdown(t *testing.T) {
+	var logs bytes.Buffer
+	opts := testOptionsFull(t, jobs.Options{}, fakePixi{}, secrets.NewMemoryStore(secrets.KindKeyring), nil)
+	opts.Logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	h := newHandler(t, opts)
+	si := newStandIn(t, apigen.AuthTypeOIDC)
+	signIn := startSignIn(t, h, si.URL())
+
+	// The app's server: its requests' context is cancelled at shutdown.
+	requestCtx, cancelRequests := context.WithCancel(context.Background())
+	defer cancelRequests()
+	srv := httptest.NewUnstartedServer(h)
+	srv.Config.BaseContext = func(net.Listener) context.Context { return requestCtx }
+	srv.Start()
+	defer srv.Close()
+
+	go func() {
+		time.Sleep(500 * time.Millisecond)
+		cancelRequests()
+	}()
+	resp, err := http.Get(srv.URL + "/api/v1/server/sign-ins/" + signIn.ID + "?wait=30")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var body api.ErrorResponse
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusServiceUnavailable || body.Error.Code != api.CodeAppStopping {
+		t.Fatalf("held wait at shutdown = %d %+v, want 503 %s", resp.StatusCode, body.Error, api.CodeAppStopping)
+	}
+	if strings.Contains(logs.String(), "request failed") {
+		t.Errorf("the shutdown was logged as an error: %s", logs.String())
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -255,7 +256,11 @@ func runOwnerHelper() error {
 		return err
 	}
 
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	// The requests' context is cancelled at shutdown, as the app's is.
+	requestCtx, cancelRequests := context.WithCancel(context.Background())
+	defer cancelRequests()
+
+	srv := &http.Server{BaseContext: func(net.Listener) context.Context { return requestCtx }, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+ownerHelperToken {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusUnauthorized)
@@ -276,13 +281,28 @@ func runOwnerHelper() error {
 	fmt.Println("ready")
 	_, _ = io.Copy(io.Discard, os.Stdin)
 
+	// Stop as the app does (internal/client/boot): stop accepting, cancel
+	// the requests in flight, and let them answer.
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	stopped := make(chan struct{})
+	go func() {
+		_ = srv.Shutdown(shutdownCtx)
+		close(stopped)
+	}()
+	cancelRequests()
+	<-stopped
+
 	return nil
 }
 
 // startOwnerHelper starts a second process that owns the test's data
 // directory and serves the client API, and waits until it is ready. env is
-// added to the process environment. It stops when the test ends.
-func startOwnerHelper(t *testing.T, env ...string) {
+// added to the process environment. It stops when the test ends, or when
+// the returned stop is called: as the app stops, or, with kill, at once,
+// as an app that dies does.
+func startOwnerHelper(t *testing.T, env ...string) (stop func(kill bool)) {
 	t.Helper()
 
 	cmd := exec.Command(os.Args[0], "-test.run=^$")
@@ -303,14 +323,22 @@ func startOwnerHelper(t *testing.T, env ...string) {
 		t.Fatal(err)
 	}
 
-	t.Cleanup(func() {
+	// Wait closes stdout, so it runs only once the helper is told to stop.
+	var reap sync.Once
+	done := make(chan struct{})
+
+	stop = func(kill bool) {
+		if kill {
+			_ = cmd.Process.Kill()
+		}
 		_ = stdin.Close()
 
-		done := make(chan struct{})
-		go func() {
-			_ = cmd.Wait()
-			close(done)
-		}()
+		reap.Do(func() {
+			go func() {
+				_ = cmd.Wait()
+				close(done)
+			}()
+		})
 
 		select {
 		case <-done:
@@ -318,7 +346,8 @@ func startOwnerHelper(t *testing.T, env ...string) {
 			_ = cmd.Process.Kill()
 			<-done
 		}
-	})
+	}
+	t.Cleanup(func() { stop(false) })
 
 	ready := make(chan bool, 1)
 	go func() {
@@ -335,6 +364,8 @@ func startOwnerHelper(t *testing.T, env ...string) {
 	case <-time.After(timeout):
 		t.Fatal("the owner helper did not get ready")
 	}
+
+	return stop
 }
 
 // commandResult is what a command printed and returned, with what differs

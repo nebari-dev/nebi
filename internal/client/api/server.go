@@ -43,6 +43,10 @@ const (
 	CodeSignInDenied = "sign_in_denied"
 	// CodeSignInExpired: the code expired before the user approved it.
 	CodeSignInExpired = "sign_in_expired"
+	// CodeAppStopping: the app stopped while it held a wait for a sign-in.
+	// A pending sign-in lives in the app's memory, so it is gone: the
+	// user starts again once an app or the CLI runs.
+	CodeAppStopping = "app_stopping"
 	// CodeSignInApproved: a cancel that came too late. The sign-in was
 	// approved and its connection is stored, and kept: the sign-in still
 	// answers approved with it.

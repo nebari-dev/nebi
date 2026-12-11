@@ -3269,6 +3269,12 @@ const docTemplateclientapi = `{
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
+                    },
+                    "503": {
+                        "description": "app_stopping: the app stopped while it held the request, and the pending sign-in, which lives in its memory, is gone",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
                     }
                 }
             },

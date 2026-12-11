@@ -167,6 +167,8 @@ var errorTable = []errorMapping{
 	{Err: sdkserver.ErrSignInDenied, Status: http.StatusConflict, Code: api.CodeSignInDenied},
 	{Err: sdkserver.ErrSignInExpired, Status: http.StatusConflict, Code: api.CodeSignInExpired},
 	{Err: sdkserver.ErrSignInApproved, Status: http.StatusConflict, Code: api.CodeSignInApproved},
+	// A held wait for a sign-in that the app's shutdown ended.
+	{Err: errAppStopping, Status: http.StatusServiceUnavailable, Code: api.CodeAppStopping},
 	// An error answer of the server that none of the errors above names,
 	// such as a 500: the server's fault, as an unreachable server is. It
 	// comes last, so a typed error that carries one is mapped by its type.

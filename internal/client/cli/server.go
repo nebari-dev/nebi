@@ -313,6 +313,10 @@ func signIn(ctx context.Context, s serverConnection, info api.ServerInfo) (api.S
 			return cancelSignIn(ctx, s, id)
 		}
 
+		if errors.Is(err, errAppStopped) {
+			return api.ServerConnection{}, fmt.Errorf("%w, so the sign-in was not completed; run 'nebi server connect %s' again", err, info.URL)
+		}
+
 		if err != nil {
 			return api.ServerConnection{}, err
 		}

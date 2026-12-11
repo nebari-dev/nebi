@@ -593,6 +593,23 @@ type tagChange struct {
 }
 
 func runProjectVersionTag(ctx context.Context, s handle, ref string, args, add, remove []string, move bool) error {
+	// Every name is checked with the SDK's own rules before anything else,
+	// so a command with one name that is sure to be refused makes no
+	// change, and says the same on both paths. Checking here also keeps
+	// "", "." and "..", which the HTTP router cleans out of the path, from
+	// reaching the API.
+	for _, t := range add {
+		if err := local.ValidateTagName(t); err != nil {
+			return err
+		}
+	}
+
+	for _, t := range remove {
+		if err := local.ValidateTagDelete(t); err != nil {
+			return err
+		}
+	}
+
 	p, id, err := projectArg(ctx, s, args)
 	if err != nil {
 		return err
@@ -608,8 +625,7 @@ func runProjectVersionTag(ctx context.Context, s handle, ref string, args, add, 
 		return err
 	}
 
-	// Where each tag is now. latest is left out: the SDK refuses to add
-	// or remove it, with its own reason.
+	// Where each tag is now. latest is left out: no name above is latest.
 	tagged := map[string]string{}
 	for _, lv := range list {
 		for _, t := range lv.Tags {
@@ -621,14 +637,10 @@ func runProjectVersionTag(ctx context.Context, s handle, ref string, args, add, 
 
 	short := local.ShortID(v.ID)
 
-	// The changes that are sure to be refused are refused before any is
-	// made.
+	// The changes that the tags as they are now refuse are refused before
+	// any is made.
 	var changes []tagChange
 	for _, t := range add {
-		if err := checkTagName(t); err != nil {
-			return err
-		}
-
 		if on, ok := tagged[t]; ok && on != v.ID && !move {
 			return fmt.Errorf("%w: %q is on version %s; add --move to move it to version %s", local.ErrTagExists, t, local.ShortID(on), short)
 		}
@@ -637,7 +649,7 @@ func runProjectVersionTag(ctx context.Context, s handle, ref string, args, add, 
 	}
 
 	for _, t := range remove {
-		if !strings.EqualFold(t, local.LatestTag) && tagged[t] != v.ID {
+		if tagged[t] != v.ID {
 			return fmt.Errorf("%w: tag %q is not on version %s of project %s", local.ErrNotFound, t, short, p.Name)
 		}
 
@@ -667,19 +679,6 @@ func runProjectVersionTag(ctx context.Context, s handle, ref string, args, add, 
 		default:
 			fmt.Fprintf(os.Stderr, "Moved tag %s from version %s to version %s\n", c.name, local.ShortID(on), short)
 		}
-	}
-
-	return nil
-}
-
-// checkTagName refuses, before any request, a tag name the API path can't
-// carry: an empty one, and "." and "..", which the HTTP router cleans out
-// of the path. It words the refusal as the project SDK does, so the command
-// says the same in-process and routed. The SDK checks every other name.
-func checkTagName(name string) error {
-	switch name {
-	case "", ".", "..":
-		return fmt.Errorf("%w: %q: use up to 128 letters, digits, '_', '.' and '-', not starting with '.' or '-'", local.ErrInvalidTag, name)
 	}
 
 	return nil

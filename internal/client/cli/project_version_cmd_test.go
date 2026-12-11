@@ -66,6 +66,10 @@ var versionScriptErrors = map[int]struct {
 	33: {nil, "--manifest, --install and --allow-older-base need --from"},
 	34: {local.ErrNotFound, "no project is in <projects> or a directory above it; name the project: not found"},
 	36: {local.ErrInvalidManifest, "project version create failed: invalid pixi.toml"},
+	38: {local.ErrInvalidTag, `project version tag failed: invalid tag: "sha-1": the "sha-" prefix is reserved for content-hash tags`},
+	39: {local.ErrInvalidTag, `project version tag failed: invalid tag: "LATEST" is reserved: it always names the latest version`},
+	40: {local.ErrInvalidTag, `project version tag failed: invalid tag: "-bad": use up to 128 letters`},
+	41: {local.ErrInvalidTag, `project version tag failed: invalid tag: "Latest" is reserved and cannot be deleted`},
 }
 
 // runVersionScript runs every version command, with each version form and
@@ -196,6 +200,13 @@ func runVersionScript(t *testing.T, gateDir string, normalize func(string) strin
 			}
 		}, args: func() []string { return create("--from", "latest", "--manifest", editPath("broken.toml")) }},
 		/* 37 */ {args: cmdArgs("project", "version", "list", "demo")},
+		// A tag command with one name that is sure to be refused makes no
+		// change, whichever --add or --remove it is.
+		/* 38 */ {args: cmdArgs(tag("latest", "demo", "--add", "good", "--add", "sha-1")...)},
+		/* 39 */ {args: cmdArgs(tag("latest", "demo", "--add", "good", "--add", "LATEST")...)},
+		/* 40 */ {args: cmdArgs(tag("latest", "demo", "--add", "good", "--add", "-bad")...)},
+		/* 41 */ {args: cmdArgs(tag("latest", "demo", "--add", "good", "--remove", "Latest")...)},
+		/* 42 */ {args: cmdArgs("project", "tags", "demo")},
 	}
 
 	results := make([]commandResult, len(script))
@@ -301,6 +312,16 @@ func TestVersionCommandsRouted(t *testing.T) {
 	wantContains(t, "failed solve", routed[31].stderr, "lock demo: failing\n")
 	wantFields(t, "show in the project directory", routed[35].stdout, true, "Tags:", "latest")
 	wantFields(t, "show in the project directory", routed[35].stdout, true, "Installed:", "no")
+
+	for i, r := range routed[38:42] {
+		if strings.Contains(r.stderr, "good") {
+			t.Errorf("refused tag command %d printed a change: %q", 38+i, r.stderr)
+		}
+	}
+
+	if strings.Contains(routed[42].stdout, "good") || strings.Contains(inProcess[42].stdout, "good") {
+		t.Errorf("a refused tag command added a tag:\nin process: %s\nrouted: %s", inProcess[42].stdout, routed[42].stdout)
+	}
 
 	// The routed commands never opened this process's database.
 	if _, err := jobs.TryAcquireOwner(dataDir); !errors.Is(err, jobs.ErrOwnerLockHeld) {

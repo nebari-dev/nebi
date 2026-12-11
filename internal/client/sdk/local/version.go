@@ -158,10 +158,14 @@ const (
 // but the file contents, which can be several MB per version.
 var summaryColumns = []string{"id", "project_id", "base_version_id", "content_hash", "origin", "author", "description", "created_at"}
 
-// validateTagName applies the tag name rule of artifact.CheckTagName. The
-// error wraps both ErrInvalidTag and artifact.ErrInvalidTagName, and its
-// message is the rule's.
-func validateTagName(name string) error {
+// ValidateTagName returns ErrInvalidTag when name cannot be put on a
+// version: it applies the tag name rule of artifact.CheckTagName, which
+// the server applies too. The error wraps both ErrInvalidTag and
+// artifact.ErrInvalidTagName, and its message is the rule's. SetTag,
+// CreateVersion and every other write that puts a tag on a version check
+// it; a caller that makes several changes checks every name with it first,
+// so none is made when one is refused.
+func ValidateTagName(name string) error {
 	if err := artifact.CheckTagName(name); err != nil {
 		return invalidTagError{err}
 	}
@@ -180,7 +184,7 @@ func (e invalidTagError) Unwrap() []error { return []error{ErrInvalidTag, e.err}
 func checkTags(tags []string) ([]string, error) {
 	tags = cleanTags(tags)
 	for _, t := range tags {
-		if err := validateTagName(t); err != nil {
+		if err := ValidateTagName(t); err != nil {
 			return nil, err
 		}
 	}
@@ -543,7 +547,7 @@ type SetTagRequest struct {
 // at changes nothing. Tags are local to this machine. It returns
 // ErrInvalidRequest when req.VersionID is not set.
 func (s *Service) SetTag(ctx context.Context, req SetTagRequest) (*ProjectTag, error) {
-	if err := validateTagName(req.Name); err != nil {
+	if err := ValidateTagName(req.Name); err != nil {
 		return nil, err
 	}
 	if req.VersionID == "" {
@@ -588,11 +592,21 @@ func (s *Service) SetTag(ctx context.Context, req SetTagRequest) (*ProjectTag, e
 	return &out, nil
 }
 
-// DeleteTag removes a tag. The version it pointed at stays. "latest" is not
-// stored and cannot be deleted.
-func (s *Service) DeleteTag(ctx context.Context, projectID uuid.UUID, name string) error {
+// ValidateTagDelete returns ErrInvalidTag when name can never be deleted:
+// "latest", in any case, which is not stored. DeleteTag checks it; a caller
+// that makes several changes checks every name with it first.
+func ValidateTagDelete(name string) error {
 	if strings.EqualFold(name, LatestTag) {
 		return fmt.Errorf("%w: %q is reserved and cannot be deleted", ErrInvalidTag, name)
+	}
+	return nil
+}
+
+// DeleteTag removes a tag. The version it pointed at stays. "latest" is not
+// stored and cannot be deleted (see ValidateTagDelete).
+func (s *Service) DeleteTag(ctx context.Context, projectID uuid.UUID, name string) error {
+	if err := ValidateTagDelete(name); err != nil {
+		return err
 	}
 	return s.versionTx(ctx, func(tx *gorm.DB) error {
 		p, err := projectIn(tx, projectID)

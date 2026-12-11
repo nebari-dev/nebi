@@ -499,10 +499,11 @@ func (s *Service) checkInstallable(ctx context.Context, projectID uuid.UUID, dir
 }
 
 // checkProjectDir returns ErrWorkingCopyMissing when the project directory
-// dir is gone or is not a directory.
+// dir is gone or is not a directory, also when a regular file stands where
+// a directory above it should be.
 func checkProjectDir(dir string) error {
 	info, err := os.Stat(dir)
-	if errors.Is(err, fs.ErrNotExist) {
+	if err != nil && dirGone(dir, err) {
 		return fmt.Errorf("%w: project directory %s is gone", ErrWorkingCopyMissing, dir)
 	}
 	if err != nil {

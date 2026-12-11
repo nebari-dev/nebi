@@ -614,6 +614,16 @@ func TestWorkingCopyStatus(t *testing.T) {
 		t.Errorf("without the directory: %s, want missing", got)
 	}
 
+	// A project path that has become a regular file is missing too, and
+	// recording it is refused as such, not as an internal error.
+	if err := os.WriteFile(p.Path, []byte("not a directory\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := status(); got != string(local.WorkingCopyMissing) {
+		t.Errorf("project path is a file: %s, want missing", got)
+	}
+	wantError(t, do(e.h, http.MethodPost, recordURL(p.ID), withBody(`{}`)), http.StatusConflict, api.CodeWorkingCopyMissing)
+
 	wantError(t, do(e.h, http.MethodGet, workingCopyURL(uuid.New())), http.StatusNotFound, api.CodeNotFound)
 }
 

@@ -1562,8 +1562,37 @@ func TestWorkingCopyStatus(t *testing.T) {
 	if st, _ := h.svc.WorkingCopyStatus(ctx, p.ID); st != WorkingCopyMissing {
 		t.Fatalf("missing directory: %s", st)
 	}
+	// A project path that has become a regular file holds no pixi.toml
+	// either.
+	if err := os.WriteFile(p.Path, []byte("not a directory\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := h.svc.WorkingCopyStatus(ctx, p.ID); err != nil || st != WorkingCopyMissing {
+		t.Fatalf("project path is a file: %s, %v", st, err)
+	}
+	if _, err := h.svc.CreateResolvedVersion(ctx, p.ID, "", nil); !errors.Is(err, ErrWorkingCopyMissing) {
+		t.Fatalf("recording a project path that is a file: want ErrWorkingCopyMissing, got %v", err)
+	}
 	if _, err := h.svc.WorkingCopyStatus(ctx, uuid.New()); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown project: want ErrNotFound, got %v", err)
+	}
+}
+
+// readWorkingCopy and checkProjectDir report a directory that a regular
+// file stands in for, or that is below one, as missing, as they report one
+// that does not exist.
+func TestWorkingCopyUnderAFileIsMissing(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, []byte("not a directory\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{file, filepath.Join(file, "below")} {
+		if _, err := readWorkingCopy(dir); !errors.Is(err, ErrWorkingCopyMissing) {
+			t.Errorf("readWorkingCopy(%s): want ErrWorkingCopyMissing, got %v", dir, err)
+		}
+		if err := checkProjectDir(dir); !errors.Is(err, ErrWorkingCopyMissing) {
+			t.Errorf("checkProjectDir(%s): want ErrWorkingCopyMissing, got %v", dir, err)
+		}
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -779,10 +780,11 @@ type workingCopy struct {
 }
 
 // readWorkingCopy reads pixi.toml and pixi.lock from dir. It returns
-// ErrWorkingCopyMissing when the directory or pixi.toml is gone.
+// ErrWorkingCopyMissing when the directory or pixi.toml is gone, also when
+// a regular file stands where the directory or one above it should be.
 func readWorkingCopy(dir string) (workingCopy, error) {
 	manifest, err := os.ReadFile(filepath.Join(dir, artifact.ManifestFile))
-	if errors.Is(err, fs.ErrNotExist) {
+	if err != nil && dirGone(dir, err) {
 		return workingCopy{}, fmt.Errorf("%w: no %s in %s", ErrWorkingCopyMissing, artifact.ManifestFile, dir)
 	}
 	if err != nil {
@@ -793,8 +795,39 @@ func readWorkingCopy(dir string) (workingCopy, error) {
 	switch {
 	case err == nil:
 		wc.Lock, wc.HasLock = string(lock), true
-	case !errors.Is(err, fs.ErrNotExist):
+	case !isNotExist(err):
 		return workingCopy{}, fmt.Errorf("reading %s: %w", artifact.LockFile, err)
 	}
 	return wc, nil
+}
+
+// isNotExist reports whether err, from a file system call on a path, means
+// there is nothing at the path: it does not exist, or a component of it is
+// a regular file, which is ENOTDIR on Unix. Windows reports a regular file
+// in the path as ERROR_PATH_NOT_FOUND, which matches fs.ErrNotExist.
+func isNotExist(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
+
+// dirGone reports whether err, from reading a file in dir, is because dir
+// is gone: there is nothing at dir (see isNotExist), or a regular file
+// stands at dir or above it, whatever error the system gave for reading
+// through it.
+func dirGone(dir string, err error) bool {
+	return isNotExist(err) || fileInPath(dir)
+}
+
+// fileInPath reports whether the nearest of dir and the directories above
+// it that exists is a regular file, so nothing can be below it.
+func fileInPath(dir string) bool {
+	for d := filepath.Clean(dir); ; {
+		if info, err := os.Stat(d); err == nil {
+			return !info.IsDir()
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return false
+		}
+		d = parent
+	}
 }

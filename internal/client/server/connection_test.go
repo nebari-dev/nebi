@@ -313,6 +313,14 @@ func TestServerSignIn(t *testing.T) {
 		wantError(t, do(h, http.MethodGet, "/api/v1/server/sign-ins/"+signIn.ID+"?wait=30"), http.StatusConflict, api.CodeSignInDenied)
 	})
 
+	t.Run("expired", func(t *testing.T) {
+		signIn := startSignIn(t, h, si.URL())
+		if err := si.idp.ExpireDevice(signIn.UserCode); err != nil {
+			t.Fatal(err)
+		}
+		wantError(t, do(h, http.MethodGet, "/api/v1/server/sign-ins/"+signIn.ID+"?wait=30"), http.StatusConflict, api.CodeSignInExpired)
+	})
+
 	t.Run("cancelled", func(t *testing.T) {
 		signIn := startSignIn(t, h, si.URL())
 		path := "/api/v1/server/sign-ins/" + signIn.ID

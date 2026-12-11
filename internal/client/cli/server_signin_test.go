@@ -438,3 +438,44 @@ func TestServerConnectCtrlCBeforeTheCode(t *testing.T) {
 		})
 	}
 }
+
+// TestServerSignInExpired: a sign-in whose code expires before it is
+// approved fails with ErrSignInExpired and exit code 1, on both paths with
+// the same output, and stores nothing.
+func TestServerSignInExpired(t *testing.T) {
+	si := newStandIn(t, apigen.AuthTypeOIDC)
+	results := map[bool]commandResult{}
+
+	for _, path := range serverPaths {
+		t.Run(path.name, func(t *testing.T) {
+			dataDir := setupServerPath(t, path.routed)
+			normalize := serverNormalizer(dataDir, map[string]string{si.URL(): "<oidc>", si.idp.URL: "<idp>"})
+
+			signInBrowser(t, func(code string) {
+				if err := si.idp.ExpireDevice(code); err != nil {
+					t.Error(err)
+				}
+			})
+
+			stdout, stderr, _, err := runCLIFull(t, t.Context(), strings.NewReader(""), "server", "connect", si.URL())
+			if !errors.Is(err, sdkserver.ErrSignInExpired) {
+				t.Fatalf("connect: %v, want ErrSignInExpired", err)
+			}
+
+			var exitErr *ExitError
+			if errors.As(err, &exitErr) {
+				t.Errorf("exit code %d, want 1", exitErr.Code)
+			}
+
+			if st := serverStatus(t); st.Connection != nil {
+				t.Fatalf("an expired sign-in stored %+v", st.Connection)
+			}
+
+			results[path.routed] = commandResult{stdout: normalize(stdout), stderr: normalize(stderr), err: normalize(err.Error())}
+		})
+	}
+
+	if results[false] != results[true] {
+		t.Errorf("the paths differ:\nin process: %+v\nrouted:     %+v", results[false], results[true])
+	}
+}

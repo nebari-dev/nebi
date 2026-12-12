@@ -172,8 +172,8 @@ func TestServerProjectListFailedRefreshKeepsCopy(t *testing.T) {
 	}
 }
 
-// A server whose cursors never end, or come back, is not one the client
-// can use, and the copy stays.
+// A server whose cursors never end, or come back, or whose list is longer
+// than one read holds, is not one the client can use, and the copy stays.
 func TestServerProjectListCursorBounds(t *testing.T) {
 	t.Parallel()
 	h := newListHarness(t, apigen.AuthTypeNone)
@@ -211,6 +211,8 @@ func TestServerProjectListCursorBounds(t *testing.T) {
 			return apigen.ListProjectsdefaultJSONResponse{StatusCode: http.StatusOK}, true
 		},
 	}
+	// The bounds of one read of a list, lowered so "never ends" ends soon.
+	h.svc.listBounds.pages = 20
 	for name, answer := range cases {
 		h.list.setAnswer(answer)
 		start := h.fake.count("listProjects")
@@ -220,10 +222,21 @@ func TestServerProjectListCursorBounds(t *testing.T) {
 			t.Fatalf("%s changed the copy", name)
 		}
 		if name == "never ends" {
-			if got := h.fake.count("listProjects") - start; got != maxProjectPages {
-				t.Fatalf("%d pages read, want %d", got, maxProjectPages)
+			if got := h.fake.count("listProjects") - start; got != h.svc.listBounds.pages {
+				t.Fatalf("%d pages read, want %d", got, h.svc.listBounds.pages)
 			}
 		}
+	}
+
+	// More projects than one read holds.
+	h.list.setAnswer(nil)
+	h.serverProject("b", 1)
+	h.serverProject("c", 1)
+	h.svc.listBounds.entries = 2
+	_, err := h.svc.RefreshServerProjects(ctxT(t))
+	mustErr(t, err, ErrUnsupportedServer)
+	if after := h.copyState(); after != before {
+		t.Fatal("a list past the bound changed the copy")
 	}
 }
 

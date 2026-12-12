@@ -92,11 +92,6 @@ type ListServerProjectsOptions struct {
 	Search string
 }
 
-// maxProjectPages bounds the pages a refresh reads: at pageLimit projects
-// a page, 100,000 projects. A server that keeps returning a cursor past it
-// is not one this client can use.
-const maxProjectPages = 200
-
 // ListServerProjects reads this machine's copy of the server project list.
 // It never contacts the server, also when the copy is old, the server is
 // down or the credentials have expired (the connection then has
@@ -251,52 +246,43 @@ func (s *Service) RefreshServerProjects(ctx context.Context) (*ServerProjectList
 }
 
 // readProjects reads every page of the server project list, checking each
-// entry. A server that repeats a cursor, or returns more than
-// maxProjectPages pages, is ErrUnsupportedServer.
+// entry. It pages as a read of a link's lists does (Service.pages): a
+// server that sends a cursor it sent before, or pages past the bounds of
+// one read (maxListPages pages, maxListEntries projects), is
+// ErrUnsupportedServer.
 func (s *Service) readProjects(ctx context.Context, c *apiClient) ([]ServerProject, error) {
-	var (
-		out    []ServerProject
-		cursor *string
-	)
+	var out []ServerProject
 	seen := map[string]bool{}
-	cursors := map[string]bool{}
-	for page := 0; ; page++ {
-		if page == maxProjectPages {
-			return nil, fmt.Errorf("%w: %s returned more than %d pages of projects", ErrUnsupportedServer, c.host, maxProjectPages)
-		}
+	err := s.pages(c, func(cursor *string) (int, string, error) {
 		limit := pageLimit
 		resp, err := c.api.ListProjectsWithResponse(ctx, &serverapi.ListProjectsParams{Limit: &limit, Cursor: cursor})
 		list, err := decoded(c, resp, err, func() *serverapi.ProjectList { return resp.JSON200 })
 		if err != nil {
-			return nil, listError(c, err)
+			return 0, "", listError(c, err)
 		}
 		if list.Projects == nil {
 			// The spec's list is never null. An answer without one, such as
 			// a 200 {} from something that is not the server, must not
 			// empty the copy.
-			return nil, fmt.Errorf("%w: %s answered a page with no project list", ErrUnsupportedServer, c.host)
+			return 0, "", fmt.Errorf("%w: %s answered a page with no project list", ErrUnsupportedServer, c.host)
 		}
 		for _, p := range list.Projects {
 			row, err := serverProjectOf(c.host, p)
 			if err != nil {
-				return nil, err
+				return 0, "", err
 			}
 			if seen[row.ID] {
-				return nil, fmt.Errorf("%w: %s listed project %s twice", ErrUnsupportedServer, c.host, row.ID)
+				return 0, "", fmt.Errorf("%w: %s listed project %s twice", ErrUnsupportedServer, c.host, row.ID)
 			}
 			seen[row.ID] = true
 			out = append(out, row)
 		}
-		next := list.NextCursor
-		if next == "" {
-			return out, nil
-		}
-		if cursors[next] {
-			return nil, fmt.Errorf("%w: %s returned a page cursor it had returned before", ErrUnsupportedServer, c.host)
-		}
-		cursors[next] = true
-		cursor = &next
+		return len(list.Projects), list.NextCursor, nil
+	})
+	if err != nil {
+		return nil, err
 	}
+	return out, nil
 }
 
 // listError is the error of a page of the list that failed: a refusal of

@@ -367,10 +367,11 @@ func (s *Service) readPublications(ctx context.Context, c *apiClient, serverProj
 }
 
 // The bounds of one read of a list (a line, the tags or the publication
-// records of one project). No real project comes near them: a line of
-// 100,000 versions would also mean 100,000 pixi.lock files to fetch
-// (assumption 46 of https://github.com/nebari-dev/nebi/issues/733), and
-// at the spec's 500 entries a page 10,000 pages hold 5,000,000 entries. A
+// records of one project, or the server project list). No real project or
+// server comes near them: a line of 100,000 versions would also mean
+// 100,000 pixi.lock files to fetch (assumption 46 of
+// https://github.com/nebari-dev/nebi/issues/733), and at the spec's 500
+// entries a page 10,000 pages hold 5,000,000 entries. A
 // server that pages past them, or that sends a cursor it sent before in
 // the same read, would page forever: that is ErrUnsupportedServer, and
 // what was read so far is dropped.

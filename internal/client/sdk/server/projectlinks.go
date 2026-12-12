@@ -71,3 +71,20 @@ func NormalizeURL(raw string) (string, error) {
 	}
 	return u.String(), nil
 }
+
+// GetLink returns the link linkID of the local project projectID, as it is
+// stored, or ErrLinkNotFound when the project has no link with that ID: a
+// link of another project is not found. It reads the link's row only: it
+// never contacts a server, and does not compute the sync state, so a
+// caller can check that a link is the project's before it removes it
+// (Unlink) even when the copy of the server's line cannot be read.
+func (s *Service) GetLink(ctx context.Context, projectID, linkID uuid.UUID) (*ProjectLink, error) {
+	link, err := linkByID(s.db.WithContext(ctx), linkID)
+	if err != nil {
+		return nil, err
+	}
+	if link == nil || link.ProjectID != projectID {
+		return nil, fmt.Errorf("%w: project %s has no link %s", ErrLinkNotFound, projectID, linkID)
+	}
+	return link, nil
+}

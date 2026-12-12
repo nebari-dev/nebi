@@ -534,3 +534,27 @@ func TestPullRefusedByTheJob(t *testing.T) {
 		}
 	})
 }
+
+// TestJobLogIsEscaped: a job's log, which names who pushed a version, is
+// escaped on its way to the terminal: a teammate whose username holds an
+// escape sequence cannot set the window title during 'nebi rebase'.
+func TestJobLogIsEscaped(t *testing.T) {
+	eachPath(t, func(t *testing.T, k *syncKit) {
+		a := k.machine("a", "alice")
+		k.mustRunOn(a,
+			[]string{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"},
+			[]string{"push", "demo", "--name", "demo"},
+		)
+
+		evil := "eve\x1b]0;pwned\x07"
+		coretest.AddUser(t, k.srv.DB, evil)
+		k.share("demo", evil, core.RoleEdit)
+		k.pushAs("demo", evil, "eve", "theirs")
+		k.mustRunOn(a, []string{"project", "version", "create", "demo", "--from", "latest", "--manifest", k.manifest("numpy", "python >=3.12", "numpy >=2"), "-m", "mine"})
+
+		r := k.run(a, false, "", "rebase", "demo")
+		if r.exit != 0 || strings.ContainsAny(r.stderr, "\x1b\x07") || !strings.Contains(r.stderr, `pushed by eve\x1b]0;pwned\x07`) {
+			t.Fatalf("rebase: %q", r.stderr)
+		}
+	})
+}

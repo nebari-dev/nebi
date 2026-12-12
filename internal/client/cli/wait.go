@@ -143,8 +143,9 @@ func (r Result) ExitCode() int {
 // function once ctx ends, so that a second Ctrl-C ends the process while
 // Wait follows a cancelled job to its end.
 //
-// The output is the same for both sources, except that output which is
-// not UTF-8 arrives from an owner with U+FFFD in place of those bytes.
+// The log is written escaped for a terminal, as safeLogWriter writes it,
+// and is the same for both sources: a byte that is not UTF-8 is written
+// as U+FFFD, as it arrives from an owner.
 func Wait(ctx context.Context, src JobSource, id uuid.UUID, stderr io.Writer) (Result, error) {
 	// The log and the Ctrl-C messages are written from two goroutines.
 	w := &lockedWriter{w: stderr}
@@ -169,7 +170,10 @@ func wait(ctx context.Context, src JobSource, id uuid.UUID, logOut, stderr *lock
 	}
 	done := make(chan outcome, 1)
 	go func() {
-		j, err := src.follow(followCtx, id, jobs.LogWriter(logOut))
+		// The log is escaped for the terminal (see safeLogWriter).
+		safe := &safeLogWriter{w: logOut}
+		j, err := src.follow(followCtx, id, jobs.LogWriter(safe))
+		safe.flush()
 		done <- outcome{j, err}
 	}()
 

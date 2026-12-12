@@ -381,7 +381,7 @@ func runJobLogs(ctx context.Context, s handle, id uuid.UUID, follow bool, out, e
 			return err
 		}
 
-		if _, err := out.Write(data); err != nil {
+		if _, err := io.WriteString(out, logSafe(data)); err != nil {
 			return fmt.Errorf("unable to write the output: %w", err)
 		}
 

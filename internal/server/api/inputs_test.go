@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nebari-dev/nebi/internal/artifact"
 	"github.com/nebari-dev/nebi/internal/server/api/apigen"
 	"github.com/nebari-dev/nebi/internal/server/core"
 	"github.com/nebari-dev/nebi/internal/server/core/coretest"
@@ -104,21 +105,26 @@ func TestUnwritableNotLatestDetails(t *testing.T) {
 }
 
 // TestLargeOrNestedManifestEndpoint pushes, as a first push and as a push,
-// a pixi.toml over 256 KiB and one with nested arrays, and checks that the
-// server answers each without a crash or a 500: it accepts the version or
-// refuses it as invalid_version.
+// a pixi.toml over artifact.MaxManifestSize and ones nested past
+// artifact.MaxManifestNesting, far enough to overflow the decoder's stack
+// if it saw them, and checks that the server refuses each as
+// invalid_version and stays up.
 func TestLargeOrNestedManifestEndpoint(t *testing.T) {
 	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
 		t.Parallel()
 		f := newLineServer(t, d, 1)
 		manifests := map[string]func(name string) string{
-			"a pixi.toml over 256 KiB": func(name string) string {
-				return coretest.Manifest(name, 1) + "# " + strings.Repeat("x", 300<<10) + "\n"
+			"a pixi.toml over the size bound": func(name string) string {
+				return coretest.Manifest(name, 1) + "# " + strings.Repeat("x", artifact.MaxManifestSize) + "\n"
 			},
-			// Kept small: deep nesting can exhaust the parser's stack until
-			// ParseManifest bounds it.
-			"a pixi.toml with nested arrays": func(name string) string {
-				return coretest.Manifest(name, 1) + "\n[tool.nested]\nx = " + strings.Repeat("[", 32) + strings.Repeat("]", 32) + "\n"
+			"a pixi.toml with arrays nested one past the bound": func(name string) string {
+				n := artifact.MaxManifestNesting + 1
+				return coretest.Manifest(name, 1) + "\n[tool.nested]\nx = " + strings.Repeat("[", n) + strings.Repeat("]", n) + "\n"
+			},
+			// Under the size bound and deep enough to cost the decoder tens
+			// of MiB of stack: the bytes are refused before it sees them.
+			"a pixi.toml with arrays nested 20,000 deep": func(name string) string {
+				return coretest.Manifest(name, 1) + "\n[tool.nested]\nx = " + strings.Repeat("[", 20000) + strings.Repeat("]", 20000) + "\n"
 			},
 		}
 		i := 0
@@ -131,19 +137,11 @@ func TestLargeOrNestedManifestEndpoint(t *testing.T) {
 				"first push": postJSON(t, f.srv, f.editor, http.MethodPost, "/projects", apigen.CreateProjectRequest{Name: name, Version: pushRequest(first)}),
 				"push":       postJSON(t, f.srv, f.editor, http.MethodPost, f.path("/versions"), pushRequest(next)),
 			} {
-				// TODO(733): once ParseManifest caps a pixi.toml at 256 KiB
-				// and bounds its nesting, both must be 422 invalid_version
-				// only; deepen the nesting past the bound then.
-				if r.status == http.StatusCreated {
-					continue
-				}
 				wantError(t, push+" with "+what, r, http.StatusUnprocessableEntity, apigen.ErrorCodeInvalidVersion)
 			}
 			if r := call(t, f.srv, http.MethodGet, "/health", ""); r.status != http.StatusOK {
 				t.Fatalf("after %s: GET /health is %d", what, r.status)
 			}
-			// The next push is based on the latest version.
-			f.line = append(f.line, f.version(t, *f.coreProject(t).LatestVersionID))
 		}
 	})
 }

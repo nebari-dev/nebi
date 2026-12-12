@@ -50,7 +50,8 @@ import (
 // keeps it, with the tags it put back, and running it again, or any pull,
 // automatic or not, pulls the rest. It also fails with the
 // errors of Refresh (nothing changes) and of a pull, and with ErrNotLinked
-// or local.ErrNotFound when the link or the project goes while it runs.
+// or local.ErrNotFound when the link or the project goes while it runs (a
+// link removed before the delete commits leaves every version here).
 //
 // ResetToServer itself makes no network call. It returns ErrNotConnected
 // and ErrAuthExpired from the connection, local.ErrNotFound for an unknown
@@ -126,7 +127,9 @@ func (s *Service) runReset(ctx context.Context, log io.Writer, projectID uuid.UU
 
 // serverTagsBack is the Then of a reset's delete: it runs in the delete's
 // transaction with the tags the deleted versions had (deletedTags), and
-// returns the ones to put back. A tag whose row in the copy has a version
+// returns the ones to put back. It first checks that the link still
+// exists (requireLink), so a reset whose link was removed meanwhile
+// deletes nothing. A tag whose row in the copy has a version
 // both sides last agreed on (SyncedVersionID) goes back on that version,
 // which is on this machine: the tag then reads in sync, or changed on the
 // server, and is never sent as removed. Doing it in the delete's
@@ -142,6 +145,9 @@ func (s *Service) runReset(ctx context.Context, log io.Writer, projectID uuid.UU
 // the tag reads changed on the server, and a pull brings the server's
 // down.
 func serverTagsBack(tx *gorm.DB, link *ProjectLink, deletedTags map[string]string) (map[string]string, error) {
+	if err := requireLink(tx, link.ID, link.ProjectID); err != nil {
+		return nil, err
+	}
 	if len(deletedTags) == 0 {
 		return nil, nil
 	}

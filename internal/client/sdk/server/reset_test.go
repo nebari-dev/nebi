@@ -391,8 +391,8 @@ func TestResetCancelled(t *testing.T) {
 
 // What a reset read can change before it deletes: a teammate's push does
 // not break it, and the next pull gets the new version; a version recorded
-// here or the delete of the project make it fail with nothing deleted; a
-// link removed meanwhile fails it after the delete, with nothing pulled.
+// here, the delete of the project or the removal of the link make it fail
+// with nothing deleted.
 func TestResetWhatItReadChanges(t *testing.T) {
 	t.Parallel()
 
@@ -457,7 +457,7 @@ func TestResetWhatItReadChanges(t *testing.T) {
 		if err := h.resetNow(d.p.ID, false, nil); !errors.Is(err, ErrNotLinked) {
 			t.Fatalf("reset = %v, want ErrNotLinked", err)
 		}
-		if got := h.chainIDs(d.p.ID); !reflect.DeepEqual(got, []string{d.v1.ID}) {
+		if got := h.chainIDs(d.p.ID); !reflect.DeepEqual(got, []string{d.u2.ID, d.u1.ID, d.v1.ID}) {
 			t.Fatalf("versions %v", got)
 		}
 	})

@@ -34,6 +34,8 @@ type apiError struct {
 	// cause is logged when the response is written (errorWriter.write). It
 	// is never returned.
 	cause error
+	// retryAfter is the Retry-After header, in seconds; empty is none.
+	retryAfter string
 }
 
 func (e *apiError) Error() string {
@@ -82,6 +84,9 @@ type errorMapping struct {
 	// details returns the response's details for err. Nil means {}. An
 	// error is a server bug: the response is a 500 internal_error.
 	details func(err error) (map[string]any, error)
+	// retryAfter is the Retry-After header of the response, in seconds;
+	// empty is none.
+	retryAfter string
 }
 
 // coreErrors maps the typed errors of core (internal/server/core/errors.go)
@@ -106,6 +111,9 @@ var coreErrors = []errorMapping{
 	{target: core.ErrInvalidCreationTime, status: http.StatusUnprocessableEntity, code: apigen.ErrorCodeInvalidCreationTime, details: creationTimeDetails},
 	{target: core.ErrInvalidVersion, status: http.StatusUnprocessableEntity, code: apigen.ErrorCodeInvalidVersion},
 	{target: core.ErrInvalidName, status: http.StatusUnprocessableEntity, code: apigen.ErrorCodeInvalidName},
+	// A write that waited for other writes longer than SQLite's busy
+	// timeout: nothing was written, and it can be sent again.
+	{target: core.ErrDatabaseBusy, status: http.StatusServiceUnavailable, code: apigen.ErrorCodeDatabaseUnavailable, retryAfter: "1"},
 }
 
 // invalidParameterDetails are the details of a 422 invalid_parameter: the
@@ -130,7 +138,11 @@ func toAPIError(err error) *apiError {
 		if !errors.Is(err, m.target) {
 			continue
 		}
-		e := &apiError{status: m.status, code: m.code, message: err.Error()}
+		e := &apiError{status: m.status, code: m.code, message: err.Error(), retryAfter: m.retryAfter}
+		if m.status >= http.StatusInternalServerError {
+			// Not the caller's fault: logged as a warning.
+			e.cause = err
+		}
 		if m.details != nil {
 			details, derr := m.details(err)
 			if derr != nil {
@@ -191,6 +203,9 @@ func writeErrorResponse(w http.ResponseWriter, e *apiError) {
 	setSecurityHeaders(h)
 	if status == http.StatusUnauthorized {
 		h.Set("WWW-Authenticate", "Bearer")
+	}
+	if e.retryAfter != "" && status == e.status {
+		h.Set("Retry-After", e.retryAfter)
 	}
 	w.WriteHeader(status)
 	_, _ = w.Write(body)

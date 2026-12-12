@@ -1200,7 +1200,10 @@ components:
           its identity provider yet, or cannot fetch the signing key a
           token needs from it.
         - `database_unavailable` (503): the server's database does not
-          answer.
+          answer, or, on SQLite, a write waited for other writes longer than
+          the busy timeout (10 seconds) and nothing was written. Any
+          operation that writes can answer it, with a `Retry-After` header:
+          the request can be sent again.
         - `forbidden` (403): the caller's role on the project is too low, or
           the caller is not an admin.
         - `not_found` (404): nothing has that ID, or the path is not a route.
@@ -1987,6 +1990,13 @@ components:
             $ref: "#/components/schemas/ErrorResponse"
     DatabaseUnavailable:
       description: 503 `database_unavailable`. The server's database does not answer.
+      headers:
+        Retry-After:
+          description: |
+            Sent when a write waited for other writes too long: the seconds
+            to wait before the request is sent again.
+          schema:
+            type: integer
       content:
         application/json:
           schema:

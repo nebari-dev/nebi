@@ -43,6 +43,9 @@ type noAuth struct {
 
 func (a *noAuth) authenticate(r *http.Request) (core.Caller, error) {
 	c, err := a.core.Anonymous(r.Context())
+	if errors.Is(err, core.ErrDatabaseBusy) {
+		return core.Caller{}, toAPIError(err)
+	}
 	if err != nil {
 		return core.Caller{}, internalError(err)
 	}
@@ -192,6 +195,10 @@ func (a *oidcAuth) signIn(ctx context.Context, verifier *oidc.IDTokenVerifier, r
 	if errors.Is(err, core.ErrInvalidClaims) {
 		a.logger.Debug("request not authenticated", "reason", err)
 		return core.Caller{}, errUnauthorized
+	}
+	if errors.Is(err, core.ErrDatabaseBusy) {
+		// The sign-in writes the user's row, and can be sent again.
+		return core.Caller{}, toAPIError(err)
 	}
 	if err != nil {
 		return core.Caller{}, internalError(err)

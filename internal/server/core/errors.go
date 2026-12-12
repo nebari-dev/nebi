@@ -40,6 +40,11 @@ var (
 	// database: nothing is migrated from the old one (assumptions 10 and 18
 	// of https://github.com/nebari-dev/nebi/issues/737).
 	ErrOldServerDatabase = errors.New("the database belongs to an older nebi server: use a new, empty database")
+	// ErrDatabaseBusy: on SQLite, a write waited for other writes longer
+	// than the busy timeout (DatabaseOptions.BusyTimeout) and was not made.
+	// SQLite runs one write at a time for the whole server. A 503
+	// database_unavailable with Retry-After: the write can be sent again.
+	ErrDatabaseBusy = errors.New("the database is busy with other writes")
 )
 
 // InvalidParameterError is an ErrInvalidParameter for one parameter.

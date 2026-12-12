@@ -260,7 +260,10 @@ type ErrorBody struct {
 	//   its identity provider yet, or cannot fetch the signing key a
 	//   token needs from it.
 	// - `database_unavailable` (503): the server's database does not
-	//   answer.
+	//   answer, or, on SQLite, a write waited for other writes longer than
+	//   the busy timeout (10 seconds) and nothing was written. Any
+	//   operation that writes can answer it, with a `Retry-After` header:
+	//   the request can be sent again.
 	// - `forbidden` (403): the caller's role on the project is too low, or
 	//   the caller is not an admin.
 	// - `not_found` (404): nothing has that ID, or the path is not a route.
@@ -313,7 +316,10 @@ type ErrorBody struct {
 //     its identity provider yet, or cannot fetch the signing key a
 //     token needs from it.
 //   - `database_unavailable` (503): the server's database does not
-//     answer.
+//     answer, or, on SQLite, a write waited for other writes longer than
+//     the busy timeout (10 seconds) and nothing was written. Any
+//     operation that writes can answer it, with a `Retry-After` header:
+//     the request can be sent again.
 //   - `forbidden` (403): the caller's role on the project is too low, or
 //     the caller is not an admin.
 //   - `not_found` (404): nothing has that ID, or the path is not a route.
@@ -4505,6 +4511,11 @@ func (r GetCurrentUserResponse) ContentType() string {
 	return ""
 }
 
+// GetHealthResponse503Headers the declared response headers of an HTTP 503 response for GetHealth
+type GetHealthResponse503Headers struct {
+	RetryAfter *int
+}
+
 type GetHealthResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -4516,6 +4527,8 @@ type GetHealthResponse struct {
 	JSON503 *DatabaseUnavailable
 	// JSONDefault the response for an HTTP default `application/json` response
 	JSONDefault *UnexpectedError
+	// Headers503 the parsed response headers for an HTTP 503 response
+	Headers503 *GetHealthResponse503Headers
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
@@ -7030,6 +7043,19 @@ func ParseGetHealthResponse(rsp *http.Response) (*GetHealthResponse, error) {
 		}
 		response.JSONDefault = &dest
 
+	}
+
+	switch {
+	case rsp.StatusCode == 503:
+		var headers GetHealthResponse503Headers
+		if values := rsp.Header.Values("Retry-After"); len(values) > 0 {
+			var value int
+			if err := runtime.BindStyledParameterWithOptions("simple", "Retry-After", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.RetryAfter = &value
+		}
+		response.Headers503 = &headers
 	}
 
 	return response, nil

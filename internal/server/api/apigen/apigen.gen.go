@@ -260,7 +260,10 @@ type ErrorBody struct {
 	//   its identity provider yet, or cannot fetch the signing key a
 	//   token needs from it.
 	// - `database_unavailable` (503): the server's database does not
-	//   answer.
+	//   answer, or, on SQLite, a write waited for other writes longer than
+	//   the busy timeout (10 seconds) and nothing was written. Any
+	//   operation that writes can answer it, with a `Retry-After` header:
+	//   the request can be sent again.
 	// - `forbidden` (403): the caller's role on the project is too low, or
 	//   the caller is not an admin.
 	// - `not_found` (404): nothing has that ID, or the path is not a route.
@@ -313,7 +316,10 @@ type ErrorBody struct {
 //     its identity provider yet, or cannot fetch the signing key a
 //     token needs from it.
 //   - `database_unavailable` (503): the server's database does not
-//     answer.
+//     answer, or, on SQLite, a write waited for other writes longer than
+//     the busy timeout (10 seconds) and nothing was written. Any
+//     operation that writes can answer it, with a `Retry-After` header:
+//     the request can be sent again.
 //   - `forbidden` (403): the caller's role on the project is too low, or
 //     the caller is not an admin.
 //   - `not_found` (404): nothing has that ID, or the path is not a route.
@@ -1854,7 +1860,14 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 
 type BodyTooLargeJSONResponse ErrorResponse
 
-type DatabaseUnavailableJSONResponse ErrorResponse
+type DatabaseUnavailableResponseHeaders struct {
+	RetryAfter *int
+}
+type DatabaseUnavailableJSONResponse struct {
+	Body ErrorResponse
+
+	Headers DatabaseUnavailableResponseHeaders
+}
 
 type ForbiddenJSONResponse ErrorResponse
 
@@ -2192,10 +2205,19 @@ type GetHealth503JSONResponse struct {
 func (response GetHealth503JSONResponse) VisitGetHealthResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.DatabaseUnavailableJSONResponse); err != nil {
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
 	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err

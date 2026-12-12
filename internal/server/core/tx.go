@@ -25,10 +25,32 @@ type tx struct {
 // rolls back otherwise. On SQLite the transaction holds the write lock
 // from its start (BEGIN IMMEDIATE, see Open), so a read in it is never
 // stale when it writes.
+//
+// A transaction that waited for other writes longer than the busy timeout,
+// on SQLite, fails with ErrDatabaseBusy.
 func (s *Service) transact(ctx context.Context, fn func(t tx) error) error {
-	return s.db.WithContext(ctx).Transaction(func(db *gorm.DB) error {
+	err := s.db.WithContext(ctx).Transaction(func(db *gorm.DB) error {
 		return fn(tx{DB: db, now: s.now})
 	})
+	if isBusy(err) {
+		return fmt.Errorf("%w: %w", ErrDatabaseBusy, err)
+	}
+	return err
+}
+
+// isBusy says whether err is SQLite's SQLITE_BUSY or SQLITE_LOCKED, with
+// any extended code: the database stayed locked by another connection
+// for the whole busy timeout.
+func isBusy(err error) bool {
+	var sqliteErr interface{ Code() int }
+	if err == nil || !errors.As(err, &sqliteErr) {
+		return false
+	}
+	switch sqliteErr.Code() & 0xff {
+	case 5, 6: // SQLITE_BUSY, SQLITE_LOCKED
+		return true
+	}
+	return false
 }
 
 // errRetry makes transactRetrying run the transaction again: something it

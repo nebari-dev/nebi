@@ -50,7 +50,14 @@ type DatabaseOptions struct {
 	MaxOpenConns    int
 	MaxIdleConns    int
 	ConnMaxLifetime time.Duration
+	// BusyTimeout is how long a write on SQLite waits for another write
+	// to end before it fails with ErrDatabaseBusy. Zero means 10 seconds.
+	// Postgres ignores it.
+	BusyTimeout time.Duration
 }
+
+// defaultBusyTimeout is the SQLite busy timeout when none is given.
+const defaultBusyTimeout = 10 * time.Second
 
 // timeCallback is the name of the callbacks Open registers to write every
 // time as UTC with microseconds. New refuses a handle without them.
@@ -66,8 +73,9 @@ const timeCallback = "nebi:utc_microseconds"
 //     the two agree.
 //   - SQLite runs in WAL mode and starts every transaction with BEGIN
 //     IMMEDIATE, so a transaction that reads and then writes waits for
-//     another writer (up to the busy timeout) instead of failing when its
-//     read is stale. A conditional write in a transaction holds on SQLite as
+//     another writer (up to the busy timeout, BusyTimeout) instead of
+//     failing when its read is stale. A transaction that still finds the
+//     database locked then fails with ErrDatabaseBusy. A conditional write in a transaction holds on SQLite as
 //     it does on Postgres.
 //
 // Open does not create tables: call Migrate.
@@ -83,7 +91,8 @@ func Open(opts DatabaseOptions) (*gorm.DB, error) {
 		}
 		// busy_timeout comes first, so the pragmas after it wait for a lock
 		// too.
-		dialector = sqlite.Open(opts.DSN + "?_pragma=busy_timeout(10000)" +
+		busy := orDefault(opts.BusyTimeout, defaultBusyTimeout)
+		dialector = sqlite.Open(opts.DSN + fmt.Sprintf("?_pragma=busy_timeout(%d)", busy.Milliseconds()) +
 			"&_pragma=journal_mode(WAL)" +
 			"&_pragma=synchronous(NORMAL)" +
 			"&_pragma=foreign_keys(ON)" +

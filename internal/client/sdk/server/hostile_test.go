@@ -173,3 +173,24 @@ func TestRefreshComparesKnownVersions(t *testing.T) {
 		}
 	})
 }
+
+// TestRefreshRefusesAContentHashThatIsNoHash: a server version whose
+// content hash is not one, such as one with an escape sequence, is
+// refused when the line is read, with the hash quoted, so it reaches no
+// message raw.
+func TestRefreshRefusesAContentHashThatIsNoHash(t *testing.T) {
+	t.Parallel()
+	h := newLinkHarness(t)
+	p, _, serverID := h.linkedProject("demo")
+	v2 := h.fake.commit(serverID, testManifest("demo", "numpy >=2"), "")
+	h.tamperList(func(v *apigen.Version) {
+		if v.ID == v2.ID {
+			v.ContentHash = "sha-\x1b]0;pwned\x07"
+		}
+	})
+	_, err := h.svc.Refresh(ctxT(t), p.ID)
+	mustErr(t, err, ErrUnsupportedServer)
+	if strings.ContainsAny(err.Error(), "\x1b\x07") || !strings.Contains(err.Error(), `"sha-\x1b]0;pwned\a"`) {
+		t.Fatalf("message %q", err)
+	}
+}

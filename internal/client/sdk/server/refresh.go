@@ -299,7 +299,11 @@ func checkRead(c *apiClient, read *serverRead, copied []ServerVersion) error {
 }
 
 // readVersions reads the server project's line after the version after,
-// or whole when after is nil, every page of it.
+// or whole when after is nil, every page of it. It checks only that the
+// first version read is based on after; that the line is one chain, each
+// version based on the one before it, is checked on the whole line when
+// it is written to the copy (checkChain in writeLine), before anything is
+// recorded here.
 func (s *Service) readVersions(ctx context.Context, c *apiClient, serverProjectID string, after *string) ([]ServerVersion, error) {
 	var out []ServerVersion
 	seen := make(map[string]bool)

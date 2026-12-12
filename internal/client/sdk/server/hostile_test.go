@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -192,5 +193,52 @@ func TestRefreshRefusesAContentHashThatIsNoHash(t *testing.T) {
 	mustErr(t, err, ErrUnsupportedServer)
 	if strings.ContainsAny(err.Error(), "\x1b\x07") || !strings.Contains(err.Error(), `"sha-\x1b]0;pwned\a"`) {
 		t.Fatalf("message %q", err)
+	}
+}
+
+// A line the server lists that is not one chain, a version after the
+// first not based on the one before it, is refused with
+// ErrUnsupportedServer by every operation that reads it, never taken for
+// a version recorded here (local.ErrBaseNotLatest), and the copy does not
+// change.
+func TestLineThatIsNotOneChain(t *testing.T) {
+	t.Parallel()
+	for _, op := range []string{"refresh", "pull", "push", "rebase"} {
+		t.Run(op, func(t *testing.T) {
+			t.Parallel()
+			h := newPushHarness(t)
+			p, _, serverID := h.linkedProject("demo")
+			link := h.sync(p.ID).Link
+			before := h.snapshot(link.ID)
+			h.fake.commit(serverID, testManifest("demo", "numpy >=2"), "")
+			s3 := h.fake.commit(serverID, testManifest("demo", "pandas >=2"), "")
+			other := strings.Repeat("ab", 32)
+			h.tamperList(func(v *apigen.Version) {
+				if v.ID == s3.ID {
+					v.BaseVersionID = &other
+				}
+			})
+			if op == "push" || op == "rebase" {
+				h.createVersion(p, "scipy >=1")
+			}
+			var err error
+			switch op {
+			case "refresh":
+				_, err = h.svc.Refresh(ctxT(t), p.ID)
+			case "pull":
+				err = h.pullNow(PullRequest{ProjectID: p.ID}, nil)
+			case "push":
+				err = h.pushNow(PushRequest{ProjectID: p.ID}, nil)
+			case "rebase":
+				err = h.rebaseNow(p.ID, nil)
+			}
+			mustErr(t, err, ErrUnsupportedServer)
+			if errors.Is(err, local.ErrBaseNotLatest) {
+				t.Fatalf("%s = %v, taken for a version recorded here", op, err)
+			}
+			if after := h.snapshot(link.ID); after != before {
+				t.Fatalf("the copy changed:\n%s\nwas\n%s", after, before)
+			}
+		})
 	}
 }

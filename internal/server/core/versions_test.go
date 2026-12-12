@@ -829,6 +829,55 @@ func TestNotLatestMissing(t *testing.T) {
 	})
 }
 
+// TestNotLatestDetailsHoldNoWriteLock checks that the details of a
+// refused push are read after its write transaction ends: on SQLite
+// another request writes meanwhile, which would wait for the push's write
+// lock and fail after the busy timeout, and on Postgres the details are
+// read in a read-only transaction.
+func TestNotLatestDetailsHoldNoWriteLock(t *testing.T) {
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		t.Parallel()
+		d.Options.BusyTimeout = 100 * time.Millisecond
+		f := newLine(t, d, 2)
+		ctx := context.Background()
+		other, otherLine := coretest.PushLine(t, f.svc, f.owner, "other", 1)
+
+		// The hook runs once, after the details' first read, of the
+		// project's latest version.
+		armed, ran := false, false
+		hook := func(db *gorm.DB) {
+			if sql := db.Statement.SQL.String(); !armed || !strings.HasPrefix(sql, "SELECT") || !strings.Contains(sql, "latest_version_id") {
+				return
+			}
+			armed, ran = false, true
+			if d.Options.Driver == core.DriverPostgres {
+				var readOnly string
+				if err := db.Session(&gorm.Session{NewDB: true}).Raw("SHOW transaction_read_only").Scan(&readOnly).Error; err != nil || readOnly != "on" {
+					t.Errorf("the details are read with transaction_read_only %q (%v), want on", readOnly, err)
+				}
+				return
+			}
+			if _, err := f.svc.SetTag(ctx, f.owner, other.ID, core.SetTagRequest{Name: "meanwhile", VersionID: otherLine[0].ID}); err != nil {
+				t.Errorf("another project's write while the details are read: %v", err)
+			}
+		}
+		if err := f.db.Callback().Query().After("gorm:query").Register("test:not-latest", hook); err != nil {
+			t.Fatal(err)
+		}
+
+		armed = true
+		_, err := f.svc.PushVersion(ctx, f.editor, f.project.ID, coretest.VersionOn(coretest.Ptr(f.line[0].ID), 77))
+		armed = false
+		var nl *core.NotLatestError
+		if !errors.As(err, &nl) || nl.LatestVersionID != f.latest() || nl.MissingCount != 1 {
+			t.Fatalf("a push on the first version: %v", err)
+		}
+		if !ran {
+			t.Fatal("the hook did not run")
+		}
+	})
+}
+
 // TestListVersions checks the version list: the order of the bases,
 // whatever the creation times, after, paging over a long line, and the
 // cursors and parameters it refuses.

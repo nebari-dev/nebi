@@ -118,11 +118,14 @@ func authorize(db *gorm.DB, caller Caller, projectID uuid.UUID, need Role) (*Pro
 //
 // Only a check in a transaction locks: a read outside one, such as
 // GetProject, takes no lock, which on Postgres would write to the row's
-// page at every read, and does not wait for a delete. SQLite needs no
-// lock: its write transactions run one at a time (see Open).
+// page at every read, and does not wait for a delete. Nor does a check in
+// a read-only transaction (Service.snapshot), where Postgres refuses the
+// lock and which writes nothing. SQLite needs no lock: its write
+// transactions run one at a time (see Open).
 func forKeyShare(db *gorm.DB) *gorm.DB {
 	_, inTx := db.Statement.ConnPool.(gorm.TxCommitter)
-	if inTx && db.Dialector.Name() == string(DriverPostgres) {
+	_, readOnly := db.Get(inSnapshot)
+	if inTx && !readOnly && db.Dialector.Name() == string(DriverPostgres) {
 		return db.Clauses(clause.Locking{Strength: "KEY SHARE"})
 	}
 	return db

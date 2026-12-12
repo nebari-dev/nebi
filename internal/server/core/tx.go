@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -37,6 +38,21 @@ func (s *Service) transact(ctx context.Context, fn func(t tx) error) error {
 	}
 	return err
 }
+
+// snapshot runs fn in a read-only transaction that reads one snapshot of
+// the database: REPEATABLE READ on Postgres, and on SQLite a deferred
+// transaction (BEGIN, not the BEGIN IMMEDIATE of transact), which in WAL
+// mode reads the database as it was at its first read and takes no write
+// lock, so writes of other requests go on meanwhile.
+func (s *Service) snapshot(ctx context.Context, fn func(db *gorm.DB) error) error {
+	return s.db.WithContext(ctx).Transaction(func(db *gorm.DB) error {
+		return fn(db.Set(inSnapshot, true).Session(&gorm.Session{}))
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+}
+
+// inSnapshot is the gorm setting that marks the transactions of snapshot,
+// in which Postgres refuses a row lock (see forKeyShare).
+const inSnapshot = "nebi:snapshot"
 
 // isBusy says whether err is SQLite's SQLITE_BUSY or SQLITE_LOCKED, with
 // any extended code: the database stayed locked by another connection

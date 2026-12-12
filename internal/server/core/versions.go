@@ -315,7 +315,8 @@ func repeatedFirstPush(db *gorm.DB, caller Caller, name, firstID string) (*Creat
 //  4. the creation time is at most MaxCreationTimeAhead after the
 //     server's clock (a *CreationTimeError);
 //  5. the line rule: its base is the project's latest version (a
-//     *NotLatestError).
+//     *NotLatestError, whose details are read after the push's
+//     transaction: see Service.notLatest).
 //
 // The fields are checked after 1 and before 2, each refusal an
 // *InvalidFieldError that names the field: there are at most
@@ -363,11 +364,20 @@ func (s *Service) PushVersion(ctx context.Context, caller Caller, projectID uuid
 		out = res
 		return err
 	})
+	if errors.Is(err, errNotLatestBase) {
+		return nil, s.notLatest(ctx, caller, projectID, v.BaseVersionID)
+	}
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
+
+// errNotLatestBase is pushInto's refusal of a version whose base is not
+// the latest version. PushVersion answers it with s.notLatest, after the
+// transaction, so that the walk of the line its details need does not hold
+// the SQLite write lock of the whole server.
+var errNotLatestBase = errors.New("the base is not the latest version")
 
 // pushInto applies the line rule to v on p, read in t, and records it.
 func pushInto(t tx, caller Caller, p Project, v PushedVersion) (*PushResult, error) {
@@ -376,7 +386,7 @@ func pushInto(t tx, caller Caller, p Project, v PushedVersion) (*PushResult, err
 		return repeat, err
 	}
 	if v.BaseVersionID == nil || p.LatestVersionID == nil || *v.BaseVersionID != *p.LatestVersionID {
-		return nil, notLatest(t.DB, p.ID, v.BaseVersionID)
+		return nil, errNotLatestBase
 	}
 	// The line rule: the latest version moves from the base to v only if
 	// it is still the base. On Postgres a push that committed in between
@@ -395,7 +405,7 @@ func pushInto(t tx, caller Caller, p Project, v PushedVersion) (*PushResult, err
 		if repeat != nil || err != nil {
 			return repeat, err
 		}
-		return nil, notLatest(t.DB, p.ID, v.BaseVersionID)
+		return nil, errNotLatestBase
 	}
 	row, err := insertVersion(t, caller, p, v, p.LatestVersionID)
 	if err != nil {
@@ -535,11 +545,40 @@ func (s *Service) checkPushed(v PushedVersion) error {
 }
 
 // notLatest is the *NotLatestError of a push based on base to the project,
-// read in db.
-func notLatest(db *gorm.DB, projectID uuid.UUID, base *string) error {
-	latest, err := latestVersionID(db, projectID)
+// which the push's transaction refused. It reads the line in a snapshot of
+// its own (s.snapshot): counting a long line walks all of it, and on
+// SQLite the push's transaction holds the write lock of the whole server.
+//
+// So the details are the line as it is just after the refusal, not as the
+// refusal saw it. Lines only grow, so the line may have grown in between:
+// the latest version and the missing versions are then the newer ones, and
+// they still answer the refusal, as the base is still not the latest
+// version. A version pushed in between that is the pushed version itself
+// is among the missing ones, and the push sent again is accepted as the
+// repeat it is. A project deleted, or a role lost, in between is
+// ErrNotFound or ErrForbidden, as the push would be now.
+func (s *Service) notLatest(ctx context.Context, caller Caller, projectID uuid.UUID, base *string) error {
+	var e *NotLatestError
+	err := s.snapshot(ctx, func(db *gorm.DB) error {
+		if _, _, err := authorize(db, caller, projectID, RoleEdit); err != nil {
+			return err
+		}
+		var err error
+		e, err = notLatestIn(db, projectID, base)
+		return err
+	})
 	if err != nil {
 		return err
+	}
+	return e
+}
+
+// notLatestIn reads the *NotLatestError of a push based on base to the
+// project in db.
+func notLatestIn(db *gorm.DB, projectID uuid.UUID, base *string) (*NotLatestError, error) {
+	latest, err := latestVersionID(db, projectID)
+	if err != nil {
+		return nil, err
 	}
 	e := &NotLatestError{}
 	if latest != nil {
@@ -549,7 +588,7 @@ func notLatest(db *gorm.DB, projectID uuid.UUID, base *string) error {
 	if base != nil {
 		in, err := versionExists(db, projectID, *base)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		e.BaseInLine = in
 		if !in {
@@ -558,16 +597,16 @@ func notLatest(db *gorm.DB, projectID uuid.UUID, base *string) error {
 	}
 	missing, err := lineAfter(db, projectID, start, MaxMissing)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	e.Missing = missing
 	e.MissingCount = len(missing)
 	if len(missing) == MaxMissing {
 		if e.MissingCount, err = countAfter(db, projectID, start); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return e
+	return e, nil
 }
 
 // versionsListName names the cursors of ListVersions for one project and

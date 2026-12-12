@@ -79,22 +79,31 @@ func (s *Service) Refresh(ctx context.Context, projectID uuid.UUID) (*ProjectSyn
 
 // activeLink returns the project's link to the server of c, the client
 // for the stored connection. It returns local.ErrNotFound for an unknown
-// project and ErrNotLinked when the project has no such link.
+// project and ErrNotLinked when the project has no such link. It reads the
+// project and the link in one transaction: a delete of the project, which
+// deletes its links in its own transaction, cannot fall between the two
+// reads and make a deleted project read as one that is not linked.
 func (s *Service) activeLink(ctx context.Context, c *apiClient, projectID uuid.UUID) (*ProjectLink, error) {
-	db := s.db.WithContext(ctx)
-	var projects int64
-	if err := db.Model(&local.Project{}).Where("id = ?", projectID).Count(&projects).Error; err != nil {
-		return nil, fmt.Errorf("checking project %s: %w", projectID, err)
-	}
-	if projects == 0 {
-		return nil, fmt.Errorf("%w: project %s", local.ErrNotFound, projectID)
-	}
-	link, err := linkOn(db, projectID, c.conn.URL)
+	var link *ProjectLink
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var projects int64
+		if err := tx.Model(&local.Project{}).Where("id = ?", projectID).Count(&projects).Error; err != nil {
+			return fmt.Errorf("checking project %s: %w", projectID, err)
+		}
+		if projects == 0 {
+			return fmt.Errorf("%w: project %s", local.ErrNotFound, projectID)
+		}
+		var err error
+		if link, err = linkOn(tx, projectID, c.conn.URL); err != nil {
+			return err
+		}
+		if link == nil {
+			return fmt.Errorf("%w: %s", ErrNotLinked, c.host)
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	if link == nil {
-		return nil, fmt.Errorf("%w: %s", ErrNotLinked, c.host)
 	}
 	return link, nil
 }

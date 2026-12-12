@@ -4,7 +4,9 @@ title: "Nebi Server"
 
 The Nebi server (`nebi-server`) is where a team keeps its Nebi projects: clients push versions to it and pull them from it, and it decides who can see and change each project.
 
-The server is being reworked. It currently serves its HTTP API only, under `/api/v1`: it does not serve a web UI, and the project, version and tag endpoints are still being added. Its API is described by the OpenAPI spec at `/api/v1/openapi.yaml` on any running server.
+The server has been reworked. It serves its HTTP API only, under `/api/v1`, and no web UI. Its API is described by the OpenAPI spec at `/api/v1/openapi.yaml` on any running server.
+
+No released client works with this server yet: the `nebi` CLI of earlier releases, and the commands in [CLI Team Workflows](/cli-team/), only work with the earlier server. Connecting a client to this server, and pushing and pulling with it, are being built in [issue 733](https://github.com/nebari-dev/nebi/issues/733) and [issue 734](https://github.com/nebari-dev/nebi/issues/734).
 
 This page covers how to run and configure it.
 
@@ -94,8 +96,6 @@ The server reads no other key, and a configuration file that still sets keys of 
 
 The server needs a **new, empty database**. It creates its tables when it starts, and refuses to start, changing nothing, on a database that an earlier Nebi server used.
 
-Once the server is running, authenticate from any client machine with [`nebi login`](/cli-team/#connect-to-a-server).
-
 ## Docker Compose Deployment
 
 `docker-compose.yml` in the repository runs a complete team deployment for small teams without an existing identity provider: Nebi, Keycloak as the identity provider, Postgres (one database each for Keycloak and Nebi), and Traefik terminating TLS.
@@ -149,5 +149,5 @@ The reworked server keeps nothing of an earlier one:
 
 ## What's Next
 
-- See the [CLI Team Workflows](/cli-team/) for push/pull examples
-- Check the [CLI Reference](/cli-reference/) for all available commands
+- Read the server's API in its OpenAPI spec, at `/api/v1/openapi.yaml` on the running server
+- Set up the registries your team publishes to in [Registry Setup](/registry-setup/)

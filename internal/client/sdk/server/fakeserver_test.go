@@ -31,7 +31,13 @@ import (
 // page's limit (1 to 500), ties a cursor to the list it was issued for
 // (the project, and for versions the after it was read with), refuses a
 // reserved or malformed tag name and an empty publication field, and has
-// a role that can view a project but not edit it (viewOnly).
+// a role that can view a project but not edit it (viewOnly). It answers
+// as the server's handlers do: an after that is not in the line is a 404
+// not_found naming the version (VersionNotFoundDetails), a bad field of a
+// body a 400 invalid_body with details.field, and a not_latest carries
+// latest_version_id, missing (at most 100), missing_count and
+// base_in_line. A tag write still answers the TagWriteResult this
+// branch's generated code has.
 //
 // Tests change the server directly through its methods (a teammate's push
 // is commit, a tag change setTag), or through the stub, as the client
@@ -216,6 +222,9 @@ func (fs *fakeServer) commit(id, manifest, description string) fakeVersion {
 	return v
 }
 
+// maxMissing is the most versions the details of a not_latest list.
+const maxMissing = 100
+
 // accept pushes v onto the project's line by the line rule, as
 // pushVersion does after its checks of the body. It returns the refusal,
 // or nil when v is in the line now.
@@ -240,19 +249,27 @@ func (fs *fakeServer) accept(id string, v fakeVersion) *refusal {
 		if latest != nil {
 			details.LatestVersionID = *latest
 		}
-		from := 0
+		// missing is the versions after the pushed version's base, at
+		// most maxMissing of them, the first first; missing_count counts
+		// them all, and base_in_line says whether the base is in the line
+		// (when it is not, missing is the whole line).
+		from, baseInLine := 0, v.BaseVersionID == nil
 		if v.BaseVersionID != nil {
 			for i, have := range p.line {
 				if have.ID == *v.BaseVersionID {
-					from = i + 1
+					from, baseInLine = i+1, true
 				}
 			}
 		}
 		for _, have := range p.line[from:] {
+			if len(details.Missing) == maxMissing {
+				break
+			}
 			details.Missing = append(details.Missing, have.Version)
 		}
 		return &refusal{status: http.StatusConflict, code: apigen.ErrorCodeNotLatest,
-			details: map[string]any{"latest_version_id": details.LatestVersionID, "missing": details.Missing}}
+			details: map[string]any{"latest_version_id": details.LatestVersionID, "missing": details.Missing,
+				"missing_count": len(p.line) - from, "base_in_line": baseInLine}}
 	}
 	v.PushedBy, v.PushedAt = fs.user, fs.now().UTC()
 	p.line = append(p.line, v)
@@ -351,9 +368,10 @@ func invalidParameter(name, value string) *refusal {
 }
 
 // invalidBody is the refusal of a body that is not the JSON the route
-// takes.
-func invalidBody() *refusal {
-	return &refusal{status: http.StatusBadRequest, code: apigen.ErrorCodeInvalidBody}
+// takes, naming the field that is wrong, as the server's details.field
+// does.
+func invalidBody(field string) *refusal {
+	return &refusal{status: http.StatusBadRequest, code: apigen.ErrorCodeInvalidBody, details: map[string]any{"field": field}}
 }
 
 // fakeVersionID is the spec's pattern of a version ID.
@@ -438,7 +456,9 @@ func (fs *fakeServer) listVersions(_ context.Context, req apigen.ListVersionsReq
 			}
 		}
 		if start < 0 {
-			return refused(invalidParameter("after", *a))
+			// An after that is not in the line is a 404 that names the
+			// version; a 404 with no details is the project.
+			return refused(&refusal{status: http.StatusNotFound, code: apigen.ErrorCodeNotFound, details: map[string]any{"version_id": *a}})
 		}
 	}
 	sel := p.line[start:]
@@ -489,6 +509,9 @@ func (fs *fakeServer) getVersion(_ context.Context, req apigen.GetVersionRequest
 // checkPush checks a pushed version's body as pushVersion does, before the
 // line rule.
 func (fs *fakeServer) checkPush(body apigen.PushVersionRequest) (fakeVersion, *refusal) {
+	if r := checkReferences(body.Publications); r != nil {
+		return fakeVersion{}, r
+	}
 	if _, err := artifact.ParseManifest(body.Manifest); err != nil || strings.TrimSpace(body.Lock) == "" {
 		return fakeVersion{}, &refusal{status: http.StatusUnprocessableEntity, code: apigen.ErrorCodeInvalidVersion}
 	}
@@ -533,9 +556,6 @@ func (fs *fakeServer) pushVersion(_ context.Context, req apigen.PushVersionReque
 	if r == nil {
 		p, r = fs.editable(req.ID)
 	}
-	if r == nil {
-		r = checkReferences(req.Body.Publications)
-	}
 	var already bool
 	if r == nil {
 		for _, have := range p.line {
@@ -565,12 +585,22 @@ func (fs *fakeServer) pushVersion(_ context.Context, req apigen.PushVersionReque
 // checkReferences refuses a publication reference with an empty part, as
 // the spec's minLength does: the body is then not a valid request.
 func checkReferences(refs []apigen.PublicationReference) *refusal {
-	for _, ref := range refs {
-		if ref.Host == "" || ref.Repository == "" || ref.Tag == "" || ref.Digest == "" {
-			return invalidBody()
+	for i, ref := range refs {
+		if field := emptyReferencePart(ref.Host, ref.Repository, ref.Tag, ref.Digest); field != "" {
+			return invalidBody(fmt.Sprintf("publications[%d].%s", i, field))
 		}
 	}
 	return nil
+}
+
+// emptyReferencePart names the first empty part of a reference, or "".
+func emptyReferencePart(host, repository, tag, digest string) string {
+	for _, f := range []struct{ name, value string }{{"host", host}, {"repository", repository}, {"tag", tag}, {"digest", digest}} {
+		if f.value == "" {
+			return f.name
+		}
+	}
+	return ""
 }
 
 // projectOf is a project as the API returns it.
@@ -598,9 +628,6 @@ func (fs *fakeServer) createProject(_ context.Context, req apigen.CreateProjectR
 	}
 	if req.Body.Version.BaseVersionID != nil {
 		return refused(&refusal{status: http.StatusUnprocessableEntity, code: apigen.ErrorCodeInvalidVersion})
-	}
-	if r := checkReferences(req.Body.Version.Publications); r != nil {
-		return refused(r)
 	}
 	v, r := fs.checkPush(req.Body.Version)
 	if r != nil {
@@ -679,8 +706,11 @@ func (fs *fakeServer) setTagOp(_ context.Context, req apigen.SetTagRequestObject
 	if err := artifact.CheckTagName(req.Tag); err != nil {
 		return refused(invalidParameter("tag", req.Tag))
 	}
-	if !fakeVersionID.MatchString(req.Body.VersionID) || (req.Body.ExpectedVersionID != nil && !fakeVersionID.MatchString(*req.Body.ExpectedVersionID)) {
-		return refused(invalidBody())
+	if !fakeVersionID.MatchString(req.Body.VersionID) {
+		return refused(invalidBody("version_id"))
+	}
+	if e := req.Body.ExpectedVersionID; e != nil && !fakeVersionID.MatchString(*e) {
+		return refused(invalidBody("expected_version_id"))
 	}
 	p, r := fs.editable(req.ID)
 	if r != nil {
@@ -793,8 +823,11 @@ func (fs *fakeServer) setPublicationOp(_ context.Context, req apigen.SetPublicat
 		return refused(r)
 	}
 	b := req.Body
-	if b.Host == "" || b.Repository == "" || b.Tag == "" || b.Digest == "" || !fakeVersionID.MatchString(b.VersionID) {
-		return refused(invalidBody())
+	if field := emptyReferencePart(b.Host, b.Repository, b.Tag, b.Digest); field != "" {
+		return refused(invalidBody(field))
+	}
+	if !fakeVersionID.MatchString(b.VersionID) {
+		return refused(invalidBody("version_id"))
 	}
 	p, r := fs.editable(req.ID)
 	if r != nil {

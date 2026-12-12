@@ -212,7 +212,7 @@ func (s *Service) readServer(ctx context.Context, c *apiClient, link *ProjectLin
 		switch {
 		case err == nil:
 			read.after, read.versions = &last, versions
-		case !isUnknownAfter(err):
+		case !isUnknownAfter(err, last):
 			return nil, err
 		}
 	}
@@ -415,17 +415,21 @@ func (s *Service) pages(c *apiClient, read func(cursor *string) (entries int, ne
 	}
 }
 
-// isUnknownAfter reports whether err is the server's answer that the
-// `after` of a version list is not in the project's line: a 422
-// invalid_parameter naming the parameter after (or naming none). The copy
-// is then not a prefix of the server's line.
-func isUnknownAfter(err error) bool {
+// isUnknownAfter reports whether err is the server's answer that after,
+// the `after` of a version list, is not in the project's line: a 404
+// not_found in the server's error shape whose details are
+// VersionNotFoundDetails naming after. The copy is then not a prefix of
+// the server's line. A 404 with no version_id is the project that does
+// not exist, and a 422 is an after the server cannot parse; neither is
+// this answer. The 422 invalid_parameter that servers before the change
+// of the contract gave for an unknown after is not taken for it.
+func isUnknownAfter(err error, after string) bool {
 	var se *ServerError
-	if !errors.As(err, &se) || se.Status != http.StatusUnprocessableEntity || se.Code != string(serverapi.ErrorCodeInvalidParameter) {
+	if !errors.As(err, &se) || !se.fromBody || se.Status != http.StatusNotFound || se.Code != string(serverapi.ErrorCodeNotFound) {
 		return false
 	}
-	param, _ := se.Details["parameter"].(string)
-	return param == "" || param == "after"
+	id, _ := se.Details["version_id"].(string)
+	return id == after
 }
 
 // fetchFiles fetches and stores the files of each version of the copy of

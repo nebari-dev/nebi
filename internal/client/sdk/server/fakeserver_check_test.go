@@ -2,10 +2,13 @@ package server
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/nebari-dev/nebi/internal/client/sdk/server/serverapi"
+	"github.com/nebari-dev/nebi/internal/server/api/apigen"
 )
 
 // fakeAnswer returns the status and code of a call's answer, through the
@@ -93,4 +96,65 @@ func TestFakeServerKeepsTheSpecRules(t *testing.T) {
 	h.fake.viewOnly(serverID, false)
 	tresp, err = setTag("stable", v1.ID)
 	expect("an editor sets a tag", 0, "", tresp, err)
+}
+
+// TestFakeServerAnswersTheContract: the fake server answers in the forms
+// of the server's handlers: an after that is not in the line is a 404
+// naming the version, a bad body field a 400 naming the field, and a
+// not_latest counts the missing versions and lists at most 100.
+func TestFakeServerAnswersTheContract(t *testing.T) {
+	t.Parallel()
+	h := newLinkHarness(t)
+	ctx := ctxT(t)
+	_, v1, serverID := h.linkedProject("demo")
+	c, err := h.svc.connected(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknown := strings.Repeat("ab", 32)
+	resp, err := c.api.ListVersionsWithResponse(ctx, serverID, &serverapi.ListVersionsParams{After: &unknown})
+	se := serverErrorOf(t, c, resp, err)
+	if se.Status != http.StatusNotFound || se.Code != "not_found" || se.Details["version_id"] != unknown {
+		t.Errorf("unknown after: %+v", se)
+	}
+	bad := "ABC"
+	resp, err = c.api.ListVersionsWithResponse(ctx, serverID, &serverapi.ListVersionsParams{After: &bad})
+	if se := serverErrorOf(t, c, resp, err); se.Status != http.StatusUnprocessableEntity || se.Code != "invalid_parameter" {
+		t.Errorf("malformed after: %+v", se)
+	}
+	presp, err := c.api.SetPublicationWithResponse(ctx, serverID, serverapi.SetPublicationJSONRequestBody{Repository: "acme/demo", Tag: "1", Digest: "sha256:1", VersionID: v1.ID})
+	if se := serverErrorOf(t, c, presp, err); se.Status != http.StatusBadRequest || se.Code != "invalid_body" || se.Details["field"] != "host" {
+		t.Errorf("a record with no host: %+v", se)
+	}
+	tresp, err := c.api.SetTagWithResponse(ctx, serverID, "stable", serverapi.SetTagJSONRequestBody{})
+	if se := serverErrorOf(t, c, tresp, err); se.Status != http.StatusBadRequest || se.Code != "invalid_body" || se.Details["field"] != "version_id" {
+		t.Errorf("a tag write with no version: %+v", se)
+	}
+
+	for i := 0; i < maxMissing+1; i++ {
+		h.fake.commit(serverID, testManifest("demo", fmt.Sprintf("numpy >=%d", i+2)), "")
+	}
+	r := h.fake.accept(serverID, newFakeVersion(&v1.ID, "m", "l", "x", "", h.clock.Now()))
+	if r == nil || r.code != "not_latest" {
+		t.Fatalf("push on an old base: %+v", r)
+	}
+	missing, _ := r.details["missing"].([]apigen.Version)
+	if len(missing) != maxMissing || r.details["missing_count"] != maxMissing+1 || r.details["base_in_line"] != true {
+		t.Errorf("not_latest details: %d missing, count %v, base in line %v", len(missing), r.details["missing_count"], r.details["base_in_line"])
+	}
+	other := strings.Repeat("cd", 32)
+	r = h.fake.accept(serverID, newFakeVersion(&other, "m", "l", "x", "", h.clock.Now()))
+	if r == nil || r.details["base_in_line"] != false || r.details["missing_count"] != maxMissing+2 {
+		t.Errorf("not_latest details of a base not in the line: %+v", r)
+	}
+}
+
+// serverErrorOf returns the *ServerError of a call's answer.
+func serverErrorOf(t *testing.T, c *apiClient, resp response, err error) *ServerError {
+	t.Helper()
+	var se *ServerError
+	if !errors.As(c.check(resp, err), &se) {
+		t.Fatalf("not a server error: %v", c.check(resp, err))
+	}
+	return se
 }

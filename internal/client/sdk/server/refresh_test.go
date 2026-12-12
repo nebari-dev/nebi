@@ -419,3 +419,44 @@ func TestRefreshStoresNoFilesOfAVersionHere(t *testing.T) {
 		t.Fatalf("rows: %v", got)
 	}
 }
+
+// TestRefreshWholeReadOnlyForTheUnknownAfter: only a 404 not_found that
+// names the after the refresh sent makes it read the whole line. A 422 (the
+// form of servers before the contract changed) or a 404 naming another
+// version fails the refresh, and the copy is unchanged.
+func TestRefreshWholeReadOnlyForTheUnknownAfter(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		r    func(after string) *refusal
+	}{
+		{"422 invalid_parameter after", func(after string) *refusal { return invalidParameter("after", after) }},
+		{"404 naming another version", func(string) *refusal {
+			return &refusal{status: http.StatusNotFound, code: apigen.ErrorCodeNotFound, details: map[string]any{"version_id": strings.Repeat("ab", 32)}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newLinkHarness(t)
+			p, _, serverID := h.linkedProject("demo")
+			h.fake.commit(serverID, testManifest("demo", "numpy >=2"), "")
+			link := h.sync(p.ID).Link
+			before := h.snapshot(link.ID)
+			h.ts.stub.ListVersionsFunc = func(ctx context.Context, req apigen.ListVersionsRequestObject) (apigen.ListVersionsResponseObject, error) {
+				if req.Params.After != nil {
+					r := tc.r(*req.Params.After)
+					return apigen.ListVersionsdefaultJSONResponse{StatusCode: r.status, Body: r.body()}, nil
+				}
+				return h.fake.listVersions(ctx, req)
+			}
+			_, err := h.svc.Refresh(ctxT(t), p.ID)
+			var se *ServerError
+			if !errors.As(err, &se) || errors.Is(err, ErrServerProjectGone) {
+				t.Fatalf("Refresh: %v", err)
+			}
+			if after := h.snapshot(link.ID); after != before {
+				t.Fatalf("the copy changed:\n%s\nwas\n%s", after, before)
+			}
+		})
+	}
+}

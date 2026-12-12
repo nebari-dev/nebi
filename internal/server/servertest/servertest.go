@@ -101,7 +101,10 @@ func Start(t testing.TB, d coretest.Database, opts Options) *Server {
 	t.Helper()
 	clock := opts.Clock
 	if clock == nil {
-		clock = coretest.NewClock(time.Now().UTC())
+		// The server stores and answers times to the microsecond, so the
+		// clock starts on one: tests compare an answer with Clock.Now(),
+		// and a system clock with nanoseconds (Linux) would never match.
+		clock = coretest.NewClock(time.Now().UTC().Truncate(time.Microsecond))
 	}
 	svc, db := d.Service(t, core.Options{
 		Now:          clock.Now,

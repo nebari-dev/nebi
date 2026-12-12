@@ -1,12 +1,15 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/server/core"
 	"github.com/nebari-dev/nebi/internal/server/core/coretest"
@@ -108,6 +111,64 @@ func TestRealServerResetToServer(t *testing.T) {
 		}
 		if ps := h.refresh(p.ID); ps.State != StateInSync || ps.Unpushed != 0 || len(ps.Tags) != 0 {
 			t.Fatalf("after the reset: %+v", ps)
+		}
+	})
+}
+
+// A reset cancelled during its pull has already put back a tag this
+// machine had moved off the version both sides agreed on, onto a version
+// the reset deletes: the automatic pull, a pull and a push that follow
+// leave the tag on the real server where it was.
+func TestRealServerResetCancelledKeepsTheServerTags(t *testing.T) {
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		h, bob, p, bp, v1 := realTeam(t, d)
+		h.setTag(p, "stable", v1.ID)
+		if err := h.pushNow(PushRequest{ProjectID: p.ID}, nil); err != nil {
+			t.Fatalf("push of the tag: %v", err)
+		}
+		if err := bob.pullNow(PullRequest{ProjectID: bp.ID}, nil); err != nil {
+			t.Fatalf("bob's pull: %v", err)
+		}
+		bob.createVersion(bp, "python >=3.12", "seaborn >=0.13")
+		bob.createVersion(bp, "python >=3.12", "polars >=1")
+		if err := bob.pushNow(PushRequest{ProjectID: bp.ID}, nil); err != nil {
+			t.Fatalf("bob's push: %v", err)
+		}
+		u1 := h.createVersion(p, "python >=3.12", "numpy >=2")
+		h.setTag(p, "stable", u1.ID)
+
+		var once sync.Once
+		h.svc.pulled = func(ctx context.Context, _ string) {
+			once.Do(func() {
+				id, _ := jobs.IDFromContext(ctx)
+				if err := h.runner.Cancel(context.Background(), id); err != nil {
+					t.Error(err)
+				}
+				<-ctx.Done()
+			})
+		}
+		if done := h.resetJob(p.ID, false); done.Status != jobs.StatusCancelled {
+			t.Fatalf("reset job %s %q", done.Status, done.Error)
+		}
+		h.svc.pulled = nil
+		if got := h.tagsHere(p.ID); got["stable"] != v1.ID {
+			t.Fatalf("tags here after the cancelled reset %v, want stable on v1", got)
+		}
+
+		if end := h.svc.runRound(ctxT(t)); end != roundDone {
+			t.Fatalf("round ended %v", end)
+		}
+		h.waitPulls(p.ID, 1)
+		h.mustPull(PullRequest{ProjectID: p.ID})
+		if err := h.pushNow(PushRequest{ProjectID: p.ID}, nil); err != nil && !errors.Is(err, ErrNothingToPush) {
+			t.Fatalf("push: %v", err)
+		}
+		if ps := bob.refresh(bp.ID); len(ps.Tags) != 0 {
+			t.Fatalf("bob after alice's push: %+v, tags %v", ps, tagsOf(ps))
+		}
+		short := local.ShortID(v1.ID)
+		if got := bob.copyTags(bob.linkOf(bp.ID).ID); !reflect.DeepEqual(got, []string{"stable " + short + " " + short}) {
+			t.Fatalf("the server's tags, as bob read them: %v", got)
 		}
 	})
 }

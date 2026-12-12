@@ -462,3 +462,142 @@ func TestResetWhatItReadChanges(t *testing.T) {
 		}
 	})
 }
+
+// A reset that stops after its delete has already put back a tag this
+// machine had moved off a version both sides agreed on, onto a version the
+// reset deletes: the tag reads in sync, and no automatic pull, manual pull
+// or push that follows removes it from the server. It stops at each point
+// after the delete: a cancel during the pull of the versions, a version
+// recorded here that diverges the project, and a pull that fails.
+func TestResetInterruptedKeepsTheServerTags(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		// interrupt makes the reset stop after its delete, and check says
+		// how it stopped.
+		interrupt func(t *testing.T, h *linkHarness, p *local.Project)
+		check     func(t *testing.T, h *linkHarness, p *local.Project)
+		diverged  bool
+	}{
+		{"cancelled during the pull", func(t *testing.T, h *linkHarness, _ *local.Project) {
+			var once sync.Once
+			h.svc.pulled = func(ctx context.Context, _ string) {
+				once.Do(func() {
+					id, _ := jobs.IDFromContext(ctx)
+					if err := h.runner.Cancel(context.Background(), id); err != nil {
+						t.Error(err)
+					}
+					<-ctx.Done()
+				})
+			}
+		}, func(t *testing.T, h *linkHarness, p *local.Project) {
+			if done := h.resetJob(p.ID, false); done.Status != jobs.StatusCancelled {
+				t.Fatalf("reset job %s %q", done.Status, done.Error)
+			}
+			h.svc.pulled = nil
+		}, false},
+		{"diverged after the delete", func(t *testing.T, h *linkHarness, p *local.Project) {
+			h.beforeStepOnce("pull_versions", func(context.Context) {
+				h.createVersion(p, "python >=3.12", "pandas >=2", "scipy >=1")
+			})
+		}, func(t *testing.T, h *linkHarness, p *local.Project) {
+			if err := h.resetNow(p.ID, false, nil); !errors.Is(err, ErrDiverged) {
+				t.Fatalf("reset = %v, want ErrDiverged", err)
+			}
+		}, true},
+		{"the pull fails", func(t *testing.T, h *linkHarness, p *local.Project) {
+			h.beforeStepOnce("pull_versions", func(context.Context) {
+				link := h.linkOf(p.ID)
+				h.withDB(func(tx *gorm.DB) error {
+					return tx.Model(&ServerVersion{}).Where("link_id = ?", link.ID).Updates(map[string]any{"manifest": "", "lock": ""}).Error
+				})
+			})
+		}, func(t *testing.T, h *linkHarness, p *local.Project) {
+			if err := h.resetNow(p.ID, false, nil); !errors.Is(err, errLineChanged) {
+				t.Fatalf("reset = %v, want errLineChanged", err)
+			}
+		}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			h := newPushHarness(t)
+			p, v1, serverID := h.linkedProject("demo", "python >=3.12")
+			h.fake.setTag(serverID, "stable", v1.ID)
+			h.setTag(p, "stable", v1.ID)
+			h.refresh(p.ID) // stable agreed on v1
+			h.fake.commit(serverID, testManifest("demo", "python >=3.12", "numpy >=2"), "")
+			h.fake.commit(serverID, testManifest("demo", "python >=3.12", "scipy >=1"), "")
+			u1 := h.createVersion(p, "python >=3.12", "pandas >=2")
+			h.setTag(p, "stable", u1.ID)
+			h.setTag(p, "mine", u1.ID)
+
+			c.interrupt(t, h, p)
+			c.check(t, h, p)
+			h.svc.beforeStep = nil
+			if got := h.tagsHere(p.ID); got["stable"] != v1.ID || got["mine"] != "" {
+				t.Fatalf("tags here after the interrupted reset %v, want stable on v1 and no mine", got)
+			}
+			ps := h.sync(p.ID)
+			if ps.TagsDiverged || len(ps.Tags) != 0 {
+				t.Fatalf("after the interrupted reset: %+v, tags %v", ps, tagsOf(ps))
+			}
+
+			// The automatic pull, then a manual pull, then a push.
+			if end := h.svc.runRound(ctxT(t)); end != roundDone {
+				t.Fatalf("round ended %v", end)
+			}
+			if c.diverged {
+				h.waitPulls(p.ID, 0)
+				var de *DivergedError
+				if err := h.pullNow(PullRequest{ProjectID: p.ID}, nil); !errors.As(err, &de) {
+					t.Fatalf("pull = %v, want a DivergedError", err)
+				}
+				h.mustRebase(p.ID)
+			} else {
+				h.waitPulls(p.ID, 1)
+				h.mustPull(PullRequest{ProjectID: p.ID})
+			}
+			if err := h.pushNow(PushRequest{ProjectID: p.ID}, nil); err != nil && !errors.Is(err, ErrNothingToPush) {
+				t.Fatalf("push: %v", err)
+			}
+			if got := h.serverTags(serverID); !reflect.DeepEqual(got, []string{"stable " + local.ShortID(v1.ID)}) {
+				t.Fatalf("the server's tags %v, want stable on v1", got)
+			}
+			if ps := h.refresh(p.ID); ps.State != StateInSync || len(ps.Tags) != 0 {
+				t.Fatalf("at the end: %+v, tags %v", ps, tagsOf(ps))
+			}
+		})
+	}
+}
+
+// A tag whose agreed version is not on this machine, which the copy never
+// holds in practice, is not left reading removed here: the reset forgets
+// the agreement, the tag reads changed on the server, its pull brings the
+// server's tag down, and a push leaves it on the server.
+func TestResetForgetsAnAgreementItCannotPutBack(t *testing.T) {
+	t.Parallel()
+	h := newPushHarness(t)
+	p, _, serverID := h.linkedProject("demo", "python >=3.12")
+	s2 := h.fake.commit(serverID, testManifest("demo", "python >=3.12", "numpy >=2"), "")
+	h.fake.setTag(serverID, "stable", s2.ID)
+	u1 := h.createVersion(p, "python >=3.12", "pandas >=2")
+	h.setTag(p, "stable", u1.ID)
+	link := h.linkOf(p.ID)
+	h.refresh(p.ID)
+	h.withDB(func(tx *gorm.DB) error {
+		return tx.Model(&ServerTag{}).Where("link_id = ? AND name = ?", link.ID, "stable").Update("synced_version_id", s2.ID).Error
+	})
+	if err := h.resetNow(p.ID, false, nil); err != nil {
+		t.Fatalf("reset: %v", err)
+	}
+	if got := h.tagsHere(p.ID); got["stable"] != s2.ID {
+		t.Fatalf("tags here %v, want stable on s2", got)
+	}
+	if err := h.pushNow(PushRequest{ProjectID: p.ID}, nil); err != nil && !errors.Is(err, ErrNothingToPush) {
+		t.Fatalf("push: %v", err)
+	}
+	if got := h.serverTags(serverID); !reflect.DeepEqual(got, []string{"stable " + local.ShortID(s2.ID)}) {
+		t.Fatalf("the server's tags %v, want stable on s2", got)
+	}
+}

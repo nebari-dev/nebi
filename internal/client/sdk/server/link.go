@@ -149,9 +149,10 @@ var errCopyChanged error = concurrentError("the copy of the server's line change
 //
 //  1. Every write to the copy adds one to ProjectLink.Revision in its
 //     transaction. The functions below that write the copy (applyLine,
-//     replaceTags, recordTagAgreed, replacePublications, putPublication
-//     and removePublication) do it themselves, through touchCopy; code
-//     that writes the copy's tables another way must call touchCopy too.
+//     replaceTags, recordTagAgreed, forgetTagAgreed, replacePublications,
+//     putPublication and removePublication) do it themselves, through
+//     touchCopy; code that writes the copy's tables another way must call
+//     touchCopy too.
 //     storeFiles and clearLocalFiles change only the files of the copy,
 //     which no read of the server replaces, and do not count.
 //  2. A write that replaces the copy, or a part of it, with what it read
@@ -721,6 +722,28 @@ func recordTagAgreed(tx *gorm.DB, linkID uuid.UUID, name string, versionID *stri
 	row := ServerTag{LinkID: linkID, Name: name, VersionID: versionID, SyncedVersionID: versionID}
 	if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error; err != nil {
 		return fmt.Errorf("recording tag %q as agreed: %w", name, err)
+	}
+	return nil
+}
+
+// forgetTagAgreed records in tx that this machine no longer knows where it
+// and the server last agreed on a tag: the row's SyncedVersionID is
+// cleared, and the row is deleted when the server has no tag of that name
+// either. The tag then reads changed on the server (or, with no row, in
+// sync), so no push removes or moves the server's tag, and the next pull
+// brings the server's down. A reset calls it for a tag whose agreed
+// version is not on this machine (see serverTagsBack). It needs no claim:
+// it only forgets, and it moves Revision, so a refresh that read the
+// server before it reads again.
+func forgetTagAgreed(tx *gorm.DB, linkID uuid.UUID, name string) error {
+	if err := touchCopy(tx, linkID); err != nil {
+		return err
+	}
+	if err := tx.Where("link_id = ? AND name = ? AND version_id IS NULL", linkID, name).Delete(&ServerTag{}).Error; err != nil {
+		return fmt.Errorf("forgetting where tag %q was agreed: %w", name, err)
+	}
+	if err := tx.Model(&ServerTag{}).Where("link_id = ? AND name = ?", linkID, name).Update("synced_version_id", nil).Error; err != nil {
+		return fmt.Errorf("forgetting where tag %q was agreed: %w", name, err)
 	}
 	return nil
 }

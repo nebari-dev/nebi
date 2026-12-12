@@ -295,7 +295,8 @@ type Service struct {
 	pulled func(ctx context.Context, versionID string)
 	// beforeStep, when set, runs in a rebase or reset job with the job's
 	// context and the stage it is about to start ("rebase",
-	// "delete_versions"), after the job read what to do. It is nil outside
+	// "delete_versions", and "pull_versions" after a reset's delete), after
+	// the job read what to do. It is nil outside
 	// tests, which use it to change the project, the copy or the server
 	// between that read and the write.
 	beforeStep func(ctx context.Context, stage string)

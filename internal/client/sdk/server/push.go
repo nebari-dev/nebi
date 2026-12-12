@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -957,9 +958,18 @@ func versionRejected(err error, id string) error {
 	case serverapi.ErrorCodeInvalidVersion:
 		return rejected(id, RejectedInvalidFiles, se.Host, "", "%s refused version %s: its pixi.toml does not parse or its pixi.lock is empty", se.Host, short)
 	case serverapi.ErrorCodeInvalidCreationTime:
-		at, _ := se.Details["server_time"].(string)
+		// The server's time is kept, printed and sent on only as a time
+		// this client reads, so no text of the server's reaches the error
+		// or its details.
+		at, shown := "", "a time it did not give"
+		if raw, _ := se.Details["server_time"].(string); raw != "" {
+			if t, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+				at = t.UTC().Format(time.RFC3339)
+				shown = at
+			}
+		}
 		return rejected(id, RejectedCreationTime, se.Host, at, "%s refused version %s: it is dated more than five minutes after the server's clock (%s); correct this machine's clock and rebase",
-			se.Host, short, at)
+			se.Host, short, shown)
 	}
 	return nil
 }

@@ -579,6 +579,12 @@ func TestErrorBodyFallback(t *testing.T) {
 		{"599 shape 403", 403, "application/json", `{"error":"forbidden"}`, "forbidden"},
 		{"empty 418", 418, "", "", ""},
 		{"server shape", 404, "application/json", `{"error":{"code":"not_found","message":"no project","details":{"id":"x"}}}`, "not_found"},
+		// A code that is not of the server's form is not taken: the body is
+		// not the server's error shape, and the status stands for the code.
+		{"control code 418", 418, "application/json", `{"error":{"code":"x\u001b]0;PWNED\u0007\u001b[2J","message":"\u001b[2Jgone"}}`, ""},
+		{"control code 404", 404, "application/json", `{"error":{"code":"x\u001b[2J","message":"m"}}`, "not_found"},
+		{"upper-case code", 409, "application/json", `{"error":{"code":"Conflict","message":"m"}}`, ""},
+		{"long code", 400, "application/json", `{"error":{"code":"` + strings.Repeat("a", 65) + `","message":"m"}}`, "invalid_body"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ts.answer(func(w http.ResponseWriter, _ *http.Request) {
@@ -596,6 +602,12 @@ func TestErrorBodyFallback(t *testing.T) {
 			}
 			if tc.name == "server shape" && serverErr.Details["id"] != "x" {
 				t.Errorf("details = %v", serverErr.Details)
+			}
+			if wantBody := tc.name == "server shape"; serverErr.fromBody != wantBody {
+				t.Errorf("fromBody = %v, want %v", serverErr.fromBody, wantBody)
+			}
+			if text := err.Error(); strings.ContainsAny(text, "\x1b\x07") || strings.Contains(text, "gone") {
+				t.Errorf("the error prints the body: %q", text)
 			}
 		})
 	}
@@ -659,5 +671,29 @@ func TestMissingTokensExpire(t *testing.T) {
 	mustErr(t, err, secrets.ErrSecretStore)
 	if h.row().AuthExpired {
 		t.Error("a store that cannot be read set AuthExpired")
+	}
+}
+
+// TestVersionRejectedServerTime: the server's time in an
+// invalid_creation_time refusal is printed only when it is a time, so no
+// text of the server's reaches the error.
+func TestVersionRejectedServerTime(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ raw, want, kept string }{
+		{"2026-12-11T10:00:00.5Z", "(2026-12-11T10:00:00Z)", "2026-12-11T10:00:00Z"},
+		{"x\x1b]0;PWNED\x07\x1b[2J", "(a time it did not give)", ""},
+		{"", "(a time it did not give)", ""},
+	} {
+		se := &ServerError{Host: "nebi.example.com", Status: http.StatusUnprocessableEntity, Code: "invalid_creation_time",
+			Details: map[string]any{"server_time": tc.raw}, fromBody: true}
+		err := versionRejected(se, strings.Repeat("a", 64))
+		if !errors.Is(err, ErrVersionRejected) || !strings.Contains(err.Error(), tc.want) || strings.ContainsAny(err.Error(), "\x1b\x07") {
+			t.Errorf("server_time %q: %v, want %s", tc.raw, err, tc.want)
+		}
+		// The time the error keeps, which a failed job's details carry.
+		var vr *VersionRejectedError
+		if !errors.As(err, &vr) || vr.ServerTime != tc.kept {
+			t.Errorf("server_time %q: kept %+v, want %q", tc.raw, vr, tc.kept)
+		}
 	}
 }

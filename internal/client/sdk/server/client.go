@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -211,14 +212,22 @@ var statusCodes = map[int]serverapi.ErrorCode{
 	http.StatusNotImplemented:        serverapi.ErrorCodeNotImplemented,
 }
 
-// parseErrorBody reads body as the server's error shape, which has a code.
+// parseErrorBody reads body as the server's error shape, which has a code
+// of lower-case letters, digits and underscores (errorCodeFormat). A body
+// with any other code is not in that shape: a proxy, or a server this
+// client cannot use, wrote it, and its code is not taken, so it never
+// reaches an error's text, where it could hold terminal controls, and
+// never marks a link gone or denied (ServerError.fromBody).
 func parseErrorBody(body []byte) (*serverapi.ErrorResponse, bool) {
 	var e serverapi.ErrorResponse
-	if err := json.Unmarshal(body, &e); err != nil || e.Error.Code == "" {
+	if err := json.Unmarshal(body, &e); err != nil || !errorCodeFormat.MatchString(string(e.Error.Code)) {
 		return nil, false
 	}
 	return &e, true
 }
+
+// errorCodeFormat is the form of the codes of the server's error shape.
+var errorCodeFormat = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
 
 // doer is the HTTP client the generated client is given. For the stored
 // connection (conn set) it adds the access token, refreshes it and keeps

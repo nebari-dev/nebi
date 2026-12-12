@@ -7,9 +7,10 @@
 // the refresh that updates the copy, and the sync state and tag state
 // computed from it (link.go, refresh.go, sync.go), the push of a
 // project's versions, tags and publication records (push.go), the pull of
-// the server's versions (pull.go), the rebase and the reset to the server
-// (rebase.go, reset.go), and the copy of the server project list
-// (projects.go).
+// a project's versions and tags (pull.go), the rebase and the reset to the
+// server (rebase.go, reset.go), the automatic pull that refreshes the
+// linked projects on a timer (run.go), and the copy of the server project
+// list (projects.go).
 //
 // Every call to a nebi server goes through the client generated from
 // internal/server/api/openapi.yaml, in the subpackage serverapi, over an
@@ -31,9 +32,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -153,6 +156,10 @@ type Options struct {
 	// sdk/registry, so this package does not import that package. Nil
 	// means the machine has none.
 	Publications func(ctx context.Context, projectID uuid.UUID) ([]PublishedRef, error)
+	// Logger receives what Run cannot return: the errors of its refreshes
+	// and pull submissions, and the pull jobs it submits. Nil discards
+	// them.
+	Logger *slog.Logger
 }
 
 // PublishedRef is one reference a version is published under on this
@@ -254,6 +261,16 @@ type Service struct {
 	emptyProjects   func(tx *gorm.DB) error
 	refreshProjects func(ctx context.Context) error
 
+	// Run's state (run.go): running is set while Run runs; wake makes it
+	// start a round at once; runInterval and runMaxInterval are its waits,
+	// and after its timer (time.After). Tests replace the last three.
+	running        atomic.Bool
+	wake           chan struct{}
+	runInterval    time.Duration
+	runMaxInterval time.Duration
+	after          func(time.Duration) <-chan time.Time
+	logger         *slog.Logger
+
 	// pulled, when set, runs in a pull job after each version it records,
 	// with the job's context. It is nil outside tests, which use it to
 	// cancel a pull between two versions.
@@ -286,6 +303,10 @@ func New(opts Options) (*Service, error) {
 	if now == nil {
 		now = time.Now
 	}
+	logger := opts.Logger
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
 	s := &Service{
 		db:               opts.DB,
 		local:            opts.Local,
@@ -299,6 +320,11 @@ func New(opts Options) (*Service, error) {
 		credMu:           newCtxMutex(),
 		retired:          map[uuid.UUID]bool{},
 		orphans:          map[uuid.UUID]bool{},
+		wake:             make(chan struct{}, 1),
+		runInterval:      runEvery,
+		runMaxInterval:   runMaxEvery,
+		after:            time.After,
+		logger:           logger,
 	}
 	s.listBounds.pages, s.listBounds.entries = maxListPages, maxListEntries
 	s.emptyProjects = s.emptyProjectCopy

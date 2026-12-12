@@ -329,9 +329,14 @@ func deleteConnections(tx *gorm.DB) error {
 
 // afterConnect refreshes the copy of the server project list after a
 // successful connect, and returns the connection as stored then. A failed
-// refresh does not fail the connect.
+// refresh does not fail the connect. It also makes Run, when it runs in
+// this process, refresh the linked projects at once (a refresh "after a
+// successful connect", https://github.com/nebari-dev/nebi/issues/733),
+// which also starts it again after a sign-in that ended expired
+// credentials.
 func (s *Service) afterConnect(ctx context.Context, conn *Connection) *Connection {
 	_ = s.refreshProjects(ctx)
+	s.wakeRun()
 	if stored, err := readConnection(s.db.WithContext(ctx)); err == nil && stored.ID == conn.ID {
 		return stored
 	}

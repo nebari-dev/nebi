@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -486,5 +487,76 @@ func TestPushProxyForbidden(t *testing.T) {
 	}
 	if l := h.linkOf(p.ID); l.Status != linkOK {
 		t.Fatalf("a proxy's 403 marked the link %s", l.Status)
+	}
+}
+
+// serverTag returns the version the fake server has the tag on, "" for
+// none.
+func (h *linkHarness) serverTag(serverID, name string) string {
+	h.fake.mu.Lock()
+	defer h.fake.mu.Unlock()
+	return h.fake.projects[serverID].tags[name].VersionID
+}
+
+// A push that carries the conflicts the user agreed to overwrite
+// (OverwriteTagsSeen) overwrites those only, while each is still where it
+// was seen: another conflict, or one the server moved after the caller
+// asked, fails it with a TagConflictError naming that tag before anything
+// is sent.
+func TestPushOverwritesOnlyTheTagsSeen(t *testing.T) {
+	t.Parallel()
+	h := newPushHarness(t)
+	p, v1, serverID := h.linkedProject("demo", "python >=3.12")
+	v2 := h.createVersion(p, "python >=3.12", "numpy >=2")
+	h.setTag(p, "stable", v2.ID)
+	h.setTag(p, "prod", v2.ID)
+	h.mustPush(PushRequest{ProjectID: p.ID})
+
+	// A teammate moves both tags to v1; here they move to v3.
+	h.fake.setTag(serverID, "stable", v1.ID)
+	h.fake.setTag(serverID, "prod", v1.ID)
+	v3 := h.createVersion(p, "python >=3.12", "numpy >=2", "pandas >=2")
+	h.setTag(p, "stable", v3.ID)
+	h.setTag(p, "prod", v3.ID)
+	seen := func(names ...string) []TagSeen {
+		t.Helper()
+		check, err := h.svc.CheckPush(ctxT(t), PushRequest{ProjectID: p.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []TagSeen
+		for _, c := range check.TagConflicts {
+			if slices.Contains(names, c.Name) {
+				out = append(out, TagSeen{Name: c.Name, VersionID: c.VersionID, ServerVersionID: c.ServerVersionID})
+			}
+		}
+		if len(out) != len(names) {
+			t.Fatalf("conflicts %+v, want %v", check.TagConflicts, names)
+		}
+		return out
+	}
+	pushes := h.fake.count("pushVersion")
+	refused := func(what string, err error, name, stable, prod string) {
+		t.Helper()
+		var tc *TagConflictError
+		if !errors.As(err, &tc) || len(tc.Tags) != 1 || tc.Tags[0].Name != name {
+			t.Fatalf("%s: push = %v, want a TagConflictError naming %s only", what, err, name)
+		}
+		if h.fake.count("pushVersion") != pushes || h.serverTag(serverID, "stable") != stable || h.serverTag(serverID, "prod") != prod {
+			t.Fatalf("%s: the refused push sent something: tags %v", what, h.serverTags(serverID))
+		}
+	}
+
+	// Only stable was agreed to: prod's conflict refuses the push.
+	refused("stable seen", h.pushNow(PushRequest{ProjectID: p.ID, OverwriteTagsSeen: seen("stable")}, nil), "prod", v1.ID, v1.ID)
+
+	// The teammate removes stable after the user saw both.
+	both := seen("stable", "prod")
+	h.fake.setTag(serverID, "stable", "")
+	refused("stable changed after it was seen", h.pushNow(PushRequest{ProjectID: p.ID, OverwriteTagsSeen: both}, nil), "stable", "", v1.ID)
+
+	h.mustPush(PushRequest{ProjectID: p.ID, OverwriteTagsSeen: seen("stable", "prod")})
+	if h.serverTag(serverID, "stable") != v3.ID || h.serverTag(serverID, "prod") != v3.ID {
+		t.Fatalf("server tags %v", h.serverTags(serverID))
 	}
 }

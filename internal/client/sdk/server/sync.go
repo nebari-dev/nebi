@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/google/uuid"
@@ -80,6 +81,25 @@ type TagSync struct {
 	State           TagState `json:"state"`
 	VersionID       string   `json:"version_id"`        // here
 	ServerVersionID string   `json:"server_version_id"` // on the server, as last read
+}
+
+// TagSeen is a tag as a caller showed it to the user before asking about
+// it: the version it was on here and the one the server had it on (""
+// for none). A push or a pull that carries a list of them overwrites or
+// resets those tags only while they are still where they were seen.
+type TagSeen struct {
+	Name            string `json:"name"`
+	VersionID       string `json:"version_id"`
+	ServerVersionID string `json:"server_version_id"`
+}
+
+// tagChoice returns whether a push overwrites, or a pull resets, a tag
+// change: every one when all is set, otherwise a tag in seen that is
+// still where it was seen.
+func tagChoice(all bool, seen []TagSeen) func(TagSync) bool {
+	return func(t TagSync) bool {
+		return all || slices.Contains(seen, TagSeen{Name: t.Name, VersionID: t.VersionID, ServerVersionID: t.ServerVersionID})
+	}
 }
 
 // MissingVersion is a server version this machine does not have.

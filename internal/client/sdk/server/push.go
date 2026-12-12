@@ -56,6 +56,13 @@ type PushRequest struct {
 	// OverwriteTags confirms sending tag changes that conflict with a
 	// change on the server.
 	OverwriteTags bool
+	// OverwriteTagsSeen, when OverwriteTags is false, confirms sending
+	// only these conflicting tag changes, each while the tag is still
+	// where the caller saw it, here and on the server: the ones the user
+	// agreed to overwrite. Any other conflict the push meets, a tag moved
+	// on the server after the caller asked included, fails it with a
+	// *TagConflictError before anything is sent.
+	OverwriteTagsSeen []TagSeen
 }
 
 // PushCheck is what a push would do, for a caller that has to ask first.
@@ -117,14 +124,20 @@ func (p *pushPlan) publicationChanges() int {
 }
 
 // refusal is the error a push of the plan fails with before it sends
-// anything: ErrNotLatest, ErrTagConflict without overwrite, or
-// ErrNothingToPush.
-func (p *pushPlan) refusal(host string, overwrite bool) error {
+// anything: ErrNotLatest, a *TagConflictError naming the conflicts
+// overwrite does not confirm, or ErrNothingToPush.
+func (p *pushPlan) refusal(host string, overwrite func(TagSync) bool) error {
+	var refused []TagSync
+	for _, t := range p.conflicts {
+		if !overwrite(t) {
+			refused = append(refused, t)
+		}
+	}
 	switch {
 	case len(p.missing) > 0:
 		return &NotLatestError{Host: host, LatestVersionID: deref(p.view.serverLatest()), Missing: p.missing, MissingCount: len(p.missing)}
-	case len(p.conflicts) > 0 && !overwrite:
-		return &TagConflictError{Tags: p.conflicts}
+	case len(refused) > 0:
+		return &TagConflictError{Tags: refused}
 	case len(p.chain) == 0 && len(p.tagChanges) == 0 && p.publicationChanges() == 0:
 		return ErrNothingToPush
 	}
@@ -155,7 +168,8 @@ type pushJob struct {
 	versionID string
 	// serverName is PushRequest.ServerName.
 	serverName string
-	overwrite  bool
+	// overwrite says of a conflicting tag change whether to send it.
+	overwrite func(TagSync) bool
 	// url is the connection's URL when the push was asked for. The job
 	// pushes nowhere else.
 	url string
@@ -248,7 +262,7 @@ func (s *Service) Push(ctx context.Context, req PushRequest) (*jobs.Job, error) 
 // preparePush checks a push request against this machine, with no network
 // call, and resolves the version it names.
 func (s *Service) preparePush(ctx context.Context, c *apiClient, req PushRequest) (*pushJob, error) {
-	job := &pushJob{projectID: req.ProjectID, serverName: req.ServerName, overwrite: req.OverwriteTags, url: c.conn.URL}
+	job := &pushJob{projectID: req.ProjectID, serverName: req.ServerName, overwrite: tagChoice(req.OverwriteTags, req.OverwriteTagsSeen), url: c.conn.URL}
 	if req.VersionID != "" {
 		v, err := s.local.GetVersion(ctx, req.ProjectID, req.VersionID)
 		if err != nil {
@@ -549,7 +563,7 @@ func checkCreated(ctx context.Context, c *apiClient, name, firstID string, proj 
 
 // sendPlan sends the plan of a linked project: its versions, then its tag
 // changes, then its publication records (steps 4 to 7 of a push).
-func (s *Service) sendPlan(ctx context.Context, c *apiClient, log io.Writer, plan *pushPlan, overwrite bool) error {
+func (s *Service) sendPlan(ctx context.Context, c *apiClient, log io.Writer, plan *pushPlan, overwrite func(TagSync) bool) error {
 	link := plan.link
 	later := append([]PublishedRef{}, plan.pubsSet...)
 	// sameFiles is the newest version on the server with each content
@@ -606,7 +620,7 @@ func (s *Service) sendPlan(ctx context.Context, c *apiClient, log io.Writer, pla
 	var conflicts []TagSync
 	for _, t := range plan.tagChanges {
 		jobs.ReportStage(ctx, "push_tags")
-		refused, err := s.sendTag(ctx, c, log, link, t, overwrite && t.State == TagConflict)
+		refused, err := s.sendTag(ctx, c, log, link, t, t.State == TagConflict && overwrite(t))
 		if err != nil {
 			return err
 		}

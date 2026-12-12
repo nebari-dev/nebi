@@ -369,6 +369,58 @@ definitions:
       job:
         $ref: '#/definitions/api.Job'
     type: object
+  api.MissingVersion:
+    properties:
+      added:
+        description: |-
+          Added, Removed and Changed are the requested packages that differ
+          from the version's base. All three are empty while a refresh has not
+          fetched the files of the version or of its base.
+        example:
+        - seaborn
+        items:
+          type: string
+        type: array
+      author:
+        example: bob
+        type: string
+      base_version_id:
+        example: 4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4
+        type: string
+      changed:
+        example:
+        - ""
+        items:
+          type: string
+        type: array
+      content_hash:
+        example: sha-3a7bd3e2360a
+        type: string
+      created_at:
+        example: "2026-12-11T09:58:00Z"
+        type: string
+      description:
+        example: Added seaborn
+        type: string
+      id:
+        example: 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
+        type: string
+      pushed_at:
+        example: "2026-12-11T10:00:00Z"
+        type: string
+      pushed_by:
+        description: |-
+          PushedBy is the username of the user who pushed it, and PushedAt the
+          server's clock then.
+        example: bob
+        type: string
+      removed:
+        example:
+        - ""
+        items:
+          type: string
+        type: array
+    type: object
   api.PackageSource:
     properties:
       branch:
@@ -682,6 +734,53 @@ definitions:
         example: not_linked
         type: string
     type: object
+  api.ProjectSync:
+    properties:
+      link:
+        allOf:
+        - $ref: '#/definitions/api.SyncLink'
+        description: |-
+          Link is the project's link to the connected server; absent when it
+          has none, or there is no connection.
+      missing:
+        description: |-
+          Missing are the server's versions that are not on this machine, the
+          first first.
+        items:
+          $ref: '#/definitions/api.MissingVersion'
+        type: array
+      publications_to_send:
+        description: |-
+          PublicationsToSend counts the publication records a push would set
+          or remove on the server.
+        example: 0
+        type: integer
+      state:
+        enum:
+        - not_linked
+        - in_sync
+        - ahead
+        - behind
+        - diverged
+        - gone
+        - denied
+        example: ahead
+        type: string
+      tags:
+        description: |-
+          Tags are the tags that are not in sync. TagsDiverged is true when one
+          of them was changed here.
+        items:
+          $ref: '#/definitions/api.TagSync'
+        type: array
+      tags_diverged:
+        example: false
+        type: boolean
+      unpushed:
+        description: Unpushed counts the versions here that are not on the server.
+        example: 1
+        type: integer
+    type: object
   api.ProjectTag:
     properties:
       name:
@@ -806,6 +905,82 @@ definitions:
         type: string
       tag:
         example: 9f2c1e7
+        type: string
+    type: object
+  api.PullRequest:
+    properties:
+      reset_tags:
+        description: |-
+          ResetTags puts the tags that were changed here back where the server
+          has them.
+        example: false
+        type: boolean
+      version_id:
+        description: |-
+          VersionID is the version to pull, with every version before it that
+          is not here: a server tag, a full version ID or a unique prefix of
+          one. Empty means the server's latest.
+        example: ""
+        type: string
+    type: object
+  api.PushCheck:
+    properties:
+      creates_project:
+        description: |-
+          CreatesProject is true when the project has no link on the connected
+          server: the push creates the server project.
+        example: false
+        type: boolean
+      missing:
+        description: Missing is not empty when the push would be refused with not_latest.
+        items:
+          $ref: '#/definitions/api.MissingVersion'
+        type: array
+      publication_changes:
+        description: |-
+          PublicationChanges counts the publication records that would be set
+          or removed.
+        example: 0
+        type: integer
+      tag_changes:
+        description: TagChanges are the tag changes that would be sent.
+        items:
+          $ref: '#/definitions/api.TagSync'
+        type: array
+      tag_conflicts:
+        description: |-
+          TagConflicts are those of TagChanges that also changed on the
+          server: a push without overwrite_tags fails with tag_conflict.
+        items:
+          $ref: '#/definitions/api.TagSync'
+        type: array
+      versions:
+        description: Versions are the IDs that would be pushed, oldest first.
+        items:
+          type: string
+        type: array
+    type: object
+  api.PushRequest:
+    properties:
+      overwrite_tags:
+        description: |-
+          OverwriteTags confirms sending tag changes that conflict with a
+          change on the server. Without it such a push fails with tag_conflict.
+        example: false
+        type: boolean
+      server_name:
+        description: |-
+          ServerName names the server project a first push creates. Empty
+          means the local project's name. On a linked project it must be empty
+          or the server project's name.
+        example: data-science
+        type: string
+      version_id:
+        description: |-
+          VersionID is the version to push, with every unpushed version it is
+          based on: latest, a tag, a full version ID or a unique prefix of one.
+          Empty means the newest version here.
+        example: latest
         type: string
     type: object
   api.RecordWorkingCopyRequest:
@@ -983,6 +1158,17 @@ definitions:
           URL that gives none.
         example: '>=2'
         type: string
+    type: object
+  api.ResetToServerRequest:
+    properties:
+      forget_publications:
+        description: |-
+          ForgetPublications confirms deleting unpushed versions that are
+          published: their publication records go, and the registry keeps
+          what was published. Without it such a reset fails with
+          version_published.
+        example: false
+        type: boolean
     type: object
   api.ResolvedPackage:
     properties:
@@ -1225,6 +1411,48 @@ definitions:
         example: 1
         type: integer
     type: object
+  api.SyncLink:
+    properties:
+      id:
+        example: 6a1d2c3b-4e5f-4a6b-8c7d-9e0f1a2b3c4d
+        format: uuid
+        type: string
+      latest_version_id:
+        description: LatestVersionID is the server's latest version as of SyncedAt.
+        example: 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
+        type: string
+      server_project_id:
+        description: ServerProjectID is the project's ID on the server.
+        example: 0b9a8c7d-6e5f-4a3b-2c1d-0e9f8a7b6c5d
+        type: string
+      server_project_name:
+        description: ServerProjectName is its name on the server, as last read.
+        example: data-science
+        type: string
+      server_url:
+        description: ServerURL is the normalized URL of the server.
+        example: https://nebi.example.com
+        type: string
+      status:
+        description: |-
+          Status is what the last refresh found: ok, or gone (deleted on the
+          server) or denied (no longer shared with the user).
+        enum:
+        - ok
+        - gone
+        - denied
+        example: ok
+        type: string
+      status_at:
+        example: "2026-12-11T10:00:00Z"
+        type: string
+      synced_at:
+        description: |-
+          SyncedAt is when the server's line was last read with success; null
+          when it never was.
+        example: "2026-12-11T10:00:00Z"
+        type: string
+    type: object
   api.Tag:
     properties:
       digest:
@@ -1247,6 +1475,29 @@ definitions:
           returned.
         example: false
         type: boolean
+    type: object
+  api.TagSync:
+    properties:
+      name:
+        example: stable
+        type: string
+      server_version_id:
+        description: ServerVersionID is the version it is on on the server, as last
+          read.
+        example: ""
+        type: string
+      state:
+        enum:
+        - in_sync
+        - changed_here
+        - changed_on_server
+        - conflict
+        example: changed_here
+        type: string
+      version_id:
+        description: VersionID is the version the tag is on here.
+        example: 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
+        type: string
     type: object
   api.UpdateRegistryRequest:
     properties:
@@ -1842,9 +2093,11 @@ paths:
       - jobs
   /projects:
     get:
-      description: Returns every local project, ordered by name. Sizes come from a
-        cache that is refreshed in the background, so a project's first listing has
-        no size.
+      description: 'Returns every local project, ordered by name. Sizes come from
+        a cache that is refreshed in the background, so a project''s first listing
+        has no size. Each project carries its sync_state relative to the connected
+        server, read from this machine''s copy of the server''s line: the list makes
+        no server call.'
       produces:
       - application/json
       responses:
@@ -1979,8 +2232,8 @@ paths:
       tags:
       - projects
     get:
-      description: Returns one project with everything the list shows, and its version
-        count.
+      description: Returns one project with everything the list shows, its sync_state
+        included, and its version count.
       parameters:
       - description: Project ID
         format: uuid
@@ -2123,7 +2376,8 @@ paths:
             for the project is pending or running; working_copy_modified, with the
             files in details, when pixi.toml or pixi.lock hold changes that are in
             no version and force is false; working_copy_missing when the project directory
-            is gone; project_retired when the project is being deleted
+            is gone; project_retired when the project is being deleted; version_server_only
+            when the version is on the server only, so pull it first
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "413":
@@ -2177,6 +2431,452 @@ paths:
       summary: List a project's publications
       tags:
       - publications
+  /projects/{id}/pull:
+    post:
+      consumes:
+      - application/json
+      description: 'Starts a pull job: it refreshes the copy of the server''s line,
+        then records the version asked for (or the server''s latest) and every version
+        before it that is not on this machine, oldest first, and brings the server''s
+        tag changes down. A tag that was changed here is left alone unless reset_tags
+        is set; GET /projects/{id}/sync reports tags_diverged, so a client can ask
+        first. Nothing is installed and no file is written. The job fails with error_code
+        diverged, with the missing versions in error_details, when the project has
+        unpushed versions that are not based on the server''s latest: nothing is pulled,
+        and the ways out are POST /projects/{id}/rebase and POST /projects/{id}/reset-to-server.
+        It also fails with not_found for a version that is not in the server''s line,
+        version_rejected, server_project_gone, server_denied, server_unreachable or
+        server_auth_expired.'
+      parameters:
+      - description: Project ID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: The pull; {} for the server's latest
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.PullRequest'
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: The pull job
+          schema:
+            $ref: '#/definitions/api.JobResponse'
+        "400":
+          description: invalid_body
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host, or forbidden_origin for a request authenticated
+            by the session cookie from another origin
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: not_connected, not_linked, server_auth_expired, project_retired,
+            or project_busy while a push, pull, rebase or reset of the project is
+            pending or running
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "413":
+          description: body_too_large
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: runner_closed
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Pull a project's versions from the server
+      tags:
+      - sync
+  /projects/{id}/push:
+    post:
+      consumes:
+      - application/json
+      description: 'Starts a push job: it refreshes the copy of the server''s line,
+        then sends the version asked for (or the newest) and every unpushed version
+        it is based on, oldest first, then the tag changes, then the publication records
+        that changed, also when there is no version to send. A project with no link
+        on the connected server gets a server project, named server_name or the project''s
+        name, and the link. A push that stops halfway is not undone. The job fails
+        with error_code not_latest, with the missing versions in error_details, when
+        the versions do not build on the server''s latest; with tag_conflict, naming
+        the tags, when a tag changed here and on the server and overwrite_tags is
+        false; and with nothing_to_push, server_name_taken, version_rejected, server_project_gone,
+        server_denied, server_unreachable or server_auth_expired. The request itself
+        makes no server call.'
+      parameters:
+      - description: Project ID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: The push; {} for the newest version
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.PushRequest'
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: The push job
+          schema:
+            $ref: '#/definitions/api.JobResponse'
+        "400":
+          description: invalid_body
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host, or forbidden_origin for a request authenticated
+            by the session cookie from another origin
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: 'not_found: the project or the version'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: not_connected, server_auth_expired, ambiguous_version, version_server_only,
+            project_retired, or project_busy, with project_id and job_ids in details,
+            while a push, pull, rebase or reset of the project is pending or running
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "413":
+          description: body_too_large
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: 'invalid_name: server_name breaks the project name rule; invalid_request:
+            server_name on a project that is linked already, or a prefix that is too
+            short'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: runner_closed
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Push a project's versions to the server
+      tags:
+      - sync
+  /projects/{id}/push/check:
+    post:
+      consumes:
+      - application/json
+      description: 'Refreshes the project''s copy of the server''s line and reports
+        what POST /projects/{id}/push would do with the same body: whether it creates
+        the server project, the versions it would send, the tag changes, those of
+        them that conflict with a change on the server, how many publication records
+        it would set or remove, and, when the push would be refused as not_latest,
+        the versions this machine is missing. It changes nothing on the server. A
+        client calls it to ask the user about each tag conflict, and pushes with overwrite_tags
+        on a yes. A project with no link on the connected server is not refreshed:
+        its push creates the server project.'
+      parameters:
+      - description: Project ID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: The push to check; {} for the newest version
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.PushRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.PushCheck'
+        "400":
+          description: invalid_body
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host, or forbidden_origin for a request authenticated
+            by the session cookie from another origin
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: 'not_found: the project or the version'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: not_connected, server_auth_expired, ambiguous_version, no_versions,
+            version_server_only, server_project_gone, server_denied or concurrent_change
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "413":
+          description: body_too_large
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: 'invalid_name: server_name breaks the project name rule; invalid_request:
+            server_name on a project that is linked already, or a prefix that is too
+            short; version_rejected'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "502":
+          description: server_unreachable, unsupported_server or server_error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Check what a push would do
+      tags:
+      - sync
+  /projects/{id}/rebase:
+    post:
+      description: 'Starts a rebase job: it refreshes the copy of the server''s line,
+        then, in one transaction, records the server''s versions that are not on this
+        machine and records every unpushed version again on top of the server''s latest,
+        in the order of their chain, with the same files, author and description and
+        a new creation time, so a new ID. Tags, the installed marker and publication
+        records follow to the new IDs. No file is written and nothing is pushed. The
+        job''s result is the list of moved versions, each old ID with its new ID,
+        oldest first. It fails with error_code nothing_to_rebase when no unpushed
+        version needs a rebase, and with version_rejected, version_on_server, concurrent_change,
+        server_project_gone, server_denied, server_unreachable or server_auth_expired;
+        a rebase that fails changes nothing.'
+      parameters:
+      - description: Project ID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: The rebase job
+          schema:
+            $ref: '#/definitions/api.JobResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host, or forbidden_origin for a request authenticated
+            by the session cookie from another origin
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: not_connected, not_linked, server_auth_expired, project_retired,
+            or project_busy while a push, pull, rebase or reset of the project is
+            pending or running
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: runner_closed
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Rebase a project's unpushed versions onto the server's
+      tags:
+      - sync
+  /projects/{id}/reset-to-server:
+    post:
+      consumes:
+      - application/json
+      description: 'Starts a reset_to_server job ("take theirs"): it refreshes the
+        copy of the server''s line, deletes every unpushed version, newest first,
+        in one transaction, and pulls the server''s versions. Tags on the deleted
+        versions go with them. Nothing is installed and no file is written. It is
+        the only sync operation that loses work, so a client confirms first. The job
+        fails, changing nothing, with error_code version_installed while an unpushed
+        version is installed (uninstall first); version_published, with the publications
+        in error_details, while an unpushed version is published and forget_publications
+        is false; version_on_server; and only_version when the project shares no version
+        with the server.'
+      parameters:
+      - description: Project ID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: '{} unless published versions may be deleted'
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.ResetToServerRequest'
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: The reset_to_server job
+          schema:
+            $ref: '#/definitions/api.JobResponse'
+        "400":
+          description: invalid_body
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host, or forbidden_origin for a request authenticated
+            by the session cookie from another origin
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: not_connected, not_linked, server_auth_expired, project_retired,
+            or project_busy while a push, pull, rebase or reset of the project is
+            pending or running
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "413":
+          description: body_too_large
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: runner_closed
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Discard the unpushed versions and pull the server's
+      tags:
+      - sync
+  /projects/{id}/sync:
+    get:
+      description: 'Returns where the project is relative to the connected server:
+        its state, how many versions are not on the server, the server''s versions
+        that are not on this machine with who pushed each, when and what changed in
+        it, the tags that are not in sync, and how many publication records a push
+        would send. It is read from this machine''s copy of the server''s line and
+        makes no server call, so it is as old as link.synced_at; POST /projects/{id}/sync/refresh
+        reads the server first. A project with no link on the connected server, or
+        with no connection, is not_linked.'
+      parameters:
+      - description: Project ID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ProjectSync'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Get a project's sync state
+      tags:
+      - sync
+  /projects/{id}/sync/refresh:
+    post:
+      description: 'Reads the server''s versions after the last one this machine knows,
+        its tags and its publication records, fetches the pixi.toml and pixi.lock
+        of each server version that is not on this machine, and returns the sync state
+        as GET /projects/{id}/sync does. It records no version here and changes no
+        tag: a pull does that. A server project that was deleted, or is no longer
+        shared with the user, marks the link gone or denied and answers server_project_gone
+        or server_denied.'
+      parameters:
+      - description: Project ID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ProjectSync'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host, or forbidden_origin for a request authenticated
+            by the session cookie from another origin
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: not_connected, not_linked, server_auth_expired, server_project_gone,
+            server_denied, or concurrent_change when another write changed the copy
+            meanwhile
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: 'version_rejected: a server version does not match its ID;
+            details carry version_id and reason'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "502":
+          description: server_unreachable, unsupported_server or server_error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Refresh a project's copy of the server's line
+      tags:
+      - sync
   /projects/{id}/tags/{tag}:
     delete:
       description: |-
@@ -2328,7 +3028,8 @@ paths:
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "409":
-          description: 'tag_exists: the tag is on another version and move is false'
+          description: 'tag_exists: the tag is on another version and move is false;
+            version_server_only: the version is on the server only, so pull it first'
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "413":
@@ -2394,11 +3095,10 @@ paths:
       - projects
   /projects/{id}/versions:
     get:
-      description: 'Returns the project''s versions in the order of the chain, newest
-        first: the latest version, then the version it is recorded on, and so on back
-        to the first version. Each comes with its tags (latest on the latest version),
-        its origin and whether it is installed, without its pixi.toml and pixi.lock,
-        which GET /projects/{id}/versions/{version}/pixi.toml and /pixi.lock serve.'
+      description: |-
+        Returns the project's versions in the order of the chain, newest first: the latest version, then the version it is recorded on, and so on back to the first version. Each comes with its tags (latest on the latest version), its origin and whether it is installed, without its pixi.toml and pixi.lock, which GET /projects/{id}/versions/{version}/pixi.toml and /pixi.lock serve.
+
+        On a project linked to the connected server, each version also carries its sync_state, whether it is the server's newest, the server's tags on it, the server's publication records of it, and who pushed it and when; and the versions that are on the server only are listed too, with sync_state server_only, no origin and no tags here: the unpushed versions first, then the server-only ones, then those both sides have. It is read from this machine's copy of the server's line and makes no server call.
       parameters:
       - description: Project ID
         format: uuid
@@ -2487,7 +3187,9 @@ paths:
             tag is on another version; working_copy_modified, with the files in details
             when they are known, when pixi.toml or pixi.lock hold changes that are
             in no version; working_copy_missing when the project directory or its
-            pixi.toml is gone; project_retired when the project is being deleted
+            pixi.toml is gone; project_retired when the project is being deleted;
+            version_server_only when the from version is on the server only, so pull
+            it first
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "413":
@@ -2568,7 +3270,8 @@ paths:
             holds a target's reference; already_published when the version is published
             to a target's registry under another reference; project_busy, with the
             project_id and job_ids in details, while a job for the project is pending
-            or running
+            or running; version_server_only when the version is on the server only,
+            so pull it first
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "413":
@@ -2628,7 +3331,8 @@ paths:
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "409":
-          description: 'ambiguous_version: the prefix matches several versions'
+          description: 'ambiguous_version: the prefix matches several versions; version_server_only:
+            the version is on the server only, so pull it first'
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "422":
@@ -2641,13 +3345,78 @@ paths:
       tags:
       - publications
   /projects/{id}/versions/{version}:
+    delete:
+      description: 'Deletes a head version of the project, one that no other version
+        is based on, with its tags. No file is touched and nothing is sent to a server
+        or a registry. version names the version as for GET /projects/{id}/versions/{version}.
+        A version that is in the server''s line of one of the project''s links is
+        refused with version_on_server: the automatic pull would bring it back. A
+        published version is refused with version_published, with its publications
+        in details, unless forget_publications is true: its publication records are
+        then deleted with it, and the registry keeps what was published. A client
+        asks whether to unpublish first, and does that with POST /publications/{id}/unpublish.'
+      parameters:
+      - description: Project ID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 'Version: latest, a tag, a full version ID or a unique prefix
+          of at least 4 characters'
+        in: path
+        name: version
+        required: true
+        type: string
+      - description: Delete a published version, and its publication records with
+          it
+        in: query
+        name: forget_publications
+        type: boolean
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: No Content
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host, or forbidden_origin for a request authenticated
+            by the session cookie from another origin
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: 'not_found: the project, or no version or tag matches version'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: version_not_head, version_installed, only_version, version_on_server,
+            version_published, version_server_only, ambiguous_version, or project_busy
+            while a job of the project is pending or running
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: 'invalid_request: the prefix is shorter than 4 characters;
+            invalid_parameter: forget_publications is not a boolean'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Delete a version
+      tags:
+      - versions
     get:
       description: 'Returns one version of the project, without its pixi.toml and
         pixi.lock: its full ID, base, content hash, origin, author, description, tags
         and whether it is installed. version is latest, a tag, a full version ID or
         a unique prefix of one, in that order, so a tag that looks like a prefix names
         its own version. A client that names a version by a tag, latest or a prefix
-        reads its full ID here.'
+        reads its full ID here. On a project linked to the connected server, version
+        also names a version that is on the server only, by a server tag, its ID or
+        a prefix (latest is this machine''s latest), and the version carries its sync
+        state as in GET /projects/{id}/versions. No server call is made.'
       parameters:
       - description: Project ID
         format: uuid
@@ -2819,7 +3588,9 @@ paths:
   /projects/{id}/versions/{version}/pixi.lock:
     get:
       description: Returns the version's pixi.lock as it was recorded. It can be several
-        MB. version names the version as for GET /projects/{id}/versions/{version}.
+        MB. version names the version as for GET /projects/{id}/versions/{version},
+        so also one on the server only, whose file is read from this machine's copy
+        of the server's line.
       parameters:
       - description: Project ID
         format: uuid
@@ -2853,7 +3624,8 @@ paths:
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "409":
-          description: 'ambiguous_version: the prefix matches several versions'
+          description: 'ambiguous_version: the prefix matches several versions; files_not_fetched:
+            a version on the server only whose files no refresh has fetched'
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "422":
@@ -2868,7 +3640,8 @@ paths:
   /projects/{id}/versions/{version}/pixi.toml:
     get:
       description: Returns the version's pixi.toml as it was recorded. version names
-        the version as for GET /projects/{id}/versions/{version}.
+        the version as for GET /projects/{id}/versions/{version}, so also one on the
+        server only, whose file is read from this machine's copy of the server's line.
       parameters:
       - description: Project ID
         format: uuid
@@ -2902,7 +3675,8 @@ paths:
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "409":
-          description: 'ambiguous_version: the prefix matches several versions'
+          description: 'ambiguous_version: the prefix matches several versions; files_not_fetched:
+            a version on the server only whose files no refresh has fetched'
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "422":

@@ -75,6 +75,16 @@ func (s *server) routes(r *router) {
 	r.handle(http.MethodPost, "/server/verify", s.serverVerify)
 	r.handle(http.MethodDelete, "/server", s.serverDisconnect)
 
+	// Syncing a project with the server
+	// (https://github.com/nebari-dev/nebi/issues/733): sync.go.
+	r.handle(http.MethodGet, "/projects/{id}/sync", s.syncGet)
+	r.handle(http.MethodPost, "/projects/{id}/sync/refresh", s.syncRefresh)
+	r.handle(http.MethodPost, "/projects/{id}/push/check", s.pushCheck)
+	r.handle(http.MethodPost, "/projects/{id}/push", s.push)
+	r.handle(http.MethodPost, "/projects/{id}/pull", s.pull)
+	r.handle(http.MethodPost, "/projects/{id}/rebase", s.rebase)
+	r.handle(http.MethodPost, "/projects/{id}/reset-to-server", s.resetToServer)
+	r.handle(http.MethodDelete, "/projects/{id}/versions/{version}", s.versionDelete)
 }
 
 // errorTable maps every error the handlers return to a status and a code:

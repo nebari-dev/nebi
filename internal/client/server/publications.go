@@ -44,7 +44,7 @@ func publishTargets(in []api.PublishTarget) ([]registry.PublishTarget, error) {
 //	@Failure		401	{object}	api.ErrorResponse
 //	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found: the project or the version"
-//	@Failure		409	{object}	api.ErrorResponse	"ambiguous_version: the prefix matches several versions"
+//	@Failure		409	{object}	api.ErrorResponse	"ambiguous_version: the prefix matches several versions; version_server_only: the version is on the server only, so pull it first"
 //	@Failure		422	{object}	api.ErrorResponse	"invalid_request: the prefix is shorter than 4 characters"
 //	@Router			/projects/{id}/versions/{ref}/publish-defaults [get]
 func (s *server) publishDefaults(w http.ResponseWriter, r *http.Request) error {
@@ -54,7 +54,7 @@ func (s *server) publishDefaults(w http.ResponseWriter, r *http.Request) error {
 	}
 	defaults, err := s.opts.Registries.PublishDefaults(r.Context(), id, r.PathValue("ref"))
 	if err != nil {
-		return err
+		return s.versionHere(r, id, r.PathValue("ref"), err)
 	}
 	writeJSON(w, http.StatusOK, apiconv.PublishDefaults(defaults))
 	return nil
@@ -76,7 +76,7 @@ func (s *server) publishDefaults(w http.ResponseWriter, r *http.Request) error {
 //	@Failure		401		{object}	api.ErrorResponse
 //	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found: the project, the version or a target's registry"
-//	@Failure		409		{object}	api.ErrorResponse	"ambiguous_version; reference_taken when another version's publication holds a target's reference; already_published when the version is published to a target's registry under another reference; project_busy, with the project_id and job_ids in details, while a job for the project is pending or running"
+//	@Failure		409		{object}	api.ErrorResponse	"ambiguous_version; reference_taken when another version's publication holds a target's reference; already_published when the version is published to a target's registry under another reference; project_busy, with the project_id and job_ids in details, while a job for the project is pending or running; version_server_only when the version is on the server only, so pull it first"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
 //	@Failure		422		{object}	api.ErrorResponse	"invalid_target when there is no target or a registry or reference is named twice; invalid_reference when a repository or tag breaks the OCI grammar; invalid_request when the prefix is shorter than 4 characters"
 //	@Router			/projects/{id}/versions/{ref}/publish [post]
@@ -95,7 +95,7 @@ func (s *server) publish(w http.ResponseWriter, r *http.Request) error {
 	}
 	j, err := s.opts.Registries.Publish(r.Context(), registry.PublishRequest{ProjectID: id, VersionID: r.PathValue("ref"), Targets: targets})
 	if err != nil {
-		return err
+		return s.versionHere(r, id, r.PathValue("ref"), err)
 	}
 	writeJSON(w, http.StatusAccepted, api.JobResponse{Job: apiconv.Job(*j, "")})
 	return nil

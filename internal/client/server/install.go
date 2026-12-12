@@ -24,7 +24,7 @@ import (
 //	@Failure		401		{object}	api.ErrorResponse
 //	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found: the project or the version"
-//	@Failure		409		{object}	api.ErrorResponse	"no_versions when no version_id is given and the project has none; project_busy, with project_id and job_ids in details, while a job for the project is pending or running; working_copy_modified, with the files in details, when pixi.toml or pixi.lock hold changes that are in no version and force is false; working_copy_missing when the project directory is gone; project_retired when the project is being deleted"
+//	@Failure		409		{object}	api.ErrorResponse	"no_versions when no version_id is given and the project has none; project_busy, with project_id and job_ids in details, while a job for the project is pending or running; working_copy_modified, with the files in details, when pixi.toml or pixi.lock hold changes that are in no version and force is false; working_copy_missing when the project directory is gone; project_retired when the project is being deleted; version_server_only when the version is on the server only, so pull it first"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
 //	@Failure		503		{object}	api.ErrorResponse	"runner_closed: the process is shutting down"
 //	@Router			/projects/{id}/install [post]
@@ -43,7 +43,7 @@ func (s *server) projectInstall(w http.ResponseWriter, r *http.Request) error {
 	}
 	j, err := s.opts.Service.InstallVersion(r.Context(), in)
 	if err != nil {
-		return err
+		return s.versionHere(r, id, req.VersionID, err)
 	}
 	writeJSON(w, http.StatusAccepted, api.JobResponse{Job: s.withName(r, *j)})
 	return nil

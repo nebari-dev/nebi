@@ -113,7 +113,22 @@ func testOptionsDB(t *testing.T, runnerOpts jobs.Options, pixi local.PixiRunner,
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn, err := sdkserver.New(sdkserver.Options{DB: db, Local: svc, Secrets: secretStore})
+	// The publications a push sends, from sdk/registry, as boot adapts
+	// them.
+	published := func(ctx context.Context, projectID uuid.UUID) ([]sdkserver.PublishedRef, error) {
+		pubs, err := regs.ListPublications(ctx, projectID)
+		if err != nil {
+			return nil, err
+		}
+		var out []sdkserver.PublishedRef
+		for _, p := range pubs {
+			if p.Status == registry.PublicationPublished {
+				out = append(out, sdkserver.PublishedRef{VersionID: p.VersionID, Host: p.Host, Repository: p.Repository, Tag: p.Tag, Digest: p.Digest})
+			}
+		}
+		return out, nil
+	}
+	conn, err := sdkserver.New(sdkserver.Options{DB: db, Local: svc, Secrets: secretStore, Publications: published})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,6 +15,8 @@ import (
 //
 //	@Summary		List the versions of a project
 //	@Description	Returns the project's versions in the order of the chain, newest first: the latest version, then the version it is recorded on, and so on back to the first version. Each comes with its tags (latest on the latest version), its origin and whether it is installed, without its pixi.toml and pixi.lock, which GET /projects/{id}/versions/{version}/pixi.toml and /pixi.lock serve.
+//	@Description
+//	@Description	On a project linked to the connected server, each version also carries its sync_state, whether it is the server's newest, the server's tags on it, the server's publication records of it, and who pushed it and when; and the versions that are on the server only are listed too, with sync_state server_only, no origin and no tags here: the unpushed versions first, then the server-only ones, then those both sides have. It is read from this machine's copy of the server's line and makes no server call.
 //	@Tags			versions
 //	@Produce		json
 //	@Security		SessionToken
@@ -29,18 +31,18 @@ func (s *server) versionList(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	list, err := s.opts.Service.ListVersions(r.Context(), id)
+	rows, err := s.opts.Server.ListVersions(r.Context(), id)
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, apiconv.VersionList(list))
+	writeJSON(w, http.StatusOK, apiconv.VersionSyncList(id, rows))
 	return nil
 }
 
 // versionGet godoc
 //
 //	@Summary		Get a version of a project
-//	@Description	Returns one version of the project, without its pixi.toml and pixi.lock: its full ID, base, content hash, origin, author, description, tags and whether it is installed. version is latest, a tag, a full version ID or a unique prefix of one, in that order, so a tag that looks like a prefix names its own version. A client that names a version by a tag, latest or a prefix reads its full ID here.
+//	@Description	Returns one version of the project, without its pixi.toml and pixi.lock: its full ID, base, content hash, origin, author, description, tags and whether it is installed. version is latest, a tag, a full version ID or a unique prefix of one, in that order, so a tag that looks like a prefix names its own version. A client that names a version by a tag, latest or a prefix reads its full ID here. On a project linked to the connected server, version also names a version that is on the server only, by a server tag, its ID or a prefix (latest is this machine's latest), and the version carries its sync state as in GET /projects/{id}/versions. No server call is made.
 //	@Tags			versions
 //	@Produce		json
 //	@Security		SessionToken
@@ -58,18 +60,18 @@ func (s *server) versionGet(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	v, err := s.opts.Service.GetVersion(r.Context(), id, r.PathValue("version"))
+	row, err := s.opts.Server.GetVersion(r.Context(), id, r.PathValue("version"))
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, apiconv.Version(v))
+	writeJSON(w, http.StatusOK, apiconv.VersionSync(id, row))
 	return nil
 }
 
 // versionManifest godoc
 //
 //	@Summary		Get the pixi.toml of a version
-//	@Description	Returns the version's pixi.toml as it was recorded. version names the version as for GET /projects/{id}/versions/{version}.
+//	@Description	Returns the version's pixi.toml as it was recorded. version names the version as for GET /projects/{id}/versions/{version}, so also one on the server only, whose file is read from this machine's copy of the server's line.
 //	@Tags			versions
 //	@Produce		plain
 //	@Security		SessionToken
@@ -79,7 +81,7 @@ func (s *server) versionGet(w http.ResponseWriter, r *http.Request) error {
 //	@Failure		401		{object}	api.ErrorResponse
 //	@Failure		403		{object}	api.ErrorResponse	"forbidden_host"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found: the project, or no version or tag matches version"
-//	@Failure		409		{object}	api.ErrorResponse	"ambiguous_version: the prefix matches several versions"
+//	@Failure		409		{object}	api.ErrorResponse	"ambiguous_version: the prefix matches several versions; files_not_fetched: a version on the server only whose files no refresh has fetched"
 //	@Failure		422		{object}	api.ErrorResponse	"invalid_request: the prefix is shorter than 4 characters"
 //	@Router			/projects/{id}/versions/{version}/pixi.toml [get]
 func (s *server) versionManifest(w http.ResponseWriter, r *http.Request) error {
@@ -89,7 +91,7 @@ func (s *server) versionManifest(w http.ResponseWriter, r *http.Request) error {
 // versionLock godoc
 //
 //	@Summary		Get the pixi.lock of a version
-//	@Description	Returns the version's pixi.lock as it was recorded. It can be several MB. version names the version as for GET /projects/{id}/versions/{version}.
+//	@Description	Returns the version's pixi.lock as it was recorded. It can be several MB. version names the version as for GET /projects/{id}/versions/{version}, so also one on the server only, whose file is read from this machine's copy of the server's line.
 //	@Tags			versions
 //	@Produce		plain
 //	@Security		SessionToken
@@ -99,7 +101,7 @@ func (s *server) versionManifest(w http.ResponseWriter, r *http.Request) error {
 //	@Failure		401		{object}	api.ErrorResponse
 //	@Failure		403		{object}	api.ErrorResponse	"forbidden_host"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found: the project, or no version or tag matches version"
-//	@Failure		409		{object}	api.ErrorResponse	"ambiguous_version: the prefix matches several versions"
+//	@Failure		409		{object}	api.ErrorResponse	"ambiguous_version: the prefix matches several versions; files_not_fetched: a version on the server only whose files no refresh has fetched"
 //	@Failure		422		{object}	api.ErrorResponse	"invalid_request: the prefix is shorter than 4 characters"
 //	@Router			/projects/{id}/versions/{version}/pixi.lock [get]
 func (s *server) versionLock(w http.ResponseWriter, r *http.Request) error {
@@ -112,9 +114,13 @@ func (s *server) versionFile(w http.ResponseWriter, r *http.Request, file local.
 	if err != nil {
 		return err
 	}
-	content, err := s.opts.Service.GetVersionFile(r.Context(), id, r.PathValue("version"), file)
+	f, err := s.opts.Server.GetVersionFiles(r.Context(), id, r.PathValue("version"))
 	if err != nil {
 		return err
+	}
+	content := f.Manifest
+	if file == local.FileLock {
+		content = f.Lock
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
@@ -142,7 +148,7 @@ func (s *server) versionFile(w http.ResponseWriter, r *http.Request, file local.
 //	@Failure		401		{object}	api.ErrorResponse
 //	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found: the project or the from version"
-//	@Failure		409		{object}	api.ErrorResponse	"older_base when the from version is not the latest, the new pixi.toml changes it and allow_older_base is false; tag_exists when a tag is on another version; working_copy_modified, with the files in details when they are known, when pixi.toml or pixi.lock hold changes that are in no version; working_copy_missing when the project directory or its pixi.toml is gone; project_retired when the project is being deleted"
+//	@Failure		409		{object}	api.ErrorResponse	"older_base when the from version is not the latest, the new pixi.toml changes it and allow_older_base is false; tag_exists when a tag is on another version; working_copy_modified, with the files in details when they are known, when pixi.toml or pixi.lock hold changes that are in no version; working_copy_missing when the project directory or its pixi.toml is gone; project_retired when the project is being deleted; version_server_only when the from version is on the server only, so pull it first"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
 //	@Failure		422		{object}	api.ErrorResponse	"invalid_request when from_version_id is missing; invalid_manifest when the pixi.toml does not parse or validate, or both spec and manifest are set; no_platform; invalid_tag"
 //	@Failure		503		{object}	api.ErrorResponse	"runner_closed: the process is shutting down"
@@ -162,7 +168,7 @@ func (s *server) versionCreate(w http.ResponseWriter, r *http.Request) error {
 		Description: req.Description, Tags: req.Tags, Install: req.Install,
 	})
 	if err != nil {
-		return err
+		return s.versionHere(r, id, req.FromVersionID, err)
 	}
 	s.writeCreatedVersion(w, r, id, res)
 	return nil
@@ -292,7 +298,7 @@ func (s *server) tagGet(w http.ResponseWriter, r *http.Request) error {
 //	@Failure		401		{object}	api.ErrorResponse
 //	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found: the project or the version"
-//	@Failure		409		{object}	api.ErrorResponse	"tag_exists: the tag is on another version and move is false"
+//	@Failure		409		{object}	api.ErrorResponse	"tag_exists: the tag is on another version and move is false; version_server_only: the version is on the server only, so pull it first"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
 //	@Failure		422		{object}	api.ErrorResponse	"invalid_tag: the name breaks the tag grammar or is reserved; invalid_request: version_id is missing"
 //	@Router			/projects/{id}/tags/{tag} [put]
@@ -309,7 +315,7 @@ func (s *server) tagSet(w http.ResponseWriter, r *http.Request) error {
 		ProjectID: id, Name: r.PathValue("tag"), VersionID: req.VersionID, Move: req.Move,
 	})
 	if err != nil {
-		return err
+		return s.versionHere(r, id, req.VersionID, err)
 	}
 	writeJSON(w, http.StatusOK, api.ProjectTag{Name: t.Name, VersionID: t.VersionID})
 	return nil

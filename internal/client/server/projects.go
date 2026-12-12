@@ -91,7 +91,7 @@ func (s *server) projectCreate(w http.ResponseWriter, r *http.Request) error {
 // projectList godoc
 //
 //	@Summary		List projects
-//	@Description	Returns every local project, ordered by name. Sizes come from a cache that is refreshed in the background, so a project's first listing has no size.
+//	@Description	Returns every local project, ordered by name. Sizes come from a cache that is refreshed in the background, so a project's first listing has no size. Each project carries its sync_state relative to the connected server, read from this machine's copy of the server's line: the list makes no server call.
 //	@Tags			projects
 //	@Produce		json
 //	@Security		SessionToken
@@ -104,9 +104,20 @@ func (s *server) projectList(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	ids := make([]uuid.UUID, len(projects))
+	for i, p := range projects {
+		ids[i] = p.ID
+	}
+	states, err := s.syncStates(r, ids)
+	if err != nil {
+		return err
+	}
 	out := api.ProjectList{Projects: make([]api.ProjectSummary, len(projects))}
 	for i, p := range projects {
 		out.Projects[i] = apiconv.ProjectSummary(p)
+		if state, ok := states[p.ID]; ok {
+			out.Projects[i].SyncState = state
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 	return nil
@@ -115,7 +126,7 @@ func (s *server) projectList(w http.ResponseWriter, r *http.Request) error {
 // projectGet godoc
 //
 //	@Summary		Get a project
-//	@Description	Returns one project with everything the list shows, and its version count.
+//	@Description	Returns one project with everything the list shows, its sync_state included, and its version count.
 //	@Tags			projects
 //	@Produce		json
 //	@Security		SessionToken
@@ -134,7 +145,13 @@ func (s *server) projectGet(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, apiconv.ProjectDetail(p))
+	out := apiconv.ProjectDetail(p)
+	state, err := s.opts.Server.ProjectState(r.Context(), id)
+	if err != nil {
+		return err
+	}
+	out.SyncState = string(state)
+	writeJSON(w, http.StatusOK, out)
 	return nil
 }
 

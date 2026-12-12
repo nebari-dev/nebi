@@ -721,7 +721,10 @@ func (fs *fakeServer) setTagOp(_ context.Context, req apigen.SetTagRequestObject
 	}
 	cur, has := p.tags[req.Tag]
 	if has && cur.VersionID == req.Body.VersionID {
-		return apigen.SetTag200JSONResponse{Name: cur.Name, VersionID: cur.VersionID, UpdatedBy: cur.UpdatedBy, UpdatedAt: cur.UpdatedAt}, nil
+		// A write that changes nothing: the tag as it was, with the version
+		// it is on as the previous one, as the server answers it.
+		prev := cur.VersionID
+		return apigen.SetTag200JSONResponse{Name: cur.Name, VersionID: cur.VersionID, UpdatedBy: cur.UpdatedBy, UpdatedAt: cur.UpdatedAt, PreviousVersionID: &prev}, nil
 	}
 	if !req.Body.Overwrite {
 		var where *string

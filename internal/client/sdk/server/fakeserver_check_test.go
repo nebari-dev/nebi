@@ -96,6 +96,22 @@ func TestFakeServerKeepsTheSpecRules(t *testing.T) {
 	h.fake.viewOnly(serverID, false)
 	tresp, err = setTag("stable", v1.ID)
 	expect("an editor sets a tag", 0, "", tresp, err)
+
+	// A TagWriteResult: the tag, whether the write changed it, and where it
+	// was before, which is the tag's own version when nothing changed.
+	if got := tresp.JSON200; got == nil || !got.Changed || got.PreviousVersionID != nil || got.Name != "stable" || got.VersionID != v1.ID {
+		t.Errorf("a tag set: %+v", got)
+	}
+	tresp, err = c.api.SetTagWithResponse(ctx, serverID, "stable", serverapi.SetTagJSONRequestBody{VersionID: v1.ID})
+	expect("the same tag write again", 0, "", tresp, err)
+	if got := tresp.JSON200; got == nil || got.Changed || got.PreviousVersionID == nil || *got.PreviousVersionID != v1.ID {
+		t.Errorf("a tag write that changes nothing: %+v", got)
+	}
+	tresp, err = c.api.SetTagWithResponse(ctx, serverID, "stable", serverapi.SetTagJSONRequestBody{VersionID: v2.ID, ExpectedVersionID: &v1.ID})
+	expect("a tag move", 0, "", tresp, err)
+	if got := tresp.JSON200; got == nil || !got.Changed || got.PreviousVersionID == nil || *got.PreviousVersionID != v1.ID || got.VersionID != v2.ID {
+		t.Errorf("a tag move: %+v", got)
+	}
 }
 
 // TestFakeServerAnswersTheContract: the fake server answers in the forms

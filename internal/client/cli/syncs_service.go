@@ -126,32 +126,24 @@ func (s *service) ResetToServer(ctx context.Context, projectID uuid.UUID, req ap
 // DeleteVersion resolves ref and deletes the version, as DELETE
 // /projects/{id}/versions/{version} does.
 func (s *service) DeleteVersion(ctx context.Context, projectID uuid.UUID, ref string, forgetPublications bool) error {
-	v, err := s.sdk.ResolveVersion(ctx, projectID, ref)
+	versionID, err := s.versionHere(ctx, projectID, ref)
 	if err != nil {
-		return s.versionHere(ctx, projectID, ref, err)
+		return err
 	}
 
-	return s.sdk.DeleteVersion(ctx, local.DeleteVersionRequest{ProjectID: projectID, VersionID: v.ID, ForgetPublications: forgetPublications})
+	return s.sdk.DeleteVersion(ctx, local.DeleteVersionRequest{ProjectID: projectID, VersionID: versionID, ForgetPublications: forgetPublications})
 }
 
-// versionHere is the client API's versionHere: err, or, when err is
-// local.ErrNotFound and ref names a version on the server only, the error
-// that says so.
-func (s *service) versionHere(ctx context.Context, projectID uuid.UUID, ref string, err error) error {
-	if ref == "" || !errors.Is(err, local.ErrNotFound) {
-		return err
+// versionHere is the client API's versionHere: ref resolved to a full ID
+// among the versions here and on the server, a version on the server only
+// refused.
+func (s *service) versionHere(ctx context.Context, projectID uuid.UUID, ref string) (string, error) {
+	conn, err := s.serverSDK()
+	if err != nil {
+		return "", err
 	}
 
-	conn, connErr := s.serverSDK()
-	if connErr != nil {
-		return err
-	}
-
-	if so := conn.CheckHere(ctx, projectID, ref); so != nil {
-		return so
-	}
-
-	return err
+	return conn.ResolveHere(ctx, projectID, ref)
 }
 
 // syncState is the project's sync state, as GET /projects and GET

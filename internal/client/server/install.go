@@ -43,7 +43,7 @@ func (s *server) projectInstall(w http.ResponseWriter, r *http.Request) error {
 	}
 	j, err := s.opts.Service.InstallVersion(r.Context(), in)
 	if err != nil {
-		return s.versionHere(r, id, req.VersionID, err)
+		return s.idHere(r, id, req.VersionID, err)
 	}
 	writeJSON(w, http.StatusAccepted, api.JobResponse{Job: s.withName(r, *j)})
 	return nil

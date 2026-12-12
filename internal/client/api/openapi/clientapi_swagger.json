@@ -5841,7 +5841,7 @@
                     "example": "data-science"
                 },
                 "version_id": {
-                    "description": "VersionID is the version to push, with every unpushed version it is\nbased on: latest, a tag, a full version ID or a unique prefix of one.\nEmpty means the newest version here.",
+                    "description": "VersionID is the version to push, with every unpushed version it is\nbased on: latest, a tag, a full version ID or a unique prefix of one,\nresolved among the versions here and on the server as GET\n/projects/{id}/versions/{version} resolves it; one on the server only\nis refused with version_server_only. Empty means the newest version\nhere.",
                     "type": "string",
                     "example": "latest"
                 }

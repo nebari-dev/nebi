@@ -311,8 +311,6 @@ func resolveHere(ctx context.Context, s installs, p api.ProjectSummary, projectI
 	return v, nil
 }
 
-// finishJob waits for a job a sync command started, prints it as JSON
-// with outputJSON, and returns it.
 // jsonRule is the --json paragraph of the help of push, pull and rebase.
 func jsonRule(what string) string {
 	return fmt.Sprintf(`With --json, stdout carries exactly one JSON value when the command succeeds:
@@ -338,6 +336,8 @@ func nothingToDo(outputJSON bool, what, message string) error {
 	return nil
 }
 
+// finishJob waits for a job a sync command started, prints it as JSON
+// with outputJSON when it completed, and returns it.
 func finishJob(c *syncSession, job api.Job, outputJSON bool) (jobs.Job, error) {
 	// Wait before the handle is closed: on the in-process path the job
 	// runs in this process's runner.

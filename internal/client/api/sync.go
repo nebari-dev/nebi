@@ -195,8 +195,11 @@ type ServerPublication struct {
 // /projects/{id}/push/check.
 type PushRequest struct {
 	// VersionID is the version to push, with every unpushed version it is
-	// based on: latest, a tag, a full version ID or a unique prefix of one.
-	// Empty means the newest version here.
+	// based on: latest, a tag, a full version ID or a unique prefix of one,
+	// resolved among the versions here and on the server as GET
+	// /projects/{id}/versions/{version} resolves it; one on the server only
+	// is refused with version_server_only. Empty means the newest version
+	// here.
 	VersionID string `json:"version_id,omitempty" example:"latest"`
 	// ServerName names the server project a first push creates. Empty
 	// means the local project's name. On a linked project it must be empty

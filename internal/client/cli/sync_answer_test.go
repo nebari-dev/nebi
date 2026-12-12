@@ -748,3 +748,49 @@ func TestPullVersionNotFound(t *testing.T) {
 		}
 	})
 }
+
+// TestVersionRefOverBothSets: a command that names a version by a prefix
+// resolves it among the versions here and on the server, also in process,
+// so a prefix of a version here and of one on the server only is
+// ambiguous.
+func TestVersionRefOverBothSets(t *testing.T) {
+	eachPath(t, func(t *testing.T, k *syncKit) {
+		a := k.machine("a", "alice")
+		k.mustRunOn(a,
+			[]string{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"},
+			[]string{"push", "demo"},
+			[]string{"project", "version", "create", "demo", "--from", "latest", "--manifest", k.manifest("numpy", "python >=3.12", "numpy >=2"), "-m", "mine"},
+		)
+		coretest.AddUser(t, k.srv.DB, "bob")
+		k.share("demo", "bob", core.RoleEdit)
+		k.pushAs("demo", "bob", "bob", "theirs")
+		k.mustRunOn(a, []string{"status", "demo"})
+
+		var mine string
+		k.offline(a, func(s *service) {
+			p, id, err := projectArg(k.t.Context(), s, []string{"demo"})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			mine = *p.LatestVersionID
+
+			var link sdkserver.ProjectLink
+			if err := s.db.Where("project_id = ?", id).First(&link).Error; err != nil {
+				t.Fatal(err)
+			}
+
+			twin := mine[:8] + strings.Repeat("0", len(mine)-8)
+			res := s.db.Model(&sdkserver.ServerVersion{}).Where("link_id = ? AND id <> ? AND id NOT IN (?)", link.ID, mine,
+				s.db.Model(&sdkserver.ServerVersion{}).Select("base_version_id").Where("link_id = ? AND base_version_id IS NOT NULL", link.ID)).Update("id", twin)
+			if res.Error != nil || res.RowsAffected != 1 {
+				t.Fatalf("twin: %v %d", res.Error, res.RowsAffected)
+			}
+		})
+
+		r := k.run(a, false, "", "unpublish", "demo", "--version", mine[:8], "--registry", "none")
+		if r.exit != 1 || !strings.Contains(r.err, "matches more than one version here or on the server") {
+			t.Fatalf("unpublish: %+v", r)
+		}
+	})
+}

@@ -168,7 +168,7 @@ func (s *server) versionCreate(w http.ResponseWriter, r *http.Request) error {
 		Description: req.Description, Tags: req.Tags, Install: req.Install,
 	})
 	if err != nil {
-		return s.versionHere(r, id, req.FromVersionID, err)
+		return s.idHere(r, id, req.FromVersionID, err)
 	}
 	s.writeCreatedVersion(w, r, id, res)
 	return nil
@@ -315,7 +315,7 @@ func (s *server) tagSet(w http.ResponseWriter, r *http.Request) error {
 		ProjectID: id, Name: r.PathValue("tag"), VersionID: req.VersionID, Move: req.Move,
 	})
 	if err != nil {
-		return s.versionHere(r, id, req.VersionID, err)
+		return s.idHere(r, id, req.VersionID, err)
 	}
 	writeJSON(w, http.StatusOK, api.ProjectTag{Name: t.Name, VersionID: t.VersionID})
 	return nil

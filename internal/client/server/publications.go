@@ -52,9 +52,13 @@ func (s *server) publishDefaults(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	defaults, err := s.opts.Registries.PublishDefaults(r.Context(), id, r.PathValue("ref"))
+	versionID, err := s.versionHere(r, id, r.PathValue("ref"))
 	if err != nil {
-		return s.versionHere(r, id, r.PathValue("ref"), err)
+		return err
+	}
+	defaults, err := s.opts.Registries.PublishDefaults(r.Context(), id, versionID)
+	if err != nil {
+		return err
 	}
 	writeJSON(w, http.StatusOK, apiconv.PublishDefaults(defaults))
 	return nil
@@ -93,9 +97,13 @@ func (s *server) publish(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	j, err := s.opts.Registries.Publish(r.Context(), registry.PublishRequest{ProjectID: id, VersionID: r.PathValue("ref"), Targets: targets})
+	versionID, err := s.versionHere(r, id, r.PathValue("ref"))
 	if err != nil {
-		return s.versionHere(r, id, r.PathValue("ref"), err)
+		return err
+	}
+	j, err := s.opts.Registries.Publish(r.Context(), registry.PublishRequest{ProjectID: id, VersionID: versionID, Targets: targets})
+	if err != nil {
+		return err
 	}
 	writeJSON(w, http.StatusAccepted, api.JobResponse{Job: apiconv.Job(*j, "")})
 	return nil

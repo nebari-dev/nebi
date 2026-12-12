@@ -20,15 +20,27 @@ import (
 // apiconv, which gives a failed push, pull, rebase or reset job the same
 // code and details.
 
-// versionHere returns err, or, when err is local.ErrNotFound and ref names
-// a version of the project that is on the server only, the
-// *sdkserver.VersionServerOnlyError that says so: the route needs the
-// version on this machine, and the client is told to pull it.
-func (s *server) versionHere(r *http.Request, projectID uuid.UUID, ref string, err error) error {
-	if ref == "" || !errors.Is(err, local.ErrNotFound) {
+// versionHere resolves ref, the version reference of a route that needs
+// the version on this machine, to its full ID, among the versions here and
+// those on the server as GET /projects/{id}/versions/{version} resolves
+// it: a version on the server only is refused with version_server_only,
+// and a prefix of one version here and one on the server only is
+// ambiguous_version. An empty ref stays empty, for the route's default.
+func (s *server) versionHere(r *http.Request, projectID uuid.UUID, ref string) (string, error) {
+	if ref == "" {
+		return "", nil
+	}
+	return s.opts.Server.ResolveHere(r.Context(), projectID, ref)
+}
+
+// idHere returns err, or, when err is local.ErrNotFound and versionID, the
+// full version ID a route takes, names a version of the project that is on
+// the server only, the *sdkserver.VersionServerOnlyError that says so.
+func (s *server) idHere(r *http.Request, projectID uuid.UUID, versionID string, err error) error {
+	if versionID == "" || !errors.Is(err, local.ErrNotFound) {
 		return err
 	}
-	if so := s.opts.Server.CheckHere(r.Context(), projectID, ref); so != nil {
+	if so := s.opts.Server.CheckHere(r.Context(), projectID, versionID); so != nil {
 		return so
 	}
 	return err
@@ -157,7 +169,7 @@ func (s *server) pushCheck(w http.ResponseWriter, r *http.Request) error {
 	}
 	check, err := s.opts.Server.CheckPush(r.Context(), pushRequest(id, req))
 	if err != nil {
-		return s.versionHere(r, id, req.VersionID, err)
+		return err
 	}
 	writeJSON(w, http.StatusOK, apiconv.PushCheck(check))
 	return nil
@@ -194,7 +206,7 @@ func (s *server) push(w http.ResponseWriter, r *http.Request) error {
 	}
 	j, err := s.opts.Server.Push(r.Context(), pushRequest(id, req))
 	if err != nil {
-		return s.versionHere(r, id, req.VersionID, err)
+		return err
 	}
 	writeJSON(w, http.StatusAccepted, api.JobResponse{Job: s.withName(r, *j)})
 	return nil
@@ -332,12 +344,11 @@ func (s *server) versionDelete(w http.ResponseWriter, r *http.Request) error {
 			return invalidParameter("forget_publications", raw, "not a boolean")
 		}
 	}
-	ref := r.PathValue("version")
-	v, err := s.opts.Service.ResolveVersion(r.Context(), id, ref)
+	versionID, err := s.versionHere(r, id, r.PathValue("version"))
 	if err != nil {
-		return s.versionHere(r, id, ref, err)
+		return err
 	}
-	if err := s.opts.Service.DeleteVersion(r.Context(), local.DeleteVersionRequest{ProjectID: id, VersionID: v.ID, ForgetPublications: forget}); err != nil {
+	if err := s.opts.Service.DeleteVersion(r.Context(), local.DeleteVersionRequest{ProjectID: id, VersionID: versionID, ForgetPublications: forget}); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)

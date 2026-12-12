@@ -618,3 +618,52 @@ func deleteServerProject(t *testing.T, srv *servertest.Server, serverProjectID, 
 		t.Fatalf("deleting the server project: %d %s", resp.StatusCode, body)
 	}
 }
+
+// TestVersionRefsResolveOverBothSets: a route that takes a version
+// reference resolves it among the versions here and on the server, as
+// GET /projects/{id}/versions/{version} does, before it refuses one on the
+// server only: a prefix of a version here and of one on the server only is
+// ambiguous, never the one here.
+func TestVersionRefsResolveOverBothSets(t *testing.T) {
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		srv := startSyncServer(t, d)
+		alice := newMachine(t, srv, "alice")
+		bob := newMachine(t, srv, "bob")
+		id, _ := alice.createProject("demo")
+		p := "/projects/" + id.String()
+		alice.jobOK("first push", http.MethodPost, p+"/push", `{"server_name":"demo"}`)
+		serverID := alice.sync(id).Link.ServerProjectID
+
+		shareWith(t, srv, serverID, "bob", core.RoleEdit)
+		bid := bob.importFrom(serverID, "demo")
+		b2 := bob.createVersion(bid, "demo", "seaborn >=0.13")
+		bob.jobOK("bob's push", http.MethodPost, "/projects/"+bid.String()+"/push", "{}")
+		a2 := alice.createVersion(id, "demo", "numpy >=2")
+		ps := alice.refresh(id)
+
+		// The copy of bob's version gets an ID that starts as a2's: two
+		// real IDs are unlikely to share a prefix.
+		twin := a2[:8] + strings.Repeat("0", len(a2)-8)
+		if err := alice.db.Model(&sdkserver.ServerVersion{}).Where("link_id = ? AND id = ?", ps.Link.ID, b2).Update("id", twin).Error; err != nil {
+			t.Fatal(err)
+		}
+
+		for what, rec := range map[string]*httptest.ResponseRecorder{
+			"version":  alice.send(http.MethodGet, p+"/versions/"+a2[:8], ""),
+			"delete":   alice.send(http.MethodDelete, p+"/versions/"+a2[:8]+"?forget_publications=true", ""),
+			"check":    alice.send(http.MethodPost, p+"/push/check", fmt.Sprintf(`{"version_id":%q}`, a2[:8])),
+			"push":     alice.send(http.MethodPost, p+"/push", fmt.Sprintf(`{"version_id":%q}`, a2[:8])),
+			"defaults": alice.send(http.MethodGet, p+"/versions/"+a2[:8]+"/publish-defaults", ""),
+		} {
+			alice.wantError(what, rec, http.StatusConflict, api.CodeAmbiguousVersion)
+		}
+		if list := alice.versions(id); list[0].ID != a2 {
+			t.Fatalf("a2 was deleted: %+v", list)
+		}
+
+		// The full ID names the version here.
+		if rec := alice.send(http.MethodDelete, p+"/versions/"+a2, ""); rec.Code != http.StatusNoContent {
+			t.Fatalf("delete by ID: %d %s", rec.Code, rec.Body)
+		}
+	})
+}

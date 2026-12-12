@@ -5,10 +5,10 @@
 // are linked to (https://github.com/nebari-dev/nebi/issues/733): the links,
 // the copy of each server's line with its tags and publication records,
 // the refresh that updates the copy, and the sync state and tag state
-// computed from it (link.go, refresh.go, sync.go), and the push of a
-// project's versions, tags and publication records (push.go). Later parts
-// add the copy of the server project list, import from a server, and pull
-// and rebase.
+// computed from it (link.go, refresh.go, sync.go), the push of a
+// project's versions, tags and publication records (push.go), and the copy
+// of the server project list (projects.go). Later parts add import from a
+// server, and pull and rebase.
 //
 // Every call to a nebi server goes through the client generated from
 // internal/server/api/openapi.yaml, in the subpackage serverapi, over an
@@ -103,10 +103,11 @@ func (c *Connection) SignedInAs() string {
 	return c.Username
 }
 
-// Migrate creates the tables of the connection, the links and the copies
-// of the servers' lines when they are missing. It is idempotent.
+// Migrate creates the tables of the connection, the copy of the server
+// project list, the links and the copies of the servers' lines when they
+// are missing. It is idempotent.
 func Migrate(db *gorm.DB) error {
-	for _, model := range []any{&Connection{}, &ProjectLink{}, &ServerVersion{}, &ServerTag{}, &ServerPublication{}} {
+	for _, model := range []any{&Connection{}, &ServerProject{}, &ProjectLink{}, &ServerVersion{}, &ServerTag{}, &ServerPublication{}} {
 		if db.Migrator().HasTable(model) {
 			continue
 		}
@@ -232,10 +233,11 @@ type Service struct {
 	signInMu sync.Mutex
 	signIn   *pendingSignIn
 
-	// The two seams of the server project list, a later part of
-	// https://github.com/nebari-dev/nebi/issues/734. New sets them to the
-	// methods emptyProjectCopy and refreshProjectsAfterConnect, which that
-	// part fills in; they are fields only so tests can see when they run.
+	// The two seams of the server project list (projects.go): the
+	// connection empties the copy in the transaction that replaces or
+	// removes it, and a connect and a first push refresh it. New sets them
+	// to the methods emptyProjectCopy and refreshProjectsAfterConnect; they
+	// are fields only so tests can see when they run.
 	emptyProjects   func(tx *gorm.DB) error
 	refreshProjects func(ctx context.Context) error
 
@@ -371,27 +373,3 @@ func (m ctxMutex) unlock() { <-m }
 // SecretStoreKind is the Kind of the secret store the tokens are kept in,
 // which GET /api/v1/server reports as secret_store.
 func (s *Service) SecretStoreKind() string { return s.secrets.Kind() }
-
-// emptyProjectCopy empties this machine's copy of the server project list
-// (client_server_projects). It runs inside tx, the transaction that
-// replaces or deletes the connection, so the copy never outlives the
-// connection it was read through: the list belongs to one user on one
-// server (assumption 37 of https://github.com/nebari-dev/nebi/issues/734).
-//
-// The copy is a later part of that issue, which fills this in. The
-// connection's ProjectsSyncedAt goes with the row it is on.
-func (s *Service) emptyProjectCopy(tx *gorm.DB) error {
-	_ = tx
-	return nil
-}
-
-// refreshProjectsAfterConnect refreshes the copy of the server project
-// list after a successful Connect or sign-in, which then succeeds whatever
-// this returns.
-//
-// The list is a later part of https://github.com/nebari-dev/nebi/issues/734,
-// which fills this in with RefreshServerProjects.
-func (s *Service) refreshProjectsAfterConnect(ctx context.Context) error {
-	_ = ctx
-	return nil
-}

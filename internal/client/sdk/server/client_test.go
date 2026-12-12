@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -289,6 +290,9 @@ func TestPublicRouteLeavesAuthExpired(t *testing.T) {
 	h := newHarness(t)
 	ctx := ctxT(t)
 	ts := newTestServerAt(t, apigen.AuthTypeOIDC, "/team")
+	// The test sets AuthExpired behind the service's back, so the service
+	// must not have used the connection yet: no refresh of the list.
+	h.svc.refreshProjects = func(context.Context) error { return nil }
 	if _, err := h.svc.Connect(ctx, ConnectRequest{URL: ts.URL() + "/team", Token: ts.idp.Token(alice)}); err != nil {
 		t.Fatal(err)
 	}
@@ -354,8 +358,11 @@ func TestTokenConnection401Expires(t *testing.T) {
 	_, err = h.svc.Verify(ctx)
 	mustErr(t, err, ErrAuthExpired)
 
-	// A 2xx clears it.
+	// A 2xx clears it. The test sets AuthExpired behind the service's
+	// back, so the service must not have used the new connection yet: no
+	// refresh of the list.
 	ts.answer(nil)
+	h.svc.refreshProjects = func(context.Context) error { return nil }
 	if _, err := h.svc.Connect(ctx, ConnectRequest{URL: ts.URL(), Token: ts.idp.Token(alice)}); err != nil {
 		t.Fatal(err)
 	}

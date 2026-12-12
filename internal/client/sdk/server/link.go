@@ -265,9 +265,12 @@ type newLink struct {
 }
 
 // createLink records a link of a local project to a server project, with
-// an empty copy of the line, in tx. A first push and an import call it in
-// the transaction that records what they read from the server, and then
-// fill the copy with applyLine, replaceTags and replacePublications.
+// an empty copy of the line, in tx. A first push calls it in a transaction
+// of its own, which records with it the publication records that went with
+// the first version, and fills the copy with a refresh afterwards. An
+// import is to call it in the transaction that records the server
+// project's line, and fill the copy there with applyLine, replaceTags and
+// replacePublications.
 //
 // It returns local.ErrNotFound when the project does not exist, and
 // errLinkExists when the project already has a link to that URL: a

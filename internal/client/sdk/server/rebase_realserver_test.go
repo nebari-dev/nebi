@@ -155,7 +155,7 @@ func TestRealServerResetCancelledKeepsTheServerTags(t *testing.T) {
 			t.Fatalf("tags here after the cancelled reset %v, want stable on v1", got)
 		}
 
-		if end := h.svc.runRound(ctxT(t)); end != roundDone {
+		if end, _ := h.svc.runRound(ctxT(t)); end != roundDone {
 			t.Fatalf("round ended %v", end)
 		}
 		h.waitPulls(p.ID, 1)

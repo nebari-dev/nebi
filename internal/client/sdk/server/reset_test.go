@@ -544,7 +544,7 @@ func TestResetInterruptedKeepsTheServerTags(t *testing.T) {
 			}
 
 			// The automatic pull, then a manual pull, then a push.
-			if end := h.svc.runRound(ctxT(t)); end != roundDone {
+			if end, _ := h.svc.runRound(ctxT(t)); end != roundDone {
 				t.Fatalf("round ended %v", end)
 			}
 			if c.diverged {

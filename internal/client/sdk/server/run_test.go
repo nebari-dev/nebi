@@ -692,3 +692,149 @@ func TestRunOnce(t *testing.T) {
 		t.Fatalf("Run without Local = %v, want errNoLocal", err)
 	}
 }
+
+// A server that answers and fails slows Run down as an unreachable one
+// does: a 500 on everything, and an answer the spec rules out, double the
+// wait up to 16 minutes, and the connection is not marked unreachable. The
+// next round that refreshes a project waits a minute again, and pulls.
+func TestRunFailingServerBacksOff(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		answer http.HandlerFunc
+	}{
+		{"500 on everything", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+		}},
+		{"an answer outside the spec", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[1, 2, 3]`))
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			h := newPullHarness(t)
+			var serverIDs []string
+			var ps []*local.Project
+			for i := range 3 {
+				p, _, serverID := h.linkedProject(fmt.Sprintf("p%d", i), "python >=3.12")
+				ps, serverIDs = append(ps, p), append(serverIDs, serverID)
+			}
+			v2 := h.fake.commit(serverIDs[0], testManifest("p0", "python >=3.12", "numpy >=2"), "")
+			h.ts.answer(c.answer)
+
+			rt, _ := h.startRun()
+			w := rt.next()
+			var waits []time.Duration
+			for range 5 {
+				waits = append(waits, w.d)
+				w = rt.tick(w)
+			}
+			if want := []time.Duration{2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 16 * time.Minute, 16 * time.Minute}; !reflect.DeepEqual(waits, want) {
+				t.Fatalf("waits %v, want %v", waits, want)
+			}
+			if conn := h.row(); conn.UnreachableSince != nil {
+				t.Fatalf("a failing server marked the connection unreachable: %s", describe(&conn))
+			}
+			for _, p := range ps {
+				if got := h.jobsOf(p.ID, jobs.TypePull); len(got) != 0 || h.linkOf(p.ID).Status != linkOK {
+					t.Fatalf("a failing server got %d pull jobs, link %s", len(got), h.linkOf(p.ID).Status)
+				}
+			}
+
+			h.ts.answer(nil)
+			if w = rt.tick(w); w.d != time.Minute {
+				t.Fatalf("Run waits %s after the server served the round, want a minute", w.d)
+			}
+			h.waitPulls(ps[0].ID, 1)
+			if got := h.chainIDs(ps[0].ID); got[0] != v2.ID {
+				t.Fatalf("versions here %v", got)
+			}
+		})
+	}
+}
+
+// A 429 stops the round at once, and the wait before the next is at least
+// its Retry-After, in seconds or as a date, up to 16 minutes, and doubles
+// as for an unreachable server without one. The round after it that the
+// server serves waits a minute again.
+func TestRunTooManyRequests(t *testing.T) {
+	t.Parallel()
+	h := newPullHarness(t)
+	var ps []*local.Project
+	for i := range 3 {
+		p, _, _ := h.linkedProject(fmt.Sprintf("p%d", i), "python >=3.12")
+		ps = append(ps, p)
+	}
+	var retryAfter atomic.Value
+	retryAfter.Store("600")
+	h.ts.answer(func(w http.ResponseWriter, _ *http.Request) {
+		if v := retryAfter.Load().(string); v != "" {
+			w.Header().Set("Retry-After", v)
+		}
+		w.WriteHeader(http.StatusTooManyRequests)
+	})
+	h.net.reset()
+
+	rt, _ := h.startRun()
+	w := rt.next()
+	if w.d != 10*time.Minute {
+		t.Fatalf("Run waits %s after Retry-After: 600, want 10 minutes", w.d)
+	}
+	if n := h.net.count(h.ts.host(), ""); n != 1 {
+		t.Fatalf("the round made %d requests after a 429, want 1", n)
+	}
+	for _, c := range []struct {
+		retryAfter string
+		want       time.Duration
+	}{
+		{"", 16 * time.Minute},
+		{"7200", 16 * time.Minute},
+		{h.clock.Now().Add(5 * time.Minute).UTC().Format(http.TimeFormat), 16 * time.Minute},
+	} {
+		retryAfter.Store(c.retryAfter)
+		if w = rt.tick(w); w.d != c.want {
+			t.Fatalf("Run waits %s after Retry-After %q, want %s", w.d, c.retryAfter, c.want)
+		}
+	}
+	if conn := h.row(); conn.UnreachableSince != nil {
+		t.Fatalf("a 429 marked the connection unreachable: %s", describe(&conn))
+	}
+
+	h.ts.answer(nil)
+	if w = rt.tick(w); w.d != time.Minute {
+		t.Fatalf("Run waits %s after the server served the round, want a minute", w.d)
+	}
+	retryAfter.Store(h.clock.Now().Add(5 * time.Minute).UTC().Format(http.TimeFormat))
+	h.ts.answer(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", retryAfter.Load().(string))
+		w.WriteHeader(http.StatusTooManyRequests)
+	})
+	if w = rt.tick(w); w.d != 5*time.Minute {
+		t.Fatalf("Run waits %s after a Retry-After date five minutes ahead, want 5 minutes", w.d)
+	}
+}
+
+// Refreshes that fail for one project each, gone, denied or with a version
+// this machine rejects, slow nothing down, even when every refresh of the
+// round fails so.
+func TestRunProjectFailuresDoNotBackOff(t *testing.T) {
+	t.Parallel()
+	h := newPullHarness(t)
+	_, _, gone := h.linkedProject("gone", "python >=3.12")
+	_, _, denied := h.linkedProject("denied", "python >=3.12")
+	_, _, rejected := h.linkedProject("rejected", "python >=3.12")
+	h.fake.deleteProject(gone)
+	h.fake.deny(denied, true)
+	h.fake.commit(rejected, testManifest("rejected", "python >=3.12", "numpy >=2"), "")
+	h.fake.setTamper(func(v *apigen.VersionWithFiles) { v.Lock += "\n# tampered" })
+
+	rt, _ := h.startRun()
+	w := rt.next()
+	if w.d != time.Minute {
+		t.Fatalf("Run waits %s after a round of project failures, want a minute", w.d)
+	}
+	if w = rt.tick(w); w.d != time.Minute {
+		t.Fatalf("Run waits %s after a round whose one refresh was rejected, want a minute", w.d)
+	}
+}

@@ -290,6 +290,9 @@ func (d *doer) Do(req *http.Request) (*http.Response, error) {
 		}
 	}
 	d.answered(ctx, req, resp.StatusCode)
+	if resp.StatusCode == http.StatusTooManyRequests {
+		noteRetryAfter(ctx, resp.Header.Get("Retry-After"), d.s.now())
+	}
 	return d.limit(resp), nil
 }
 

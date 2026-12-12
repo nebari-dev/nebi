@@ -508,8 +508,8 @@ func runImportFromServer(ctx context.Context, s handle, arg string, req sdkserve
 		what = fmt.Sprintf("version %q", terminalSafe(req.Version))
 	}
 
-	fmt.Fprintf(os.Stderr, "Importing server project %s (%d versions, with %s in the directory) as project %q at %s\n",
-		terminalSafe(sp.Name), sp.VersionCount, what, p.Name, p.Path)
+	fmt.Fprintf(os.Stderr, "Importing server project %s (%s, with %s in the directory) as project %q at %s\n",
+		terminalSafe(sp.Name), countVersions(sp.VersionCount), what, p.Name, p.Path)
 
 	// Wait before s.close: closing the runner cancels running jobs.
 	final, err := waitForJob(ctx, s, job)

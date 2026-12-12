@@ -834,3 +834,22 @@ func TestRecordChanges(t *testing.T) {
 		}
 	}
 }
+
+// TestImportCountsOneVersion: importing a server project with one
+// version says "1 version".
+func TestImportCountsOneVersion(t *testing.T) {
+	eachPath(t, func(t *testing.T, k *syncKit) {
+		a := k.machine("a", "alice")
+		k.mustRunOn(a,
+			[]string{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"},
+			[]string{"push", "demo"},
+		)
+		b := k.machine("b", "bob")
+		k.share("demo", "bob", core.RoleEdit)
+		k.mustRunOn(b, []string{"server", "project", "list", "--refresh"})
+		r := k.run(b, false, "", "import", "--from-server", "demo")
+		if r.exit != 0 || !strings.Contains(r.stderr, "Importing server project demo (1 version, with") {
+			t.Fatalf("import: %+v", r)
+		}
+	})
+}

@@ -466,6 +466,7 @@ func (s *Service) runPush(ctx context.Context, log io.Writer, job *pushJob) erro
 		if err != nil {
 			return err
 		}
+		defer s.refreshListAfterFirstPush(ctx, log, res)
 		if err := s.firstPush(ctx, c, log, job.projectID, name, plan, res); err != nil {
 			return err
 		}
@@ -558,16 +559,21 @@ func (s *Service) firstPush(ctx context.Context, c *apiClient, log io.Writer, pr
 		fmt.Fprintf(log, "project %s on %s already has version %s; linked to it\n", proj.Name, c.host, local.ShortID(first.ID))
 	}
 	jobs.ReportStage(ctx, "refresh")
-	if err := s.refreshLink(ctx, c, link); err != nil {
-		return err
+	return s.refreshLink(ctx, c, link)
+}
+
+// refreshListAfterFirstPush refreshes the copy of the server project list
+// at the end of a push that made a link, whether or not the rest of the
+// push succeeded: the server project exists either way, and the list
+// gains it (assumption 36 of https://github.com/nebari-dev/nebi/issues/734)
+// with the latest version the push left. The push does not depend on it.
+func (s *Service) refreshListAfterFirstPush(ctx context.Context, log io.Writer, res *PushResult) {
+	if !res.CreatedProject && !res.LinkedProject {
+		return
 	}
-	// The server project list gains the project (assumption 36 of
-	// https://github.com/nebari-dev/nebi/issues/734). The push does not
-	// depend on it.
 	if err := s.refreshProjects(ctx); err != nil {
 		fmt.Fprintf(log, "the server project list was not refreshed: %v\n", err)
 	}
-	return nil
 }
 
 // checkCreated checks the server's answer to a first push of the version

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/nebari-dev/nebi/internal/client/jobs"
+	"github.com/nebari-dev/nebi/internal/server/api/apigen"
 )
 
 // pushResult pushes through Push and its job and returns the job's
@@ -65,4 +66,54 @@ func TestPushReportsWhatItDid(t *testing.T) {
 	if h.fake.count("setTag")+h.fake.count("deleteTag") != tags || h.fake.count("setPublication")+h.fake.count("deletePublication") != pubs {
 		t.Fatal("the push sent a tag or a record the server had")
 	}
+}
+
+// serverListed returns the server project list's row of the project
+// called name, failing the test when it has none.
+func (h *linkHarness) serverListed(name string) ServerProjectSummary {
+	h.t.Helper()
+	l, err := h.svc.ListServerProjects(ctxT(h.t), ListServerProjectsOptions{})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	for _, p := range l.Projects {
+		if p.Name == name {
+			return p
+		}
+	}
+	h.t.Fatalf("the server project list has no %s: %+v", name, l.Projects)
+	return ServerProjectSummary{}
+}
+
+// The server project list is refreshed at the end of a first push, so its
+// latest version is the last one pushed, not the first one, and also when
+// the push fails after the server project was created.
+func TestFirstPushRefreshesTheProjectListAtTheEnd(t *testing.T) {
+	t.Parallel()
+	t.Run("every version pushed", func(t *testing.T) {
+		t.Parallel()
+		h := newPushHarness(t)
+		installProjectList(h.ts, h.fake)
+		p, _ := h.createProject("demo", "python >=3.12")
+		h.createVersion(p, "python >=3.12", "numpy >=2")
+		v3 := h.createVersion(p, "python >=3.12", "pandas >=2")
+		h.mustPush(PushRequest{ProjectID: p.ID})
+		if got := h.serverListed("demo"); got.LatestVersionID != v3.ID || got.VersionCount != 3 {
+			t.Fatalf("listed %+v, want latest %s of 3", got, v3.ID)
+		}
+	})
+	t.Run("a later version refused", func(t *testing.T) {
+		t.Parallel()
+		h := newPushHarness(t)
+		installProjectList(h.ts, h.fake)
+		p, v1 := h.createProject("demo", "python >=3.12")
+		h.createVersion(p, "python >=3.12", "numpy >=2")
+		h.refuseOp("pushVersion", rejection{code: apigen.ErrorCodeInvalidVersion})
+		if done := h.pushJob(PushRequest{ProjectID: p.ID}); done.Status != jobs.StatusFailed {
+			t.Fatalf("push job ended %s", done.Status)
+		}
+		if got := h.serverListed("demo"); got.LatestVersionID != v1.ID {
+			t.Fatalf("listed %+v, want latest %s", got, v1.ID)
+		}
+	})
 }

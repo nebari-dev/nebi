@@ -229,7 +229,7 @@ func (s *Service) runPull(ctx context.Context, log io.Writer, job *pullJob) erro
 		return err
 	}
 	if v.link == nil || v.link.ID != link.ID {
-		return fmt.Errorf("%w: the link to %s was removed during the pull", ErrNotLinked, c.host)
+		return linkRemoved(s.db.WithContext(ctx), job.projectID)
 	}
 
 	// Step 2: nothing is pulled onto a diverged project.
@@ -331,12 +331,8 @@ func (s *Service) recordPull(ctx context.Context, c *apiClient, link *ProjectLin
 		return err
 	}
 	_, err := s.local.RecordPulledVersion(ctx, link.ProjectID, pulledVersionOf(row), func(tx *gorm.DB, v *local.ProjectVersion) error {
-		current, err := linkByID(tx, link.ID)
-		if err != nil {
+		if err := requireLink(tx, link.ID, link.ProjectID); err != nil {
 			return err
-		}
-		if current == nil {
-			return fmt.Errorf("%w: the link was removed during the pull", ErrNotLinked)
 		}
 		var n int64
 		if err := tx.Model(&ServerVersion{}).Where("link_id = ? AND id = ?", link.ID, v.ID).Count(&n).Error; err != nil {
@@ -398,7 +394,7 @@ func (s *Service) pullTags(ctx context.Context, log io.Writer, link *ProjectLink
 			return err
 		}
 		if v.link == nil || v.link.ID != link.ID {
-			return fmt.Errorf("%w: the link was removed during the pull", ErrNotLinked)
+			return linkRemoved(s.db.WithContext(ctx), link.ProjectID)
 		}
 		changes, notes := planTags(v, reset)
 		stale := false
@@ -443,12 +439,8 @@ func (s *Service) changeTag(ctx context.Context, link *ProjectLink, ch tagChange
 		From:      ch.from,
 		To:        ch.to,
 		Then: func(tx *gorm.DB) error {
-			current, err := linkByID(tx, link.ID)
-			if err != nil {
+			if err := requireLink(tx, link.ID, link.ProjectID); err != nil {
 				return err
-			}
-			if current == nil {
-				return fmt.Errorf("%w: the link was removed during the pull", ErrNotLinked)
 			}
 			var rows []ServerTag
 			if err := tx.Where("link_id = ? AND name = ?", link.ID, ch.name).Limit(1).Find(&rows).Error; err != nil {

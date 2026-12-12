@@ -2,7 +2,9 @@ package api_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -98,5 +100,50 @@ func TestUnwritableNotLatestDetails(t *testing.T) {
 		v := coretest.VersionOn(coretest.Ptr(f.line[0].ID), 9)
 		wantError(t, "a refused push", postJSON(t, f.srv, f.owner, http.MethodPost, f.path("/versions"), pushRequest(v)),
 			http.StatusInternalServerError, apigen.ErrorCodeInternalError)
+	})
+}
+
+// TestLargeOrNestedManifestEndpoint pushes, as a first push and as a push,
+// a pixi.toml over 256 KiB and one with nested arrays, and checks that the
+// server answers each without a crash or a 500: it accepts the version or
+// refuses it as invalid_version.
+func TestLargeOrNestedManifestEndpoint(t *testing.T) {
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		t.Parallel()
+		f := newLineServer(t, d, 1)
+		manifests := map[string]func(name string) string{
+			"a pixi.toml over 256 KiB": func(name string) string {
+				return coretest.Manifest(name, 1) + "# " + strings.Repeat("x", 300<<10) + "\n"
+			},
+			// Kept small: deep nesting can exhaust the parser's stack until
+			// ParseManifest bounds it.
+			"a pixi.toml with nested arrays": func(name string) string {
+				return coretest.Manifest(name, 1) + "\n[tool.nested]\nx = " + strings.Repeat("[", 32) + strings.Repeat("]", 32) + "\n"
+			},
+		}
+		i := 0
+		for what, manifest := range manifests {
+			i++
+			name := fmt.Sprintf("large-%d", i)
+			first := coretest.NewVersion(nil, manifest(name), coretest.Lock(1), "ada", coretest.VersionTime(1))
+			next := coretest.NewVersion(coretest.Ptr(f.line[len(f.line)-1].ID), manifest("demo"), coretest.Lock(2), "ada", coretest.VersionTime(2))
+			for push, r := range map[string]result{
+				"first push": postJSON(t, f.srv, f.editor, http.MethodPost, "/projects", apigen.CreateProjectRequest{Name: name, Version: pushRequest(first)}),
+				"push":       postJSON(t, f.srv, f.editor, http.MethodPost, f.path("/versions"), pushRequest(next)),
+			} {
+				// TODO(733): once ParseManifest caps a pixi.toml at 256 KiB
+				// and bounds its nesting, both must be 422 invalid_version
+				// only; deepen the nesting past the bound then.
+				if r.status == http.StatusCreated {
+					continue
+				}
+				wantError(t, push+" with "+what, r, http.StatusUnprocessableEntity, apigen.ErrorCodeInvalidVersion)
+			}
+			if r := call(t, f.srv, http.MethodGet, "/health", ""); r.status != http.StatusOK {
+				t.Fatalf("after %s: GET /health is %d", what, r.status)
+			}
+			// The next push is based on the latest version.
+			f.line = append(f.line, f.version(t, *f.coreProject(t).LatestVersionID))
+		}
 	})
 }

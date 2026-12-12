@@ -95,3 +95,21 @@ func TestRealPixiPlatformNames(t *testing.T) {
 		}
 	}
 }
+
+// TestRealPixiNesting checks pixi's nesting limits that MaxManifestNesting
+// relies on: pixi reads the manifests nebi must read at the limits, and
+// refuses the ones just past them.
+func TestRealPixiNesting(t *testing.T) {
+	for _, pixi := range testPixis(t) {
+		for name, content := range nestingPixiReads {
+			if _, out, ok := pixiPlatformList(t, pixi, content); !ok {
+				t.Errorf("%s refuses %s:\n%.500s", pixi, name, out)
+			}
+		}
+		for name, content := range nestingPixiRefuses {
+			if _, _, ok := pixiPlatformList(t, pixi, content); ok {
+				t.Errorf("%s reads %s", pixi, name)
+			}
+		}
+	}
+}

@@ -48,21 +48,31 @@ var ErrInvalid = errors.New("invalid pixi.toml")
 // slowest manifest found just under the bound takes about 2 s.
 const MaxManifestSize = 256 << 10
 
-// maxManifestNesting is the deepest nesting of arrays and inline tables a
-// parsed pixi.toml may have. pixi 0.82.1 and 0.86.0 refuse anything nested
-// deeper than 128 arrays, and the TOML decoder recurses once per level, so
-// a deeper manifest is refused before it is decoded.
-const maxManifestNesting = 128
+// MaxManifestNesting bounds how deep a pixi.toml nests, as pixi 0.82.1
+// and 0.86.0 do: arrays and inline tables nested more than 128 deep, and a
+// dotted key or table header of more than 128 parts (a.b.c is 3), make a
+// manifest invalid (ErrInvalid). pixi refuses each of these too (it allows
+// 128 nested arrays, 63 nested inline tables and 127 dots in a key), so no
+// manifest pixi reads is refused. The TOML decoder recurses once per level
+// and per key part, so the check runs on the bytes before the decoder sees
+// them: under MaxManifestSize, 131,000 nested arrays or a key of 131,000
+// parts used 128 MiB of goroutine stack, and 1,000,000 nested arrays
+// overflowed it.
+const MaxManifestNesting = 128
 
 // decodeManifest decodes a pixi.toml after checking it against
-// MaxManifestSize and maxManifestNesting. Every function of the package
+// MaxManifestSize and MaxManifestNesting. Every function of the package
 // that parses a pixi.toml goes through it.
 func decodeManifest(content string) (map[string]any, error) {
 	if len(content) > MaxManifestSize {
 		return nil, fmt.Errorf("%w: it is %d bytes, more than the %d KiB (MaxManifestSize) nebi reads", ErrInvalid, len(content), MaxManifestSize>>10)
 	}
-	if depth := tomlNesting(content); depth > maxManifestNesting {
-		return nil, fmt.Errorf("%w: arrays and inline tables are nested %d deep, more than the %d pixi reads", ErrInvalid, depth, maxManifestNesting)
+	depth, parts := tomlNesting(content)
+	if depth > MaxManifestNesting {
+		return nil, fmt.Errorf("%w: arrays and inline tables are nested %d deep, more than the %d (MaxManifestNesting) nebi reads", ErrInvalid, depth, MaxManifestNesting)
+	}
+	if parts > MaxManifestNesting {
+		return nil, fmt.Errorf("%w: a key or table header has %d dotted parts, more than the %d (MaxManifestNesting) nebi reads", ErrInvalid, parts, MaxManifestNesting)
 	}
 	var doc map[string]any
 	if err := toml.Unmarshal([]byte(content), &doc); err != nil {
@@ -72,34 +82,39 @@ func decodeManifest(content string) (map[string]any, error) {
 }
 
 // tomlNesting returns the deepest nesting of brackets and braces in a TOML
-// document, outside strings and comments. It stops counting past
-// maxManifestNesting. It does not check the syntax: a document it
-// miscounts is one the decoder refuses anyway.
-func tomlNesting(content string) int {
-	depth, deepest := 0, 0
-	for i := 0; i < len(content); i++ {
-		switch c := content[i]; c {
+// document, and the most parts of a dotted key or table header, outside
+// strings and comments. It stops counting past MaxManifestNesting. It
+// does not check the syntax. Parts are counted as the dots since the last
+// '=', ',', bracket, brace or line end, plus one: a value has at most one
+// dot (1.5, or a time's fraction of a second), so it never comes near the
+// bound.
+func tomlNesting(content string) (depth, parts int) {
+	level, dots := 0, 0
+	for i := 0; i < len(content) && depth <= MaxManifestNesting && parts <= MaxManifestNesting; i++ {
+		switch content[i] {
 		case '#':
-			for i < len(content) && content[i] != '\n' {
+			for i+1 < len(content) && content[i+1] != '\n' {
 				i++
 			}
 		case '"', '\'':
 			i = stringEnd(content, i)
+		case '.':
+			dots++
+			parts = max(parts, dots+1)
 		case '[', '{':
-			depth++
-			if depth > deepest {
-				deepest = depth
-				if deepest > maxManifestNesting {
-					return deepest
-				}
-			}
+			level++
+			depth = max(depth, level)
+			dots = 0
 		case ']', '}':
-			if depth > 0 {
-				depth--
+			if level > 0 {
+				level--
 			}
+			dots = 0
+		case '=', ',', '\n':
+			dots = 0
 		}
 	}
-	return deepest
+	return depth, parts
 }
 
 // stringEnd returns the index of the last byte of the TOML string that

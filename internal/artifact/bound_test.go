@@ -42,44 +42,81 @@ func TestManifestSizeBound(t *testing.T) {
 	}
 }
 
+// nestedValue is a manifest whose [tool] table holds a = <open>*n 1 <close>*n.
+func nestedValue(open, close string, n int) string {
+	return boundHead + "[tool]\na = " + strings.Repeat(open, n) + "1" + strings.Repeat(close, n) + "\n"
+}
+
+// dottedKey is a key of n parts.
+func dottedKey(n int) string { return "a" + strings.Repeat(".a", n-1) }
+
+// nestingPixiReads are manifests at pixi's nesting limits, or with dots
+// that are not key parts, which pixi 0.82.1 and 0.86.0 read
+// (TestRealPixiNesting checks): nebi must read them too.
+var nestingPixiReads = map[string]string{
+	"128 nested arrays":       boundHead + "[tool]\na = " + strings.Repeat("[", 128) + strings.Repeat("]", 128) + "\n",
+	"63 nested inline tables": nestedValue("{a=", "}", 63),
+	"a key of 128 parts":      boundHead + "[tool]\n" + dottedKey(128) + " = 1\n",
+	"a header of 128 parts":   boundHead + "[tool." + dottedKey(127) + "]\n",
+	"an array header":         boundHead + "[[tool." + dottedKey(127) + "]]\n",
+	"a quoted key of 128":     boundHead + "[tool]\n\"a\"" + strings.Repeat(".\"a\"", 127) + " = 1\n",
+	"floats":                  boundHead + "[tool]\na = [" + strings.Repeat("1.5, 2.5e3, ", 200) + "]\nb = 1.5 # x.y.z\nc = 2.5\n",
+	"dots in a string":        boundHead + "[tool]\na = \"" + strings.Repeat(".", 500) + "\" # " + strings.Repeat(".", 500) + "\n",
+}
+
+// nestingPixiRefuses are just past pixi's nesting limits.
+var nestingPixiRefuses = map[string]string{
+	"129 nested arrays":       boundHead + "[tool]\na = " + strings.Repeat("[", 129) + strings.Repeat("]", 129) + "\n",
+	"64 nested inline tables": nestedValue("{a=", "}", 64),
+	"a key of 129 parts":      boundHead + "[tool]\n" + dottedKey(129) + " = 1\n",
+	"a header of 129 parts":   boundHead + "[tool." + dottedKey(128) + "]\n",
+}
+
 // TestManifestNestingBound checks that a manifest nested deeper than pixi
 // reads is refused before it is decoded (the decoder recurses once per
-// level: 200000 levels take hundreds of MiB of stack), and that the
-// deepest nesting pixi reads still parses.
+// level and per key part: 131,000 of either take 128 MiB of stack), and
+// that the deepest nesting pixi 0.82.1 and 0.86.0 read still parses.
 func TestManifestNestingBound(t *testing.T) {
-	nested := func(open, close string, n int) string {
-		return boundHead + "[tool]\na = " + strings.Repeat(open, n) + "1" + strings.Repeat(close, n) + "\n"
+	for name, content := range nestingPixiReads {
+		if _, err := ParseManifest(content); err != nil {
+			t.Errorf("%s, which pixi reads: %v", name, err)
+		}
 	}
-	if _, err := ParseManifest(nested("[", "]", maxManifestNesting)); err != nil {
-		t.Fatalf("%d nested arrays, which pixi 0.82.1 and 0.86.0 read: %v", maxManifestNesting, err)
-	}
-	for name, content := range map[string]string{
-		"arrays":        nested("[", "]", maxManifestNesting+1),
-		"inline tables": nested("{a=", "}", maxManifestNesting+1),
-		"unclosed":      boundHead + "[tool]\na = " + strings.Repeat("[", 200000),
+	for name, c := range map[string]struct{ content, says string }{
+		"arrays":              {nestedValue("[", "]", MaxManifestNesting+1), "nested"},
+		"inline tables":       {nestedValue("{a=", "}", MaxManifestNesting+1), "nested"},
+		"unclosed":            {boundHead + "[tool]\na = " + strings.Repeat("[", 200000), "nested"},
+		"dotted key":          {boundHead + "[tool]\n" + dottedKey(MaxManifestNesting+1) + " = 1\n", "dotted parts"},
+		"deep dotted key":     {boundHead + "[tool]\n" + dottedKey(100000) + " = 1\n", "dotted parts"},
+		"table header":        {boundHead + "[" + dottedKey(100000) + "]\n", "dotted parts"},
+		"array header":        {boundHead + "[[" + dottedKey(100000) + "]]\n", "dotted parts"},
+		"key in inline table": {boundHead + "[tool]\nx = {" + dottedKey(100000) + " = 1}\n", "dotted parts"},
 	} {
-		_, err := ParseManifest(content)
-		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "nested") {
-			t.Errorf("%s: want ErrInvalid for the nesting, got %v", name, err)
+		_, err := ParseManifest(c.content)
+		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), c.says) || !strings.Contains(err.Error(), "MaxManifestNesting") {
+			t.Errorf("%s: want ErrInvalid naming MaxManifestNesting, got %.200v", name, err)
 		}
 	}
 }
 
 func TestTOMLNesting(t *testing.T) {
-	for content, want := range map[string]int{
-		"a = 1\n":                                              0,
-		"[t]\n[[u]]\na = [1, [2, {b = [3]}]]\n":                4,
-		"a = \"[[[[\"\nb = '{{{{'\n":                           0,
-		"a = \"\\\"[[\" # [[\nb = [\"]]\"]\n":                  1,
-		"a = '''\n[[[\n'''\nb = \"\"\"\n\\\"\"\"[[[\n\"\"\"\n": 0,
-		"a = \"\"\"x\"\"\"\"\"\nb = [[1]]\n":                   2,
-		"a = '''x'''''\nb = [[1]]\n":                           2,
-		"# [[[[\n# {{{{\n":                                     0,
-		"a = \"unterminated [[\nb = [[1]]\n":                   2,
-		"a = ]]]] [\n":                                         1,
+	for content, want := range map[string][2]int{
+		"a = 1\n":                                              {0, 0},
+		"[t]\n[[u]]\na = [1, [2, {b = [3]}]]\n":                {4, 0},
+		"a.b.c = 1.5\n[x.y]\nz = 2\n":                          {1, 3},
+		"a = 1.5 # a.b.c.d.e\nb = 1\n":                         {0, 2},
+		"a = \"[[[[...\"\nb = '{{{{....'\n":                    {0, 0},
+		"\"a.b\".\"c\" = 1\n":                                  {0, 2},
+		"a = \"\\\"[[\" # [[\nb = [\"]]\"]\n":                  {1, 0},
+		"a = '''\n[[[\n'''\nb = \"\"\"\n\\\"\"\"[[[\n\"\"\"\n": {0, 0},
+		"a = \"\"\"x\"\"\"\"\"\nb = [[1]]\n":                   {2, 0},
+		"a = '''x'''''\nb = [[1]]\n":                           {2, 0},
+		"# [[[[\n# {{{{\n":                                     {0, 0},
+		"a = \"unterminated [[\nb = [[1]]\n":                   {2, 0},
+		"a = ]]]] [\n":                                         {1, 0},
 	} {
-		if got := tomlNesting(content); got != want {
-			t.Errorf("%q: got %d, want %d", content, got, want)
+		if d, p := tomlNesting(content); d != want[0] || p != want[1] {
+			t.Errorf("%q: got %d, %d; want %d, %d", content, d, p, want[0], want[1])
 		}
 	}
 }

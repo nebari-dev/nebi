@@ -379,12 +379,16 @@ func tagConflictDetails(err error) map[string]any {
 
 // versionRejectedDetails are the details of version_rejected: an
 // api.VersionRejectedDetails. A version that sdk/local found does not hash
-// to its ID is id_mismatch, with no version ID: the error does not carry
+// to its ID is id_mismatch, with the version's ID when the error carries
 // it.
 func versionRejectedDetails(err error) map[string]any {
 	var vr *sdkserver.VersionRejectedError
 	if errors.As(err, &vr) {
 		return detailsOf(api.VersionRejectedDetails{VersionID: vr.VersionID, Reason: vr.Reason, Host: vr.Host, ServerTime: vr.ServerTime})
+	}
+	var mismatch *local.VersionIDMismatchError
+	if errors.As(err, &mismatch) {
+		return detailsOf(api.VersionRejectedDetails{VersionID: mismatch.VersionID, Reason: sdkserver.RejectedIDMismatch})
 	}
 	if errors.Is(err, local.ErrVersionIDMismatch) {
 		return detailsOf(api.VersionRejectedDetails{Reason: sdkserver.RejectedIDMismatch})

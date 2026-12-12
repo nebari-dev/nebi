@@ -60,6 +60,8 @@ func TestSyncErrorTable(t *testing.T) {
 			api.VersionRejectedDetails{VersionID: idA, Reason: "creation_time", Host: "nebi.example", ServerTime: "2026-12-11T10:00:00Z"}},
 		{fmt.Errorf("%w: %w", sdkserver.ErrVersionRejected, local.ErrVersionIDMismatch), http.StatusUnprocessableEntity, api.CodeVersionRejected,
 			api.VersionRejectedDetails{Reason: "id_mismatch"}},
+		{fmt.Errorf("pull: %w", &local.VersionIDMismatchError{VersionID: idA}), http.StatusUnprocessableEntity, api.CodeVersionRejected,
+			api.VersionRejectedDetails{VersionID: idA, Reason: "id_mismatch"}},
 		{fmt.Errorf("%w: name", sdkserver.ErrServerNameTaken), http.StatusConflict, api.CodeServerNameTaken, nil},
 		{sdkserver.ErrServerProjectGone, http.StatusConflict, api.CodeServerProjectGone, nil},
 		{sdkserver.ErrForbidden, http.StatusConflict, api.CodeServerDenied, nil},

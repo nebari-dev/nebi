@@ -4,7 +4,7 @@ title: "Nebi Server"
 
 The Nebi server (`nebi-server`) is where a team keeps its Nebi projects: clients push versions to it and pull them from it, and it decides who can see and change each project.
 
-The server has been reworked. It serves its HTTP API only, under `/api/v1`, and no web UI. Its API is described by the OpenAPI spec at `/api/v1/openapi.yaml` on any running server.
+The server has been reworked. It serves its HTTP API only, under `/api/v1`, and no web UI; the endpoints that share a project with other users and groups are still being added. Its API is described by the OpenAPI spec at `/api/v1/openapi.yaml` on any running server.
 
 No released client works with this server yet: the `nebi` CLI of earlier releases, and the commands in [CLI Team Workflows](/cli-team/), only work with the earlier server. Connecting a client to this server, and pushing and pulling with it, are being built in [issue 733](https://github.com/nebari-dev/nebi/issues/733) and [issue 734](https://github.com/nebari-dev/nebi/issues/734).
 

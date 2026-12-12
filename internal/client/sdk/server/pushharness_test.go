@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"io/fs"
 	"net/http"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -104,29 +102,6 @@ func (h *linkHarness) localState(projectID uuid.UUID) string {
 		fmt.Fprintf(&b, "%s %s %s %v %v\n", v.ID, deref(v.BaseVersionID), v.ContentHash, v.Tags, v.Installed)
 	}
 	return b.String()
-}
-
-// dirState lists every file under dir with its size and modification
-// time, to show that a push writes nothing to a project directory.
-func dirState(t *testing.T, dir string) string {
-	t.Helper()
-	var lines []string
-	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		lines = append(lines, fmt.Sprintf("%s %d %v %d", path, info.Size(), info.ModTime().UnixNano(), info.Mode()))
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	sort.Strings(lines)
-	return strings.Join(lines, "\n")
 }
 
 // serverTags returns the fake server's tags of a project, as "name short-id".

@@ -261,9 +261,38 @@ func TestRebaseDatesAgainAVersionTheServerRefused(t *testing.T) {
 		t.Fatalf("after the push: %+v", ps)
 	}
 
-	h.recordAt(p, testManifest("demo", "polars >=1"), time.Now().Add(4*time.Minute))
+	h.createVersion(p, "python >=3.12", "polars >=1")
 	if err := h.rebaseNow(p.ID, nil); !errors.Is(err, ErrNothingToRebase) || !strings.Contains(err.Error(), "correct this machine's clock") {
-		t.Fatalf("rebase of a version less than five minutes ahead = %v, want ErrNothingToRebase", err)
+		t.Fatalf("rebase of a version dated before this machine's clock = %v, want ErrNothingToRebase", err)
+	}
+}
+
+// With the clock skew split between this machine and the server, a
+// version dated less than five minutes after this machine's clock can be
+// more than five minutes after the server's: this machine was 4 minutes
+// ahead when it made the version and is right now, and the server is 2
+// minutes behind. The rebase dates it again, and the push is accepted.
+func TestRebaseDatesAgainWithTheSkewSplit(t *testing.T) {
+	t.Parallel()
+	h := newPushHarness(t)
+	p, v1, _ := h.linkedProject("demo", "python >=3.12")
+	h.fake.mu.Lock()
+	h.fake.now = func() time.Time { return time.Now().Add(-2 * time.Minute) }
+	h.fake.mu.Unlock()
+	u1 := h.recordAt(p, testManifest("demo", "python >=3.12", "numpy >=2"), time.Now().Add(4*time.Minute))
+	if err := h.pushNow(PushRequest{ProjectID: p.ID}, nil); !errors.Is(err, ErrVersionRejected) {
+		t.Fatalf("push = %v, want ErrVersionRejected for the creation time", err)
+	}
+	moved := h.mustRebase(p.ID)
+	if len(moved) != 1 || moved[0].OldID != u1.ID {
+		t.Fatalf("moved %+v", moved)
+	}
+	if n1 := h.version(p.ID, moved[0].NewID); n1.BaseVersionID == nil || *n1.BaseVersionID != v1.ID || n1.CreatedAt.After(time.Now()) {
+		t.Fatalf("the dated version: %+v", n1)
+	}
+	h.mustPush(PushRequest{ProjectID: p.ID})
+	if ps := h.refresh(p.ID); ps.State != StateInSync {
+		t.Fatalf("after the push: %+v", ps)
 	}
 }
 

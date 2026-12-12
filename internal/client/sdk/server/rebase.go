@@ -14,11 +14,6 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 )
 
-// maxClockAhead is how far after the server's clock a version's creation
-// time may be (assumption 20 of https://github.com/nebari-dev/nebi/issues/733):
-// the server refuses a later one with invalid_creation_time.
-const maxClockAhead = 5 * time.Minute
-
 // errRebaseLineChanged: the copy of the server's line no longer holds a
 // version the rebase read from it, or the link went, while the rebase ran.
 var errRebaseLineChanged error = concurrentError("the copy of the server's line changed during the rebase; rebase again")
@@ -45,10 +40,14 @@ var errRebaseLineChanged error = concurrentError("the copy of the server's line 
 //
 // A project whose unpushed versions all build on the server's latest has
 // nothing to rebase, and the job fails with ErrNothingToRebase, unless one
-// of them is dated more than five minutes after this machine's clock: the
-// server refuses such a version (invalid_creation_time), and the fix is to
-// correct the clock and rebase, which dates the unpushed versions again on
-// the version they are on.
+// of them is dated after this machine's clock. The server refuses a
+// version dated more than five minutes after its own clock
+// (invalid_creation_time, assumption 20), and the fix is to correct the
+// clock and rebase, which dates the unpushed versions again on the version
+// they are on. Any version dated after this machine's clock counts, not
+// only one more than five minutes after it: the skew can be split between
+// this machine and the server, so a version a few minutes ahead here can
+// be more than five minutes ahead there.
 //
 // The job fails with the errors of Refresh (nothing changes), with
 // ErrNothingToRebase, with ErrVersionRejected for a server version whose
@@ -150,15 +149,15 @@ type rebasePlan struct {
 // planRebase returns what a rebase of the view does, with now the clock
 // the rebase dates the moved versions with, or ErrNothingToRebase. A
 // rebase is needed when an unpushed version needs one (SyncNeedsRebase),
-// or when one is dated more than maxClockAhead after now: the server
-// refuses that one, and dating the chain again on the version it is on
-// fixes it once the clock is right.
+// or when one is dated after now: the server may refuse that one (see
+// Rebase), and dating the chain again on the version it is on fixes it
+// once the clock is right.
 func planRebase(v *syncView, now time.Time) (*rebasePlan, error) {
 	p := &rebasePlan{unpushed: v.unpushed()}
 	needs, ahead := false, false
 	for _, pv := range p.unpushed {
 		needs = needs || v.state[pv.ID] == SyncNeedsRebase
-		ahead = ahead || pv.CreatedAt.After(now.Add(maxClockAhead))
+		ahead = ahead || pv.CreatedAt.After(now)
 	}
 	if !needs && !ahead {
 		switch {
@@ -167,8 +166,8 @@ func planRebase(v *syncView, now time.Time) (*rebasePlan, error) {
 		case len(p.unpushed) == 0:
 			return nil, fmt.Errorf("%w: no version here is unpushed", ErrNothingToRebase)
 		}
-		return nil, fmt.Errorf("%w: %s on the server's latest version, dated at most %s after this machine's clock; push (if the server refused a creation time, correct this machine's clock first)",
-			ErrNothingToRebase, unpushedBuild(len(p.unpushed)), maxClockAhead)
+		return nil, fmt.Errorf("%w: %s on the server's latest version, and none is dated after this machine's clock; push (if the server refused a creation time, correct this machine's clock first)",
+			ErrNothingToRebase, unpushedBuild(len(p.unpushed)))
 	}
 	if needs {
 		p.server = v.serverOnly()

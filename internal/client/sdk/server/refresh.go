@@ -489,10 +489,10 @@ func (s *Service) fetchFiles(ctx context.Context, c *apiClient, link *ProjectLin
 // copy, against its ID and content hash.
 func checkFiles(sv ServerVersion, got *serverapi.VersionWithFiles) error {
 	if got.ID != sv.ID {
-		return fmt.Errorf("%w: the server answered version %s for %s", ErrVersionRejected, local.ShortID(got.ID), local.ShortID(sv.ID))
+		return rejected(sv.ID, RejectedIDMismatch, "", "", "the server answered version %s for %s", local.ShortID(got.ID), local.ShortID(sv.ID))
 	}
 	if strings.TrimSpace(got.Manifest) == "" || strings.TrimSpace(got.Lock) == "" {
-		return fmt.Errorf("%w: server version %s has no pixi.toml or no pixi.lock", ErrVersionRejected, local.ShortID(sv.ID))
+		return rejected(sv.ID, RejectedInvalidFiles, "", "", "server version %s has no pixi.toml or no pixi.lock", local.ShortID(sv.ID))
 	}
 	want := artifact.VersionID(artifact.VersionInputs{
 		Base:      sv.BaseVersionID,
@@ -502,10 +502,10 @@ func checkFiles(sv ServerVersion, got *serverapi.VersionWithFiles) error {
 		CreatedAt: sv.CreatedAt,
 	})
 	if want != sv.ID {
-		return fmt.Errorf("%w: server version %s: its base, files, author and creation time hash to %s", ErrVersionRejected, local.ShortID(sv.ID), local.ShortID(want))
+		return rejected(sv.ID, RejectedIDMismatch, "", "", "server version %s: its base, files, author and creation time hash to %s", local.ShortID(sv.ID), local.ShortID(want))
 	}
 	if hash := contenthash.Hash(got.Manifest, got.Lock); hash != sv.ContentHash {
-		return fmt.Errorf("%w: server version %s: its files hash to %s, not %s", ErrVersionRejected, local.ShortID(sv.ID), hash, sv.ContentHash)
+		return rejected(sv.ID, RejectedIDMismatch, "", "", "server version %s: its files hash to %s, not %s", local.ShortID(sv.ID), hash, sv.ContentHash)
 	}
 	return nil
 }

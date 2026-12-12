@@ -21,7 +21,7 @@ const maxClockAhead = 5 * time.Minute
 
 // errRebaseLineChanged: the copy of the server's line no longer holds a
 // version the rebase read from it, or the link went, while the rebase ran.
-var errRebaseLineChanged = errors.New("the copy of the server's line changed during the rebase; rebase again")
+var errRebaseLineChanged error = concurrentError("the copy of the server's line changed during the rebase; rebase again")
 
 // Rebase submits a rebase job of the project and returns it
 // (https://github.com/nebari-dev/nebi/issues/733, "Rebase"). It is what the

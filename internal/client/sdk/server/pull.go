@@ -57,7 +57,7 @@ var hexPattern = regexp.MustCompile(`^[0-9a-f]+$`)
 
 // errLineChanged: the copy of the server's line no longer holds a version
 // the pull read from it. A refresh replaced the line while the pull ran.
-var errLineChanged = errors.New("the copy of the server's line changed during the pull; pull again")
+var errLineChanged error = concurrentError("the copy of the server's line changed during the pull; pull again")
 
 // Pull submits a pull job of the project and returns it
 // (https://github.com/nebari-dev/nebi/issues/733, "Pull").

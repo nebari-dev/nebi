@@ -130,13 +130,13 @@ var serverVersionColumns = []string{"link_id", "id", "base_version_id", "content
 
 // errLinkExists: createLink was asked for a second link of a project to
 // one server URL.
-var errLinkExists = errors.New("the project is already linked to a project on that server")
+var errLinkExists error = concurrentError("the project is already linked to a project on that server")
 
 // errCopyChanged: the copy of a line changed between the read of the
 // server and the transaction that updates it, so what was read may be
 // older than what the copy holds. Refreshing again reads from the new
 // copy.
-var errCopyChanged = errors.New("the copy of the server's line changed during the update")
+var errCopyChanged error = concurrentError("the copy of the server's line changed during the update")
 
 // Writing the copy
 //
@@ -487,8 +487,8 @@ func checkKnown(tx *gorm.DB, projectID uuid.UUID, current, versions []ServerVers
 	for _, v := range versions {
 		for _, k := range byID[v.ID] {
 			if !sameID(k.base, v.BaseVersionID) || k.author != v.Author || k.hash != v.ContentHash || !micro(k.created).Equal(micro(v.CreatedAt)) {
-				return fmt.Errorf("%w: the server's version %s has another base, author, creation time or content hash than the version of that ID on %s",
-					ErrVersionRejected, local.ShortID(v.ID), k.src)
+				return rejected(v.ID, RejectedConflicting, "", "", "the server's version %s has another base, author, creation time or content hash than the version of that ID on %s",
+					local.ShortID(v.ID), k.src)
 			}
 		}
 	}

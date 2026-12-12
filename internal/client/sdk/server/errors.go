@@ -221,3 +221,66 @@ func (e *ServerError) Error() string {
 	}
 	return fmt.Sprintf("server %s answered %d %s", e.Host, e.Status, e.Code)
 }
+
+// ErrConcurrentChange: the project or the copy of the server's line
+// changed on this machine while a push, pull, rebase or reset ran, as when
+// another process recorded a version, refreshed the copy or made the link
+// at the same time. Nothing that was done is undone; running the operation
+// again works from what is there now.
+var ErrConcurrentChange = errors.New("the project changed while the operation ran; run it again")
+
+// concurrentError is an error of this package that means
+// ErrConcurrentChange: errors.Is matches both it and ErrConcurrentChange,
+// and its message is its own.
+type concurrentError string
+
+func (e concurrentError) Error() string { return string(e) }
+
+// Is makes errors.Is(err, ErrConcurrentChange) true.
+func (e concurrentError) Is(target error) bool { return target == ErrConcurrentChange }
+
+// Why a version was rejected: VersionRejectedError.Reason.
+const (
+	// RejectedIDMismatch: the version's ID or content hash does not match
+	// its base, files, author and creation time.
+	RejectedIDMismatch = "id_mismatch"
+	// RejectedInvalidFiles: its pixi.toml does not parse, or its pixi.lock
+	// is empty or missing.
+	RejectedInvalidFiles = "invalid_files"
+	// RejectedCreationTime: it is dated more than five minutes after the
+	// server's clock. Correct the clock and rebase.
+	RejectedCreationTime = "creation_time"
+	// RejectedConflicting: the server's version has the ID of a version
+	// this machine knows, with another base, author, creation time or
+	// content hash.
+	RejectedConflicting = "conflicting_version"
+)
+
+// VersionRejectedError is ErrVersionRejected with the version and why: the
+// server refused it (Host is set), or this machine found that a version the
+// server sent does not match its ID (Host is empty).
+type VersionRejectedError struct {
+	// VersionID is the full ID of the version.
+	VersionID string
+	// Reason is one of the Rejected constants.
+	Reason string
+	// Host is the normalized host of the server that refused the version;
+	// empty when this machine rejected what the server sent.
+	Host string
+	// ServerTime is the server's clock as it reported it, for
+	// RejectedCreationTime; empty otherwise.
+	ServerTime string
+	msg        string
+}
+
+// Error says which version was rejected and why.
+func (e *VersionRejectedError) Error() string { return ErrVersionRejected.Error() + ": " + e.msg }
+
+// Unwrap makes errors.Is(err, ErrVersionRejected) true.
+func (e *VersionRejectedError) Unwrap() error { return ErrVersionRejected }
+
+// rejected returns a *VersionRejectedError with the message format and
+// args.
+func rejected(id, reason, host, serverTime, format string, args ...any) error {
+	return &VersionRejectedError{VersionID: id, Reason: reason, Host: host, ServerTime: serverTime, msg: fmt.Sprintf(format, args...)}
+}

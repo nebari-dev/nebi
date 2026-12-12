@@ -953,13 +953,13 @@ func versionRejected(err error, id string) error {
 	short := local.ShortID(id)
 	switch serverapi.ErrorCode(se.Code) {
 	case serverapi.ErrorCodeVersionIDMismatch:
-		return fmt.Errorf("%w: %s refused version %s: its ID or content hash does not match its files", ErrVersionRejected, se.Host, short)
+		return rejected(id, RejectedIDMismatch, se.Host, "", "%s refused version %s: its ID or content hash does not match its files", se.Host, short)
 	case serverapi.ErrorCodeInvalidVersion:
-		return fmt.Errorf("%w: %s refused version %s: its pixi.toml does not parse or its pixi.lock is empty", ErrVersionRejected, se.Host, short)
+		return rejected(id, RejectedInvalidFiles, se.Host, "", "%s refused version %s: its pixi.toml does not parse or its pixi.lock is empty", se.Host, short)
 	case serverapi.ErrorCodeInvalidCreationTime:
 		at, _ := se.Details["server_time"].(string)
-		return fmt.Errorf("%w: %s refused version %s: it is dated more than five minutes after the server's clock (%s); correct this machine's clock and rebase",
-			ErrVersionRejected, se.Host, short, at)
+		return rejected(id, RejectedCreationTime, se.Host, at, "%s refused version %s: it is dated more than five minutes after the server's clock (%s); correct this machine's clock and rebase",
+			se.Host, short, at)
 	}
 	return nil
 }

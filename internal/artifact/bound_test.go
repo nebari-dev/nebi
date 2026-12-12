@@ -36,7 +36,7 @@ func TestManifestSizeBound(t *testing.T) {
 		"DiffRequirements base": func() error { _, err := DiffRequirements(over, boundHead); return err },
 	} {
 		err := call()
-		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "256 KiB (MaxManifestSize)") {
+		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "64 KiB (MaxManifestSize)") {
 			t.Errorf("%s: want ErrInvalid naming the bound, got %v", name, err)
 		}
 	}
@@ -85,12 +85,12 @@ func TestManifestNestingBound(t *testing.T) {
 	for name, c := range map[string]struct{ content, says string }{
 		"arrays":              {nestedValue("[", "]", MaxManifestNesting+1), "nested"},
 		"inline tables":       {nestedValue("{a=", "}", MaxManifestNesting+1), "nested"},
-		"unclosed":            {boundHead + "[tool]\na = " + strings.Repeat("[", 200000), "nested"},
+		"unclosed":            {boundHead + "[tool]\na = " + strings.Repeat("[", 60000), "nested"},
 		"dotted key":          {boundHead + "[tool]\n" + dottedKey(MaxManifestNesting+1) + " = 1\n", "dotted parts"},
-		"deep dotted key":     {boundHead + "[tool]\n" + dottedKey(100000) + " = 1\n", "dotted parts"},
-		"table header":        {boundHead + "[" + dottedKey(100000) + "]\n", "dotted parts"},
-		"array header":        {boundHead + "[[" + dottedKey(100000) + "]]\n", "dotted parts"},
-		"key in inline table": {boundHead + "[tool]\nx = {" + dottedKey(100000) + " = 1}\n", "dotted parts"},
+		"deep dotted key":     {boundHead + "[tool]\n" + dottedKey(30000) + " = 1\n", "dotted parts"},
+		"table header":        {boundHead + "[" + dottedKey(30000) + "]\n", "dotted parts"},
+		"array header":        {boundHead + "[[" + dottedKey(30000) + "]]\n", "dotted parts"},
+		"key in inline table": {boundHead + "[tool]\nx = {" + dottedKey(30000) + " = 1}\n", "dotted parts"},
 	} {
 		_, err := ParseManifest(c.content)
 		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), c.says) || !strings.Contains(err.Error(), "MaxManifestNesting") {

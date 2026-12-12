@@ -45,8 +45,9 @@ var ErrInvalid = errors.New("invalid pixi.toml")
 // read. Real manifests are a few KiB. The bound is there because the
 // server parses pushed manifests, and the TOML decoder's time grows with
 // the square of the number of keys (in one table, or table headers): the
-// slowest manifest found just under the bound takes about 2 s.
-const MaxManifestSize = 256 << 10
+// slowest manifest found just under the bound takes about 0.15 s (about
+// 2 s at 256 KiB).
+const MaxManifestSize = 64 << 10
 
 // MaxManifestNesting bounds how deep a pixi.toml nests, as pixi 0.82.1
 // and 0.86.0 do: arrays and inline tables nested more than 128 deep, and a

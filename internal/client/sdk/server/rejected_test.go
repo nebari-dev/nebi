@@ -38,6 +38,15 @@ func TestVersionRejectedCarriesReason(t *testing.T) {
 			t.Errorf("%s: message %q", code, err)
 		}
 	}
+	// The server's time is kept only when it is a time: an escape
+	// sequence in it reaches no message.
+	se := &ServerError{Host: "nebi.example", Status: http.StatusUnprocessableEntity, Code: string(serverapi.ErrorCodeInvalidCreationTime),
+		Details: map[string]any{"server_time": "\x1b]0;pwned\x07"}}
+	var vr *VersionRejectedError
+	if err := versionRejected(se, id); !errors.As(err, &vr) || vr.ServerTime != "" || strings.ContainsAny(err.Error(), "\x1b\x07") ||
+		!strings.Contains(err.Error(), "five minutes after the server's clock; correct") {
+		t.Errorf("a server time that is no time: %v", err)
+	}
 	if err := versionRejected(&ServerError{Status: http.StatusConflict, Code: "not_latest"}, id); err != nil {
 		t.Errorf("a 409 is no rejected version: %v", err)
 	}

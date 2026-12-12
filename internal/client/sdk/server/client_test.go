@@ -681,8 +681,8 @@ func TestVersionRejectedServerTime(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ raw, want, kept string }{
 		{"2026-12-11T10:00:00.5Z", "(2026-12-11T10:00:00Z)", "2026-12-11T10:00:00Z"},
-		{"x\x1b]0;PWNED\x07\x1b[2J", "(a time it did not give)", ""},
-		{"", "(a time it did not give)", ""},
+		{"x\x1b]0;PWNED\x07\x1b[2J", "after the server's clock; correct", ""},
+		{"", "after the server's clock; correct", ""},
 	} {
 		se := &ServerError{Host: "nebi.example.com", Status: http.StatusUnprocessableEntity, Code: "invalid_creation_time",
 			Details: map[string]any{"server_time": tc.raw}, fromBody: true}

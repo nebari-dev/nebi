@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -326,6 +327,94 @@ func TestUnstorableStringsEndpoint(t *testing.T) {
 			if n := countRowsOf(t, f.srv, model); n != before[name] {
 				t.Errorf("the refusals changed the %s: %d, then %d", name, before[name], n)
 			}
+		}
+	})
+}
+
+// violations are values that break the constraints the spec puts on a
+// string field, one for each constraint: a value that does not match the
+// pattern and has a length the field allows, an empty value under a
+// minLength, and a value one character over a maxLength.
+func violations(s *openapi3.Schema) map[string]string {
+	out := map[string]string{}
+	if s.Pattern != "" {
+		re := regexp.MustCompile(s.Pattern)
+		for _, v := range []string{"zz", "z", "zzzz", strings.Repeat("z", 64)} {
+			n := uint64(len(v))
+			if !re.MatchString(v) && n >= s.MinLength && (s.MaxLength == nil || n <= *s.MaxLength) {
+				out["pattern"] = v
+				break
+			}
+		}
+		if _, ok := out["pattern"]; !ok {
+			panic("no value breaks the pattern " + s.Pattern)
+		}
+	}
+	if s.MinLength > 0 {
+		out["minLength"] = ""
+	}
+	if s.MaxLength != nil {
+		out["maxLength"] = strings.Repeat("é", int(*s.MaxLength)+1)
+	}
+	return out
+}
+
+// TestBodyConstraintsEndpoint walks the request body of every operation of
+// the spec for the constraints on its string fields (pattern, minLength,
+// maxLength), sends a value that breaks each, and checks the answer is a
+// 400 invalid_body that names the field. The generated code checks none of
+// them; checkBodies does, from the spec. A constraint added to the spec is
+// tested without being listed.
+func TestBodyConstraintsEndpoint(t *testing.T) {
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		t.Parallel()
+		f := newLineServer(t, d, 2)
+		reqs := specRequests(t, f)
+		before := countRowsOf(t, f.srv, &core.AuditEntry{})
+		checked := 0
+		for _, op := range specStringInputs(t) {
+			for _, in := range op.inputs {
+				if in.in != "body" {
+					continue
+				}
+				for constraint, value := range violations(in.schema) {
+					what := fmt.Sprintf("%s, %s breaking its %s with %q", op.id, in.name, constraint, value)
+					e := wantError(t, what, reqs[op.id].send(t, f, op, in, value), http.StatusBadRequest, apigen.ErrorCodeInvalidBody)
+					if e.Details["field"] != in.name {
+						t.Errorf("%s: details %v", what, e.Details)
+					}
+					checked++
+				}
+			}
+		}
+		if checked == 0 {
+			t.Fatal("the spec has no constraint on a body field")
+		}
+		if n := countRowsOf(t, f.srv, &core.AuditEntry{}); n != before {
+			t.Errorf("the refusals wrote %d entries", n-before)
+		}
+	})
+}
+
+// TestBodyPatternsEndpoint checks the two cases of the review that found
+// the spec's patterns unenforced: an empty base_version_id is not "no
+// base", and an expected_version_id that is not a version ID is not a tag
+// conflict.
+func TestBodyPatternsEndpoint(t *testing.T) {
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		t.Parallel()
+		f := newLineServer(t, d, 2)
+		first := coretest.VersionOn(nil, 5)
+		first.BaseVersionID = coretest.Ptr("")
+		e := wantError(t, "a first push with an empty base", postJSON(t, f.srv, f.owner, http.MethodPost, "/projects",
+			apigen.CreateProjectRequest{Name: "other", Version: pushRequest(first)}), http.StatusBadRequest, apigen.ErrorCodeInvalidBody)
+		if e.Details["field"] != "version.base_version_id" {
+			t.Errorf("details %v", e.Details)
+		}
+		e = wantError(t, "a tag write expecting no version ID", postJSON(t, f.srv, f.owner, http.MethodPut, f.path("/tags/v1"),
+			apigen.SetTagRequest{VersionID: f.latest(), ExpectedVersionID: coretest.Ptr("not a version")}), http.StatusBadRequest, apigen.ErrorCodeInvalidBody)
+		if e.Details["field"] != "expected_version_id" {
+			t.Errorf("details %v", e.Details)
 		}
 	})
 }

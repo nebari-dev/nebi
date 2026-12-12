@@ -42,7 +42,10 @@ info:
     character. One that is not is refused before it is stored: a field
     of a body as a 400 `invalid_body` that names the field, a query or
     path parameter as a 422 `invalid_parameter`, and a pixi.toml or a
-    pixi.lock as a 422 `invalid_version`.
+    pixi.lock as a 422 `invalid_version`. A field of a body that breaks
+    a `pattern`, a `minLength`, a `maxLength` or a `maxItems` of this
+    spec is a 400 `invalid_body` that names the field; lengths count
+    characters.
   license:
     name: Apache-2.0
 
@@ -1610,6 +1613,7 @@ components:
             project, and only for it.
         content_hash:
           type: string
+          pattern: "^sha-[0-9a-f]{12}$"
           description: The content hash, as in Version.
         author:
           type: string

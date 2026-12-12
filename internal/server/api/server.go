@@ -188,8 +188,12 @@ func New(opts Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	rules, err := specBodyRules()
+	if err != nil {
+		return nil, err
+	}
 	h := &handlers{core: opts.Core, auth: auth, build: opts.Build}
-	strict := apigen.NewStrictHandlerWithOptions(h, nil, apigen.StrictHTTPServerOptions{
+	strict := apigen.NewStrictHandlerWithOptions(h, []apigen.StrictMiddlewareFunc{checkBodies(rules)}, apigen.StrictHTTPServerOptions{
 		RequestErrorHandlerFunc:  s.errors.requestError,
 		ResponseErrorHandlerFunc: s.errors.write,
 	})

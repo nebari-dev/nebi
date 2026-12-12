@@ -55,19 +55,116 @@ type LinkDetails struct {
 // connection, when every link is inactive. It returns local.ErrNotFound for
 // an unknown project.
 //
-// Every link the project has is in the answer, also when the connection
-// changes while it is read: the links, the copies' sizes and the copy of
-// the server project list are read in one transaction, and the active link
-// is the one whose sync state was computed. A link whose sync state could
-// not be computed against the connection, because the connection changed
-// in between, is returned as inactive.
+// The links, the copies' sizes, the connection and the copy of the server
+// project list are read in one transaction. The sync state of the link to
+// the connected server is computed after it, from a read of its own (it
+// reads the project's versions through sdk/local), and then the links and
+// the connection are read again. When a link was added, removed or
+// replaced, or the connection changed, in between, the whole read is done
+// again, up to three times, and then ListLinks fails with an error that
+// says to read the links again. So the answer is the project's links as
+// both reads found them, every one of them, and only those; the active
+// link is the one whose sync state was computed, and its Link and
+// ServerVersions are what that state was computed from.
 func (s *Service) ListLinks(ctx context.Context, projectID uuid.UUID) ([]LinkDetails, error) {
+	for attempt := 1; ; attempt++ {
+		out, err := s.listLinksOnce(ctx, projectID)
+		if !errors.Is(err, errLinksChanged) {
+			return out, err
+		}
+		if attempt == maxRefreshAttempts {
+			return nil, fmt.Errorf("%w (%d reads in a row); list them again", err, attempt)
+		}
+	}
+}
+
+// errLinksChanged: a project's links, or the connection, changed while
+// ListLinks read them.
+var errLinksChanged = errors.New("the project's server links or the server connection changed while they were read")
+
+// linksRead is what one transaction of ListLinks reads.
+type linksRead struct {
+	conn     *Connection
+	links    []ProjectLink
+	counts   map[uuid.UUID]int
+	projects map[string]*ServerProject
+}
+
+// same reports whether r and o found the same connection and the same
+// links.
+func (r *linksRead) same(o *linksRead) bool {
+	if (r.conn == nil) != (o.conn == nil) || r.conn != nil && (r.conn.ID != o.conn.ID || r.conn.URL != o.conn.URL) {
+		return false
+	}
+	return slices.EqualFunc(r.links, o.links, func(a, b ProjectLink) bool {
+		return a.ID == b.ID && a.ServerURL == b.ServerURL
+	})
+}
+
+// active returns the link of the read to the connected server, or nil.
+func (r *linksRead) active() *ProjectLink {
+	if r.conn == nil {
+		return nil
+	}
+	for i := range r.links {
+		if r.links[i].ServerURL == r.conn.URL {
+			return &r.links[i]
+		}
+	}
+	return nil
+}
+
+// listLinksOnce is one read of ListLinks, or errLinksChanged.
+func (s *Service) listLinksOnce(ctx context.Context, projectID uuid.UUID) ([]LinkDetails, error) {
+	read, err := s.readLinks(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	active := read.active()
 	var (
-		conn     *Connection
-		links    []ProjectLink
-		counts   = map[uuid.UUID]int{}
-		projects = map[string]*ServerProject{}
+		view *syncView
+		sync *ProjectSync
 	)
+	if active != nil {
+		if view, err = s.loadView(ctx, projectID); err != nil {
+			return nil, err
+		}
+		if view.link == nil || view.link.ID != active.ID {
+			return nil, errLinksChanged
+		}
+		if sync, err = s.projectSync(ctx, view); err != nil {
+			return nil, err
+		}
+	}
+	again, err := s.readLinks(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if !read.same(again) {
+		return nil, errLinksChanged
+	}
+
+	out := make([]LinkDetails, 0, len(read.links))
+	for _, r := range read.links {
+		d := LinkDetails{Link: r, ServerVersions: read.counts[r.ID]}
+		if active != nil && r.ID == active.ID {
+			d.Active = true
+			d.Sync = sync
+			// The view read the link and its copy in one transaction:
+			// report what the sync state was computed from.
+			d.Link, d.ServerVersions = *view.link, len(view.line)
+			d.ServerProject = read.projects[r.ServerProjectID]
+		}
+		out = append(out, d)
+	}
+	return out, nil
+}
+
+// readLinks reads, in one read-only transaction, the project's links, the
+// sizes of their copies, the connection and the copy of the server project
+// list for the links to the connected server.
+func (s *Service) readLinks(ctx context.Context, projectID uuid.UUID) (*linksRead, error) {
+	read := &linksRead{counts: map[uuid.UUID]int{}, projects: map[string]*ServerProject{}}
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var n int64
 		if err := tx.Model(&local.Project{}).Where("id = ?", projectID).Count(&n).Error; err != nil {
@@ -77,10 +174,10 @@ func (s *Service) ListLinks(ctx context.Context, projectID uuid.UUID) ([]LinkDet
 			return fmt.Errorf("%w: project %s", local.ErrNotFound, projectID)
 		}
 		var err error
-		if conn, err = readConnection(tx); err != nil && !errors.Is(err, ErrNotConnected) {
+		if read.conn, err = readConnection(tx); err != nil && !errors.Is(err, ErrNotConnected) {
 			return err
 		}
-		if err := tx.Where("project_id = ?", projectID).Order("server_url").Find(&links).Error; err != nil {
+		if err := tx.Where("project_id = ?", projectID).Order("server_url").Find(&read.links).Error; err != nil {
 			return fmt.Errorf("reading the server links of project %s: %w", projectID, err)
 		}
 		var sizes []struct {
@@ -93,13 +190,13 @@ func (s *Service) ListLinks(ctx context.Context, projectID uuid.UUID) ([]LinkDet
 			return fmt.Errorf("counting the copies of the servers' lines: %w", err)
 		}
 		for _, c := range sizes {
-			counts[c.LinkID] = c.N
+			read.counts[c.LinkID] = c.N
 		}
 		// The copy of the server project list holds the projects of the
 		// connected server only.
 		var ids []string
-		for _, l := range links {
-			if conn != nil && l.ServerURL == conn.URL {
+		for _, l := range read.links {
+			if read.conn != nil && l.ServerURL == read.conn.URL {
 				ids = append(ids, l.ServerProjectID)
 			}
 		}
@@ -114,38 +211,14 @@ func (s *Service) ListLinks(ctx context.Context, projectID uuid.UUID) ([]LinkDet
 			if rows[i].Owners == nil {
 				rows[i].Owners = []string{}
 			}
-			projects[rows[i].ID] = &rows[i]
+			read.projects[rows[i].ID] = &rows[i]
 		}
 		return nil
 	}, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
-
-	var view *syncView
-	if conn != nil && slices.ContainsFunc(links, func(l ProjectLink) bool { return l.ServerURL == conn.URL }) {
-		if view, err = s.loadView(ctx, projectID); err != nil {
-			return nil, err
-		}
-	}
-	out := make([]LinkDetails, 0, len(links))
-	for _, r := range links {
-		d := LinkDetails{Link: r, ServerVersions: counts[r.ID]}
-		if view != nil && view.link != nil && view.link.ID == r.ID {
-			d.Active = true
-			if d.Sync, err = s.projectSync(ctx, view); err != nil {
-				return nil, err
-			}
-			// The view read the link and its copy in one transaction:
-			// report what the sync state was computed from.
-			d.Link, d.ServerVersions = *view.link, len(view.line)
-			if r.ServerURL == conn.URL {
-				d.ServerProject = projects[r.ServerProjectID]
-			}
-		}
-		out = append(out, d)
-	}
-	return out, nil
+	return read, nil
 }
 
 // Unlink removes a link: in one transaction it deletes the link and its copy

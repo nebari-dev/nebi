@@ -904,8 +904,8 @@ func (h *linkHarness) switchConnectionAfterLinksRead(otherURL string) (switched 
 }
 
 // A connection that changes while ListLinks reads never drops a link from
-// the answer: the link read is listed, inactive when its sync state could
-// not be computed against the connection, with the size of its copy.
+// the answer: the links are read again, and the link is listed as the
+// connection now has it, inactive, with the size of its copy.
 func TestListLinksConnectionChangesDuringTheRead(t *testing.T) {
 	t.Parallel()
 	h := newLinkHarness(t)
@@ -928,5 +928,122 @@ func TestListLinksConnectionChangesDuringTheRead(t *testing.T) {
 	d := links[0]
 	if d.Link.ID != link.ID || d.Active || d.Sync != nil || d.ServerProject != nil || d.ServerVersions != 2 {
 		t.Fatalf("link read while the connection changed: %+v", d)
+	}
+}
+
+// afterSyncComputed runs f, times times, while ListLinks runs, each time
+// after the sync state of the active link was read: at the first query
+// outside a transaction after a query of the copy's publication records,
+// which loadView reads in its transaction. f runs outside any transaction
+// of the reader. It returns how many times f ran.
+func (h *linkHarness) afterSyncComputed(times int32, f func()) (ran *atomic.Int32) {
+	h.t.Helper()
+	var viewRead, busy atomic.Bool
+	ran = &atomic.Int32{}
+	err := h.db.Callback().Query().Before("gorm:query").Register("test:after_sync", func(db *gorm.DB) {
+		if busy.Load() || ran.Load() >= times {
+			return
+		}
+		if db.Statement.Table == (ServerPublication{}).TableName() {
+			viewRead.Store(true)
+			return
+		}
+		if _, inTx := db.Statement.ConnPool.(gorm.TxCommitter); !viewRead.Load() || inTx {
+			return
+		}
+		busy.Store(true)
+		viewRead.Store(false)
+		f()
+		ran.Add(1)
+		busy.Store(false)
+	})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.t.Cleanup(func() { _ = h.db.Callback().Query().Remove("test:after_sync") })
+	return ran
+}
+
+// A link removed, or removed and made again by a first push, after
+// ListLinks computed its sync state is not listed: the links are read
+// again, and the answer is the project's links as they are, the new link
+// active with its own sync state.
+func TestListLinksLinkChangesDuringTheRead(t *testing.T) {
+	t.Parallel()
+	for _, replaced := range []bool{false, true} {
+		name := "removed"
+		if replaced {
+			name = "replaced"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newLinkHarness(t)
+			p, _, serverID := h.linkedProject("demo")
+			h.fake.commit(serverID, testManifest("demo", "numpy >=2"), "numpy")
+			h.refresh(p.ID)
+			old := h.linkOf(p.ID)
+
+			var made *ProjectLink
+			ran := h.afterSyncComputed(1, func() {
+				if err := h.svc.Unlink(context.Background(), old.ID); err != nil {
+					t.Errorf("Unlink: %v", err)
+					return
+				}
+				if replaced {
+					h.withDB(func(tx *gorm.DB) error {
+						var err error
+						made, err = createLink(tx, newLink{ProjectID: p.ID, ServerURL: old.ServerURL, ServerProjectID: uuid.NewString(), ServerProjectName: "demo"}, h.clock.Now())
+						return err
+					})
+				}
+			})
+			links, err := h.svc.ListLinks(ctxT(t), p.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ran.Load() != 1 {
+				t.Fatal("the link did not change during the read")
+			}
+			if !replaced {
+				if len(links) != 0 {
+					t.Fatalf("ListLinks = %+v, want no link", links)
+				}
+				return
+			}
+			if len(links) != 1 {
+				t.Fatalf("ListLinks = %+v, want the new link", links)
+			}
+			d := links[0]
+			if d.Link.ID != made.ID || !d.Active || d.Sync == nil || d.Sync.Link == nil || d.Sync.Link.ID != made.ID || d.ServerVersions != 0 {
+				t.Fatalf("the new link: %+v", d)
+			}
+		})
+	}
+}
+
+// Links that change during every read make ListLinks fail after three
+// reads, with an error that says to list them again.
+func TestListLinksKeepChanging(t *testing.T) {
+	t.Parallel()
+	h := newLinkHarness(t)
+	p, _, _ := h.linkedProject("demo")
+	ran := h.afterSyncComputed(3, func() {
+		link := h.linkOf(p.ID)
+		h.withDB(func(tx *gorm.DB) error {
+			if err := deleteLink(tx, link.ID); err != nil {
+				return err
+			}
+			_, err := createLink(tx, newLink{ProjectID: p.ID, ServerURL: link.ServerURL, ServerProjectID: link.ServerProjectID, ServerProjectName: "demo"}, h.clock.Now())
+			return err
+		})
+	})
+	if _, err := h.svc.ListLinks(ctxT(t), p.ID); !errors.Is(err, errLinksChanged) || !strings.Contains(err.Error(), "list them again") {
+		t.Fatalf("ListLinks = %v, want errLinksChanged", err)
+	}
+	if ran.Load() != 3 {
+		t.Fatalf("the links changed %d times, want 3", ran.Load())
+	}
+	if links := h.listLinks(p.ID); len(links) != 1 || !links[0].Active {
+		t.Fatalf("ListLinks once they stopped changing = %+v", links)
 	}
 }

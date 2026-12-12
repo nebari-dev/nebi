@@ -208,8 +208,14 @@ func (s *Server) serveToken(w http.ResponseWriter, r *http.Request) {
 		if len(userCode) > len("device-") {
 			userCode = userCode[len("device-"):]
 		}
+		// The grant is copied under the lock: ApproveDevice and DenyDevice
+		// write to it while a client polls.
 		s.mu.Lock()
-		g, ok := s.devices[userCode]
+		var g deviceGrant
+		p, ok := s.devices[userCode]
+		if ok {
+			g = *p
+		}
 		s.mu.Unlock()
 		switch {
 		case !ok:

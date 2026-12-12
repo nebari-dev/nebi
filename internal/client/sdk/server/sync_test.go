@@ -305,8 +305,8 @@ func TestPublicationsToSend(t *testing.T) {
 	}
 	count := func(when string, n int) {
 		t.Helper()
-		if got := h.sync(p.ID).PublicationsToSend; got != n {
-			t.Fatalf("%s: %d publications to send, want %d", when, got, n)
+		if ps := h.sync(p.ID); ps.PublicationsToSend+ps.PublicationsToRemove != n {
+			t.Fatalf("%s: %d publications to send and %d to remove, want %d in all", when, ps.PublicationsToSend, ps.PublicationsToRemove, n)
 		}
 	}
 
@@ -335,6 +335,9 @@ func TestPublicationsToSend(t *testing.T) {
 	h.refresh(p.ID)
 	h.setRefs(p.ID)
 	count("unpublished here", 1)
+	if ps := h.sync(p.ID); ps.PublicationsToSend != 0 || ps.PublicationsToRemove != 1 {
+		t.Fatalf("unpublished here: %d to send, %d to remove, want 0 and 1", ps.PublicationsToSend, ps.PublicationsToRemove)
+	}
 
 	// The refresh kept SentHere on the record still on the same version.
 	var sent []ServerPublication

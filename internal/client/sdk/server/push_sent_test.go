@@ -110,8 +110,8 @@ func checkSentBeforeIsRemoved(t *testing.T, h *linkHarness, p *local.Project, r 
 
 	// Unpublished here: the next push removes it from the server.
 	h.setRefs(p.ID)
-	if ps := h.sync(p.ID); ps.PublicationsToSend != 1 {
-		t.Fatalf("after the unpublish: %d records to send, want 1", ps.PublicationsToSend)
+	if ps := h.sync(p.ID); ps.PublicationsToSend != 0 || ps.PublicationsToRemove != 1 {
+		t.Fatalf("after the unpublish: %d records to send and %d to remove, want 0 and 1", ps.PublicationsToSend, ps.PublicationsToRemove)
 	}
 	if err := push(); err != nil {
 		t.Fatalf("the push after the unpublish: %v", err)

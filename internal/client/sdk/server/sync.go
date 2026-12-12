@@ -128,12 +128,16 @@ type ProjectSync struct {
 	Tags         []TagSync `json:"tags"`
 	TagsDiverged bool      `json:"tags_diverged"`
 	// PublicationsToSend counts the publication records a push would set
-	// or remove on the server. It includes a record the server has as it
-	// is published here, reported by the signed-in user, that this machine
+	// on the server. It includes a record the server has as it is
+	// published here, reported by the signed-in user, that this machine
 	// has not recorded as sent: a push that stopped after the server stored
 	// it. The push sets it again, which changes nothing on the server, so
 	// that an unpublish here can remove it later.
 	PublicationsToSend int `json:"publications_to_send"`
+	// PublicationsToRemove counts the publication records a push would
+	// remove from the server: those this machine sent of publications
+	// that were unpublished or forgotten here since.
+	PublicationsToRemove int `json:"publications_to_remove"`
 }
 
 // errNoLocal: the service was built without Options.Local.
@@ -553,7 +557,7 @@ func (s *Service) projectSync(ctx context.Context, v *syncView) (*ProjectSync, e
 		return nil, err
 	}
 	set, remove := v.publicationChanges(refs)
-	out.PublicationsToSend = len(set) + len(remove)
+	out.PublicationsToSend, out.PublicationsToRemove = len(set), len(remove)
 	return out, nil
 }
 

@@ -455,7 +455,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Returns every local project, ordered by name. Sizes come from a cache that is refreshed in the background, so a project's first listing has no size. Each project carries its sync_state relative to the connected server, read from this machine's copy of the server's line: the list makes no server call.",
+                "description": "Returns every local project, ordered by name, with its links to projects on nebi servers. Sizes come from a cache that is refreshed in the background, so a project's first listing has no size. Each project carries its sync_state relative to the connected server, read from this machine's copy of the server's line: the list makes no server call.",
                 "produces": [
                     "application/json"
                 ],
@@ -697,6 +697,93 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "/projects/import-from-server": {
+            "post": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Creates a local project from a project on the connected server, linked to it: every version of the server's line is recorded with the IDs, bases, authors and creation times the server holds, with the server's tags and publication records, and the files of the latest version, or of version, are written to the project directory and their lock checked. name is required and need not be the server project's; the name and path are checked with the rules of POST /projects, before anything is created and with no request to the server. The project is then listed at once, in state creating, and the server_import job does the rest, and installs with install. A failure inside the job, such as a project that is gone or no longer shared, a version that names nothing in the line, or a stale lock, fails the job rather than this request; a failed or cancelled import leaves nothing behind. An install that fails afterwards keeps the project, linked, in state install_failed. The same server project can be imported any number of times, each under another name. Nothing is sent to the server. Call GET /server/projects/{id} first to report a project that is gone or not shared before a project exists.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "projects"
+                ],
+                "summary": "Import a project from the server",
+                "parameters": [
+                    {
+                        "description": "The server project and the new project",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.ImportServerProjectRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/api.CreatedProject"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_body",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token, never the server's credentials",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "server_project_not_found: server_project_id is not a server project ID",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "not_connected; name_taken, path_taken, path_not_empty (the directory holds a pixi.toml or a pixi.lock) or protected_path; secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "body_too_large",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_name, also for a missing name; or invalid_path when path is not absolute, is a file, or the directory cannot be created there",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/projects/validate-name": {
             "get": {
                 "security": [
@@ -769,7 +856,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Returns one project with everything the list shows, its sync_state included, and its version count.",
+                "description": "Returns one project with everything the list shows, its sync_state and server links included, and its version count. It never contacts a server.",
                 "produces": [
                     "application/json"
                 ],
@@ -1542,6 +1629,123 @@ const docTemplateclientapi = `{
                     },
                     "503": {
                         "description": "runner_closed",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/server-links": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Returns each link of the local project to a project on a nebi server: the server URL, the server project's ID and name (also after a disconnect and after the project is gone), whether it is gone or no longer shared and since when, when its line was last read and how many versions the copy holds; for the link to the connected server, active, also its owners and the user's role as the copy of the server project list has them, and the sync state. It reads this machine only and works with no connection. It returns server links only: what the project has in a registry is GET /projects/{id}/publications.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "projects"
+                ],
+                "summary": "List a project's server links",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ServerLinkList"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/server-links/{link_id}": {
+            "delete": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Removes the link and this machine's copy of the server's line, with its tags and publication records. No version, tag or file changes, here or on the server, and the server is not contacted; it works on a link that is not active, gone or denied. The project then reads as not linked to that server, and a later push creates a new server project. It is refused while a job of the project is pending or running. The API does not ask for confirmation.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "projects"
+                ],
+                "summary": "Remove a project's server link",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Link ID",
+                        "name": "link_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: no project has that ID, or it has no link with that ID",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "project_busy, whose details carry project_id and job_ids",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -3734,7 +3938,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Returns the stored connection, or null when this machine is not connected to a server, and where the tokens are kept. It never contacts the server: a connection means a URL and credentials are stored, not that the server can be reached. A client learns that from auth_expired, unreachable_since and the calls that use the server. It never fails for lack of a connection, and it returns no token.",
+                "description": "Returns the stored connection, or null when this machine is not connected to a server, where the tokens are kept, and how many local projects are linked to a project on the connection's server. It never contacts the server: a connection means a URL and credentials are stored, not that the server can be reached. A client learns that from auth_expired, unreachable_since and the calls that use the server. It never fails for lack of a connection, and it returns no token.",
                 "produces": [
                     "application/json"
                 ],
@@ -3957,6 +4161,183 @@ const docTemplateclientapi = `{
                     },
                     "422": {
                         "description": "invalid_server_url",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "server_unreachable, unsupported_server, or server_error for an error answer the client does not know",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/server/projects": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Returns this machine's copy of the list of projects the signed-in user can view on the connected server, each with the user's role, its owners, its latest version and the local projects linked to it. It never contacts the server, also when the copy is old, the server is down or the credentials have expired: synced_at says how old the copy is, and is null, with no projects, until the first refresh. search keeps the projects whose name contains it, ignoring case and the spaces around it.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "server"
+                ],
+                "summary": "List the server's projects",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Text the project name contains, ignoring case",
+                        "name": "search",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ServerProjectList"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "not_connected",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/server/projects/refresh": {
+            "post": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Verifies the connection, reads the whole list of projects the signed-in user can view from the server, replaces this machine's copy with it and returns it, as GET /server/projects returns it with no search. If any page fails, the copy and synced_at stay as they were. It also brings the links of this machine's projects on that server up to date: each link gets the server project's name, and a linked project whose server line changed, or that is no longer in the list, is refreshed, which marks it gone or denied when the server says so; those refreshes do not fail the request. It is a direct call, not a job.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "server"
+                ],
+                "summary": "Refresh the server's project list",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ServerProjectList"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token, never the server's credentials",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "not_connected, server_auth_expired or secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "server_unreachable, or unsupported_server, also for an error answer of the server",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/server/projects/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Reads one project from the connected server, updates its row in this machine's copy of the list, and returns it with the local projects linked to it. It is for a client that has an ID and wants to check it before an import. When the server answers that the project does not exist, or that the user cannot view it, its row is removed from the copy.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "server"
+                ],
+                "summary": "Get a project from the server",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "The project's ID on the server",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ServerProject"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token, never the server's credentials",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "server_project_not_found: no project on the server has that ID",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "not_connected, server_denied (the signed-in user cannot view the project), server_auth_expired or secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -4536,6 +4917,36 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "api.ImportServerProjectRequest": {
+            "type": "object",
+            "properties": {
+                "install": {
+                    "description": "Install also installs that version once the line is recorded.",
+                    "type": "boolean"
+                },
+                "name": {
+                    "description": "Name is the local project name, which is required. Offer the server\nproject's name as the default and check the pick with\nGET /projects/validate-name: it need not be the server's.",
+                    "type": "string",
+                    "example": "data-science"
+                },
+                "path": {
+                    "description": "Path is the project directory, with the rules of POST /projects: it\nmust be absolute, and empty means the default path. A directory that\nalready holds a pixi.toml or a pixi.lock is refused.",
+                    "type": "string",
+                    "example": "/home/me/nebi-projects/data-science"
+                },
+                "server_project_id": {
+                    "description": "ServerProjectID is the project's ID on the connected server.",
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "7c4b2a10-3e5f-4d6a-9b8c-1d2e3f4a5b6c"
+                },
+                "version": {
+                    "description": "Version is the version written to the project directory, and\ninstalled with install: a version ID of the server's line, a unique\nprefix of one, or a server tag. Empty means the server's latest.\nEvery version of the line is recorded either way.",
+                    "type": "string",
+                    "example": "stable"
+                }
+            }
+        },
         "api.InstallRequest": {
             "type": "object",
             "properties": {
@@ -4667,6 +5078,20 @@ const docTemplateclientapi = `{
             "properties": {
                 "job": {
                     "$ref": "#/definitions/api.Job"
+                }
+            }
+        },
+        "api.LocalProjectRef": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50"
+                },
+                "name": {
+                    "type": "string",
+                    "example": "data-science"
                 }
             }
         },
@@ -4912,10 +5337,11 @@ const docTemplateclientapi = `{
                     "type": "string",
                     "example": "/home/me/nebi-projects/data-science"
                 },
-                "remotes": {
+                "server_links": {
+                    "description": "ServerLinks are the project's links to projects on nebi servers,\nordered by server URL; empty, never null, when it has none. GET\n/projects/{id}/server-links has the details of each.",
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/api.RemoteRef"
+                        "$ref": "#/definitions/api.ProjectServerLink"
                     }
                 },
                 "size_bytes": {
@@ -4984,6 +5410,48 @@ const docTemplateclientapi = `{
                 "path": {
                     "type": "string",
                     "example": "/home/me/nebi-projects/data-science"
+                }
+            }
+        },
+        "api.ProjectServerLink": {
+            "type": "object",
+            "properties": {
+                "active": {
+                    "description": "Active is true when the link's server is the connected one: only\nthen does the project sync with it.",
+                    "type": "boolean",
+                    "example": true
+                },
+                "id": {
+                    "description": "ID is the link's ID, which DELETE\n/projects/{id}/server-links/{link_id} takes.",
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "3a1b5c7d-9e0f-4a2b-8c4d-6e8f0a2b4c6d"
+                },
+                "server_project_id": {
+                    "description": "ServerProjectID is the project's ID on the server.",
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "7c4b2a10-3e5f-4d6a-9b8c-1d2e3f4a5b6c"
+                },
+                "server_project_name": {
+                    "description": "ServerProjectName is the server project's name as last read: when the\nlink was made, or at the last refresh of the server project list.",
+                    "type": "string",
+                    "example": "data-science"
+                },
+                "server_url": {
+                    "description": "ServerURL is the server's normalized URL.",
+                    "type": "string",
+                    "example": "https://nebi.example.com"
+                },
+                "status": {
+                    "description": "Status is what the last refresh of the project found.",
+                    "type": "string",
+                    "enum": [
+                        "ok",
+                        "gone",
+                        "denied"
+                    ],
+                    "example": "ok"
                 }
             }
         },
@@ -5058,10 +5526,11 @@ const docTemplateclientapi = `{
                     "type": "string",
                     "example": "/home/me/nebi-projects/data-science"
                 },
-                "remotes": {
+                "server_links": {
+                    "description": "ServerLinks are the project's links to projects on nebi servers,\nordered by server URL; empty, never null, when it has none. GET\n/projects/{id}/server-links has the details of each.",
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/api.RemoteRef"
+                        "$ref": "#/definitions/api.ProjectServerLink"
                     }
                 },
                 "size_bytes": {
@@ -5467,18 +5936,6 @@ const docTemplateclientapi = `{
                 }
             }
         },
-        "api.RemoteRef": {
-            "type": "object",
-            "properties": {
-                "remote_project_id": {
-                    "type": "string"
-                },
-                "server_url": {
-                    "type": "string",
-                    "example": "https://nebi.example.com"
-                }
-            }
-        },
         "api.RenameProjectRequest": {
             "type": "object",
             "properties": {
@@ -5712,6 +6169,236 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "api.ServerLink": {
+            "type": "object",
+            "properties": {
+                "active": {
+                    "description": "Active is true when the link's server is the connected one: only\nthen does the project sync with it.",
+                    "type": "boolean",
+                    "example": true
+                },
+                "id": {
+                    "description": "ID is the link's ID, which DELETE\n/projects/{id}/server-links/{link_id} takes.",
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "3a1b5c7d-9e0f-4a2b-8c4d-6e8f0a2b4c6d"
+                },
+                "latest_version_id": {
+                    "description": "LatestVersionID is the server's latest version as of synced_at.",
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+                },
+                "owners": {
+                    "description": "Owners and Role come from this machine's copy of the server project\nlist. Both are null when the copy does not hold the project: after a\ndisconnect, when the link is not active, when access was removed or\nthe project was deleted, and before the list is first read.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "alice"
+                    ]
+                },
+                "role": {
+                    "type": "string",
+                    "enum": [
+                        "owner",
+                        "edit",
+                        "view"
+                    ],
+                    "example": "owner"
+                },
+                "server_project_id": {
+                    "description": "ServerProjectID is the project's ID on the server.",
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "7c4b2a10-3e5f-4d6a-9b8c-1d2e3f4a5b6c"
+                },
+                "server_project_name": {
+                    "description": "ServerProjectName is the server project's name as last read: when the\nlink was made, or at the last refresh of the server project list.",
+                    "type": "string",
+                    "example": "data-science"
+                },
+                "server_url": {
+                    "description": "ServerURL is the server's normalized URL.",
+                    "type": "string",
+                    "example": "https://nebi.example.com"
+                },
+                "server_versions": {
+                    "description": "ServerVersions is how many versions this machine's copy of the\nserver's line holds.",
+                    "type": "integer",
+                    "example": 4
+                },
+                "status": {
+                    "description": "Status is what the last refresh of the project found.",
+                    "type": "string",
+                    "enum": [
+                        "ok",
+                        "gone",
+                        "denied"
+                    ],
+                    "example": "ok"
+                },
+                "status_at": {
+                    "description": "StatusAt is when Status was set to its current value; null while it\nhas never changed.",
+                    "type": "string",
+                    "example": "2026-12-11T10:00:00Z"
+                },
+                "sync": {
+                    "description": "Sync is the project's sync state with this link, or null when the\nlink is not active.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.ServerLinkSync"
+                        }
+                    ]
+                },
+                "synced_at": {
+                    "description": "SyncedAt is when the server's line was last read, or null.",
+                    "type": "string",
+                    "example": "2026-12-11T10:00:00Z"
+                }
+            }
+        },
+        "api.ServerLinkList": {
+            "type": "object",
+            "properties": {
+                "server_links": {
+                    "description": "ServerLinks are ordered by server URL; empty, never null, when the\nproject has none.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.ServerLink"
+                    }
+                }
+            }
+        },
+        "api.ServerLinkSync": {
+            "type": "object",
+            "properties": {
+                "missing": {
+                    "description": "Missing counts the versions on the server that are not here.",
+                    "type": "integer",
+                    "example": 0
+                },
+                "publications_to_send": {
+                    "description": "PublicationsToSend counts the publication records a push would set\nor remove on the server.",
+                    "type": "integer",
+                    "example": 0
+                },
+                "state": {
+                    "description": "State is where the project is relative to the server's line. gone\nand denied replace the others while the link has that status.",
+                    "type": "string",
+                    "enum": [
+                        "in_sync",
+                        "ahead",
+                        "behind",
+                        "diverged",
+                        "gone",
+                        "denied"
+                    ],
+                    "example": "in_sync"
+                },
+                "tags_diverged": {
+                    "type": "boolean",
+                    "example": false
+                },
+                "tags_not_in_sync": {
+                    "description": "TagsNotInSync counts the tags that differ here and on the server;\nTagsDiverged is true when one of them was changed here.",
+                    "type": "integer",
+                    "example": 0
+                },
+                "unpushed": {
+                    "description": "Unpushed counts the versions here that are not on the server.",
+                    "type": "integer",
+                    "example": 0
+                }
+            }
+        },
+        "api.ServerProject": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string",
+                    "example": "2026-11-30T10:00:00Z"
+                },
+                "id": {
+                    "description": "ID is the project's ID on the server.",
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "7c4b2a10-3e5f-4d6a-9b8c-1d2e3f4a5b6c"
+                },
+                "latest_description": {
+                    "description": "LatestDescription is that version's description, as its author wrote\nit; empty when it has none.",
+                    "type": "string",
+                    "example": "Add pandas"
+                },
+                "latest_pushed_at": {
+                    "type": "string",
+                    "example": "2026-12-11T10:00:00Z"
+                },
+                "latest_pushed_by": {
+                    "description": "LatestPushedBy is the username of who pushed that version.",
+                    "type": "string",
+                    "example": "alice"
+                },
+                "latest_version_id": {
+                    "description": "LatestVersionID is the last version of the project's line on the\nserver.",
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+                },
+                "local_projects": {
+                    "description": "LocalProjects are the local projects linked to this server project,\nordered by name; empty, never null, when there are none. A client\noffers \"open project\" for them, and an import either way: the same\nserver project can be imported any number of times.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.LocalProjectRef"
+                    }
+                },
+                "name": {
+                    "type": "string",
+                    "example": "data-science"
+                },
+                "owners": {
+                    "description": "Owners are the usernames of the project's owners.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "alice"
+                    ]
+                },
+                "role": {
+                    "description": "Role is the signed-in user's highest role on the project. A server\nadmin is told owner.",
+                    "type": "string",
+                    "enum": [
+                        "owner",
+                        "edit",
+                        "view"
+                    ],
+                    "example": "owner"
+                },
+                "version_count": {
+                    "description": "VersionCount is how many versions the project's line has.",
+                    "type": "integer",
+                    "example": 4
+                }
+            }
+        },
+        "api.ServerProjectList": {
+            "type": "object",
+            "properties": {
+                "projects": {
+                    "description": "Projects are ordered by name, ignoring case, and then by ID.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.ServerProject"
+                    }
+                },
+                "synced_at": {
+                    "description": "SyncedAt is when the whole list was last read from the server, or\nnull when it never was: the list is then empty until a refresh.",
+                    "type": "string",
+                    "example": "2026-12-11T10:00:05Z"
+                }
+            }
+        },
         "api.ServerPublication": {
             "type": "object",
             "properties": {
@@ -5756,6 +6443,11 @@ const docTemplateclientapi = `{
                             "$ref": "#/definitions/api.ServerConnection"
                         }
                     ]
+                },
+                "linked_projects": {
+                    "description": "LinkedProjects is how many local projects are linked to a project on\nthe connection's server; 0 with no connection. They stop syncing\nwhile another server is connected.",
+                    "type": "integer",
+                    "example": 2
                 },
                 "secret_store": {
                     "description": "SecretStore is where the server tokens are kept. With none, only a\nserver with authentication disabled can be connected, until\nNEBI_SECRETS_KEY is set.",

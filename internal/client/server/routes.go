@@ -85,6 +85,16 @@ func (s *server) routes(r *router) {
 	r.handle(http.MethodPost, "/projects/{id}/rebase", s.rebase)
 	r.handle(http.MethodPost, "/projects/{id}/reset-to-server", s.resetToServer)
 	r.handle(http.MethodDelete, "/projects/{id}/versions/{version}", s.versionDelete)
+
+	// The server project list, the import from a server and a project's
+	// server links (https://github.com/nebari-dev/nebi/issues/734):
+	// serverprojects.go.
+	r.handle(http.MethodGet, "/server/projects", s.serverProjectList)
+	r.handle(http.MethodPost, "/server/projects/refresh", s.serverProjectRefresh)
+	r.handle(http.MethodGet, "/server/projects/{id}", s.serverProjectGet)
+	r.handle(http.MethodPost, "/projects/import-from-server", s.projectImportFromServer)
+	r.handle(http.MethodGet, "/projects/{id}/server-links", s.serverLinkList)
+	r.handle(http.MethodDelete, "/projects/{id}/server-links/{link_id}", s.serverLinkRemove)
 }
 
 // errorTable maps every error the handlers return to a status and a code:

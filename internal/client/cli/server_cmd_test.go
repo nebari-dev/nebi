@@ -171,7 +171,7 @@ func TestServerCommandsRouted(t *testing.T) {
 		}
 	}
 
-	if got := routed[1].stdout; got != "{\n  \"connection\": null,\n  \"secret_store\": \"keyring\"\n}\n" {
+	if got := routed[1].stdout; got != "{\n  \"connection\": null,\n  \"secret_store\": \"keyring\",\n  \"linked_projects\": 0\n}\n" {
 		t.Errorf("status --json without a connection printed %q", got)
 	}
 

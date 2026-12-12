@@ -234,7 +234,7 @@ func (s *server) signInCancel(w http.ResponseWriter, r *http.Request) error {
 // serverGet godoc
 //
 //	@Summary		Get the server connection
-//	@Description	Returns the stored connection, or null when this machine is not connected to a server, and where the tokens are kept. It never contacts the server: a connection means a URL and credentials are stored, not that the server can be reached. A client learns that from auth_expired, unreachable_since and the calls that use the server. It never fails for lack of a connection, and it returns no token.
+//	@Description	Returns the stored connection, or null when this machine is not connected to a server, where the tokens are kept, and how many local projects are linked to a project on the connection's server. It never contacts the server: a connection means a URL and credentials are stored, not that the server can be reached. A client learns that from auth_expired, unreachable_since and the calls that use the server. It never fails for lack of a connection, and it returns no token.
 //	@Tags			server
 //	@Produce		json
 //	@Security		SessionToken
@@ -250,7 +250,16 @@ func (s *server) serverGet(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, apiconv.ServerStatus(conn, s.opts.Server.SecretStoreKind()))
+	out := apiconv.ServerStatus(conn, s.opts.Server.SecretStoreKind())
+	if conn != nil {
+		// What a connect to another server leaves behind: the local
+		// projects linked to this one, which stop syncing until it is
+		// connected again.
+		if out.LinkedProjects, err = s.opts.Server.CountLinkedProjects(r.Context(), conn.URL); err != nil {
+			return err
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 	return nil
 }
 

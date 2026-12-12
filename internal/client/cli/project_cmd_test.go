@@ -652,7 +652,7 @@ func TestProjectJSONIsTheClientAPIs(t *testing.T) {
 	}
 
 	if detail.Name != "demo" || detail.State != string(local.StateNotInstalled) || detail.VersionCount != 1 ||
-		detail.LatestVersionID == nil || !versionIDPattern.MatchString(*detail.LatestVersionID) || detail.Remotes == nil {
+		detail.LatestVersionID == nil || !versionIDPattern.MatchString(*detail.LatestVersionID) || detail.ServerLinks == nil {
 		t.Errorf("show --json = %+v, want demo, not_installed, one version with its whole ID, remotes []", detail)
 	}
 

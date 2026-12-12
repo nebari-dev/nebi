@@ -73,7 +73,7 @@ func TestServerGetWithoutConnection(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /server = %d %s", rec.Code, rec.Body)
 	}
-	if got := strings.TrimSpace(rec.Body.String()); got != `{"connection":null,"secret_store":"keyring"}` {
+	if got := strings.TrimSpace(rec.Body.String()); got != `{"connection":null,"secret_store":"keyring","linked_projects":0}` {
 		t.Fatalf("GET /server = %s", got)
 	}
 }

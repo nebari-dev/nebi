@@ -47,14 +47,9 @@ const (
 	StateNotInstalled State = "not_installed"
 )
 
-// RemoteRef is a link from a local project to a project on a nebi server.
-// Links are owned by sdk/remote; until it lands, Remotes is always empty.
-type RemoteRef struct {
-	ServerURL       string `json:"server_url"`
-	RemoteProjectID string `json:"remote_project_id"`
-}
-
-// ProjectSummary is one row of the project list.
+// ProjectSummary is one row of the project list. A project's links to
+// server projects are not in it: they belong to sdk/server, which this
+// package does not import, and its ProjectLinks returns them.
 type ProjectSummary struct {
 	ID   uuid.UUID `json:"id"`
 	Name string    `json:"name"`
@@ -85,9 +80,6 @@ type ProjectSummary struct {
 	// computed: sizes are computed in the background, so a project's first
 	// listing has no size.
 	SizeBytes *int64 `json:"size_bytes"`
-
-	// Remotes are the server projects this project is linked to. Never nil.
-	Remotes []RemoteRef `json:"remotes"`
 
 	CreatedAt time.Time `json:"created_at"`
 }
@@ -344,7 +336,6 @@ func (s *Service) describe(ctx context.Context, p *Project, projectJobs []jobs.J
 			LastInstalledVersion: p.LastInstalledVersionID,
 			LatestVersion:        info.Latest,
 			SizeBytes:            size,
-			Remotes:              []RemoteRef{},
 			CreatedAt:            p.CreatedAt,
 		},
 		VersionCount: info.Count,

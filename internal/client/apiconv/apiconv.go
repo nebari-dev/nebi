@@ -54,13 +54,10 @@ func Project(p *local.Project) api.Project {
 	}
 }
 
-// ProjectSummary returns p as one project of the API's projects list.
+// ProjectSummary returns p as one project of the API's projects list, with
+// no server links: sdk/local does not know them. The caller sets
+// ServerLinks with ProjectServerLinks.
 func ProjectSummary(p local.ProjectSummary) api.ProjectSummary {
-	remotes := make([]api.RemoteRef, len(p.Remotes))
-	for i, r := range p.Remotes {
-		remotes[i] = api.RemoteRef{ServerURL: r.ServerURL, RemoteProjectID: r.RemoteProjectID}
-	}
-
 	return api.ProjectSummary{
 		ID:                     p.ID.String(),
 		Name:                   p.Name,
@@ -71,7 +68,7 @@ func ProjectSummary(p local.ProjectSummary) api.ProjectSummary {
 		LastInstalledVersionID: p.LastInstalledVersion,
 		LatestVersionID:        p.LatestVersion,
 		SizeBytes:              p.SizeBytes,
-		Remotes:                remotes,
+		ServerLinks:            []api.ProjectServerLink{},
 		CreatedAt:              p.CreatedAt,
 		SyncState:              string(sdkserver.StateNotLinked),
 	}

@@ -115,7 +115,8 @@ func TestOpenAPISpecHasNoSecretExample(t *testing.T) {
 	if _, ok := token["example"]; ok {
 		t.Error("the spec's api.ConnectServerRequest.token has an example")
 	}
-	for _, name := range []string{"api.ServerConnection", "api.ServerStatus", "api.SignIn", "api.SignInStatus", "api.ServerInfo"} {
+	for _, name := range []string{"api.ServerConnection", "api.ServerStatus", "api.SignIn", "api.SignInStatus", "api.ServerInfo",
+		"api.ServerProject", "api.ServerProjectList", "api.ServerLink", "api.ServerLinkList", "api.ProjectServerLink"} {
 		def, ok := spec.Definitions[name]
 		if !ok {
 			t.Fatalf("the spec has no %s", name)

@@ -184,4 +184,8 @@ type ServerStatus struct {
 	// server with authentication disabled can be connected, until
 	// NEBI_SECRETS_KEY is set.
 	SecretStore string `json:"secret_store" enums:"keyring,encrypted_file,none" example:"keyring"`
+	// LinkedProjects is how many local projects are linked to a project on
+	// the connection's server; 0 with no connection. They stop syncing
+	// while another server is connected.
+	LinkedProjects int `json:"linked_projects" example:"2"`
 }

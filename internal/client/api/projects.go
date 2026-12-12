@@ -129,12 +129,6 @@ type Project struct {
 	CreatedAt              time.Time `json:"created_at" example:"2026-11-30T10:00:00Z"`
 }
 
-// RemoteRef links a local project to a project on a nebi server.
-type RemoteRef struct {
-	ServerURL       string `json:"server_url" example:"https://nebi.example.com"`
-	RemoteProjectID string `json:"remote_project_id"`
-}
-
 // ProjectSummary is one project in the projects list.
 type ProjectSummary struct {
 	ID   string `json:"id" swaggertype:"string" format:"uuid" example:"1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50"`
@@ -157,9 +151,12 @@ type ProjectSummary struct {
 	// version of the project is based on; null with no versions.
 	LatestVersionID *string `json:"latest_version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
 	// SizeBytes is the cached size on disk; null until it is computed.
-	SizeBytes *int64      `json:"size_bytes" example:"734003200"`
-	Remotes   []RemoteRef `json:"remotes"`
-	CreatedAt time.Time   `json:"created_at" example:"2026-11-30T10:00:00Z"`
+	SizeBytes *int64 `json:"size_bytes" example:"734003200"`
+	// ServerLinks are the project's links to projects on nebi servers,
+	// ordered by server URL; empty, never null, when it has none. GET
+	// /projects/{id}/server-links has the details of each.
+	ServerLinks []ProjectServerLink `json:"server_links"`
+	CreatedAt   time.Time           `json:"created_at" example:"2026-11-30T10:00:00Z"`
 	// SyncState is where the project is relative to the connected server,
 	// read from this machine's copy of the server's line: no server call
 	// is made.

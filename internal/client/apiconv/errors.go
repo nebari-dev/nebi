@@ -198,6 +198,11 @@ var errorTable = []ErrorMapping{
 	{Err: sdkserver.ErrSignInDenied, Status: http.StatusConflict, Code: api.CodeSignInDenied},
 	{Err: sdkserver.ErrSignInExpired, Status: http.StatusConflict, Code: api.CodeSignInExpired},
 	{Err: sdkserver.ErrSignInApproved, Status: http.StatusConflict, Code: api.CodeSignInApproved},
+	// The server project list, the import from a server and a project's
+	// server links (https://github.com/nebari-dev/nebi/issues/734). A
+	// server project the user cannot view is ErrForbidden, below.
+	{Err: sdkserver.ErrServerProjectNotFound, Status: http.StatusNotFound, Code: api.CodeServerProjectNotFound},
+	{Err: sdkserver.ErrLinkNotFound, Status: http.StatusNotFound, Code: api.CodeNotFound},
 
 	// Syncing a project with the server
 	// (https://github.com/nebari-dev/nebi/issues/733). A job that fails

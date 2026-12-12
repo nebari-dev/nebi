@@ -91,7 +91,7 @@ func (s *server) projectCreate(w http.ResponseWriter, r *http.Request) error {
 // projectList godoc
 //
 //	@Summary		List projects
-//	@Description	Returns every local project, ordered by name. Sizes come from a cache that is refreshed in the background, so a project's first listing has no size. Each project carries its sync_state relative to the connected server, read from this machine's copy of the server's line: the list makes no server call.
+//	@Description	Returns every local project, ordered by name, with its links to projects on nebi servers. Sizes come from a cache that is refreshed in the background, so a project's first listing has no size. Each project carries its sync_state relative to the connected server, read from this machine's copy of the server's line: the list makes no server call.
 //	@Tags			projects
 //	@Produce		json
 //	@Security		SessionToken
@@ -113,11 +113,16 @@ func (s *server) projectList(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	out := api.ProjectList{Projects: make([]api.ProjectSummary, len(projects))}
+	refs := make([]*api.ProjectSummary, len(projects))
 	for i, p := range projects {
 		out.Projects[i] = apiconv.ProjectSummary(p)
 		if state, ok := states[p.ID]; ok {
 			out.Projects[i].SyncState = state
 		}
+		refs[i] = &out.Projects[i]
+	}
+	if err := s.withServerLinks(r, refs...); err != nil {
+		return err
 	}
 	writeJSON(w, http.StatusOK, out)
 	return nil
@@ -126,7 +131,7 @@ func (s *server) projectList(w http.ResponseWriter, r *http.Request) error {
 // projectGet godoc
 //
 //	@Summary		Get a project
-//	@Description	Returns one project with everything the list shows, its sync_state included, and its version count.
+//	@Description	Returns one project with everything the list shows, its sync_state and server links included, and its version count. It never contacts a server.
 //	@Tags			projects
 //	@Produce		json
 //	@Security		SessionToken
@@ -151,6 +156,9 @@ func (s *server) projectGet(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	out.SyncState = string(state)
+	if err := s.withServerLinks(r, &out.ProjectSummary); err != nil {
+		return err
+	}
 	writeJSON(w, http.StatusOK, out)
 	return nil
 }

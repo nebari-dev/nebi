@@ -656,11 +656,6 @@ func TestListProjects(t *testing.T) {
 		b.LatestVersion == nil || *b.LatestVersion != h.versions.versionsOf(t, beta.ID)[0].ID || b.InstalledVersion != nil {
 		t.Fatalf("beta: unexpected summary %+v", b)
 	}
-	for _, s := range list {
-		if s.Remotes == nil || len(s.Remotes) != 0 {
-			t.Fatalf("%s: Remotes must be an empty, non-nil list until sdk/remote lands, got %#v", s.Name, s.Remotes)
-		}
-	}
 
 	close(gate)
 	h.wait(alphaJob)

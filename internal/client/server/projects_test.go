@@ -317,7 +317,7 @@ func TestListProjects_SortedByName(t *testing.T) {
 	for _, p := range list.Projects {
 		names = append(names, p.Name)
 
-		if p.State != string(local.StateNotInstalled) || p.Remotes == nil {
+		if p.State != string(local.StateNotInstalled) || p.ServerLinks == nil {
 			t.Errorf("project %+v", p)
 		}
 	}

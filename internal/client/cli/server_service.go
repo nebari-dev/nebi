@@ -150,7 +150,14 @@ func (s *service) GetServer(ctx context.Context) (api.ServerStatus, error) {
 		return api.ServerStatus{}, err
 	}
 
-	return apiconv.ServerStatus(c, conn.SecretStoreKind()), nil
+	out := apiconv.ServerStatus(c, conn.SecretStoreKind())
+	if c != nil {
+		if out.LinkedProjects, err = conn.CountLinkedProjects(ctx, c.URL); err != nil {
+			return api.ServerStatus{}, err
+		}
+	}
+
+	return out, nil
 }
 
 func (s *service) VerifyServer(ctx context.Context) (api.ServerConnection, error) {

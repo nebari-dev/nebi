@@ -160,8 +160,10 @@ func (s *service) ListProjects(ctx context.Context) ([]api.ProjectSummary, error
 	}
 
 	out := make([]api.ProjectSummary, len(projects))
+	refs := make([]*api.ProjectSummary, len(projects))
 	for i, p := range projects {
 		out[i] = apiconv.ProjectSummary(p)
+		refs[i] = &out[i]
 		// A project deleted since the list was read keeps not_linked, as
 		// in the client API.
 		state, err := s.syncState(ctx, p.ID)
@@ -171,6 +173,10 @@ func (s *service) ListProjects(ctx context.Context) ([]api.ProjectSummary, error
 		if err == nil {
 			out[i].SyncState = state
 		}
+	}
+
+	if err := s.withServerLinks(ctx, refs...); err != nil {
+		return nil, err
 	}
 
 	return out, nil
@@ -184,6 +190,10 @@ func (s *service) GetProject(ctx context.Context, id uuid.UUID) (api.ProjectDeta
 
 	out := apiconv.ProjectDetail(p)
 	if out.SyncState, err = s.syncState(ctx, id); err != nil {
+		return api.ProjectDetail{}, err
+	}
+
+	if err := s.withServerLinks(ctx, &out.ProjectSummary); err != nil {
 		return api.ProjectDetail{}, err
 	}
 

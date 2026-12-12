@@ -2,6 +2,7 @@ package local
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -126,7 +127,10 @@ func (s *Service) DeleteVersion(ctx context.Context, req DeleteVersionRequest) e
 // refused with ErrVersionInstalled when the version is the installed one or
 // the one an install started and did not finish (InstallingVersionID), and
 // with the error of the first Options.VersionDeleteChecks that refuses it,
-// such as ErrVersionOnServer or a *VersionPublishedError. Each refusal
+// such as ErrVersionOnServer. A *VersionPublishedError comes last: it is
+// returned, for the newest published version, only when every version
+// passed every other check, so a caller that asks the user about
+// unpublishing on it knows nothing else refuses the delete. Each refusal
 // names the version it concerns, and undoes the deletes of the newer
 // versions: nothing is deleted. Otherwise the version's tags and row are
 // deleted, LastInstalledVersionID and WorkingCopyVersionID are cleared when
@@ -183,10 +187,23 @@ func (s *Service) deleteVersions(tx *gorm.DB, req DeleteVersionsRequest) error {
 			return fmt.Errorf("reading the tags of the versions to delete: %w", err)
 		}
 	}
+	// A *VersionPublishedError waits until every version has passed every
+	// other check: a caller that asks about unpublishing on it then knows
+	// nothing else refuses the delete.
+	var published error
 	for _, id := range req.VersionIDs {
 		if err := s.deleteHead(tx, p, req, id); err != nil {
-			return err
+			var pe *VersionPublishedError
+			if !errors.As(err, &pe) {
+				return err
+			}
+			if published == nil {
+				published = err
+			}
 		}
+	}
+	if published != nil {
+		return published
 	}
 	if req.Then == nil {
 		return nil
@@ -242,7 +259,7 @@ func checkHead(p *Project, chain []ProjectVersion, ids []string) error {
 
 // deleteHead runs the checks of DeleteVersions for version id, the latest
 // version of p in tx, and deletes it.
-func (s *Service) deleteHead(tx *gorm.DB, p *Project, req DeleteVersionsRequest, id string) error {
+func (s *Service) deleteHead(tx *gorm.DB, p *Project, req DeleteVersionsRequest, id string) (err error) {
 	if p.InstalledVersionID != nil && *p.InstalledVersionID == id {
 		return fmt.Errorf("%w: version %s of project %s is installed; uninstall it first", ErrVersionInstalled, ShortID(id), p.Name)
 	}
@@ -250,11 +267,24 @@ func (s *Service) deleteHead(tx *gorm.DB, p *Project, req DeleteVersionsRequest,
 		return fmt.Errorf("%w: an install of version %s of project %s did not finish; uninstall it first", ErrVersionInstalled, ShortID(id), p.Name)
 	}
 	one := DeleteVersionRequest{ProjectID: p.ID, VersionID: id, ForgetPublications: req.ForgetPublications}
+	// A *VersionPublishedError lets the other checks of the version run,
+	// and the delete go on, so the checks of the older versions run too;
+	// deleteVersions then returns it, which undoes the transaction.
+	var published error
 	for _, check := range s.versionChecks {
 		if err := check(tx, one); err != nil {
-			return err
+			var pe *VersionPublishedError
+			if !errors.As(err, &pe) || published != nil {
+				return err
+			}
+			published = err
 		}
 	}
+	defer func() {
+		if err == nil {
+			err = published
+		}
+	}()
 
 	if err := tx.Where("project_id = ? AND version_id = ?", p.ID, id).Delete(&ProjectTag{}).Error; err != nil {
 		return fmt.Errorf("deleting the tags of version %s: %w", ShortID(id), err)

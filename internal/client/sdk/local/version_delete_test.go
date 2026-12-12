@@ -3,6 +3,7 @@ package local
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -354,7 +355,10 @@ func TestDeleteVersionAndTheProjectsJobs(t *testing.T) {
 type publishedCheck struct {
 	mu        sync.Mutex
 	published map[string]bool
-	seen      []DeleteVersionRequest
+	// refused is a version the check refuses with ErrVersionOnServer,
+	// after its publication check, as sdk/server's check would.
+	refused string
+	seen    []DeleteVersionRequest
 }
 
 func (c *publishedCheck) check(_ *gorm.DB, req DeleteVersionRequest) error {
@@ -364,6 +368,9 @@ func (c *publishedCheck) check(_ *gorm.DB, req DeleteVersionRequest) error {
 	if c.published[req.VersionID] && !req.ForgetPublications {
 		return &VersionPublishedError{ProjectID: req.ProjectID, VersionID: req.VersionID,
 			Publications: []VersionPublication{{Host: "ghcr.io", Repository: "team/env", Tag: ShortID(req.VersionID), Status: "published"}}}
+	}
+	if req.VersionID == c.refused {
+		return fmt.Errorf("%w: version %s", ErrVersionOnServer, ShortID(req.VersionID))
 	}
 	return nil
 }
@@ -431,6 +438,22 @@ func TestDeleteVersionsIsAllOrNothing(t *testing.T) {
 		{"the middle one's install did not finish", func(f *deleteFixture) {
 			f.h.setPointers(f.p.ID, map[string]any{"installed_version_id": nil, "installing_version_id": f.u[1].ID})
 		}, ErrVersionInstalled, 1},
+		// A publication is the last refusal: the newest version being
+		// published does not hide that an older one is installed, so a
+		// caller that unpublishes on ErrVersionPublished knows nothing else
+		// refuses the delete.
+		{"the newest is published and the oldest installed", func(f *deleteFixture) {
+			f.checks.published[f.u[2].ID] = true
+			f.h.setPointers(f.p.ID, map[string]any{"installed_version_id": f.u[0].ID})
+		}, ErrVersionInstalled, 0},
+		{"the newest is published and the oldest refused by another check", func(f *deleteFixture) {
+			f.checks.published[f.u[2].ID] = true
+			f.checks.refused = f.u[0].ID
+		}, ErrVersionOnServer, 0},
+		{"the newest and the oldest are published", func(f *deleteFixture) {
+			f.checks.published[f.u[2].ID] = true
+			f.checks.published[f.u[0].ID] = true
+		}, ErrVersionPublished, 2},
 	}
 	for _, c := range cases {
 		t.Run(strings.ReplaceAll(c.name, " ", "_"), func(t *testing.T) {

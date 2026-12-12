@@ -45,7 +45,8 @@ func (s *service) RefreshSync(ctx context.Context, projectID uuid.UUID) (api.Pro
 }
 
 func pushRequest(projectID uuid.UUID, req api.PushRequest) sdkserver.PushRequest {
-	return sdkserver.PushRequest{ProjectID: projectID, VersionID: req.VersionID, ServerName: req.ServerName, OverwriteTags: req.OverwriteTags}
+	return sdkserver.PushRequest{ProjectID: projectID, VersionID: req.VersionID, ServerName: req.ServerName,
+		OverwriteTags: req.OverwriteTags, OverwriteTagsSeen: apiconv.TagsSeen(req.OverwriteTagsSeen)}
 }
 
 func (s *service) CheckPush(ctx context.Context, projectID uuid.UUID, req api.PushRequest) (api.PushCheck, error) {
@@ -82,7 +83,9 @@ func (s *service) Pull(ctx context.Context, projectID uuid.UUID, req api.PullReq
 		return api.Job{}, err
 	}
 
-	j, err := conn.Pull(ctx, sdkserver.PullRequest{ProjectID: projectID, VersionID: req.VersionID, ResetTags: req.ResetTags})
+	j, err := conn.Pull(ctx, sdkserver.PullRequest{
+		ProjectID: projectID, VersionID: req.VersionID, ResetTags: req.ResetTags, ResetTagsSeen: apiconv.TagsSeen(req.ResetTagsSeen),
+	})
 	if err != nil {
 		return api.Job{}, err
 	}

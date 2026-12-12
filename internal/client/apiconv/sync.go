@@ -50,6 +50,19 @@ func TagSyncs(list []sdkserver.TagSync) []api.TagSync {
 	return out
 }
 
+// TagsSeen returns the tags of a push or pull request as the server SDK
+// takes them.
+func TagsSeen(list []api.TagSeen) []sdkserver.TagSeen {
+	if len(list) == 0 {
+		return nil
+	}
+	out := make([]sdkserver.TagSeen, len(list))
+	for i, t := range list {
+		out[i] = sdkserver.TagSeen{Name: t.Name, VersionID: t.VersionID, ServerVersionID: t.ServerVersionID}
+	}
+	return out
+}
+
 // PushCheck returns c as the body of POST /projects/{id}/push/check.
 func PushCheck(c *sdkserver.PushCheck) api.PushCheck {
 	return api.PushCheck{

@@ -199,6 +199,24 @@ type PushRequest struct {
 	// OverwriteTags confirms sending tag changes that conflict with a
 	// change on the server. Without it such a push fails with tag_conflict.
 	OverwriteTags bool `json:"overwrite_tags,omitempty" example:"false"`
+	// OverwriteTagsSeen, when overwrite_tags is false, confirms only these
+	// conflicting tag changes, each while the tag is still where the
+	// client showed it (the tag_conflicts of the push check the user
+	// answered): any other conflict the push job meets, one a teammate
+	// moved after the question included, fails it with tag_conflict
+	// before anything is sent. A client that asked about each conflict
+	// sends this rather than overwrite_tags.
+	OverwriteTagsSeen []TagSeen `json:"overwrite_tags_seen,omitempty"`
+}
+
+// TagSeen is a tag as a client showed it to the user before asking
+// about it.
+type TagSeen struct {
+	Name string `json:"name" example:"stable"`
+	// VersionID is the version the tag was on here, "" for none.
+	VersionID string `json:"version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
+	// ServerVersionID is the version the server had it on, "" for none.
+	ServerVersionID string `json:"server_version_id" example:""`
 }
 
 // PushCheck is the body of POST /projects/{id}/push/check: what a push
@@ -230,6 +248,12 @@ type PullRequest struct {
 	// ResetTags puts the tags that were changed here back where the server
 	// has them.
 	ResetTags bool `json:"reset_tags,omitempty" example:"false"`
+	// ResetTagsSeen, when reset_tags is false, puts back only these tags,
+	// each while it is still where the client showed it here and on the
+	// server: the ones the user agreed to reset. Any other tag changed
+	// here is left as it is. A client that asked sends this rather than
+	// reset_tags.
+	ResetTagsSeen []TagSeen `json:"reset_tags_seen,omitempty"`
 }
 
 // ResetToServerRequest is the body of POST /projects/{id}/reset-to-server.

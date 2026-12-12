@@ -109,7 +109,8 @@ func (s *server) syncRefresh(w http.ResponseWriter, r *http.Request) error {
 
 // pushRequest returns the SDK's request for the body of a push.
 func pushRequest(id uuid.UUID, req api.PushRequest) sdkserver.PushRequest {
-	return sdkserver.PushRequest{ProjectID: id, VersionID: req.VersionID, ServerName: req.ServerName, OverwriteTags: req.OverwriteTags}
+	return sdkserver.PushRequest{ProjectID: id, VersionID: req.VersionID, ServerName: req.ServerName,
+		OverwriteTags: req.OverwriteTags, OverwriteTagsSeen: apiconv.TagsSeen(req.OverwriteTagsSeen)}
 }
 
 // pushCheck godoc
@@ -214,7 +215,9 @@ func (s *server) pull(w http.ResponseWriter, r *http.Request) error {
 	if err := decodeBody(w, r, &req); err != nil {
 		return err
 	}
-	j, err := s.opts.Server.Pull(r.Context(), sdkserver.PullRequest{ProjectID: id, VersionID: req.VersionID, ResetTags: req.ResetTags})
+	j, err := s.opts.Server.Pull(r.Context(), sdkserver.PullRequest{
+		ProjectID: id, VersionID: req.VersionID, ResetTags: req.ResetTags, ResetTagsSeen: apiconv.TagsSeen(req.ResetTagsSeen),
+	})
 	if err != nil {
 		return err
 	}

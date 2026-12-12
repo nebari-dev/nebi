@@ -1005,6 +1005,16 @@ definitions:
           has them.
         example: false
         type: boolean
+      reset_tags_seen:
+        description: |-
+          ResetTagsSeen, when reset_tags is false, puts back only these tags,
+          each while it is still where the client showed it here and on the
+          server: the ones the user agreed to reset. Any other tag changed
+          here is left as it is. A client that asked sends this rather than
+          reset_tags.
+        items:
+          $ref: '#/definitions/api.TagSeen'
+        type: array
       version_id:
         description: |-
           VersionID is the version to pull, with every version before it that
@@ -1058,6 +1068,18 @@ definitions:
           change on the server. Without it such a push fails with tag_conflict.
         example: false
         type: boolean
+      overwrite_tags_seen:
+        description: |-
+          OverwriteTagsSeen, when overwrite_tags is false, confirms only these
+          conflicting tag changes, each while the tag is still where the
+          client showed it (the tag_conflicts of the push check the user
+          answered): any other conflict the push job meets, one a teammate
+          moved after the question included, fails it with tag_conflict
+          before anything is sent. A client that asked about each conflict
+          sends this rather than overwrite_tags.
+        items:
+          $ref: '#/definitions/api.TagSeen'
+        type: array
       server_name:
         description: |-
           ServerName names the server project a first push creates. Empty
@@ -1786,6 +1808,20 @@ definitions:
           returned.
         example: false
         type: boolean
+    type: object
+  api.TagSeen:
+    properties:
+      name:
+        example: stable
+        type: string
+      server_version_id:
+        description: ServerVersionID is the version the server had it on, "" for none.
+        example: ""
+        type: string
+      version_id:
+        description: VersionID is the version the tag was on here, "" for none.
+        example: 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
+        type: string
     type: object
   api.TagSync:
     properties:

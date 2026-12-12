@@ -5761,6 +5761,13 @@
                     "type": "boolean",
                     "example": false
                 },
+                "reset_tags_seen": {
+                    "description": "ResetTagsSeen, when reset_tags is false, puts back only these tags,\neach while it is still where the client showed it here and on the\nserver: the ones the user agreed to reset. Any other tag changed\nhere is left as it is. A client that asked sends this rather than\nreset_tags.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.TagSeen"
+                    }
+                },
                 "version_id": {
                     "description": "VersionID is the version to pull, with every version before it that\nis not here: a server tag, a full version ID or a unique prefix of\none. Empty means the server's latest.",
                     "type": "string",
@@ -5818,6 +5825,13 @@
                     "description": "OverwriteTags confirms sending tag changes that conflict with a\nchange on the server. Without it such a push fails with tag_conflict.",
                     "type": "boolean",
                     "example": false
+                },
+                "overwrite_tags_seen": {
+                    "description": "OverwriteTagsSeen, when overwrite_tags is false, confirms only these\nconflicting tag changes, each while the tag is still where the\nclient showed it (the tag_conflicts of the push check the user\nanswered): any other conflict the push job meets, one a teammate\nmoved after the question included, fails it with tag_conflict\nbefore anything is sent. A client that asked about each conflict\nsends this rather than overwrite_tags.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.TagSeen"
+                    }
                 },
                 "server_name": {
                     "description": "ServerName names the server project a first push creates. Empty\nmeans the local project's name. On a linked project it must be empty\nor the server project's name.",
@@ -6630,6 +6644,25 @@
                     "description": "Truncated is true when the repository has more tags than were\nreturned.",
                     "type": "boolean",
                     "example": false
+                }
+            }
+        },
+        "api.TagSeen": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "example": "stable"
+                },
+                "server_version_id": {
+                    "description": "ServerVersionID is the version the server had it on, \"\" for none.",
+                    "type": "string",
+                    "example": ""
+                },
+                "version_id": {
+                    "description": "VersionID is the version the tag was on here, \"\" for none.",
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 }
             }
         },

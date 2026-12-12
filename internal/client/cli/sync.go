@@ -429,18 +429,10 @@ func runPush(c *syncSession, args []string, opts pushOptions) error {
 			return err
 		}
 
-		// The tags may have changed while the question waited: overwrite
-		// only the conflicts that were confirmed.
-		again, err := c.s.CheckPush(c.ctx, id, req)
-		if err != nil {
-			return explainSync(err, p.Name)
-		}
-
-		if !sameTags(again.TagConflicts, check.TagConflicts) {
-			return errors.New("the tags changed while waiting for the answers; run the command again")
-		}
-
-		req.OverwriteTags = true
+		// The push overwrites only the conflicts confirmed, each while it
+		// is where the question showed it: one that changed while the
+		// question waited, or a new one, fails the job with tag_conflict.
+		req.OverwriteTagsSeen = tagsSeen(check.TagConflicts)
 	}
 
 	job, err := c.s.Push(c.ctx, id, req)
@@ -529,12 +521,14 @@ func askTagConflicts(c *syncSession, name string, conflicts []api.TagSync) error
 	return c.open()
 }
 
-// sameTags reports whether a and b name the same tags at the same
-// versions.
-func sameTags(a, b []api.TagSync) bool {
-	return slices.EqualFunc(a, b, func(x, y api.TagSync) bool {
-		return x.Name == y.Name && x.VersionID == y.VersionID && x.ServerVersionID == y.ServerVersionID
-	})
+// tagsSeen returns the tags as the user was shown them.
+func tagsSeen(tags []api.TagSync) []api.TagSeen {
+	out := make([]api.TagSeen, len(tags))
+	for i, t := range tags {
+		out[i] = api.TagSeen{Name: t.Name, VersionID: t.VersionID, ServerVersionID: t.ServerVersionID}
+	}
+
+	return out
 }
 
 // pullOptions are the flags of 'nebi pull'.
@@ -635,6 +629,7 @@ func runPull(c *syncSession, args []string, opts pullOptions) error {
 		return explainSync(divergedError(before), p.Name)
 	}
 
+	req := api.PullRequest{VersionID: opts.version, ResetTags: opts.resetTags}
 	reset := opts.resetTags
 
 	diverged := changedHere(before.Tags)
@@ -648,6 +643,12 @@ func runPull(c *syncSession, args []string, opts pullOptions) error {
 		if err := c.open(); err != nil {
 			return err
 		}
+
+		// The pull resets only the tags shown, each while it is where
+		// the question showed it.
+		if reset {
+			req.ResetTagsSeen = tagsSeen(diverged)
+		}
 	}
 
 	if len(before.Missing) == 0 && !slices.ContainsFunc(before.Tags, func(t api.TagSync) bool { return t.State == api.TagChangedOnServer }) &&
@@ -658,7 +659,7 @@ func runPull(c *syncSession, args []string, opts pullOptions) error {
 		return nil
 	}
 
-	job, err := c.s.Pull(c.ctx, id, api.PullRequest{VersionID: opts.version, ResetTags: reset})
+	job, err := c.s.Pull(c.ctx, id, req)
 	if err != nil {
 		return explainSync(err, p.Name)
 	}

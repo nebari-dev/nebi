@@ -324,3 +324,213 @@ func TestDiscardAsksAboutPublications(t *testing.T) {
 		}
 	})
 }
+
+// versionID returns the ID of demo's version on m whose description is
+// description.
+func (k *syncKit) versionID(m *kitMachine, description string) string {
+	k.t.Helper()
+
+	var id string
+
+	k.withHandleOf(m, func(ctx context.Context, s handle) error {
+		_, pid, err := projectArg(ctx, s, []string{"demo"})
+		if err != nil {
+			return err
+		}
+
+		list, err := s.ListVersions(ctx, pid)
+		for _, v := range list {
+			if v.Description == description {
+				id = v.ID
+			}
+		}
+
+		return err
+	})
+
+	if id == "" {
+		k.t.Fatalf("no version %q", description)
+	}
+
+	return id
+}
+
+// tagHere puts demo's tag name on versionID on m, as another process
+// would.
+func (k *syncKit) tagHere(m *kitMachine, name, versionID string) {
+	k.t.Helper()
+	k.withHandleOf(m, func(ctx context.Context, s handle) error {
+		_, pid, err := projectArg(ctx, s, []string{"demo"})
+		if err != nil {
+			return err
+		}
+
+		_, err = s.SetTag(ctx, local.SetTagRequest{ProjectID: pid, Name: name, VersionID: versionID, Move: true})
+
+		return err
+	})
+}
+
+// tagOnServer puts the server project demo's tag name on versionID as
+// username, as a teammate would.
+func (k *syncKit) tagOnServer(username, name, versionID string) {
+	k.t.Helper()
+
+	caller, err := k.srv.Core.LoadCaller(k.t.Context(), k.serverUser(username).ID)
+	if err != nil {
+		k.t.Fatal(err)
+	}
+
+	if _, err := k.srv.Core.SetTag(k.t.Context(), caller, k.serverProject("demo").ID, core.SetTagRequest{Name: name, VersionID: versionID, Overwrite: true}); err != nil {
+		k.t.Fatal(err)
+	}
+}
+
+// serverTagOf returns the version the server project demo has the tag on,
+// "" for none.
+func (k *syncKit) serverTagOf(name string) string {
+	k.t.Helper()
+
+	var tags []core.ProjectTag
+	if err := k.srv.DB.Where("project_id = ? AND name = ?", k.serverProject("demo").ID, name).Find(&tags).Error; err != nil {
+		k.t.Fatal(err)
+	}
+
+	if len(tags) == 0 {
+		return ""
+	}
+
+	return tags[0].VersionID
+}
+
+// tagStory makes demo on alice's machine a, pushed with versions v1 to v3
+// and tag stable on v3, which bob then moves to v1 on the server.
+func tagStory(k *syncKit) (a *kitMachine, v1, v2, v3 string) {
+	k.t.Helper()
+
+	a = k.machine("a", "alice")
+	k.mustRunOn(a,
+		[]string{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"},
+		[]string{"project", "version", "create", "demo", "--from", "latest", "--manifest", k.manifest("numpy", "python >=3.12", "numpy >=2"), "-m", "v2"},
+		[]string{"project", "version", "create", "demo", "--from", "latest", "--manifest", k.manifest("pandas", "python >=3.12", "pandas >=2"), "-m", "v3"},
+		[]string{"project", "version", "tag", "latest", "demo", "--add", "stable"},
+		[]string{"push", "demo", "--name", "demo"},
+	)
+	coretest.AddUser(k.t, k.srv.DB, "bob")
+	k.share("demo", "bob", core.RoleEdit)
+
+	v2, v3 = k.versionID(a, "v2"), k.versionID(a, "v3")
+
+	k.withHandleOf(a, func(ctx context.Context, s handle) error {
+		_, pid, err := projectArg(ctx, s, []string{"demo"})
+		if err != nil {
+			return err
+		}
+
+		list, err := s.ListVersions(ctx, pid)
+		for _, v := range list {
+			if v.ID != v2 && v.ID != v3 {
+				v1 = v.ID
+			}
+		}
+
+		return err
+	})
+
+	k.tagOnServer("bob", "stable", v1)
+
+	return a, v1, v2, v3
+}
+
+// TestPushOverwritesOnlyTheTagsAnswered: the tag conflicts a push asked
+// about are overwritten only where the question showed them: a teammate
+// moving the tag again while the user answers fails the push, sending
+// nothing.
+func TestPushOverwritesOnlyTheTagsAnswered(t *testing.T) {
+	eachPath(t, func(t *testing.T, k *syncKit) {
+		a, _, v2, _ := tagStory(k)
+		k.mustRunOn(a,
+			[]string{"project", "version", "create", "demo", "--from", "latest", "--manifest", k.manifest("polars", "python >=3.12", "polars >=1"), "-m", "v4"},
+			[]string{"project", "version", "tag", "latest", "demo", "--add", "stable", "--move"},
+		)
+
+		r := k.runReader(a, true, &duringQuestion{r: strings.NewReader("y\n"), hook: func() { k.tagOnServer("bob", "stable", v2) }}, "push", "demo")
+		if r.exit != 1 || !strings.Contains(r.err, "tags were changed here and on the server: stable") || k.serverTagOf("stable") != v2 ||
+			*k.serverProject("demo").LatestVersionID == k.versionID(a, "v4") {
+			t.Fatalf("push: %+v; stable on the server is on %s", r, k.serverTagOf("stable"))
+		}
+	})
+}
+
+// TestPushRefusedByTheJob: a push the server's line overtakes between the
+// check and the job (here, while the user answers a tag question) is
+// refused by the job, and prints the versions this machine is missing
+// from the job's error details, on both paths.
+func TestPushRefusedByTheJob(t *testing.T) {
+	eachPath(t, func(t *testing.T, k *syncKit) {
+		a, _, _, _ := tagStory(k)
+		k.mustRunOn(a,
+			[]string{"project", "version", "create", "demo", "--from", "latest", "--manifest", k.manifest("polars", "python >=3.12", "polars >=1"), "-m", "v4"},
+			[]string{"project", "version", "tag", "latest", "demo", "--add", "stable", "--move"},
+		)
+
+		r := k.runReader(a, true, &duringQuestion{r: strings.NewReader("y\n"), hook: func() { k.pushAs("demo", "bob", "bob", "bob's version") }}, "push", "demo")
+		if r.exit != 1 || !strings.Contains(r.stderr, "Pushing project demo") ||
+			!strings.Contains(r.stderr, "The server has versions this machine does not have:") || !strings.Contains(r.stderr, "pushed by bob on <time>: bob's version") ||
+			!strings.Contains(r.err, "push failed: the server has 1 version this machine does not have") {
+			t.Fatalf("push: %+v", r)
+		}
+	})
+}
+
+// TestPullResetsOnlyTheTagsAnswered: the tags a pull asked about are reset
+// only where the question showed them: one moved here while the user
+// answered is left as it is, and the command says so.
+func TestPullResetsOnlyTheTagsAnswered(t *testing.T) {
+	eachPath(t, func(t *testing.T, k *syncKit) {
+		a, v1, v2, v3 := tagStory(k)
+		k.tagOnServer("bob", "stable", v3) // back where both agreed
+		k.tagHere(a, "stable", v1)
+		k.tagOnServer("bob", "other", v2)
+
+		r := k.runReader(a, true, &duringQuestion{r: strings.NewReader("y\n"), hook: func() { k.tagHere(a, "stable", v2) }}, "pull", "demo")
+		if r.exit != 0 || !strings.Contains(r.stderr, "Tags were changed here: stable") ||
+			!strings.Contains(r.stderr, "Left the tags changed here as they are: stable") {
+			t.Fatalf("pull: %+v", r)
+		}
+
+		k.withHandleOf(a, func(ctx context.Context, s handle) error {
+			_, pid, err := projectArg(ctx, s, []string{"demo"})
+			if err != nil {
+				return err
+			}
+
+			v, err := s.GetVersion(ctx, pid, "stable")
+			if err == nil && v.ID != v2 {
+				t.Errorf("stable is on %s, want %s, where it was moved during the question", v.ID, v2)
+			}
+
+			return err
+		})
+	})
+}
+
+// TestPullRefusedByTheJob: a pull whose project diverges between the
+// refresh and the job (here, a version is recorded while the user answers
+// a tag question) is refused by the job, and prints the versions this
+// machine is missing from the job's error details, on both paths.
+func TestPullRefusedByTheJob(t *testing.T) {
+	eachPath(t, func(t *testing.T, k *syncKit) {
+		a, v1, _, v3 := tagStory(k)
+		k.tagOnServer("bob", "stable", v3)
+		k.tagHere(a, "stable", v1)
+		k.pushAs("demo", "bob", "bob", "bob's version")
+
+		r := k.runReader(a, true, &duringQuestion{r: strings.NewReader("y\n"), hook: func() { k.recordVersion(a, "mine") }}, "pull", "demo")
+		if r.exit != 1 || !strings.Contains(r.stderr, "Pulling project demo") ||
+			!strings.Contains(r.stderr, "The server has versions this machine does not have:") || !strings.Contains(r.stderr, "pushed by bob on <time>: bob's version") ||
+			!strings.Contains(r.err, "pull failed: nothing was pulled: the server has 1 version this machine does not have, and this machine has 1 version") {
+			t.Fatalf("pull: %+v", r)
+		}
+	})
+}

@@ -345,6 +345,36 @@ definitions:
       job:
         $ref: '#/definitions/api.Job'
     type: object
+  api.PackageSource:
+    properties:
+      branch:
+        example: main
+        type: string
+      editable:
+        description: Editable is PyPI's editable = true, for a path.
+        example: false
+        type: boolean
+      kind:
+        enum:
+        - path
+        - git
+        - url
+        example: git
+        type: string
+      location:
+        description: Location is the path, repository URL or URL, as written.
+        example: https://github.com/org/pkg.git
+        type: string
+      rev:
+        example: ""
+        type: string
+      subdirectory:
+        example: ""
+        type: string
+      tag:
+        example: ""
+        type: string
+    type: object
   api.PackageSpec:
     properties:
       constraint:
@@ -367,6 +397,38 @@ definitions:
         description: Path is the absolute path of the chosen folder.
         example: /home/me/nebi-projects/data-science
         type: string
+    type: object
+  api.PlatformPackages:
+    properties:
+      download_size:
+        description: DownloadSize is the sum, in bytes, of the sizes the lock records.
+        example: 52428800
+        type: integer
+      download_size_is_lower_bound:
+        description: |-
+          DownloadSizeIsLowerBound is true when UnknownSizes is not 0: the
+          real download is larger than DownloadSize, and a screen must say so.
+        example: true
+        type: boolean
+      environment:
+        example: default
+        type: string
+      packages:
+        description: |-
+          Packages are sorted by name, then conda before PyPI, then version,
+          build and location.
+        items:
+          $ref: '#/definitions/api.ResolvedPackage'
+        type: array
+      platform:
+        example: linux-64
+        type: string
+      unknown_sizes:
+        description: |-
+          UnknownSizes counts the packages whose size the lock does not
+          record: PyPI packages, and the odd conda package.
+        example: 2
+        type: integer
     type: object
   api.Project:
     properties:
@@ -813,6 +875,104 @@ definitions:
         example: false
         type: boolean
     type: object
+  api.RequestedPackage:
+    properties:
+      build:
+        description: |-
+          Build and Channel are a conda package's build string and the channel
+          it must come from.
+        example: ""
+        type: string
+      channel:
+        example: ""
+        type: string
+      extras:
+        description: Extras are the PyPI extras selected, in the order written.
+        items:
+          type: string
+        type: array
+      index:
+        description: Index is the index a PyPI package must come from.
+        example: ""
+        type: string
+      kind:
+        enum:
+        - conda
+        - pypi
+        example: conda
+        type: string
+      name:
+        description: Name is the package name as written.
+        example: numpy
+        type: string
+      other:
+        additionalProperties:
+          type: string
+        description: |-
+          Other holds the keys of a table entry that have no field here, as key
+          to value: a string as written, any other value in JSON.
+        type: object
+      source:
+        $ref: '#/definitions/api.PackageSource'
+      spec:
+        description: |-
+          Spec is the entry on one line without its name, as the CLI shows it:
+          the version (left out when it is "*" or empty), then the source and
+          the other settings. Empty for a package of any version with no other
+          settings.
+        example: '>=2'
+        type: string
+      version:
+        description: |-
+          Version is the version constraint as written. It is "*" for any
+          version, and empty for a package from a path, a git repository or a
+          URL that gives none.
+        example: '>=2'
+        type: string
+    type: object
+  api.ResolvedPackage:
+    properties:
+      build:
+        example: py312h58c1407_0
+        type: string
+      channel:
+        description: |-
+          Channel is the URL of the conda channel the package was resolved
+          from. Empty for a conda package built from source.
+        example: https://conda.anaconda.org/conda-forge/
+        type: string
+      index:
+        description: |-
+          Index is the URL of the PyPI index a PyPI package was resolved from,
+          when the lock gives it. Empty for a package from git or a path.
+        example: ""
+        type: string
+      kind:
+        enum:
+        - conda
+        - pypi
+        example: conda
+        type: string
+      location:
+        description: Location is the URL, path or git reference the lock records.
+        example: https://conda.anaconda.org/conda-forge/linux-64/numpy-2.1.3-py312h58c1407_0.conda
+        type: string
+      name:
+        example: numpy
+        type: string
+      size:
+        description: |-
+          Size is the download size in bytes, null when the lock records none.
+          It is never 0 for an unknown size.
+        example: 8388608
+        type: integer
+      version:
+        description: |-
+          Version is empty when the lock records none, as for a PyPI package
+          built from a local path.
+        example: 2.1.3
+        type: string
+    type: object
   api.ServerConnection:
     properties:
       auth:
@@ -975,6 +1135,17 @@ definitions:
         example: approved
         type: string
     type: object
+  api.SpecChannel:
+    properties:
+      name:
+        description: 'Name is the channel as written: a name or a URL.'
+        example: conda-forge
+        type: string
+      priority:
+        description: Priority is set for a channel written as a table with a priority.
+        example: 1
+        type: integer
+    type: object
   api.Tag:
     properties:
       digest:
@@ -1093,6 +1264,43 @@ definitions:
           $ref: '#/definitions/api.Version'
         type: array
     type: object
+  api.VersionPackages:
+    properties:
+      environments:
+        description: |-
+          Environments and Platforms list every environment and platform of
+          the lock, whatever the platform filter: the default environment
+          first, then by name, and platforms by name.
+        example:
+        - default
+        - test
+        items:
+          type: string
+        type: array
+      lock_version:
+        description: 'LockVersion is the format of the pixi.lock, its version: field.'
+        example: 6
+        type: integer
+      packages:
+        description: |-
+          Packages holds one entry per environment and platform, or per
+          environment on the platform asked for, ordered by environment and
+          platform.
+        items:
+          $ref: '#/definitions/api.PlatformPackages'
+        type: array
+      platforms:
+        example:
+        - linux-64
+        - osx-arm64
+        items:
+          type: string
+        type: array
+      version_id:
+        description: VersionID is the full ID of the version the packages are of.
+        example: 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
+        type: string
+    type: object
   api.VersionResponse:
     properties:
       client_api_version:
@@ -1110,6 +1318,59 @@ definitions:
       nebi_version:
         description: NebiVersion is the nebi release of the serving process.
         example: 0.15.0
+        type: string
+    type: object
+  api.VersionSpec:
+    properties:
+      channels:
+        description: Channels are the workspace channels, in the order written.
+        items:
+          $ref: '#/definitions/api.SpecChannel'
+        type: array
+      dependencies:
+        description: |-
+          Dependencies are the requested packages of the default feature, the
+          top-level [dependencies] (conda) and [pypi-dependencies] tables:
+          conda packages first, then PyPI packages, each by name.
+        items:
+          $ref: '#/definitions/api.RequestedPackage'
+        type: array
+      description:
+        example: ""
+        type: string
+      name:
+        description: |-
+          Name and Description are [workspace].name and description of the
+          pixi.toml (or of its legacy [project] table), empty when it has
+          none. They are not the project's name and the version's description.
+        example: demo
+        type: string
+      platforms:
+        description: |-
+          Platforms are the workspace platforms, in the order written. A
+          platform written as a table has the name pixi gives it, such as
+          linux-64-cuda-12.
+        example:
+        - linux-64
+        - osx-arm64
+        items:
+          type: string
+        type: array
+      unread_tables:
+        description: |-
+          UnreadTables names, as sorted dotted TOML paths, what the
+          specification leaves out, such as other features, per-platform
+          dependencies or tasks, so a screen can say what it does not show.
+        example:
+        - feature.test
+        - tasks
+        items:
+          type: string
+        type: array
+      version_id:
+        description: VersionID is the full ID of the version the specification is
+          of.
+        example: 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
         type: string
     type: object
   api.WorkingCopy:
@@ -2305,6 +2566,129 @@ paths:
       summary: Get a version of a project
       tags:
       - versions
+  /projects/{id}/versions/{version}/archive:
+    get:
+      description: |-
+        Returns a zip with the version's pixi.toml and pixi.lock at the top level, named <project>-<short version ID>.zip in Content-Disposition. It is not the installed environment. The same version always gives the same bytes from the same nebi build. The full ID of the version is in the Nebi-Version-Id header.
+
+        version names the version as for GET /projects/{id}/versions/{version}/spec, also one on the server only, whose files are read from this machine's copy of the server's line.
+      parameters:
+      - description: Project ID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 'Version: latest, a tag, a server tag, a full version ID or a
+          unique prefix of at least 4 characters'
+        in: path
+        name: version
+        required: true
+        type: string
+      produces:
+      - application/zip
+      responses:
+        "200":
+          description: The zip
+          headers:
+            Content-Disposition:
+              description: attachment; filename=<project>-<short version ID>.zip
+              type: string
+            Nebi-Version-Id:
+              description: The full ID of the version
+              type: string
+          schema:
+            type: file
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: 'not_found: the project, or no version or tag matches version'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: 'ambiguous_version: the prefix matches several versions; files_not_fetched:
+            the version is on the server only and no refresh has fetched its files
+            yet'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: 'invalid_request: the prefix is shorter than 4 characters'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Download the archive of a version
+      tags:
+      - versions
+  /projects/{id}/versions/{version}/packages:
+    get:
+      description: |-
+        Returns the packages the version's pixi.lock resolved, for each environment and platform: name, version, build, kind (conda or pypi), channel or index, location, and the download size where the lock records one (null where it does not; PyPI packages usually have none). Each environment and platform also carries the sum of the recorded sizes, the number of packages without one, and download_size_is_lower_bound, true when that number is not 0. Nothing is solved or fetched. The answer is not paged: a large lock gives a large answer.
+
+        With platform, only that platform's entries are returned; environments and platforms still list all of the lock's. A platform the lock does not hold is not_found. A lock in a format nebi does not read is unsupported_lock_version, never an empty list.
+
+        version names the version as for GET /projects/{id}/versions/{version}/spec, also one on the server only, whose pixi.lock is read from this machine's copy of the server's line.
+      parameters:
+      - description: Project ID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 'Version: latest, a tag, a server tag, a full version ID or a
+          unique prefix of at least 4 characters'
+        in: path
+        name: version
+        required: true
+        type: string
+      - description: Only this platform, such as linux-64
+        in: query
+        name: platform
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.VersionPackages'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: 'not_found: the project, no version or tag matches version,
+            or the lock has no such platform'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: 'ambiguous_version: the prefix matches several versions; files_not_fetched:
+            the version is on the server only and no refresh has fetched its files
+            yet'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: 'invalid_request: the prefix is shorter than 4 characters;
+            invalid_lock: the version''s pixi.lock cannot be read or is empty; unsupported_lock_version,
+            with lock_version and supported_lock_versions in details: the lock is
+            in a format nebi does not read'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Get the resolved packages of a version
+      tags:
+      - versions
   /projects/{id}/versions/{version}/pixi.lock:
     get:
       description: Returns the version's pixi.lock as it was recorded. It can be several
@@ -2401,6 +2785,60 @@ paths:
       security:
       - SessionToken: []
       summary: Get the pixi.toml of a version
+      tags:
+      - versions
+  /projects/{id}/versions/{version}/spec:
+    get:
+      description: |-
+        Returns what the version's pixi.toml requests: the [workspace] name and description, the platforms, the channels and the requested packages of the default feature, conda and PyPI, each with its version constraint, and unread_tables, the tables it leaves out (other features, per-platform dependencies, tasks and so on), so a screen can say what it does not show.
+
+        version is latest, a tag, a full version ID or a unique prefix of one. On a project linked to the connected server it can also name a version that is on the server only, by its ID, a prefix or a server tag; its pixi.toml is read from this machine's copy of the server's line, which a refresh keeps. Nothing contacts the server.
+      parameters:
+      - description: Project ID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 'Version: latest, a tag, a server tag, a full version ID or a
+          unique prefix of at least 4 characters'
+        in: path
+        name: version
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.VersionSpec'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: 'not_found: the project, or no version or tag matches version'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: 'ambiguous_version: the prefix matches several versions; files_not_fetched:
+            the version is on the server only and no refresh has fetched its files
+            yet'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: 'invalid_request: the prefix is shorter than 4 characters;
+            invalid_manifest: the version''s pixi.toml cannot be read'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Get the environment specification of a version
       tags:
       - versions
   /projects/{id}/working-copy:

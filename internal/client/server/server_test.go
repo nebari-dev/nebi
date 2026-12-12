@@ -61,6 +61,16 @@ func testOptionsWithPixi(t *testing.T, runnerOpts jobs.Options, pixi local.PixiR
 func testOptionsFull(t *testing.T, runnerOpts jobs.Options, pixi local.PixiRunner,
 	secretStore secrets.Store, newRegistry func(registry.RegistryConfig) (registry.Registry, error)) Options {
 	t.Helper()
+	opts, _ := testOptionsDB(t, runnerOpts, pixi, secretStore, newRegistry)
+	return opts
+}
+
+// testOptionsDB is testOptionsFull that also returns the database, for a
+// test that writes rows no SDK call can, such as a stored version from
+// before a check.
+func testOptionsDB(t *testing.T, runnerOpts jobs.Options, pixi local.PixiRunner,
+	secretStore secrets.Store, newRegistry func(registry.RegistryConfig) (registry.Registry, error)) (Options, *gorm.DB) {
+	t.Helper()
 	// Opened as setup.OpenDatabase opens the client database: a publish
 	// job writes its rows while the request that started it still writes,
 	// and without the busy timeout one of them fails with SQLITE_BUSY.
@@ -103,7 +113,7 @@ func testOptionsFull(t *testing.T, runnerOpts jobs.Options, pixi local.PixiRunne
 		t.Fatal(err)
 	}
 	return Options{Service: svc, Jobs: runner, Registries: regs, Server: conn,
-		Logger: testLogger(), Version: VersionInfo{NebiVersion: "1.2.3", Commit: "abc123"}}
+		Logger: testLogger(), Version: VersionInfo{NebiVersion: "1.2.3", Commit: "abc123"}}, db
 }
 
 func testLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }

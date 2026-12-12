@@ -148,7 +148,8 @@ func TestVersionAmbiguousPrefix(t *testing.T) {
 	p := e.createProject(t, "ambiguous")
 	prefix := e.ambiguousPrefix(t, p.ID)
 
-	for _, path := range []string{versionURL(p.ID, prefix), versionURL(p.ID, prefix) + "/pixi.toml", tagURL(p.ID, prefix)} {
+	for _, path := range []string{versionURL(p.ID, prefix), versionURL(p.ID, prefix) + "/pixi.toml", tagURL(p.ID, prefix),
+		versionURL(p.ID, prefix) + "/spec", versionURL(p.ID, prefix) + "/packages", versionURL(p.ID, prefix) + "/archive"} {
 		body := wantError(t, do(e.h, http.MethodGet, path), http.StatusConflict, api.CodeAmbiguousVersion)
 		if want := `"` + prefix + `" matches more than one version of project ambiguous`; !strings.Contains(body.Message, want) {
 			t.Errorf("GET %s: message %q, want %q", path, body.Message, want)

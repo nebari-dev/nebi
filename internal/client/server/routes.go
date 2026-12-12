@@ -3,6 +3,7 @@ package server
 import (
 	"net/http"
 
+	"github.com/nebari-dev/nebi/internal/artifact"
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
@@ -38,6 +39,9 @@ func (s *server) routes(r *router) {
 	r.handle(http.MethodGet, "/projects/{id}/versions/{version}", s.versionGet)
 	r.handle(http.MethodGet, "/projects/{id}/versions/{version}/pixi.toml", s.versionManifest)
 	r.handle(http.MethodGet, "/projects/{id}/versions/{version}/pixi.lock", s.versionLock)
+	r.handle(http.MethodGet, "/projects/{id}/versions/{version}/spec", s.versionSpec)
+	r.handle(http.MethodGet, "/projects/{id}/versions/{version}/packages", s.versionPackages)
+	r.handle(http.MethodGet, "/projects/{id}/versions/{version}/archive", s.versionArchive)
 	r.handle(http.MethodGet, "/projects/{id}/working-copy", s.workingCopyStatus)
 	// Recording the project directory is not under /versions/: a literal
 	// there, such as /versions/resolved, would take the place of
@@ -112,6 +116,13 @@ var errorTable = []errorMapping{
 	{Err: jobs.ErrClosed, Status: http.StatusServiceUnavailable, Code: api.CodeRunnerClosed},
 	// A malformed version ref, such as a prefix too short to look up.
 	{Err: local.ErrInvalidRequest, Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidRequest},
+	// A version's files that its specification and packages are read
+	// from. A stored pixi.toml can be one that the parser's bounds refuse
+	// today; it is the same invalid_manifest as one in a request.
+	{Err: artifact.ErrInvalid, Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidManifest},
+	{Err: artifact.ErrUnsupportedLockVersion, Status: http.StatusUnprocessableEntity, Code: api.CodeUnsupportedLockVersion, Details: lockVersionDetails},
+	{Err: artifact.ErrInvalidLock, Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidLock},
+	{Err: sdkserver.ErrFilesNotFetched, Status: http.StatusConflict, Code: api.CodeFilesNotFetched},
 
 	// A publish target naming a registry that does not exist carries its
 	// index, as the errors about one target below do.

@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -10,9 +11,10 @@ import (
 )
 
 // GetVersion names a version as GetVersionFiles does and returns its row
-// of ListVersions, with no network call; CheckHere says which refs name a
-// version on the server only; ProjectState is GetSync's state.
-func TestGetVersionCheckHereProjectState(t *testing.T) {
+// of ListVersions, with no network call; ResolveHere names a version here
+// the same way and refuses one on the server only; ProjectState is
+// GetSync's state.
+func TestGetVersionResolveHereProjectState(t *testing.T) {
 	t.Parallel()
 	h := newLinkHarness(t)
 
@@ -26,8 +28,8 @@ func TestGetVersionCheckHereProjectState(t *testing.T) {
 	if state, err := h.svc.ProjectState(ctxT(t), plain.ID); err != nil || state != StateNotLinked {
 		t.Errorf("not linked state %q %v", state, err)
 	}
-	if err := h.svc.CheckHere(ctxT(t), plain.ID, "nosuch"); err != nil {
-		t.Errorf("CheckHere of an unknown ref: %v", err)
+	if _, err := h.svc.ResolveHere(ctxT(t), plain.ID, "nosuch"); !errors.Is(err, local.ErrNotFound) {
+		t.Errorf("ResolveHere of an unknown ref: %v", err)
 	}
 	h.net.forbid.Store(false)
 
@@ -44,7 +46,10 @@ func TestGetVersionCheckHereProjectState(t *testing.T) {
 			t.Errorf("%s: %+v %v", ref, row, err)
 		}
 		var so *VersionServerOnlyError
-		if err := h.svc.CheckHere(ctxT(t), p.ID, ref); !errors.As(err, &so) || so.VersionID != s2.ID || !errors.Is(err, ErrVersionServerOnly) {
+		if _, err := h.svc.ResolveHere(ctxT(t), p.ID, ref); !errors.As(err, &so) || so.VersionID != s2.ID || !errors.Is(err, ErrVersionServerOnly) {
+			t.Errorf("ResolveHere(%s) = %v", ref, err)
+		}
+		if err := h.svc.CheckHere(ctxT(t), p.ID, ref); !errors.As(err, &so) || so.VersionID != s2.ID {
 			t.Errorf("CheckHere(%s) = %v", ref, err)
 		}
 	}
@@ -52,8 +57,13 @@ func TestGetVersionCheckHereProjectState(t *testing.T) {
 	if err != nil || row.Version == nil || row.Version.ID != v1.ID || row.State != SyncOnServer || row.Server == nil {
 		t.Errorf("latest: %+v %v", row, err)
 	}
-	if err := h.svc.CheckHere(ctxT(t), p.ID, v1.ID); err != nil {
-		t.Errorf("CheckHere of a version here: %v", err)
+	for _, ref := range []string{v1.ID, v1.ID[:6], "latest"} {
+		if id, err := h.svc.ResolveHere(ctxT(t), p.ID, ref); err != nil || id != v1.ID {
+			t.Errorf("ResolveHere(%s) of a version here: %s %v", ref, id, err)
+		}
+	}
+	if _, err := h.svc.ResolveHere(ctxT(t), p.ID, "nosuch"); !errors.Is(err, local.ErrNotFound) {
+		t.Errorf("ResolveHere of an unknown ref: %v", err)
 	}
 	if _, err := h.svc.GetVersion(ctxT(t), p.ID, "nosuch"); !errors.Is(err, local.ErrNotFound) {
 		t.Errorf("unknown ref: %v", err)
@@ -63,5 +73,30 @@ func TestGetVersionCheckHereProjectState(t *testing.T) {
 	}
 	if _, err := h.svc.ProjectState(ctxT(t), uuid.New()); !errors.Is(err, local.ErrNotFound) {
 		t.Errorf("unknown project: %v", err)
+	}
+}
+
+// A prefix of one version here and one on the server only is ambiguous to
+// ResolveHere, as to GetVersion: it never names the one here.
+func TestResolveHereAmbiguousAcrossHereAndServer(t *testing.T) {
+	t.Parallel()
+	h := newLinkHarness(t)
+	p, v1, serverID := h.linkedProject("demo", "python >=3.12")
+	s2 := h.fake.commit(serverID, testManifest("demo", "python >=3.12", "seaborn >=0.13"), "")
+	link := h.refresh(p.ID).Link
+
+	// A server version whose ID starts as v1's does: the copy is changed
+	// by hand, as no two real IDs are likely to share a prefix.
+	twin := v1.ID[:8] + strings.Repeat("0", len(v1.ID)-8)
+	if err := h.db.Model(&ServerVersion{}).Where("link_id = ? AND id = ?", link.ID, s2.ID).Update("id", twin).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, get := range []func() error{
+		func() error { _, err := h.svc.GetVersion(ctxT(t), p.ID, v1.ID[:8]); return err },
+		func() error { _, err := h.svc.ResolveHere(ctxT(t), p.ID, v1.ID[:8]); return err },
+	} {
+		if err := get(); !errors.Is(err, local.ErrAmbiguousVersion) {
+			t.Errorf("prefix of both: %v, want ErrAmbiguousVersion", err)
+		}
 	}
 }

@@ -70,15 +70,36 @@ func (s *Service) GetVersion(ctx context.Context, projectID uuid.UUID, ref strin
 // CheckHere returns a *VersionServerOnlyError when ref names a version of
 // the project that is on the server only, and nil otherwise, also when ref
 // names no version at all: the caller's own error says that. It is for an
-// operation that needs the version on this machine and was refused with
-// local.ErrNotFound, so the caller can say why and how to get the version.
-// It never contacts the server.
+// operation that takes a full version ID, needs the version on this
+// machine and was refused with local.ErrNotFound, so the caller can say
+// why and how to get the version; an operation that takes any reference
+// resolves it with ResolveHere instead. It never contacts the server.
 func (s *Service) CheckHere(ctx context.Context, projectID uuid.UUID, ref string) error {
 	row, err := s.GetVersion(ctx, projectID, ref)
 	if err != nil || row.Version != nil {
 		return nil
 	}
 	return &VersionServerOnlyError{VersionID: row.Server.ID}
+}
+
+// ResolveHere returns the full ID of the version of the project that ref
+// names, resolved as GetVersion resolves it, among the versions here and
+// those of the copy of the server's line, with GetVersion's errors, and a
+// *VersionServerOnlyError when that version is on the server only. An
+// operation that needs the version on this machine resolves its reference
+// with it and works on the ID, so a reference names the same version
+// there as in GetVersion: a prefix of one version here and one on the
+// server only is ambiguous, never the one here. It never contacts the
+// server.
+func (s *Service) ResolveHere(ctx context.Context, projectID uuid.UUID, ref string) (string, error) {
+	row, err := s.GetVersion(ctx, projectID, ref)
+	if err != nil {
+		return "", err
+	}
+	if row.Version == nil {
+		return "", &VersionServerOnlyError{VersionID: row.Server.ID}
+	}
+	return row.Version.ID, nil
 }
 
 // ProjectState returns the state of the project relative to the connected

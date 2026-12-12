@@ -264,11 +264,13 @@ func (s *Service) Push(ctx context.Context, req PushRequest) (*jobs.Job, error) 
 func (s *Service) preparePush(ctx context.Context, c *apiClient, req PushRequest) (*pushJob, error) {
 	job := &pushJob{projectID: req.ProjectID, serverName: req.ServerName, overwrite: tagChoice(req.OverwriteTags, req.OverwriteTagsSeen), url: c.conn.URL}
 	if req.VersionID != "" {
-		v, err := s.local.GetVersion(ctx, req.ProjectID, req.VersionID)
+		// Resolved among the versions here and on the server, as every
+		// reference to a version is: one on the server only is refused.
+		id, err := s.ResolveHere(ctx, req.ProjectID, req.VersionID)
 		if err != nil {
 			return nil, err
 		}
-		job.versionID = v.ID
+		job.versionID = id
 	} else if _, err := s.local.ListVersions(ctx, req.ProjectID); err != nil {
 		return nil, err
 	}

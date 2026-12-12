@@ -291,7 +291,7 @@ func (s *Service) planPush(ctx context.Context, c *apiClient, projectID uuid.UUI
 		return nil, err
 	}
 	if v.link == nil && link != nil {
-		return nil, fmt.Errorf("%w: the link to %s was removed during the push", ErrNotLinked, c.host)
+		return nil, linkRemoved(s.db.WithContext(ctx), projectID)
 	}
 	p := &pushPlan{view: v, link: v.link, target: versionID, pubsWith: map[string][]PublishedRef{}}
 	if len(v.versions) == 0 {
@@ -612,7 +612,7 @@ func (s *Service) recordPushed(ctx context.Context, c *apiClient, link *ProjectL
 				return err
 			}
 			if current == nil {
-				return fmt.Errorf("%w: the link was removed during the push", ErrNotLinked)
+				return linkRemoved(tx, link.ProjectID)
 			}
 			*link = *current
 			if sameID(link.LatestVersionID, sv.BaseVersionID) {
@@ -776,6 +776,9 @@ func (s *Service) removePublication(ctx context.Context, c *apiClient, log io.Wr
 		return s.writeError(ctx, link, fmt.Errorf("publication record %s/%s:%s: %w", p.Host, p.Repository, p.Tag, err))
 	}
 	err = s.db.WithContext(context.WithoutCancel(ctx)).Transaction(func(tx *gorm.DB) error {
+		if err := requireLink(tx, link.ID, link.ProjectID); err != nil {
+			return err
+		}
 		return removePublication(tx, link.ID, p.Host, p.Repository, p.Tag)
 	})
 	if err != nil {

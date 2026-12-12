@@ -592,7 +592,7 @@ func TestUnlinkDuringRefresh(t *testing.T) {
 // A push that writes the copy of a link that is removed meanwhile, which
 // another process could do since Unlink here waits for the push, fails
 // with ErrNotLinked and brings back no row: neither the tag it sent nor
-// the publication record.
+// the publication record. A push that removed a record fails the same way.
 func TestPushAfterLinkRemoved(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -601,6 +601,7 @@ func TestPushAfterLinkRemoved(t *testing.T) {
 	}{
 		{"tag", http.MethodPut, "/tags/stable"},
 		{"publication record", http.MethodPut, "/publications"},
+		{"publication record removed", http.MethodDelete, "/publications"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -613,8 +614,13 @@ func TestPushAfterLinkRemoved(t *testing.T) {
 				if _, err := h.local.SetTag(ctx, local.SetTagRequest{ProjectID: p.ID, Name: "stable", VersionID: v1.ID}); err != nil {
 					t.Fatal(err)
 				}
-			default:
+			case "publication record":
 				h.setRefs(p.ID, ref(v1.ID, "acme/demo", "one"))
+			default:
+				// A record this machine sent, no longer published here.
+				h.setRefs(p.ID, ref(v1.ID, "acme/demo", "one"))
+				h.mustPush(PushRequest{ProjectID: p.ID})
+				h.setRefs(p.ID)
 			}
 			h.onPush(c.method, c.suffix, 1, func(*http.Request) {
 				// Another process removes the link, as Unlink does.

@@ -187,10 +187,7 @@ func (imp *serverImport) fetchLine(ctx context.Context, log io.Writer, record fu
 		}
 		sv.Manifest, sv.Lock = got.Manifest, got.Lock
 		if err := record(pulledVersionOf(sv)); err != nil {
-			if errors.Is(err, local.ErrVersionIDMismatch) {
-				return "", fmt.Errorf("%w: %w", ErrVersionRejected, err)
-			}
-			return "", err
+			return "", rejectedHere(err)
 		}
 		fmt.Fprintf(log, "pulled version %s (%d of %d)\n", local.ShortID(sv.ID), i+1, len(read.versions))
 	}

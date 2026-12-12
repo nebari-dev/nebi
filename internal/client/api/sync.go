@@ -174,8 +174,11 @@ type ProjectSync struct {
 	Tags         []TagSync `json:"tags"`
 	TagsDiverged bool      `json:"tags_diverged" example:"false"`
 	// PublicationsToSend counts the publication records a push would set
-	// or remove on the server.
+	// on the server.
 	PublicationsToSend int `json:"publications_to_send" example:"0"`
+	// PublicationsToRemove counts the publication records a push would
+	// remove from the server.
+	PublicationsToRemove int `json:"publications_to_remove" example:"0"`
 }
 
 // ServerPublication is a publication record the server has for a version:

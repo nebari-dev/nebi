@@ -425,6 +425,7 @@ func syncStory(k *syncKit) []kitStep {
 		cmdStep("bob refreshes", "b", "status", "demo", "--refresh"),
 		cmdStep("bob sees the record", "b", "project", "version", "show", "latest", "demo"),
 		cmdStep("alice unpublishes", "a", "unpublish", "demo", "--version", "latest", "--registry", "reg"),
+		cmdStep("status removal", "a", "status", "demo"),
 		cmdStep("removal push", "a", "push", "demo"),
 		cmdStep("bob sees no record", "b", "status", "demo", "--refresh"),
 
@@ -636,7 +637,11 @@ func checkStory(t *testing.T, r map[string]commandResult) {
 	want("bob pull reset tags", 0, "Pulled the server's tag changes of project demo")
 	want("publication record push", 0, "Sent 1 publication record to the server")
 	want("bob sees the record", 0, "Server publications:", "<registry-host>/team/demo:", "(by alice)")
-	want("removal push", 0, "Sent 1 publication record to the server")
+	want("status removal", 0, "A push removes 1 publication record from the server.")
+	want("removal push", 0, "Removed 1 publication record from the server")
+	if strings.Contains(r["removal push"].stderr, "Sent") || strings.Contains(r["status removal"].stdout+r["status removal"].stderr, "sends") {
+		t.Errorf("a removal is said to be sent: %+v %+v", r["status removal"], r["removal push"])
+	}
 	want("delete on server", 1, "version <version> is on the server, and only a version that is not can be deleted here: the next pull would bring it back")
 	want("delete published", 1, "version <version> is published to <registry-host>/team/demo:", "--forget-publications")
 	want("delete published asked", 0, "Unpublish it from its registries first?", "Deleted version <version> of project demo")

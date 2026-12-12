@@ -5588,8 +5588,13 @@ const docTemplateclientapi = `{
                         "$ref": "#/definitions/api.MissingVersion"
                     }
                 },
+                "publications_to_remove": {
+                    "description": "PublicationsToRemove counts the publication records a push would\nremove from the server.",
+                    "type": "integer",
+                    "example": 0
+                },
                 "publications_to_send": {
-                    "description": "PublicationsToSend counts the publication records a push would set\nor remove on the server.",
+                    "description": "PublicationsToSend counts the publication records a push would set\non the server.",
                     "type": "integer",
                     "example": 0
                 },
@@ -6304,8 +6309,13 @@ const docTemplateclientapi = `{
                     "type": "integer",
                     "example": 0
                 },
+                "publications_to_remove": {
+                    "description": "PublicationsToRemove counts the publication records a push would\nremove from the server.",
+                    "type": "integer",
+                    "example": 0
+                },
                 "publications_to_send": {
-                    "description": "PublicationsToSend counts the publication records a push would set\nor remove on the server.",
+                    "description": "PublicationsToSend counts the publication records a push would set\non the server.",
                     "type": "integer",
                     "example": 0
                 },

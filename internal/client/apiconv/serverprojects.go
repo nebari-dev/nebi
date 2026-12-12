@@ -72,12 +72,13 @@ func ServerLink(d sdkserver.LinkDetails) api.ServerLink {
 	}
 	if ps := d.Sync; ps != nil {
 		out.Sync = &api.ServerLinkSync{
-			State:              string(ps.State),
-			Unpushed:           ps.Unpushed,
-			Missing:            len(ps.Missing),
-			TagsNotInSync:      len(ps.Tags),
-			TagsDiverged:       ps.TagsDiverged,
-			PublicationsToSend: ps.PublicationsToSend,
+			State:                string(ps.State),
+			Unpushed:             ps.Unpushed,
+			Missing:              len(ps.Missing),
+			TagsNotInSync:        len(ps.Tags),
+			TagsDiverged:         ps.TagsDiverged,
+			PublicationsToSend:   ps.PublicationsToSend,
+			PublicationsToRemove: ps.PublicationsToRemove,
 		}
 	}
 	return out

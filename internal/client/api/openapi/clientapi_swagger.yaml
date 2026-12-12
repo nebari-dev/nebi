@@ -847,10 +847,16 @@ definitions:
         items:
           $ref: '#/definitions/api.MissingVersion'
         type: array
+      publications_to_remove:
+        description: |-
+          PublicationsToRemove counts the publication records a push would
+          remove from the server.
+        example: 0
+        type: integer
       publications_to_send:
         description: |-
           PublicationsToSend counts the publication records a push would set
-          or remove on the server.
+          on the server.
         example: 0
         type: integer
       state:
@@ -1519,10 +1525,16 @@ definitions:
         description: Missing counts the versions on the server that are not here.
         example: 0
         type: integer
+      publications_to_remove:
+        description: |-
+          PublicationsToRemove counts the publication records a push would
+          remove from the server.
+        example: 0
+        type: integer
       publications_to_send:
         description: |-
           PublicationsToSend counts the publication records a push would set
-          or remove on the server.
+          on the server.
         example: 0
         type: integer
       state:

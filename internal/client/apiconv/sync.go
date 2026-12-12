@@ -10,12 +10,13 @@ import (
 // ProjectSync returns ps as the body of GET /projects/{id}/sync.
 func ProjectSync(ps *sdkserver.ProjectSync) api.ProjectSync {
 	out := api.ProjectSync{
-		State:              string(ps.State),
-		Unpushed:           ps.Unpushed,
-		Missing:            MissingVersions(ps.Missing),
-		Tags:               TagSyncs(ps.Tags),
-		TagsDiverged:       ps.TagsDiverged,
-		PublicationsToSend: ps.PublicationsToSend,
+		State:                string(ps.State),
+		Unpushed:             ps.Unpushed,
+		Missing:              MissingVersions(ps.Missing),
+		Tags:                 TagSyncs(ps.Tags),
+		TagsDiverged:         ps.TagsDiverged,
+		PublicationsToSend:   ps.PublicationsToSend,
+		PublicationsToRemove: ps.PublicationsToRemove,
 	}
 	if l := ps.Link; l != nil {
 		out.Link = &api.SyncLink{

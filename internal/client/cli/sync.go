@@ -238,8 +238,8 @@ func printStatus(out io.Writer, name string, ps api.ProjectSync) {
 		}
 	}
 
-	if ps.PublicationsToSend > 0 {
-		fmt.Fprintf(out, "\nA push sends %s to the server.\n", countRecords(ps.PublicationsToSend))
+	if records := recordChanges(ps.PublicationsToSend, ps.PublicationsToRemove, "sends", "removes"); records != "" {
+		fmt.Fprintf(out, "\nA push %s.\n", records)
 	}
 }
 
@@ -285,6 +285,22 @@ func countRecords(n int) string {
 	}
 
 	return fmt.Sprintf("%d publication records", n)
+}
+
+// recordChanges says that set publication records go to the server and
+// removed ones come off it, with the verbs given (such as "sends" and
+// "removes"); "" when there are neither.
+func recordChanges(set, removed int, send, remove string) string {
+	switch {
+	case set > 0 && removed > 0:
+		return fmt.Sprintf("%s %s to the server and %s %d from it", send, countRecords(set), remove, removed)
+	case set > 0:
+		return fmt.Sprintf("%s %s to the server", send, countRecords(set))
+	case removed > 0:
+		return fmt.Sprintf("%s %s from the server", remove, countRecords(removed))
+	}
+
+	return ""
 }
 
 func capitalize(s string) string {
@@ -527,8 +543,8 @@ func printPushed(c *syncSession, name string, id uuid.UUID, final jobs.Job) erro
 		}
 	}
 
-	if n := did.PublicationsSet + did.PublicationsRemoved; n > 0 {
-		fmt.Fprintf(os.Stderr, "Sent %s to the server\n", countRecords(n))
+	if records := recordChanges(did.PublicationsSet, did.PublicationsRemoved, "sent", "removed"); records != "" {
+		fmt.Fprintf(os.Stderr, "%s\n", capitalize(records))
 	}
 
 	return nil

@@ -816,3 +816,21 @@ func TestPushSaysWhatTheJobDid(t *testing.T) {
 		}
 	})
 }
+
+// recordChanges says records are sent to the server and removed from it,
+// and says both when both happen.
+func TestRecordChanges(t *testing.T) {
+	for _, tc := range []struct {
+		set, removed int
+		want         string
+	}{
+		{0, 0, ""},
+		{1, 0, "sends 1 publication record to the server"},
+		{0, 1, "removes 1 publication record from the server"},
+		{2, 1, "sends 2 publication records to the server and removes 1 from it"},
+	} {
+		if got := recordChanges(tc.set, tc.removed, "sends", "removes"); got != tc.want {
+			t.Errorf("recordChanges(%d, %d) = %q, want %q", tc.set, tc.removed, got, tc.want)
+		}
+	}
+}

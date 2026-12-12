@@ -125,7 +125,10 @@ func TestImportLine(t *testing.T) {
 	})
 	var completedIDs []string
 	var completedJob uuid.UUID
-	req.Completed = func(tx *gorm.DB, ids []string, log io.Writer) error {
+	req.Completed = func(tx *gorm.DB, id uuid.UUID, ids []string, log io.Writer) error {
+		if id != projectID {
+			return fmt.Errorf("Completed was given project %s, want %s", id, projectID)
+		}
 		completedIDs = ids
 		completedJob, _ = jobs.IDFromContext(tx.Statement.Context)
 		fmt.Fprintln(log, "links recorded")
@@ -302,7 +305,7 @@ func TestImportLineFailureLeavesNothing(t *testing.T) {
 		fetch func(context.Context, io.Writer, func(PulledVersion) error) (string, error)
 		setup func(h *harness)
 		// completed fails the import from Completed.
-		completed func(*gorm.DB, []string, io.Writer) error
+		completed func(*gorm.DB, uuid.UUID, []string, io.Writer) error
 		want      string
 	}{
 		{name: "before the first version", fetch: (&lineFetch{err: errFetch}).fetch, want: errFetch.Error()},
@@ -332,7 +335,7 @@ func TestImportLineFailureLeavesNothing(t *testing.T) {
 		{name: "the lock check cannot run", fetch: (&lineFetch{line: line, checkout: line[2].ID}).fetch,
 			setup: func(h *harness) { h.pixi.checkErr = errors.New("pixi is broken") }, want: "pixi is broken"},
 		{name: "Completed fails", fetch: (&lineFetch{line: line, checkout: line[2].ID}).fetch,
-			completed: func(tx *gorm.DB, ids []string, _ io.Writer) error {
+			completed: func(tx *gorm.DB, _ uuid.UUID, ids []string, _ io.Writer) error {
 				// What it wrote before failing goes with the transaction.
 				var r pendingImport
 				if err := tx.First(&r).Error; err != nil {
@@ -344,7 +347,7 @@ func TestImportLineFailureLeavesNothing(t *testing.T) {
 				return errors.New("links could not be written")
 			}, want: "links could not be written"},
 		{name: "Completed panics", fetch: (&lineFetch{line: line, checkout: line[2].ID}).fetch,
-			completed: func(*gorm.DB, []string, io.Writer) error { panic("boom") }, want: "job panicked: boom"},
+			completed: func(*gorm.DB, uuid.UUID, []string, io.Writer) error { panic("boom") }, want: "job panicked: boom"},
 		{name: "FetchLine panics", fetch: func(_ context.Context, _ io.Writer, record func(PulledVersion) error) (string, error) {
 			if err := record(line[0]); err != nil {
 				return "", err
@@ -607,7 +610,7 @@ func TestCancelImportLineDuringTheCheckout(t *testing.T) {
 	line := serverLine(2)
 	completed := false
 	req := lineRequest("from-server", (&lineFetch{line: line, checkout: line[1].ID}).fetch)
-	req.Completed = func(*gorm.DB, []string, io.Writer) error { completed = true; return nil }
+	req.Completed = func(*gorm.DB, uuid.UUID, []string, io.Writer) error { completed = true; return nil }
 	p, job := h.startImport(req)
 	<-h.pixi.checkStarted
 	wantOnDisk(t, p.Path, line[1])
@@ -748,7 +751,7 @@ func TestImportLineRequestValidation(t *testing.T) {
 	h := newHarness(t)
 	f := &lineFetch{line: serverLine(1)}
 	one := &fetchCounter{spec: importedSpec()}
-	completed := func(*gorm.DB, []string, io.Writer) error { return nil }
+	completed := func(*gorm.DB, uuid.UUID, []string, io.Writer) error { return nil }
 	recorded := func(*gorm.DB, *ProjectVersion, io.Writer) error { return nil }
 	for name, req := range map[string]ImportRequest{
 		"neither":                 {Name: "a", JobType: jobs.TypeServerImport},
@@ -878,4 +881,60 @@ func TestImportLineKeepsTheFirstRecordError(t *testing.T) {
 	if n := len(h.versions.inserts()); n != 1 {
 		t.Errorf("%d versions inserted, want only the first", n)
 	}
+}
+
+// TagImportedVersions sets tags on the versions of a line in the
+// transaction that ends its import, so they are committed with the end or
+// not at all; it refuses a bad name, a version that is not the project's
+// and a tag the project has, setting none, and refuses a project that is
+// not being imported.
+func TestTagImportedVersions(t *testing.T) {
+	h := newHarness(t)
+	line := serverLine(3)
+	var refusals []error
+	req := lineRequest("from-server", (&lineFetch{line: line, checkout: line[2].ID}).fetch)
+	req.Completed = func(tx *gorm.DB, projectID uuid.UUID, ids []string, _ io.Writer) error {
+		refusals = append(refusals,
+			TagImportedVersions(tx, projectID, map[string]string{"stable": ids[0], "latest": ids[1]}),
+			TagImportedVersions(tx, projectID, map[string]string{"stable": ids[0], "gone": strings.Repeat("0", 64)}),
+		)
+		if err := TagImportedVersions(tx, projectID, map[string]string{"stable": ids[0], "beta": ids[1]}); err != nil {
+			return err
+		}
+		refusals = append(refusals, TagImportedVersions(tx, projectID, map[string]string{"stable": ids[2]}))
+		return nil
+	}
+	p, job := h.mustImport(req)
+	if job.Status != jobs.StatusCompleted {
+		t.Fatalf("job = %+v", job)
+	}
+	for i, want := range []error{ErrInvalidTag, ErrNotFound, ErrTagExists} {
+		if !errors.Is(refusals[i], want) {
+			t.Errorf("refusal %d = %v, want %v", i+1, refusals[i], want)
+		}
+	}
+	tags := h.versions.tagsOf(t, p.ID)
+	if len(tags) != 2 || tags["stable"] != line[0].ID || tags["beta"] != line[1].ID {
+		t.Fatalf("tags = %v, want stable and beta only", tags)
+	}
+	err := h.db.Transaction(func(tx *gorm.DB) error {
+		return TagImportedVersions(tx, p.ID, map[string]string{"later": line[2].ID})
+	})
+	if !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("TagImportedVersions after the import ended = %v, want ErrInvalidRequest", err)
+	}
+
+	// Tags set by an import that then fails go with the project.
+	req = lineRequest("failing", (&lineFetch{line: line, checkout: line[2].ID}).fetch)
+	req.Completed = func(tx *gorm.DB, projectID uuid.UUID, ids []string, _ io.Writer) error {
+		if err := TagImportedVersions(tx, projectID, map[string]string{"stable": ids[0]}); err != nil {
+			return err
+		}
+		return errors.New("the link could not be recorded")
+	}
+	q, job := h.mustImport(req)
+	if job.Status != jobs.StatusFailed {
+		t.Fatalf("job = %+v", job)
+	}
+	h.assertLineGone(q.ID)
 }

@@ -274,7 +274,7 @@ func (h *harness) leftoverImport(line []PulledVersion) (*Project, jobs.Job, func
 	var fix func()
 	req := lineRequest("leftover", (&lineFetch{line: line, checkout: line[len(line)-1].ID}).fetch)
 	req.Path = dir
-	req.Completed = func(*gorm.DB, []string, io.Writer) error {
+	req.Completed = func(*gorm.DB, uuid.UUID, []string, io.Writer) error {
 		fix = failUndo(h.t, dir)
 		return errors.New("links could not be written")
 	}
@@ -461,7 +461,7 @@ func TestRecoverImportsAfterACrashAnywhere(t *testing.T) {
 				case crashAtCheck:
 					h.pixi.checkGate, h.pixi.checkStarted = release, reached
 				case crashInCompleted:
-					req.Completed = func(*gorm.DB, []string, io.Writer) error {
+					req.Completed = func(*gorm.DB, uuid.UUID, []string, io.Writer) error {
 						stop()
 						return errors.New("the process died")
 					}

@@ -104,12 +104,13 @@ type ImportRequest struct {
 	// serialized.
 	FetchLine func(ctx context.Context, log io.Writer, record func(PulledVersion) error) (checkout string, err error)
 	// Completed, when set, runs inside the transaction that ends an import
-	// through FetchLine, with the IDs of the versions recorded, oldest
-	// first. What it writes is committed with the end of the import or
+	// through FetchLine, with the project's ID and the IDs of the versions
+	// recorded, oldest first. What it writes is committed with the end of the import or
 	// not at all; an error from it fails the import, which removes the
 	// project and every version recorded. It may write to log, and
-	// tx.Statement.Context is the import job's. Only with FetchLine.
-	Completed func(tx *gorm.DB, versionIDs []string, log io.Writer) error
+	// tx.Statement.Context is the import job's. It can put tags on the
+	// versions recorded with TagImportedVersions. Only with FetchLine.
+	Completed func(tx *gorm.DB, projectID uuid.UUID, versionIDs []string, log io.Writer) error
 }
 
 // check refuses a request that does not say how to fetch its versions, or
@@ -519,7 +520,7 @@ func (s *Service) importLine(ctx context.Context, projectID uuid.UUID, dir strin
 			return err
 		}
 		if req.Completed != nil {
-			if err := req.Completed(tx, ids, log); err != nil {
+			if err := req.Completed(tx, projectID, ids, log); err != nil {
 				return err
 			}
 		}
@@ -602,6 +603,51 @@ func (l *recordLine) recorded() ([]string, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return slices.Clone(l.ids), l.err
+}
+
+// TagImportedVersions puts tags, by name, on the versions of a project
+// whose import has not ended, in tx: the transaction ImportRequest's
+// Completed runs in, so the tags are committed with the end of the import
+// or not at all, and a failed import removes them with the project. It is
+// how the import of a server project's line gives the project a tag for
+// each tag the server has (https://github.com/nebari-dev/nebi/issues/734,
+// "Import", step 4.4); the versions of a line are recorded without tags.
+//
+// It sets none of them, and returns ErrInvalidTag for a name ValidateTagName
+// refuses, ErrNotFound for a version that is not one of the project's,
+// ErrTagExists for a name the project has already, and ErrInvalidRequest
+// when the project's import has ended or it has none: tags of a project
+// that exists are set with SetTag and ChangeTag.
+func TagImportedVersions(tx *gorm.DB, projectID uuid.UUID, tags map[string]string) error {
+	names := make([]string, 0, len(tags))
+	for name := range tags {
+		if err := ValidateTagName(name); err != nil {
+			return err
+		}
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	unfinished, err := importUnfinished(tx, projectID)
+	if err != nil {
+		return err
+	}
+	if !unfinished {
+		return fmt.Errorf("%w: project %s is not being imported; set its tags with SetTag", ErrInvalidRequest, projectID)
+	}
+	if err := tagsFree(tx, projectID, "", names); err != nil {
+		return err
+	}
+	for _, name := range names {
+		if _, err := versionByIDCols(tx, projectID, tags[name]); err != nil {
+			return err
+		}
+	}
+	for _, name := range names {
+		if err := tx.Create(&ProjectTag{ProjectID: projectID, Name: name, VersionID: tags[name]}).Error; err != nil {
+			return fmt.Errorf("tagging version %s %q: %w", ShortID(tags[name]), name, err)
+		}
+	}
+	return nil
 }
 
 // checkOutImported writes the files of the imported version to write into

@@ -383,8 +383,8 @@ func (h *linkHarness) beforeStepOnce(stage string, f func(ctx context.Context)) 
 }
 
 // A rebase waits its turn behind another job of the project, such as an
-// install. While it is pending, a push, a pull and another rebase are
-// refused, and it is refused while one of them is pending.
+// install. While it is pending, a push, a pull, another rebase and a reset
+// are refused, and it is refused while one of them is pending.
 func TestRebaseBusy(t *testing.T) {
 	t.Parallel()
 	h := newPushHarness(t)
@@ -415,6 +415,9 @@ func TestRebaseBusy(t *testing.T) {
 	}
 	if _, err := h.svc.Pull(ctx, PullRequest{ProjectID: d.p.ID}); !errors.Is(err, local.ErrProjectBusy) {
 		t.Fatalf("Pull while a rebase is pending = %v", err)
+	}
+	if _, err := h.svc.ResetToServer(ctx, d.p.ID, false); !errors.Is(err, local.ErrProjectBusy) {
+		t.Fatalf("ResetToServer while a rebase is pending = %v", err)
 	}
 	close(release)
 	h.wait(held)

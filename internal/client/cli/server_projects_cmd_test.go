@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -300,6 +301,15 @@ func TestServerProjectCommandsRouted(t *testing.T) {
 		28: "already taken", 34: "without confirmation", 37: "not linked", 38: "not found", 39: "has no link",
 		48: "--version goes with --from-server", 49: "give a registry reference, or --from-server", 50: `required flag(s) "name" not set`,
 	})
+
+	// A server project that does not exist or is not shared is refused
+	// before an import starts: nothing is printed, no job runs and so no
+	// job log is printed, and no local project is created.
+	for _, i := range []int{23, 24} {
+		if r := got[i]; r.stderr != "" || r.stdout != "" || strings.Contains(r.err, "job") {
+			t.Errorf("step %d %v started an import: %+v", i, steps[i].args, r)
+		}
+	}
 
 	// The list holds no project alice cannot view.
 	if strings.Contains(got[6].stdout, "bobs") {
@@ -902,5 +912,87 @@ func TestEscapeError(t *testing.T) {
 
 	if escapeError(nil) != nil {
 		t.Error("escapeError(nil) is not nil")
+	}
+}
+
+// spChangingStdin runs change on the first read, as a change made while
+// a person reads the prompt, then reads r.
+type spChangingStdin struct {
+	once   sync.Once
+	change func()
+	r      io.Reader
+}
+
+func (s *spChangingStdin) Read(p []byte) (int, error) {
+	s.once.Do(s.change)
+
+	return s.r.Read(p)
+}
+
+// spDeleteLink deletes the link of the local project called name to
+// serverURL from the client database.
+func spDeleteLink(t *testing.T, dataDir, name, serverURL string) {
+	t.Helper()
+
+	db := spClientDB(t, dataDir)
+
+	var p local.Project
+	if err := db.Where("name = ?", name).First(&p).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	res := db.Where("project_id = ? AND server_url = ?", p.ID, serverURL).Delete(&sdkserver.ProjectLink{})
+	if res.Error != nil || res.RowsAffected != 1 {
+		t.Fatalf("delete link: %v, %d rows", res.Error, res.RowsAffected)
+	}
+}
+
+// TestServerLinkRemoveChangedWhileConfirming: a link that is removed, or
+// removed and made again, while the person reads the prompt is not
+// removed; the command says to run it again. In process and routed.
+func TestServerLinkRemoveChangedWhileConfirming(t *testing.T) {
+	const other = "https://nebi.example.com"
+
+	for _, p := range serverPaths {
+		t.Run(p.name, func(t *testing.T) {
+			s := spScriptServer(t)
+			dataDir := setupServerPath(t, p.routed)
+			spConnect(t, s)
+			mustRun(t, "import", "--from-server", "demo")
+
+			// The prompt is answered on a terminal.
+			orig := stdinIsTerminal
+			stdinIsTerminal = func(io.Reader) bool { return true }
+			t.Cleanup(func() { stdinIsTerminal = orig })
+
+			for _, tc := range []struct {
+				name   string
+				change func()
+				kept   bool
+			}{
+				{"removed", func() { spDeleteLink(t, dataDir, "demo", other) }, false},
+				{"removed and made again", func() {
+					spDeleteLink(t, dataDir, "demo", other)
+					spAddLink(t, dataDir, "demo", other)
+				}, true},
+			} {
+				spAddLink(t, dataDir, "demo", other)
+
+				stdin := &spChangingStdin{change: tc.change, r: strings.NewReader("y\n")}
+				_, stderr, _, err := runCLIFull(t, t.Context(), stdin, "server", "link", "remove", "demo", "--server", other)
+				if err == nil || !strings.Contains(err.Error(), "changed while waiting for confirmation") || strings.Contains(stderr, "Removed the link") {
+					t.Fatalf("%s: %v\n%s", tc.name, err, stderr)
+				}
+
+				stdout, _ := mustRun(t, "server", "link", "list", "demo")
+				if strings.Contains(stdout, other) != tc.kept {
+					t.Fatalf("%s: links after the refusal:\n%s", tc.name, stdout)
+				}
+
+				if tc.kept {
+					spDeleteLink(t, dataDir, "demo", other)
+				}
+			}
+		})
 	}
 }

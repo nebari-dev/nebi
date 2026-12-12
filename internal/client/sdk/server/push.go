@@ -549,6 +549,13 @@ func checkCreated(ctx context.Context, c *apiClient, name, firstID string, proj 
 func (s *Service) sendPlan(ctx context.Context, c *apiClient, log io.Writer, plan *pushPlan, overwrite bool) error {
 	link := plan.link
 	later := append([]PublishedRef{}, plan.pubsSet...)
+	// sameFiles is the newest version on the server with each content
+	// hash: a version with the same files is still pushed, and the log
+	// says so (https://github.com/nebari-dev/nebi/issues/733, "Push").
+	sameFiles := map[string]string{}
+	for _, sv := range plan.view.line {
+		sameFiles[sv.ContentHash] = sv.ID
+	}
 	for i, v := range plan.chain {
 		jobs.ReportStage(ctx, "push_versions")
 		// Records past the most a push carries are set after the tags, as
@@ -585,7 +592,12 @@ func (s *Service) sendPlan(ctx context.Context, c *apiClient, log io.Writer, pla
 		if err := s.recordPushed(ctx, c, link, serverVersionOf(*got), refs); err != nil {
 			return err
 		}
-		fmt.Fprintf(log, "pushed version %s (%d of %d)\n", local.ShortID(v.ID), i+1, len(plan.chain))
+		note := ""
+		if same, ok := sameFiles[v.ContentHash]; ok && same != v.ID {
+			note = fmt.Sprintf("; it has the same files as version %s on the server", local.ShortID(same))
+		}
+		sameFiles[v.ContentHash] = v.ID
+		fmt.Fprintf(log, "pushed version %s (%d of %d)%s\n", local.ShortID(v.ID), i+1, len(plan.chain), note)
 	}
 
 	var conflicts []TagSync

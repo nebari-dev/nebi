@@ -114,26 +114,8 @@ func dirBytes(t *testing.T, dir string) string {
 func (h *linkHarness) secondMachine() *linkHarness {
 	t := h.t
 	t.Helper()
-	m := &linkHarness{harness: newHarness(t), runner: jobs.NewMemory(jobs.Options{}), ts: h.ts, fake: h.fake, token: h.token, refs: map[uuid.UUID][]PublishedRef{}}
-	svc, err := local.New(local.Options{
-		DB:                  m.db,
-		Jobs:                m.runner,
-		Pixi:                fakePixi{},
-		DataDir:             t.TempDir(),
-		ProjectsDir:         filepath.Join(t.TempDir(), "projects"),
-		Author:              "bob",
-		DeleteHooks:         []local.DeleteHook{DeleteLinks},
-		VersionDeleteChecks: []local.VersionDeleteCheck{CheckVersionDelete},
-		VersionHooks:        []local.VersionHook{VersionChanged},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		m.runner.Close()
-		svc.Close()
-	})
-	m.local = svc
+	m := &linkHarness{harness: newHarness(t), runner: jobs.NewMemory(jobs.Options{}), ts: h.ts, fake: h.fake, token: h.token}
+	m.newLocal("bob")
 	m.svc = m.newService()
 	if _, err := m.svc.Connect(ctxT(t), ConnectRequest{URL: h.ts.URL(), Token: h.token}); err != nil {
 		t.Fatal(err)

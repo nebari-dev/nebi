@@ -102,10 +102,10 @@ var errLineChanged = errors.New("the copy of the server's line changed during th
 // project, ErrNotLinked for a project with no link on the connected server,
 // local.ErrAmbiguousVersion for a prefix of several of the versions this
 // machine and its copy of the server's line hold already, and a
-// *local.BusyError (local.ErrProjectBusy) while a push or a pull of the
-// project is pending or running. A name that matches none of them is left
-// for the job: its refresh may bring the version. The job waits its turn
-// behind the project's other jobs, such as an install.
+// *local.BusyError (local.ErrProjectBusy) while a push, pull, rebase or
+// reset of the project is pending or running. A name that matches none of
+// them is left for the job: its refresh may bring the version. The job
+// waits its turn behind the project's other jobs, such as an install.
 func (s *Service) Pull(ctx context.Context, req PullRequest) (*jobs.Job, error) {
 	if s.local == nil {
 		return nil, errNoLocal
@@ -207,29 +207,14 @@ func resolvePullRef(v *syncView, ref string) (string, error) {
 
 // runPull is the body of a pull job.
 func (s *Service) runPull(ctx context.Context, log io.Writer, job *pullJob) error {
-	c, err := s.connected(ctx)
-	if err != nil {
-		return err
-	}
-	if c.conn.URL != job.url {
-		return fmt.Errorf("%w: the connection changed after the pull was asked for", ErrNotConnected)
-	}
-	link, err := s.activeLink(ctx, c, job.projectID)
-	if err != nil {
-		return err
-	}
-
 	// Step 1: refresh. A refresh that fails records nothing.
-	jobs.ReportStage(ctx, "refresh")
-	if err := s.refreshLink(ctx, c, link); err != nil {
-		return err
-	}
-	v, err := s.loadView(ctx, job.projectID)
+	c, link, err := s.startSyncJob(ctx, job.projectID, job.url, "pull")
 	if err != nil {
 		return err
 	}
-	if v.link == nil || v.link.ID != link.ID {
-		return linkRemoved(s.db.WithContext(ctx), job.projectID)
+	v, err := s.viewOf(ctx, link)
+	if err != nil {
+		return err
 	}
 
 	// Step 2: nothing is pulled onto a diverged project.
@@ -237,13 +222,22 @@ func (s *Service) runPull(ctx context.Context, log io.Writer, job *pullJob) erro
 		return s.diverged(ctx, c, v)
 	}
 
-	// Steps 3 and 4: what to pull, recorded oldest first from the copy.
+	// Step 3: what to pull.
 	target := ""
 	if job.ref != "" {
 		if target, err = resolvePullRef(v, job.ref); err != nil {
 			return err
 		}
 	}
+	return s.pullOnto(ctx, c, log, link, v, target, func(string) bool { return job.resetTags })
+}
+
+// pullOnto is steps 4 and 5 of a pull of target ("" for the server's
+// latest) onto the view v of a project that is not diverged: it records
+// the versions from the copy, oldest first, and then brings the tags down,
+// with reset saying of each tag name whether to put it back where the
+// server has it when it was changed here (see pullTags).
+func (s *Service) pullOnto(ctx context.Context, c *apiClient, log io.Writer, link *ProjectLink, v *syncView, target string, reset func(name string) bool) error {
 	chain, err := pullChain(v, target)
 	if err != nil {
 		return err
@@ -265,9 +259,8 @@ func (s *Service) runPull(ctx context.Context, log io.Writer, job *pullJob) erro
 		}
 	}
 
-	// Step 5: the tags.
 	jobs.ReportStage(ctx, "pull_tags")
-	return s.pullTags(ctx, log, link, job.resetTags)
+	return s.pullTags(ctx, log, link, reset)
 }
 
 // diverged is the error of a pull of a diverged project: the versions this
@@ -382,12 +375,12 @@ type tagChange struct {
 }
 
 // pullTags brings the server's tag changes down (step 5 of a pull), with
-// those changed here too when reset is set. Each change is made with
+// those changed here too for the names reset holds true for. Each change is made with
 // local.ChangeTag, which records it as agreed in its transaction after
 // checking that the copy's row of the tag is still the one the change was
 // computed from. A tag that changed here or in the copy meanwhile makes the
 // changes be computed again, at most pullTagRounds times.
-func (s *Service) pullTags(ctx context.Context, log io.Writer, link *ProjectLink, reset bool) error {
+func (s *Service) pullTags(ctx context.Context, log io.Writer, link *ProjectLink, reset func(name string) bool) error {
 	for range pullTagRounds {
 		v, err := s.loadView(ctx, link.ProjectID)
 		if err != nil {
@@ -459,10 +452,11 @@ func (s *Service) changeTag(ctx context.Context, link *ProjectLink, ch tagChange
 }
 
 // planTags returns the tag changes step 5 of a pull makes on the view, and
-// a note for each tag it leaves out of sync: one changed here (without
-// reset), one the server has on a version that is not on this machine, and
-// one that reset keeps because it is on an unpushed version.
-func planTags(v *syncView, reset bool) ([]tagChange, []string) {
+// a note for each tag it leaves out of sync: one changed here (unless
+// reset holds true for its name), one the server has on a version that is
+// not on this machine, and one that reset keeps because it is on an
+// unpushed version.
+func planTags(v *syncView, reset func(name string) bool) ([]tagChange, []string) {
 	rows := make(map[string]ServerTag, len(v.tags))
 	for _, t := range v.tags {
 		rows[t.Name] = t
@@ -474,7 +468,7 @@ func planTags(v *syncView, reset bool) ([]tagChange, []string) {
 		case TagInSync:
 			continue
 		case TagChangedHere, TagConflict:
-			if !reset {
+			if !reset(t.Name) {
 				notes = append(notes, fmt.Sprintf("tag %s was changed here (%s); left as it is: pull with the tags reset to take the server's", t.Name, t.State))
 				continue
 			}

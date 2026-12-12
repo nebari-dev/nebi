@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -87,10 +86,6 @@ type linkHarness struct {
 	fake   *fakeServer
 	// token is the access token of a connection to a server with oidc.
 	token string
-
-	mu sync.Mutex
-	// refs are what Options.Publications returns, by project.
-	refs map[uuid.UUID][]PublishedRef
 }
 
 // newLinkHarness returns a linkHarness connected to its server, which has
@@ -105,31 +100,8 @@ func newLinkHarness(t *testing.T) *linkHarness {
 // token, h.token, which the test can revoke.
 func newLinkHarnessAuth(t *testing.T, auth apigen.AuthType) *linkHarness {
 	t.Helper()
-	h := &linkHarness{harness: newHarness(t), runner: jobs.NewMemory(jobs.Options{}), refs: map[uuid.UUID][]PublishedRef{}}
-	svc, err := local.New(local.Options{
-		DB:                  h.db,
-		Jobs:                h.runner,
-		Pixi:                fakePixi{},
-		DataDir:             t.TempDir(),
-		ProjectsDir:         filepath.Join(t.TempDir(), "projects"),
-		Author:              "alice",
-		DeleteHooks:         []local.DeleteHook{DeleteLinks},
-		VersionDeleteChecks: []local.VersionDeleteCheck{CheckVersionDelete},
-		VersionHooks:        []local.VersionHook{VersionChanged},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		h.runner.Close()
-		svc.Close()
-	})
-	h.local = svc
-	h.publications = func(_ context.Context, projectID uuid.UUID) ([]PublishedRef, error) {
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		return append([]PublishedRef(nil), h.refs[projectID]...), nil
-	}
+	h := &linkHarness{harness: newHarness(t), runner: jobs.NewMemory(jobs.Options{})}
+	h.newLocal("alice")
 	h.svc = h.newService()
 	h.ts = newTestServer(t, auth)
 	h.fake = newFakeServer(h.ts, h.clock.Now)
@@ -142,11 +114,22 @@ func newLinkHarnessAuth(t *testing.T, auth apigen.AuthType) *linkHarness {
 	return h
 }
 
-// setRefs sets what Options.Publications returns for the project.
+// setRefs sets what Options.Publications returns for the project: the
+// project's publications on this machine (see testPublication).
 func (h *linkHarness) setRefs(projectID uuid.UUID, refs ...PublishedRef) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.refs[projectID] = refs
+	h.t.Helper()
+	h.withDB(func(tx *gorm.DB) error {
+		if err := tx.Where("project_id = ?", projectID).Delete(&testPublication{}).Error; err != nil {
+			return err
+		}
+		for _, r := range refs {
+			row := testPublication{ProjectID: projectID, VersionID: r.VersionID, Host: r.Host, Repository: r.Repository, Tag: r.Tag, Digest: r.Digest}
+			if err := tx.Create(&row).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // wait waits for a job and fails the test unless it completed.

@@ -21,7 +21,7 @@ import (
 // busy for another (ErrProjectBusy in the SDK surface of
 // https://github.com/nebari-dev/nebi/issues/733). Any other job, such as an
 // install or a solve, makes a push or a pull wait its turn instead.
-var syncJobTypes = []jobs.Type{jobs.TypePush, jobs.TypePull}
+var syncJobTypes = []jobs.Type{jobs.TypePush, jobs.TypePull, jobs.TypeRebase, jobs.TypeResetToServer}
 
 // PushRequest asks for a push of a project's versions to the connected
 // server.
@@ -200,8 +200,8 @@ func (s *Service) CheckPush(ctx context.Context, req PushRequest) (*PushCheck, e
 // connection, local.ErrNotFound for an unknown project or version,
 // local.ErrAmbiguousVersion, local.ErrInvalidName and
 // local.ErrInvalidRequest as CheckPush does, and a *local.BusyError
-// (local.ErrProjectBusy) while a push or a pull of the project is pending or
-// running.
+// (local.ErrProjectBusy) while a push, pull, rebase or reset of the project
+// is pending or running.
 // It makes no network call.
 func (s *Service) Push(ctx context.Context, req PushRequest) (*jobs.Job, error) {
 	if s.local == nil {

@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"path/filepath"
 	"testing"
 
 	"github.com/google/uuid"
@@ -70,31 +69,8 @@ func (h *linkHarness) mustPull(req PullRequest) {
 func (h *linkHarness) teammate(author string, token string) *linkHarness {
 	t := h.t
 	t.Helper()
-	m := &linkHarness{harness: newHarness(t), runner: jobs.NewMemory(jobs.Options{}), ts: h.ts, fake: h.fake, token: token, refs: map[uuid.UUID][]PublishedRef{}}
-	svc, err := local.New(local.Options{
-		DB:                  m.db,
-		Jobs:                m.runner,
-		Pixi:                fakePixi{},
-		DataDir:             t.TempDir(),
-		ProjectsDir:         filepath.Join(t.TempDir(), "projects"),
-		Author:              author,
-		DeleteHooks:         []local.DeleteHook{DeleteLinks},
-		VersionDeleteChecks: []local.VersionDeleteCheck{CheckVersionDelete},
-		VersionHooks:        []local.VersionHook{VersionChanged},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		m.runner.Close()
-		svc.Close()
-	})
-	m.local = svc
-	m.publications = func(_ context.Context, projectID uuid.UUID) ([]PublishedRef, error) {
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		return append([]PublishedRef(nil), m.refs[projectID]...), nil
-	}
+	m := &linkHarness{harness: newHarness(t), runner: jobs.NewMemory(jobs.Options{}), ts: h.ts, fake: h.fake, token: token}
+	m.newLocal(author)
 	m.svc = m.newService()
 	if _, err := m.svc.Connect(ctxT(t), ConnectRequest{URL: h.row().URL, Token: token}); err != nil {
 		t.Fatal(err)

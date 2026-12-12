@@ -1,10 +1,8 @@
 package server
 
 import (
-	"context"
 	"errors"
 	"net/http"
-	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -29,31 +27,8 @@ import (
 // the real server srv. It has no stand-in server: ts and fake are nil.
 func newRealHarness(t *testing.T, srv *servertest.Server, username string) *linkHarness {
 	t.Helper()
-	h := &linkHarness{harness: newHarness(t), runner: jobs.NewMemory(jobs.Options{}), refs: map[uuid.UUID][]PublishedRef{}}
-	svc, err := local.New(local.Options{
-		DB:                  h.db,
-		Jobs:                h.runner,
-		Pixi:                fakePixi{},
-		DataDir:             t.TempDir(),
-		ProjectsDir:         filepath.Join(t.TempDir(), "projects"),
-		Author:              username,
-		DeleteHooks:         []local.DeleteHook{DeleteLinks},
-		VersionDeleteChecks: []local.VersionDeleteCheck{CheckVersionDelete},
-		VersionHooks:        []local.VersionHook{VersionChanged},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		h.runner.Close()
-		svc.Close()
-	})
-	h.local = svc
-	h.publications = func(_ context.Context, projectID uuid.UUID) ([]PublishedRef, error) {
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		return append([]PublishedRef(nil), h.refs[projectID]...), nil
-	}
+	h := &linkHarness{harness: newHarness(t), runner: jobs.NewMemory(jobs.Options{})}
+	h.newLocal(username)
 	h.svc = h.newService()
 	h.token = srv.Token(username)
 	if _, err := h.svc.Connect(ctxT(t), ConnectRequest{URL: srv.URL, Token: h.token}); err != nil {

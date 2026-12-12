@@ -84,6 +84,11 @@ var (
 	// returned as a *DivergedError, which carries the versions this machine
 	// is missing.
 	ErrDiverged = errors.New("the project's unpushed versions and the server's versions have diverged")
+	// ErrNothingToRebase: a rebase of a project whose unpushed versions
+	// all build on the server's latest version, none of them dated more
+	// than five minutes after this machine's clock, or that has no
+	// unpushed version.
+	ErrNothingToRebase = errors.New("nothing to rebase: no unpushed version needs a rebase")
 )
 
 // NotLatestError is ErrNotLatest with what the client is missing: the

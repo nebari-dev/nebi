@@ -865,7 +865,7 @@ func TestPullWritesCheckTheirInputs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	changes, _ := planTags(v, false)
+	changes, _ := planTags(v, func(string) bool { return false })
 	if len(changes) != 1 || changes[0].to != s2.ID {
 		t.Fatalf("changes %+v", changes)
 	}

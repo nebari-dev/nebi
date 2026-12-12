@@ -6,9 +6,10 @@
 // the copy of each server's line with its tags and publication records,
 // the refresh that updates the copy, and the sync state and tag state
 // computed from it (link.go, refresh.go, sync.go), the push of a
-// project's versions, tags and publication records (push.go), and the copy
-// of the server project list (projects.go). Later parts add import from a
-// server, and pull and rebase.
+// project's versions, tags and publication records (push.go), the pull of
+// the server's versions (pull.go), the rebase and the reset to the server
+// (rebase.go, reset.go), and the copy of the server project list
+// (projects.go).
 //
 // Every call to a nebi server goes through the client generated from
 // internal/server/api/openapi.yaml, in the subpackage serverapi, over an
@@ -257,6 +258,12 @@ type Service struct {
 	// with the job's context. It is nil outside tests, which use it to
 	// cancel a pull between two versions.
 	pulled func(ctx context.Context, versionID string)
+	// beforeStep, when set, runs in a rebase or reset job with the job's
+	// context and the stage it is about to start ("rebase",
+	// "delete_versions"), after the job read what to do. It is nil outside
+	// tests, which use it to change the project, the copy or the server
+	// between that read and the write.
+	beforeStep func(ctx context.Context, stage string)
 }
 
 // New returns a Service. Its tables must exist; see Migrate.

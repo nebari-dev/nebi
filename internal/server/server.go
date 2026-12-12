@@ -139,9 +139,12 @@ func Run(ctx context.Context, cfg Config) error {
 		handler.Stop()
 	}()
 
-	// requestCtx is the parent of every request's context. It is cancelled
-	// when the time limit to stop passes, so a request still running then
-	// stops waiting on the database.
+	// requestCtx is the parent of every request's context. It does not
+	// derive from ctx, so a signal does not cancel the requests in flight.
+	// It is cancelled when Run returns, which is when the time limit to
+	// stop passes if requests are still running: closing a connection
+	// cancels its request's context only once the request's body has been
+	// read, and a request may still be waiting before that.
 	requestCtx, cancelRequests := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancelRequests()
 	readTimeout := time.Duration(s.Server.ReadTimeoutSeconds) * time.Second
@@ -183,7 +186,6 @@ func Run(ctx context.Context, cfg Config) error {
 	stopCtx, cancelStop := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancelStop()
 	if err := srv.Shutdown(stopCtx); err != nil {
-		cancelRequests()
 		_ = srv.Close()
 		<-served
 		logger.Error("stopped before every request finished", "time_limit", timeout.String())

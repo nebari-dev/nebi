@@ -492,15 +492,15 @@ func tables(t *testing.T, db *gorm.DB) []string {
 	return names
 }
 
-// signInLock is a lock that makes a first sign-in wait until it is
-// released: on SQLite the write lock, on Postgres a lock on the identities
-// table.
-type signInLock struct {
+// dbLock is a lock a request waits on until it is released: on SQLite
+// the write lock, which makes every write wait, on Postgres a lock on a
+// table, which makes every read and write of it wait.
+type dbLock struct {
 	tx   *gorm.DB
 	once sync.Once
 }
 
-func lockAgainstSignIn(t *testing.T, d coretest.Database) *signInLock {
+func lockDatabase(t *testing.T, d coretest.Database, pgTable string) *dbLock {
 	t.Helper()
 	db := d.Open(t)
 	// On SQLite, Begin is BEGIN IMMEDIATE (core.Open), which takes the
@@ -510,16 +510,16 @@ func lockAgainstSignIn(t *testing.T, d coretest.Database) *signInLock {
 		t.Fatal(tx.Error)
 	}
 	if d.Options.Driver == core.DriverPostgres {
-		if err := tx.Exec("LOCK TABLE identities IN ACCESS EXCLUSIVE MODE").Error; err != nil {
+		if err := tx.Exec("LOCK TABLE " + pgTable + " IN ACCESS EXCLUSIVE MODE").Error; err != nil {
 			t.Fatal(err)
 		}
 	}
-	l := &signInLock{tx: tx}
+	l := &dbLock{tx: tx}
 	t.Cleanup(l.release)
 	return l
 }
 
-func (l *signInLock) release() { l.once.Do(func() { l.tx.Rollback() }) }
+func (l *dbLock) release() { l.once.Do(func() { l.tx.Rollback() }) }
 
 // waitForWaiter returns once a request waits on the lock: on Postgres when
 // the database says so, on SQLite, which cannot tell, after a while.
@@ -544,25 +544,52 @@ func waitForWaiter(t *testing.T, d coretest.Database) {
 	t.Fatal("no request waits on the lock")
 }
 
+// firstPush is the body of POST /projects for a new project.
+func firstPush(t *testing.T, name string) []byte {
+	t.Helper()
+	v := coretest.NewVersion(nil, coretest.Manifest(name, 0), coretest.Lock(0), "author", coretest.VersionTime(0))
+	b, err := json.Marshal(map[string]any{
+		"name": name,
+		"version": map[string]any{
+			"id":           v.ID,
+			"content_hash": v.ContentHash,
+			"author":       v.Author,
+			"created_at":   v.CreatedAt,
+			"manifest":     v.Manifest,
+			"lock":         v.Lock,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// pushInBackground sends a first push, as the token's user or with no
+// token, and returns where its response arrives. Its database work runs on
+// the request's context, so on Postgres it stops waiting when that context
+// is cancelled.
+func pushInBackground(in *instance, token string, body []byte) <-chan response {
+	answered := make(chan response, 1)
+	go func() {
+		r, err := tryDo(http.MethodPost, in.URL+"/api/v1/projects", token, bytes.NewReader(body))
+		if err != nil {
+			r = response{body: []byte(err.Error())}
+		}
+		answered <- r
+	}()
+	return answered
+}
+
 // TestRunLetsARunningRequestFinish stops a server while a request waits
-// on the database: the request is answered, and then Run returns nil. A
-// new connection is refused once the server stops.
+// on the database: the request is not cancelled and is answered, and then
+// Run returns nil. A new connection is refused once the server stops.
 func TestRunLetsARunningRequestFinish(t *testing.T) {
 	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
 		t.Parallel()
-		idp := newIdP(t)
-		in := start(t, d, "", options{yaml: oidcYAML(idp)})
-		lock := lockAgainstSignIn(t, d)
-
-		answered := make(chan response, 1)
-		token := idp.Token(identity("carol"))
-		go func() {
-			r, err := tryDo(http.MethodGet, in.URL+"/api/v1/auth/me", token, nil)
-			if err != nil {
-				r = response{body: []byte(err.Error())}
-			}
-			answered <- r
-		}()
+		in := start(t, d, "", options{yaml: "auth:\n  type: none\n"})
+		lock := lockDatabase(t, d, "projects")
+		answered := pushInBackground(in, "", firstPush(t, "carol"))
 		waitForWaiter(t, d)
 
 		in.stop()
@@ -579,17 +606,18 @@ func TestRunLetsARunningRequestFinish(t *testing.T) {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
+		// A request whose context the stop cancelled would be answered now.
 		select {
 		case err := <-in.done:
 			t.Fatalf("Run returned while a request was running: %v", err)
 		case r := <-answered:
 			t.Fatalf("the request was answered while the database was locked: %d %s", r.status, r.body)
-		default:
+		case <-time.After(300 * time.Millisecond):
 		}
 
 		lock.release()
 		r := <-answered
-		if r.status != http.StatusOK || r.json(t)["username"] != "carol" {
+		if r.status != http.StatusCreated || r.json(t)["name"] != "carol" {
 			t.Errorf("the running request: %d %s", r.status, r.body)
 		}
 		if err := in.waitStopped(t, 10*time.Second); err != nil {
@@ -599,21 +627,26 @@ func TestRunLetsARunningRequestFinish(t *testing.T) {
 }
 
 // TestRunStopsWithinTheTimeLimit stops a server while a request hangs:
-// Run returns an error once the time limit passes, without waiting for it.
+// Run returns an error once the time limit passes, without waiting for it,
+// and the request's context is cancelled, so on Postgres it stops waiting
+// on the database while the lock is still held.
 func TestRunStopsWithinTheTimeLimit(t *testing.T) {
 	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
 		t.Parallel()
-		idp := newIdP(t)
 		const limit = 300 * time.Millisecond
+		idp := newIdP(t)
 		in := start(t, d, "", options{yaml: oidcYAML(idp), shutdownTimeout: limit})
-		lock := lockAgainstSignIn(t, d)
-
-		answered := make(chan struct{})
+		// dave signs in, so his next request only looks him up, on its
+		// own context. On Postgres that lookup waits on the lock on the
+		// users table before the body is read: an http.Server cancels a
+		// request's context when it closes the connection only once the
+		// body has been read, so Run has to cancel this one itself.
 		token := idp.Token(identity("dave"))
-		go func() {
-			defer close(answered)
-			_, _ = tryDo(http.MethodGet, in.URL+"/api/v1/auth/me", token, nil)
-		}()
+		if r := do(t, http.MethodGet, in.URL+"/api/v1/auth/me", token, nil); r.status != http.StatusOK {
+			t.Fatalf("auth/me: %d %s", r.status, r.body)
+		}
+		lock := lockDatabase(t, d, "users")
+		answered := pushInBackground(in, token, firstPush(t, "dave"))
 		waitForWaiter(t, d)
 
 		stopped := time.Now()
@@ -624,6 +657,20 @@ func TestRunStopsWithinTheTimeLimit(t *testing.T) {
 		}
 		if took := time.Since(stopped); took < limit {
 			t.Errorf("Run returned after %s, before the time limit of %s", took, limit)
+		}
+		// The handler returns, and logs the request, once its context is
+		// cancelled. Uncancelled it would wait for the lock. SQLite's
+		// driver does not stop a wait for a lock when the context is
+		// cancelled (it waits up to its busy timeout of 10 seconds), so
+		// only Postgres can show it.
+		if d.Options.Driver == core.DriverPostgres {
+			deadline := time.Now().Add(3 * time.Second)
+			for !strings.Contains(in.logs.String(), "path=/api/v1/projects") {
+				if time.Now().After(deadline) {
+					t.Fatalf("the request still runs after the time limit\nlogs:\n%s", in.logs)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
 		}
 		lock.release()
 		<-answered

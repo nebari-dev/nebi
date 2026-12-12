@@ -258,6 +258,36 @@ func TestContextCarriesJobIDAndStage(t *testing.T) {
 	ReportVersion(context.Background(), version)
 }
 
+// A job's result is the JSON of the last value it reported, and nil until
+// it reports one. Outside a job ReportResult does nothing.
+func TestReportResult(t *testing.T) {
+	m := newRunner(t, Options{})
+	type pair struct {
+		Old string `json:"old"`
+		New string `json:"new"`
+	}
+	j := mustSubmit(t, m, uuid.New(), TypeRebase, func(ctx context.Context, _ io.Writer) error {
+		if err := ReportResult(ctx, []pair{{"a", "b"}}); err != nil {
+			return err
+		}
+		if err := ReportResult(ctx, func() {}); err == nil {
+			return errors.New("a result that does not encode was taken")
+		}
+		return ReportResult(ctx, []pair{{"a", "b"}, {"c", "d"}})
+	})
+	got := mustWait(t, m, j.ID)
+	if got.Status != StatusCompleted || string(got.Result) != `[{"old":"a","new":"b"},{"old":"c","new":"d"}]` {
+		t.Fatalf("got %+v, result %s", got, got.Result)
+	}
+	other := mustSubmit(t, m, uuid.New(), TypeResetToServer, func(context.Context, io.Writer) error { return nil })
+	if got := mustWait(t, m, other.ID); got.Result != nil {
+		t.Fatalf("a job that reported nothing has result %s", got.Result)
+	}
+	if err := ReportResult(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestUnknownJobAndNilBody(t *testing.T) {
 	m := newRunner(t, Options{})
 	id := uuid.New()

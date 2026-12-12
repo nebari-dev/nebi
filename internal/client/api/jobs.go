@@ -29,7 +29,7 @@ type Job struct {
 	// ProjectName is the project's name, when the project still exists.
 	ProjectName string `json:"project_name,omitempty" example:"data-science"`
 	// Type is what the job does.
-	Type string `json:"type" enums:"create,create_version,install,uninstall,delete_files,publish,unpublish,registry_import,server_import,push,pull" example:"install"`
+	Type string `json:"type" enums:"create,create_version,install,uninstall,delete_files,publish,unpublish,registry_import,server_import,push,pull,rebase,reset_to_server" example:"install"`
 	// Status is where the job is in its life cycle.
 	Status string `json:"status" enums:"pending,running,completed,failed,cancelled" example:"running"`
 	// Stage is the last step the job reported, such as "lock" or "install".

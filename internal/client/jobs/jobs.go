@@ -12,6 +12,7 @@ package jobs
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -58,6 +59,13 @@ const (
 	// line, and brings the server's tag changes down. It installs nothing
 	// and writes no file.
 	TypePull Type = "pull"
+	// TypeRebase records a nebi server's versions that are not on this
+	// machine and moves a linked project's unpushed versions onto them,
+	// giving each a new ID and creation time. It writes no file.
+	TypeRebase Type = "rebase"
+	// TypeResetToServer deletes a linked project's unpushed versions and
+	// pulls the server's versions ("take theirs"). It writes no file.
+	TypeResetToServer Type = "reset_to_server"
 )
 
 // Cancellable reports whether jobs of this type can be cancelled. A file
@@ -70,7 +78,7 @@ func (t Type) Cancellable() bool {
 // Types returns every job type. The client API's spec lists the same
 // values for a job's type.
 func Types() []Type {
-	return []Type{TypeCreate, TypeCreateVersion, TypeInstall, TypeUninstall, TypeDeleteFiles, TypePublish, TypeUnpublish, TypeRegistryImport, TypeServerImport, TypePush, TypePull}
+	return []Type{TypeCreate, TypeCreateVersion, TypeInstall, TypeUninstall, TypeDeleteFiles, TypePublish, TypeUnpublish, TypeRegistryImport, TypeServerImport, TypePush, TypePull, TypeRebase, TypeResetToServer}
 }
 
 // Valid reports whether t is one of Types.
@@ -139,8 +147,13 @@ type Job struct {
 	Error string `json:"error,omitempty"`
 	// VersionID is the version the job recorded, reported with
 	// ReportVersion. Versions do not point at jobs; the job carries it.
-	VersionID *string   `json:"version_id,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
+	VersionID *string `json:"version_id,omitempty"`
+	// Result is what the job reports it did beyond VersionID, as JSON, set
+	// with ReportResult: a rebase reports each moved version's old and new
+	// ID. Nil until the job reports one. It is replaced, never changed in
+	// place, so snapshots share it safely.
+	Result    json.RawMessage `json:"result,omitempty"`
+	CreatedAt time.Time       `json:"created_at"`
 	// StartedAt is nil until the body starts, and stays nil for a job
 	// cancelled while pending.
 	StartedAt  *time.Time `json:"started_at,omitempty"`
@@ -206,6 +219,7 @@ type jobCtx struct {
 	id            uuid.UUID
 	report        func(stage string)
 	reportVersion func(id string)
+	reportResult  func(result json.RawMessage)
 }
 
 // IDFromContext returns the ID of the job whose body is running with ctx.
@@ -231,6 +245,23 @@ func ReportVersion(ctx context.Context, versionID string) {
 	if jc, ok := ctx.Value(ctxKey{}).(*jobCtx); ok {
 		jc.reportVersion(versionID)
 	}
+}
+
+// ReportResult records what the running job did, as the JSON of result
+// (see Job.Result); a later call replaces it. It does nothing when ctx does
+// not belong to a job, and returns the error of a result that does not
+// encode.
+func ReportResult(ctx context.Context, result any) error {
+	jc, ok := ctx.Value(ctxKey{}).(*jobCtx)
+	if !ok {
+		return nil
+	}
+	raw, err := json.Marshal(result)
+	if err != nil {
+		return fmt.Errorf("encoding the job's result: %w", err)
+	}
+	jc.reportResult(raw)
+	return nil
 }
 
 // Memory runs submitted jobs in goroutines and keeps their state in memory.
@@ -407,6 +438,11 @@ func (m *Memory) start(e *entry) {
 		reportVersion: func(versionID string) {
 			m.mu.Lock()
 			e.job.VersionID = &versionID
+			m.mu.Unlock()
+		},
+		reportResult: func(result json.RawMessage) {
+			m.mu.Lock()
+			e.job.Result = result
 			m.mu.Unlock()
 		},
 	})

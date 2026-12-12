@@ -159,8 +159,10 @@ type ProjectSummary struct {
 	CreatedAt   time.Time           `json:"created_at" example:"2026-11-30T10:00:00Z"`
 	// SyncState is where the project is relative to the connected server,
 	// read from this machine's copy of the server's line: no server call
-	// is made.
-	SyncState string `json:"sync_state" enums:"not_linked,in_sync,ahead,behind,diverged,gone,denied" example:"not_linked"`
+	// is made. It is unknown when the state could not be read, such as
+	// for a broken copy: the list and the project are still answered, and
+	// GET /projects/{id}/sync answers with the error.
+	SyncState string `json:"sync_state" enums:"not_linked,in_sync,ahead,behind,diverged,gone,denied,unknown" example:"not_linked"`
 }
 
 // ProjectDetail is one project with everything the list shows and more.

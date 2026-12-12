@@ -37,19 +37,32 @@ func (s *server) versionHere(r *http.Request, projectID uuid.UUID, ref string, e
 // syncStates returns the sync state of each project, read from this
 // machine's copy of the server's line. A project deleted since the list
 // was read is left out; any other error fails the request.
-func (s *server) syncStates(r *http.Request, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+func (s *server) syncStates(r *http.Request, ids []uuid.UUID) map[uuid.UUID]string {
 	out := make(map[uuid.UUID]string, len(ids))
 	for _, id := range ids {
-		state, err := s.opts.Server.ProjectState(r.Context(), id)
-		switch {
-		case errors.Is(err, local.ErrNotFound):
+		state, err := s.syncState(r, id)
+		if errors.Is(err, local.ErrNotFound) {
 			continue
-		case err != nil:
-			return nil, err
 		}
-		out[id] = string(state)
+		out[id] = state
 	}
-	return out, nil
+	return out
+}
+
+// syncState is the sync_state of a project in GET /projects and GET
+// /projects/{id}: unknown, with the reason logged, when it cannot be read,
+// so one project's broken copy of the server's line fails neither answer.
+// It returns local.ErrNotFound for a project deleted meanwhile.
+func (s *server) syncState(r *http.Request, id uuid.UUID) (string, error) {
+	state, err := s.opts.Server.ProjectState(r.Context(), id)
+	switch {
+	case errors.Is(err, local.ErrNotFound):
+		return "", err
+	case err != nil:
+		s.opts.Logger.Warn("reading a project's sync state", "project_id", id, "error", err)
+		return api.StateUnknown, nil
+	}
+	return string(state), nil
 }
 
 // syncGet godoc

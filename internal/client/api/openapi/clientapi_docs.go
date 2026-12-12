@@ -5364,7 +5364,7 @@ const docTemplateclientapi = `{
                     "example": "installed"
                 },
                 "sync_state": {
-                    "description": "SyncState is where the project is relative to the connected server,\nread from this machine's copy of the server's line: no server call\nis made.",
+                    "description": "SyncState is where the project is relative to the connected server,\nread from this machine's copy of the server's line: no server call\nis made. It is unknown when the state could not be read, such as\nfor a broken copy: the list and the project are still answered, and\nGET /projects/{id}/sync answers with the error.",
                     "type": "string",
                     "enum": [
                         "not_linked",
@@ -5373,7 +5373,8 @@ const docTemplateclientapi = `{
                         "behind",
                         "diverged",
                         "gone",
-                        "denied"
+                        "denied",
+                        "unknown"
                     ],
                     "example": "not_linked"
                 },
@@ -5553,7 +5554,7 @@ const docTemplateclientapi = `{
                     "example": "installed"
                 },
                 "sync_state": {
-                    "description": "SyncState is where the project is relative to the connected server,\nread from this machine's copy of the server's line: no server call\nis made.",
+                    "description": "SyncState is where the project is relative to the connected server,\nread from this machine's copy of the server's line: no server call\nis made. It is unknown when the state could not be read, such as\nfor a broken copy: the list and the project are still answered, and\nGET /projects/{id}/sync answers with the error.",
                     "type": "string",
                     "enum": [
                         "not_linked",
@@ -5562,7 +5563,8 @@ const docTemplateclientapi = `{
                         "behind",
                         "diverged",
                         "gone",
-                        "denied"
+                        "denied",
+                        "unknown"
                     ],
                     "example": "not_linked"
                 }

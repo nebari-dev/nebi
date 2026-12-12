@@ -87,6 +87,12 @@ const (
 	StateDiverged  = "diverged"
 	StateGone      = "gone"
 	StateDenied    = "denied"
+	// StateUnknown is the sync_state of GET /projects and GET
+	// /projects/{id} for a project whose state could not be read, such as
+	// one whose copy of the server's line is broken. It is not not_linked:
+	// the project may be linked. GET /projects/{id}/sync answers with the
+	// error and its code.
+	StateUnknown = "unknown"
 )
 
 // States of a tag relative to the server (TagSync.State).

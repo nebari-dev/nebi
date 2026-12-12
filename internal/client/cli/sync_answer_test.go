@@ -6,9 +6,12 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nebari-dev/nebi/internal/client/api"
+	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
+	sdkserver "github.com/nebari-dev/nebi/internal/client/sdk/server"
 	"github.com/nebari-dev/nebi/internal/server/core"
 	"github.com/nebari-dev/nebi/internal/server/core/coretest"
 )
@@ -555,6 +558,116 @@ func TestJobLogIsEscaped(t *testing.T) {
 		r := k.run(a, false, "", "rebase", "demo")
 		if r.exit != 0 || strings.ContainsAny(r.stderr, "\x1b\x07") || !strings.Contains(r.stderr, `pushed by eve\x1b]0;pwned\x07`) {
 			t.Fatalf("rebase: %q", r.stderr)
+		}
+	})
+}
+
+// offline runs fn with a service of m's in this process: on the routed
+// path m's app stops first and starts again after.
+func (k *syncKit) offline(m *kitMachine, fn func(s *service)) {
+	k.t.Helper()
+	k.use(m)
+
+	if m.stop != nil {
+		m.stop(false)
+	}
+
+	owner, err := jobs.TryAcquireOwner(m.dataDir)
+	if err != nil {
+		k.t.Fatal(err)
+	}
+
+	s, err := newService(k.t.Context(), owner)
+	if err != nil {
+		k.t.Fatal(err)
+	}
+
+	fn(s)
+
+	if err := s.close(); err != nil {
+		k.t.Fatal(err)
+	}
+
+	if k.routed {
+		m.stop = startOwnerHelper(k.t)
+	}
+}
+
+// TestBrokenCopyBreaksOnlyItsProject: a project whose copy of the server's
+// line is not one chain has the sync state unknown in the project list and
+// show, which keep working for it and for the others, and so does finding
+// it by name; 'nebi status' of it fails with the error.
+func TestBrokenCopyBreaksOnlyItsProject(t *testing.T) {
+	eachPath(t, func(t *testing.T, k *syncKit) {
+		a := k.machine("a", "alice")
+		k.mustRunOn(a,
+			[]string{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"},
+			[]string{"push", "demo"},
+			[]string{"project", "create", "healthy", "--platform", "linux-64", "--channel", "conda-forge"},
+			[]string{"push", "healthy"},
+		)
+
+		// A version whose base is in no line: the copy is two chains.
+		k.offline(a, func(s *service) {
+			ps, err := s.sdk.ListProjects(k.t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			for _, p := range ps {
+				if p.Name != "demo" {
+					continue
+				}
+
+				var link sdkserver.ProjectLink
+				if err := s.db.Where("project_id = ?", p.ID).First(&link).Error; err != nil {
+					t.Fatal(err)
+				}
+
+				base := strings.Repeat("ee", 32)
+				row := sdkserver.ServerVersion{LinkID: link.ID, ID: strings.Repeat("ff", 32), BaseVersionID: &base, ContentHash: "sha-" + strings.Repeat("0", 12),
+					Author: "mallory", CreatedAt: time.Now().UTC().Truncate(time.Microsecond), PushedBy: "mallory", PushedAt: time.Now().UTC().Truncate(time.Microsecond)}
+				if err := s.db.Create(&row).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+
+		k.use(a)
+
+		stdout, printed, err := runCLI(t, "project", "list", "--json")
+		if err != nil {
+			t.Fatalf("project list: %v\n%s", err, printed)
+		}
+
+		var list api.ProjectList
+		if err := json.Unmarshal([]byte(stdout), &list); err != nil {
+			t.Fatal(err)
+		}
+
+		states := map[string]string{}
+		for _, p := range list.Projects {
+			states[p.Name] = p.SyncState
+		}
+
+		if states["demo"] != api.StateUnknown || states["healthy"] != api.StateInSync {
+			t.Fatalf("states %v", states)
+		}
+
+		for name, want := range map[string]string{"demo": api.StateUnknown, "healthy": api.StateInSync} {
+			stdout, printed, err := runCLI(t, "project", "show", name, "--json")
+			if err != nil || !strings.Contains(stdout, `"sync_state": "`+want+`"`) {
+				t.Fatalf("project show %s: %v\n%s%s", name, err, stdout, printed)
+			}
+		}
+
+		// Finding the project by name, as every command does.
+		if r := k.run(a, false, "", "project", "version", "tags", "demo"); r.exit != 0 {
+			t.Fatalf("version tags: %+v", r)
+		}
+
+		if r := k.run(a, false, "", "status", "demo"); r.exit != 1 || r.err == "" {
+			t.Fatalf("status: %+v", r)
 		}
 	})
 }

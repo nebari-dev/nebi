@@ -108,10 +108,7 @@ func (s *server) projectList(w http.ResponseWriter, r *http.Request) error {
 	for i, p := range projects {
 		ids[i] = p.ID
 	}
-	states, err := s.syncStates(r, ids)
-	if err != nil {
-		return err
-	}
+	states := s.syncStates(r, ids)
 	out := api.ProjectList{Projects: make([]api.ProjectSummary, len(projects))}
 	refs := make([]*api.ProjectSummary, len(projects))
 	for i, p := range projects {
@@ -151,11 +148,9 @@ func (s *server) projectGet(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	out := apiconv.ProjectDetail(p)
-	state, err := s.opts.Server.ProjectState(r.Context(), id)
-	if err != nil {
+	if out.SyncState, err = s.syncState(r, id); err != nil {
 		return err
 	}
-	out.SyncState = string(state)
 	if err := s.withServerLinks(r, &out.ProjectSummary); err != nil {
 		return err
 	}

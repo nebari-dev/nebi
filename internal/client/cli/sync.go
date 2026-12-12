@@ -259,6 +259,8 @@ func stateText(state string) string {
 		return "the server project was deleted"
 	case api.StateDenied:
 		return "the server project is not shared with you"
+	case api.StateUnknown:
+		return "unknown"
 	}
 
 	return terminalSafe(state)

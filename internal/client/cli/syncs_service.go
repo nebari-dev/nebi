@@ -155,16 +155,23 @@ func (s *service) versionHere(ctx context.Context, projectID uuid.UUID, ref stri
 }
 
 // syncState is the project's sync state, as GET /projects and GET
-// /projects/{id} carry it.
+// /projects/{id} carry it: unknown when it cannot be read, so one
+// project's broken copy of the server's line fails neither the list nor
+// the project; 'nebi status' says why. It returns local.ErrNotFound for a
+// project deleted meanwhile.
 func (s *service) syncState(ctx context.Context, projectID uuid.UUID) (string, error) {
+	// An SDK that cannot be opened fails every project alike.
 	conn, err := s.serverSDK()
 	if err != nil {
 		return "", err
 	}
 
 	state, err := conn.ProjectState(ctx, projectID)
-	if err != nil {
+	switch {
+	case errors.Is(err, local.ErrNotFound):
 		return "", err
+	case err != nil:
+		return api.StateUnknown, nil
 	}
 
 	return string(state), nil

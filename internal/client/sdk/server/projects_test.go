@@ -1,0 +1,705 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"reflect"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+
+	"github.com/nebari-dev/nebi/internal/server/api/apigen"
+)
+
+// The list after a connect: the projects the user can view, ordered by
+// name, with every field of an entry, the linked local projects and the
+// time it was read, all answered with no network call.
+func TestServerProjectListAfterConnect(t *testing.T) {
+	t.Parallel()
+	h := newListHarness(t, apigen.AuthTypeNone)
+	if l := h.listed(""); len(l.Projects) != 0 || l.SyncedAt == nil || !l.SyncedAt.Equal(h.clock.Now()) {
+		t.Fatalf("the first list: %+v", l)
+	}
+
+	beta := h.serverProject("beta", 2)
+	alpha := h.serverProject("alpha", 1)
+	hidden := h.serverProject("hidden", 1)
+	h.fake.deny(hidden, true)
+	h.fake.addProject("empty") // no line: a server never lists it
+	h.list.setRole(beta, apigen.RoleView)
+	h.list.setOwners(beta, apigen.UserRef{ID: uuid.NewString(), Username: "carol"}, apigen.UserRef{ID: uuid.NewString(), Username: "dave"})
+	p, _ := h.createProject("mine", "python >=3.12")
+	h.linkOnly(p, beta)
+
+	h.clock.Advance(time.Minute)
+	if _, err := h.svc.Connect(ctxT(t), ConnectRequest{URL: h.ts.URL()}); err != nil {
+		t.Fatal(err)
+	}
+	l := h.listed("")
+	if got := names(l); !reflect.DeepEqual(got, []string{"alpha", "beta"}) {
+		t.Fatalf("names %v", got)
+	}
+	if l.SyncedAt == nil || !l.SyncedAt.Equal(h.clock.Now()) {
+		t.Fatalf("synced at %v, want %v", l.SyncedAt, h.clock.Now())
+	}
+	a, b := l.Projects[0], l.Projects[1]
+	line := h.fake.line(beta)
+	if a.ID != alpha || a.Role != RoleOwner || !reflect.DeepEqual(a.Owners, []string{"bob"}) || a.VersionCount != 1 || len(a.LocalProjects) != 0 || a.LocalProjects == nil {
+		t.Fatalf("alpha %+v", a)
+	}
+	if b.ID != beta || b.Role != RoleView || !reflect.DeepEqual(b.Owners, []string{"carol", "dave"}) || b.VersionCount != 2 ||
+		b.LatestVersionID != line[1] || b.LatestDescription != "beta version" || b.LatestPushedBy != "bob" ||
+		!b.LatestPushedAt.Equal(h.clock.Now().Add(-time.Minute)) || b.CreatedAt.IsZero() {
+		t.Fatalf("beta %+v", b)
+	}
+	if !reflect.DeepEqual(b.LocalProjects, []LocalProjectRef{{ID: p.ID, Name: "mine"}}) {
+		t.Fatalf("beta's local projects %+v", b.LocalProjects)
+	}
+	raw, err := json.Marshal(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"local_projects":[]`) || !strings.Contains(string(raw), `"owners":["bob"]`) {
+		t.Fatalf("JSON %s", raw)
+	}
+	// The refresh asked for the largest page and verified the connection.
+	for _, n := range h.list.askedLimits() {
+		if n != pageLimit {
+			t.Fatalf("limits %v", h.list.askedLimits())
+		}
+	}
+	if got := h.net.count(h.ts.host(), "/api/v1/auth/me"); got < 2 {
+		t.Fatalf("auth/me was asked %d times", got)
+	}
+}
+
+// A list longer than a page is read to its last page.
+func TestServerProjectListPages(t *testing.T) {
+	t.Parallel()
+	h := newListHarness(t, apigen.AuthTypeNone)
+	h.fake.setPageSize(2)
+	var want []string
+	for i := range 7 {
+		name := fmt.Sprintf("p%02d", i)
+		h.serverProject(name, 1)
+		want = append(want, name)
+	}
+	before := h.fake.count("listProjects")
+	l := h.mustRefresh()
+	if got := names(l); !reflect.DeepEqual(got, want) {
+		t.Fatalf("names %v", got)
+	}
+	if got := h.fake.count("listProjects") - before; got != 4 {
+		t.Fatalf("%d pages read, want 4", got)
+	}
+}
+
+// A refresh that fails, at the first page or a later one, or at the
+// verification, leaves the copy and the time it was read as they were, and
+// returns the error the design names.
+func TestServerProjectListFailedRefreshKeepsCopy(t *testing.T) {
+	t.Parallel()
+	h := newListHarness(t, apigen.AuthTypeNone)
+	h.fake.setPageSize(1)
+	h.serverProject("a", 1)
+	h.serverProject("b", 1)
+	h.mustRefresh()
+	h.serverProject("c", 1)
+	h.clock.Advance(time.Minute)
+	before := h.copyState()
+
+	refuseAt := func(page int, r *refusal) {
+		h.fake.setRefuse(func(op, _ string, cursor *string) *refusal {
+			if op != "listProjects" || (page == 1) != (cursor == nil) {
+				return nil
+			}
+			return r
+		})
+	}
+	cases := []struct {
+		name string
+		page int
+		r    *refusal
+		want error
+	}{
+		{"first page 500", 1, &refusal{status: http.StatusInternalServerError, code: apigen.ErrorCodeInternalError}, ErrUnsupportedServer},
+		{"later page 500", 2, &refusal{status: http.StatusInternalServerError, code: apigen.ErrorCodeInternalError}, ErrUnsupportedServer},
+		{"later page 503", 2, &refusal{status: http.StatusServiceUnavailable, code: apigen.ErrorCodeInternalError}, ErrUnreachable},
+		{"later page 422", 2, invalidParameter("cursor", "x"), ErrUnsupportedServer},
+		{"not built", 1, &refusal{status: http.StatusNotImplemented, code: apigen.ErrorCodeNotImplemented}, ErrUnsupportedServer},
+	}
+	for _, tc := range cases {
+		refuseAt(tc.page, tc.r)
+		_, err := h.svc.RefreshServerProjects(ctxT(t))
+		mustErr(t, err, tc.want)
+		var se *ServerError
+		if tc.want == ErrUnsupportedServer && (!errors.As(err, &se) || se.Status != tc.r.status) {
+			t.Fatalf("%s: %v does not carry the server's answer", tc.name, err)
+		}
+		if after := h.copyState(); after != before {
+			t.Fatalf("%s changed the copy:\n%s\nwant\n%s", tc.name, after, before)
+		}
+	}
+	h.fake.setRefuse(nil)
+
+	// A server that cannot be reached, at the verification.
+	h.ts.down.Store(true)
+	_, err := h.svc.RefreshServerProjects(ctxT(t))
+	mustErr(t, err, ErrUnreachable)
+	if h.harness.row().UnreachableSince == nil {
+		t.Fatal("UnreachableSince is not set")
+	}
+	if after := h.copyState(); after != before {
+		t.Fatalf("an unreachable server changed the copy:\n%s", after)
+	}
+	// The copy is still read, with no network call.
+	if got := names(h.listed("")); !reflect.DeepEqual(got, []string{"a", "b"}) {
+		t.Fatalf("names %v", got)
+	}
+	h.ts.down.Store(false)
+	if got := names(h.mustRefresh()); !reflect.DeepEqual(got, []string{"a", "b", "c"}) {
+		t.Fatalf("names %v", got)
+	}
+	if row := h.harness.row(); row.UnreachableSince != nil || row.ProjectsSyncedAt == nil || !row.ProjectsSyncedAt.Equal(h.clock.Now()) {
+		t.Fatalf("after a refresh that succeeded: %+v", row)
+	}
+}
+
+// A server whose cursors never end, or come back, is not one the client
+// can use, and the copy stays.
+func TestServerProjectListCursorBounds(t *testing.T) {
+	t.Parallel()
+	h := newListHarness(t, apigen.AuthTypeNone)
+	h.serverProject("a", 1)
+	h.mustRefresh()
+	before := h.copyState()
+	entry := func() apigen.Project {
+		h.fake.mu.Lock()
+		defer h.fake.mu.Unlock()
+		for _, p := range h.fake.projects {
+			return h.fake.projectOf(p)
+		}
+		return apigen.Project{}
+	}()
+
+	cases := map[string]func(cursor *string) (apigen.ListProjectsResponseObject, bool){
+		"same cursor": func(*string) (apigen.ListProjectsResponseObject, bool) {
+			return apigen.ListProjects200JSONResponse{Projects: []apigen.Project{}, NextCursor: "again"}, true
+		},
+		"cycle": func(cursor *string) (apigen.ListProjectsResponseObject, bool) {
+			next := map[string]string{"": "one", "one": "two", "two": "one"}[deref(cursor)]
+			return apigen.ListProjects200JSONResponse{Projects: []apigen.Project{}, NextCursor: next}, true
+		},
+		"never ends": func(cursor *string) (apigen.ListProjectsResponseObject, bool) {
+			return apigen.ListProjects200JSONResponse{Projects: []apigen.Project{}, NextCursor: deref(cursor) + "x"}, true
+		},
+		"same project twice": func(cursor *string) (apigen.ListProjectsResponseObject, bool) {
+			next := ""
+			if cursor == nil {
+				next = "one"
+			}
+			return apigen.ListProjects200JSONResponse{Projects: []apigen.Project{entry}, NextCursor: next}, true
+		},
+		"projects null": func(*string) (apigen.ListProjectsResponseObject, bool) {
+			return apigen.ListProjectsdefaultJSONResponse{StatusCode: http.StatusOK}, true
+		},
+	}
+	for name, answer := range cases {
+		h.list.setAnswer(answer)
+		start := h.fake.count("listProjects")
+		_, err := h.svc.RefreshServerProjects(ctxT(t))
+		mustErr(t, err, ErrUnsupportedServer)
+		if after := h.copyState(); after != before {
+			t.Fatalf("%s changed the copy", name)
+		}
+		if name == "never ends" {
+			if got := h.fake.count("listProjects") - start; got != maxProjectPages {
+				t.Fatalf("%d pages read, want %d", got, maxProjectPages)
+			}
+		}
+	}
+}
+
+// Every entry is checked before the copy is written: a server that breaks
+// the spec in one entry changes nothing.
+func TestServerProjectListRefusesBadEntries(t *testing.T) {
+	t.Parallel()
+	h := newListHarness(t, apigen.AuthTypeNone)
+	id := h.serverProject("good", 1)
+	h.serverProject("other", 1)
+	h.mustRefresh()
+	before := h.copyState()
+	cases := map[string]func(p *apigen.Project){
+		"non-ASCII name": func(p *apigen.Project) { p.Name = "café" },
+		"uppercase name": func(p *apigen.Project) { p.Name = "Good" },
+		"empty name":     func(p *apigen.Project) { p.Name = "" },
+		"quote in name":  func(p *apigen.Project) { p.Name = "a'; DROP TABLE client_server_projects; --" },
+		"ID not a UUID":  func(p *apigen.Project) { p.ID = "../../etc" },
+		"empty ID":       func(p *apigen.Project) { p.ID = "" },
+		"unknown role":   func(p *apigen.Project) { p.Role = "admin" },
+		"no version":     func(p *apigen.Project) { p.LatestVersion.ID = "" },
+		"bad version ID": func(p *apigen.Project) { p.LatestVersion.ID = strings.Repeat("Z", 64) },
+		"no versions":    func(p *apigen.Project) { p.VersionCount = 0 },
+	}
+	for name, edit := range cases {
+		h.list.setEdit(func(p *apigen.Project) {
+			if p.ID == id {
+				edit(p)
+			}
+		})
+		_, err := h.svc.RefreshServerProjects(ctxT(t))
+		mustErr(t, err, ErrUnsupportedServer)
+		if after := h.copyState(); after != before {
+			t.Fatalf("%s changed the copy", name)
+		}
+	}
+	h.list.setEdit(nil)
+	if got := names(h.mustRefresh()); !reflect.DeepEqual(got, []string{"good", "other"}) {
+		t.Fatalf("names %v", got)
+	}
+}
+
+// A user in a response is stored by username: an email the server sends
+// next to it is not stored.
+func TestServerProjectListStoresNoEmail(t *testing.T) {
+	t.Parallel()
+	h := newListHarness(t, apigen.AuthTypeNone)
+	id := h.serverProject("demo", 1)
+	latest := h.fake.line(id)[0]
+	inner := h.ts.stub.Handler("/api/v1")
+	h.ts.answer(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/projects") {
+			inner.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"projects":[{"id":%q,"name":"demo","role":"owner","version_count":1,"created_at":"2026-12-01T00:00:00Z",
+			"owners":[{"id":%q,"username":"carol","email":"carol@example.com"}],
+			"latest_version":{"id":%q,"pushed_at":"2026-12-01T00:00:00Z","pushed_by":{"id":%q,"username":"dave","email":"dave@example.com"}}}],
+			"next_cursor":""}`, id, uuid.NewString(), latest, uuid.NewString())
+	})
+	l := h.mustRefresh()
+	if len(l.Projects) != 1 || !reflect.DeepEqual(l.Projects[0].Owners, []string{"carol"}) || l.Projects[0].LatestPushedBy != "dave" {
+		t.Fatalf("list %+v", l)
+	}
+	var rows []map[string]any
+	if err := h.db.Table(ServerProject{}.TableName()).Find(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if raw := fmt.Sprint(rows); strings.Contains(raw, "@") {
+		t.Fatalf("an email is stored: %s", raw)
+	}
+}
+
+// Search matches the name only, ignoring case and the spaces around the
+// query, literally, and an empty or blank query keeps every project.
+func TestServerProjectListSearch(t *testing.T) {
+	t.Parallel()
+	h := newListHarness(t, apigen.AuthTypeNone)
+	if l := h.listed("anything"); l.Projects == nil || len(l.Projects) != 0 {
+		t.Fatalf("an empty copy: %+v", l)
+	}
+	for _, name := range []string{"data_science", "data-tools", "web.app", "geo"} {
+		h.serverProject(name, 1)
+	}
+	desc := h.serverProject("other", 1)
+	h.fake.commit(desc, testManifest("other", "numpy"), "DATA in the description")
+	h.mustRefresh()
+	cases := map[string][]string{
+		"":             {"data-tools", "data_science", "geo", "other", "web.app"},
+		"   ":          {"data-tools", "data_science", "geo", "other", "web.app"},
+		"data":         {"data-tools", "data_science"},
+		"  DATA ":      {"data-tools", "data_science"},
+		" Data　":       {"data-tools", "data_science"},
+		"_":            {"data_science"},
+		".":            {"web.app"},
+		"%":            {},
+		"d%a":          {},
+		"é":            {},
+		"ＤＡＴＡ":         {},
+		"data science": {},
+		"geo ":         {"geo"},
+	}
+	for q, want := range cases {
+		l := h.listed(q)
+		if got := names(l); !reflect.DeepEqual(got, want) {
+			t.Errorf("search %q = %v, want %v", q, got, want)
+		}
+		if l.SyncedAt == nil {
+			t.Errorf("search %q has no SyncedAt", q)
+		}
+	}
+}
+
+// The order is by name, ignoring case, then by ID.
+func TestSearchProjectsOrder(t *testing.T) {
+	t.Parallel()
+	rows := []ServerProject{{ID: "3", Name: "b"}, {ID: "2", Name: "B"}, {ID: "1", Name: "a"}, {ID: "0", Name: "b"}}
+	got := []string{}
+	for _, r := range searchProjects(rows, " B ") {
+		got = append(got, r.ID+r.Name)
+	}
+	if want := []string{"0b", "2B", "3b"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("order %v, want %v", got, want)
+	}
+}
+
+// With no connection the list is ErrNotConnected, and a disconnect empties
+// the copy with no network call.
+func TestServerProjectListDisconnect(t *testing.T) {
+	t.Parallel()
+	h := newListHarness(t, apigen.AuthTypeNone)
+	h.serverProject("demo", 1)
+	h.mustRefresh()
+	h.net.forbid.Store(true)
+	if err := h.svc.Disconnect(ctxT(t)); err != nil {
+		t.Fatal(err)
+	}
+	_, err := h.svc.ListServerProjects(ctxT(t), ListServerProjectsOptions{})
+	mustErr(t, err, ErrNotConnected)
+	h.net.forbid.Store(false)
+	_, err = h.svc.RefreshServerProjects(ctxT(t))
+	mustErr(t, err, ErrNotConnected)
+	_, err = h.svc.GetServerProject(ctxT(t), uuid.NewString())
+	mustErr(t, err, ErrNotConnected)
+	var n int64
+	h.db.Model(&ServerProject{}).Count(&n)
+	if n != 0 {
+		t.Fatalf("%d rows left in the copy", n)
+	}
+}
+
+// Connecting to another server replaces the copy with that server's list,
+// and connecting again to the same one empties it first: a connect whose
+// refresh fails leaves no copy and no last-synced time.
+func TestServerProjectListReplacedConnection(t *testing.T) {
+	t.Parallel()
+	h := newListHarness(t, apigen.AuthTypeNone)
+	h.serverProject("first", 1)
+	h.mustRefresh()
+
+	other := newTestServer(t, apigen.AuthTypeNone)
+	otherFake := newFakeServer(other, h.clock.Now)
+	installProjectList(other, otherFake)
+	id := otherFake.addProject("second")
+	otherFake.commit(id, testManifest("second"), "")
+	if _, err := h.svc.Connect(ctxT(t), ConnectRequest{URL: other.URL()}); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(h.listed("")); !reflect.DeepEqual(got, []string{"second"}) {
+		t.Fatalf("names on the other server %v", got)
+	}
+
+	h.fake.setRefuse(func(op, _ string, _ *string) *refusal {
+		if op == "listProjects" {
+			return &refusal{status: http.StatusInternalServerError, code: apigen.ErrorCodeInternalError}
+		}
+		return nil
+	})
+	if _, err := h.svc.Connect(ctxT(t), ConnectRequest{URL: h.ts.URL()}); err != nil {
+		t.Fatal(err)
+	}
+	l := h.listed("")
+	if len(l.Projects) != 0 || l.SyncedAt != nil {
+		t.Fatalf("after a connect whose refresh failed: %+v", l)
+	}
+}
+
+// A refresh that started before the stored one changes nothing, and one
+// whose connection was replaced while it read stores nothing.
+func TestServerProjectListStaleRefresh(t *testing.T) {
+	t.Parallel()
+	h := newListHarness(t, apigen.AuthTypeNone)
+	h.serverProject("old", 1)
+
+	// The first list request of the slow refresh waits.
+	hold := func() (started <-chan struct{}, release func()) {
+		ch, gate := make(chan struct{}, 1), make(chan struct{})
+		var n atomic.Int32
+		h.net.onRequest(func(r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/projects") && n.Add(1) == 1 {
+				ch <- struct{}{}
+				<-gate
+			}
+		})
+		return ch, func() { close(gate) }
+	}
+
+	started, release := hold()
+	slow := make(chan error, 1)
+	go func() {
+		_, err := h.svc.RefreshServerProjects(ctxT(t))
+		slow <- err
+	}()
+	wait(t, started, "the slow refresh")
+	h.clock.Advance(time.Second)
+	h.serverProject("new", 1)
+	if got := names(h.mustRefresh()); !reflect.DeepEqual(got, []string{"new", "old"}) {
+		t.Fatalf("names %v", got)
+	}
+	newer := h.copyState()
+	release()
+	if err := wait(t, slow, "the slow refresh to end"); err != nil {
+		t.Fatalf("the slow refresh: %v", err)
+	}
+	if after := h.copyState(); after != newer {
+		t.Fatalf("the slow refresh overwrote the newer copy:\n%s\nwant\n%s", after, newer)
+	}
+
+	// The connection is replaced while a refresh reads.
+	started, release = hold()
+	go func() {
+		_, err := h.svc.RefreshServerProjects(ctxT(t))
+		slow <- err
+	}()
+	wait(t, started, "the slow refresh")
+	h.clock.Advance(-time.Hour) // the slow refresh would win on time
+	h.serverProject("third", 1)
+	if _, err := h.svc.Connect(ctxT(t), ConnectRequest{URL: h.ts.URL()}); err != nil {
+		t.Fatal(err)
+	}
+	replaced := h.copyState()
+	release()
+	mustErr(t, wait(t, slow, "the slow refresh to end"), ErrNotConnected)
+	if after := h.copyState(); after != replaced {
+		t.Fatalf("a refresh of the replaced connection wrote the copy:\n%s\nwant\n%s", after, replaced)
+	}
+	h.net.onRequest(nil)
+}
+
+// Refreshes that run at the same time all succeed and leave one copy.
+func TestServerProjectListConcurrentRefreshes(t *testing.T) {
+	t.Parallel()
+	h := newListHarness(t, apigen.AuthTypeNone)
+	h.fake.setPageSize(3)
+	for i := range 10 {
+		h.serverProject(fmt.Sprintf("p%d", i), 1)
+	}
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := h.svc.RefreshServerProjects(ctxT(t))
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if l := h.listed(""); len(l.Projects) != 10 {
+		t.Fatalf("%d projects", len(l.Projects))
+	}
+}
+
+// A refresh of the list updates the links on the server: the name of a
+// renamed project, the copy of a project whose latest version moved, and
+// the status of one that is gone, no longer shared or shared again. A link
+// whose project did not change is not refreshed, and one on another server
+// is not touched.
+func TestServerProjectListUpdatesLinks(t *testing.T) {
+	t.Parallel()
+	h := newListHarness(t, apigen.AuthTypeNone)
+	moved, _, movedID := h.linkedProject("moved", "python >=3.12")
+	same, _, sameID := h.linkedProject("same", "python >=3.12")
+	gone, _, goneID := h.linkedProject("gone", "python >=3.12")
+	denied, _, deniedID := h.linkedProject("denied", "python >=3.12")
+	h.mustRefresh()
+
+	elsewhere, _ := h.createProject("elsewhere", "python >=3.12")
+	var elsewhereLink *ProjectLink
+	if err := h.db.Transaction(func(tx *gorm.DB) error {
+		var err error
+		elsewhereLink, err = createLink(tx, newLink{ProjectID: elsewhere.ID, ServerURL: "https://other.example.com", ServerProjectID: sameID, ServerProjectName: "kept"}, h.clock.Now())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	h.fake.renameProject(sameID, "renamed")
+	b2 := h.fake.commit(movedID, testManifest("moved", "numpy"), "from a teammate")
+	h.fake.deleteProject(goneID)
+	h.fake.deny(deniedID, true)
+	sameLink := h.linkOf(same.ID)
+	before := h.fake.count("listVersions")
+	h.clock.Advance(time.Minute)
+
+	l := h.mustRefresh()
+	if got := names(l); !reflect.DeepEqual(got, []string{"moved", "renamed"}) {
+		t.Fatalf("names %v", got)
+	}
+	if got := h.linkOf(same.ID); got.ServerProjectName != "renamed" || !timePtrEqual(got.SyncedAt, sameLink.SyncedAt) {
+		t.Fatalf("the renamed project's link %+v", *got)
+	}
+	if got := h.fake.count("listVersions") - before; got != 3 {
+		t.Fatalf("%d links refreshed, want 3 (moved, gone, denied)", got)
+	}
+	if ps := h.sync(moved.ID); ps.State != StateBehind || len(ps.Missing) != 1 || ps.Missing[0].ID != b2.ID {
+		t.Fatalf("the moved project: %+v", ps)
+	}
+	if ps := h.sync(gone.ID); ps.State != StateGone {
+		t.Fatalf("the deleted project: %+v", ps)
+	}
+	if ps := h.sync(denied.ID); ps.State != StateDenied {
+		t.Fatalf("the project no longer shared: %+v", ps)
+	}
+	if got := h.linkOf(gone.ID); got.ServerProjectName != "gone" {
+		t.Fatalf("the deleted project's link lost its name: %+v", *got)
+	}
+	if got, err := linkByID(h.db, elsewhereLink.ID); err != nil || got.ServerProjectName != "kept" || got.SyncedAt != nil {
+		t.Fatalf("the link on another server: %+v, %v", got, err)
+	}
+
+	// Shared again: the list refresh marks the link ok.
+	h.fake.deny(deniedID, false)
+	h.mustRefresh()
+	if ps := h.sync(denied.ID); ps.State != StateInSync {
+		t.Fatalf("the project shared again: %+v", ps)
+	}
+	// Nothing changed: no link is refreshed.
+	before = h.fake.count("listVersions")
+	h.mustRefresh()
+	if got := h.fake.count("listVersions") - before; got != 1 {
+		t.Fatalf("%d links refreshed, want 1 (gone)", got)
+	}
+}
+
+// A link refresh that fails does not fail the refresh of the list.
+func TestServerProjectListLinkRefreshFailure(t *testing.T) {
+	t.Parallel()
+	h := newListHarness(t, apigen.AuthTypeNone)
+	p, _, id := h.linkedProject("demo", "python >=3.12")
+	h.fake.commit(id, testManifest("demo", "numpy"), "")
+	h.fake.setTamper(func(v *apigen.VersionWithFiles) { v.Lock += "x" })
+	if l := h.mustRefresh(); len(l.Projects) != 1 {
+		t.Fatalf("list %+v", l)
+	}
+	if ps := h.sync(p.ID); ps.State != StateBehind {
+		t.Fatalf("after the refresh: %+v", ps)
+	}
+}
+
+// A first push adds the project to the list, linked to the pushed project.
+func TestServerProjectListAfterFirstPush(t *testing.T) {
+	t.Parallel()
+	h := newListHarness(t, apigen.AuthTypeNone)
+	realClock(h.linkHarness)
+	p, _ := h.createProject("demo", "python >=3.12")
+	h.mustPush(PushRequest{ProjectID: p.ID})
+	l := h.listed("")
+	if len(l.Projects) != 1 || l.Projects[0].Name != "demo" ||
+		!reflect.DeepEqual(l.Projects[0].LocalProjects, []LocalProjectRef{{ID: p.ID, Name: "demo"}}) {
+		t.Fatalf("list after the first push: %+v", l)
+	}
+}
+
+// Expired credentials do not hide the list, and a refresh with them is
+// ErrAuthExpired; a signed-in connection lists, and so does a token one.
+func TestServerProjectListAuth(t *testing.T) {
+	t.Parallel()
+	h := newListHarness(t, apigen.AuthTypeOIDC)
+	h.serverProject("demo", 1)
+	h.mustRefresh()
+	before := h.copyState()
+	h.ts.revoke(h.token)
+	_, err := h.svc.RefreshServerProjects(ctxT(t))
+	mustErr(t, err, ErrAuthExpired)
+	if after := h.copyState(); after != before {
+		t.Fatal("a refused refresh changed the copy")
+	}
+	if got := names(h.listed("")); !reflect.DeepEqual(got, []string{"demo"}) {
+		t.Fatalf("names with expired credentials %v", got)
+	}
+	if !h.harness.row().AuthExpired {
+		t.Fatal("AuthExpired is not set")
+	}
+
+	// Signing in again empties the copy and refreshes it.
+	h.signIn(h.ts)
+	if got := names(h.listed("")); !reflect.DeepEqual(got, []string{"demo"}) {
+		t.Fatalf("names after signing in %v", got)
+	}
+	if h.harness.row().AuthExpired {
+		t.Fatal("AuthExpired is still set")
+	}
+}
+
+// GetServerProject reads one project and updates its row in the copy; a
+// project that is gone or not shared is removed from the copy.
+func TestGetServerProject(t *testing.T) {
+	t.Parallel()
+	h := newListHarness(t, apigen.AuthTypeNone)
+	p, _, id := h.linkedProject("demo", "python >=3.12")
+	other := h.serverProject("other", 1)
+	h.mustRefresh()
+
+	b2 := h.fake.commit(id, testManifest("demo", "numpy"), "new")
+	got, err := h.svc.GetServerProject(ctxT(t), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.LatestVersionID != b2.ID || got.VersionCount != 2 || !reflect.DeepEqual(got.LocalProjects, []LocalProjectRef{{ID: p.ID, Name: "demo"}}) {
+		t.Fatalf("project %+v", got)
+	}
+	if l := h.listed("demo"); l.Projects[0].LatestVersionID != b2.ID {
+		t.Fatalf("the copy was not updated: %+v", l.Projects[0])
+	}
+	// An ID in another form of the same UUID is looked up canonically.
+	if got, err := h.svc.GetServerProject(ctxT(t), strings.ToUpper(id)); err != nil || got.ID != id {
+		t.Fatalf("GetServerProject(upper case) = %+v, %v", got, err)
+	}
+
+	// A project shared after the last refresh is added.
+	third := h.serverProject("third", 1)
+	if _, err := h.svc.GetServerProject(ctxT(t), third); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(h.listed("")); !reflect.DeepEqual(got, []string{"demo", "other", "third"}) {
+		t.Fatalf("names %v", got)
+	}
+
+	h.fake.deny(other, true)
+	_, err = h.svc.GetServerProject(ctxT(t), other)
+	mustErr(t, err, ErrForbidden)
+	h.fake.deleteProject(third)
+	_, err = h.svc.GetServerProject(ctxT(t), third)
+	mustErr(t, err, ErrServerProjectNotFound)
+	if got := names(h.listed("")); !reflect.DeepEqual(got, []string{"demo"}) {
+		t.Fatalf("names after the refusals %v", got)
+	}
+	_, err = h.svc.GetServerProject(ctxT(t), uuid.NewString())
+	mustErr(t, err, ErrServerProjectNotFound)
+
+	// An ID that is not a UUID is not looked up.
+	h.net.forbid.Store(true)
+	for _, bad := range []string{"", "demo", "../projects", strings.ToUpper(id) + "x"} {
+		_, err = h.svc.GetServerProject(ctxT(t), bad)
+		mustErr(t, err, ErrServerProjectNotFound)
+	}
+	h.net.forbid.Store(false)
+
+	// Another project in the answer, or a bad one, is refused.
+	h.list.setEdit(func(pr *apigen.Project) { pr.ID = other })
+	_, err = h.svc.GetServerProject(ctxT(t), id)
+	mustErr(t, err, ErrUnsupportedServer)
+	h.list.setEdit(func(pr *apigen.Project) { pr.Name = "Not Valid" })
+	_, err = h.svc.GetServerProject(ctxT(t), id)
+	mustErr(t, err, ErrUnsupportedServer)
+	h.list.setEdit(nil)
+
+	h.ts.down.Store(true)
+	_, err = h.svc.GetServerProject(ctxT(t), id)
+	mustErr(t, err, ErrUnreachable)
+}

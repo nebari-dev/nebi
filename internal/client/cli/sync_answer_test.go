@@ -726,3 +726,25 @@ func TestSyncJSON(t *testing.T) {
 		job("push", "push", "demo")
 	})
 }
+
+// TestPullVersionNotFound: 'nebi pull --version' of a version that is
+// neither here nor on the server is not found, also when there is nothing
+// to pull.
+func TestPullVersionNotFound(t *testing.T) {
+	eachPath(t, func(t *testing.T, k *syncKit) {
+		a := k.machine("a", "alice")
+		k.mustRunOn(a,
+			[]string{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"},
+			[]string{"push", "demo"},
+		)
+
+		r := k.run(a, false, "", "pull", "demo", "--version", "no-such-tag")
+		if r.exit != 1 || !strings.Contains(r.err, "no-such-tag") || strings.Contains(r.stderr, "Nothing to pull") {
+			t.Fatalf("pull: %+v", r)
+		}
+
+		if r := k.run(a, false, "", "pull", "demo", "--version", "latest"); r.exit != 0 || !strings.Contains(r.stderr, "Nothing to pull") {
+			t.Fatalf("pull of the latest: %+v", r)
+		}
+	})
+}

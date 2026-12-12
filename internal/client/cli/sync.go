@@ -392,7 +392,7 @@ A tag that was changed here and on the server is a conflict: on a terminal
 the command asks about each, and a yes puts the server's tag where this
 machine has it. Without a terminal it fails and names the tags.
 
-`+jsonRule("push")+`
+` + jsonRule("push") + `
 
 Usage:
   nebi push [project] [--version <version>] [--name <server name>] [--json]
@@ -584,6 +584,11 @@ server's latest or the version --version names, with the server's tag changes.
 Nothing is installed and no file in the project directory changes. Without a
 project, the project whose directory holds the current directory is pulled.
 
+--version takes a version ID, a unique prefix of one, or a tag. A tag on the
+server comes before a tag of the same name here, since a pull takes the
+server's versions; 'nebi project version show' takes the tag here first. A
+version that is neither here nor on the server is not found.
+
 A tag that was changed here is left as it is: on a terminal the command asks
 whether to put such tags where the server has them; without a terminal it
 leaves them and prints which differ. --reset-tags puts them where the server
@@ -601,7 +606,7 @@ those versions is published, it asks whether to unpublish it first; without a
 terminal it refuses unless --forget-publications is given, which forgets the
 publications and leaves what was published in the registries.
 
-`+jsonRule("pull")+`
+` + jsonRule("pull") + `
 
 Usage:
   nebi pull [project] [--version <version>] [--reset-tags] [--json]
@@ -631,7 +636,7 @@ Examples:
 	}
 
 	f := cmd.Flags()
-	f.StringVar(&opts.version, "version", "", "Version to pull, with the versions before it: a version ID, a unique prefix of one, or a tag here or on the server (default: the server's latest)")
+	f.StringVar(&opts.version, "version", "", "Version to pull, with the versions before it: a version ID, a unique prefix of one, or a tag on the server or here, the server's first (default: the server's latest)")
 	f.BoolVar(&opts.resetTags, "reset-tags", false, "Put the tags changed here where the server has them, without asking")
 	f.BoolVar(&opts.discard, "discard-unpushed", false, "Delete the versions that are not on the server and pull the server's")
 	f.BoolVar(&opts.force, "force", false, "With --discard-unpushed, do not ask for confirmation")
@@ -656,6 +661,14 @@ func runPull(c *syncSession, args []string, opts pullOptions) error {
 	before, err := c.s.RefreshSync(c.ctx, id)
 	if err != nil {
 		return explainSync(err, p.Name)
+	}
+
+	// The version named must be here or on the server, after the refresh,
+	// whether or not there is anything to pull.
+	if opts.version != "" {
+		if _, err := c.s.GetVersion(c.ctx, id, opts.version); err != nil {
+			return explainSync(err, p.Name)
+		}
 	}
 
 	if opts.discard {
@@ -979,7 +992,7 @@ project, the project whose directory holds the current directory is used.
 
 The command prints each version's old and new ID.
 
-`+jsonRule("rebase")+`
+` + jsonRule("rebase") + `
 
 Usage:
   nebi rebase [project] [--json]

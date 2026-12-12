@@ -269,9 +269,10 @@ paths:
         create a project.
 
         Refusals:
-        - 400 `invalid_body`: the body is not a CreateProjectRequest, or a
-          record in `version.publications` has an empty part. `details` has
-          `field` when one field is wrong.
+        - 400 `invalid_body`: the body is not a CreateProjectRequest,
+          `version.created_at` is outside the years 0000 to 9999 in UTC, or
+          a record in `version.publications` has an empty part. `details`
+          has `field` when one field is wrong.
         - 401 `unauthorized`: the token is missing, expired, malformed or not
           from the server's identity provider.
         - 409 `name_taken`: a project with that name exists on the server,
@@ -523,7 +524,8 @@ paths:
         Needs Can edit on the project, or a server admin.
 
         Refusals:
-        - 400 `invalid_body`: the body is not a PushVersionRequest, or a
+        - 400 `invalid_body`: the body is not a PushVersionRequest,
+          `created_at` is outside the years 0000 to 9999 in UTC, or a
           record in `publications` has an empty part. `details` has `field`
           when one field is wrong.
         - 401 `unauthorized`: the token is missing, expired, malformed or not
@@ -1615,7 +1617,11 @@ components:
           description: |
             The creation time, as in Version: part of the ID at microsecond
             precision in UTC. More than five minutes after the server's
-            clock is a 422 `invalid_creation_time`.
+            clock is a 422 `invalid_creation_time`. A time before
+            0000-01-01T00:00:00Z or after 9999-12-31T23:59:59.999999Z in
+            UTC, which a response could not carry back, and
+            0001-01-01T00:00:00Z, the zero time of the server's language,
+            are a 400 `invalid_body` for this field.
         manifest:
           type: string
           description: The version's pixi.toml. It has to parse.

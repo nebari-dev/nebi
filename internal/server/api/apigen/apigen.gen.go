@@ -505,7 +505,11 @@ type PushVersionRequest struct {
 
 	// CreatedAt The creation time, as in Version: part of the ID at microsecond
 	// precision in UTC. More than five minutes after the server's
-	// clock is a 422 `invalid_creation_time`.
+	// clock is a 422 `invalid_creation_time`. A time before
+	// 0000-01-01T00:00:00Z or after 9999-12-31T23:59:59.999999Z in
+	// UTC, which a response could not carry back, and
+	// 0001-01-01T00:00:00Z, the zero time of the server's language,
+	// are a 400 `invalid_body` for this field.
 	CreatedAt time.Time `json:"created_at"`
 
 	// Description The version's description. Left out when it has none.

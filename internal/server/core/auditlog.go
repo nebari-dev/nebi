@@ -42,7 +42,7 @@ func (s *Service) AuditLog(ctx context.Context, caller Caller, req PageRequest) 
 		Joins("LEFT JOIN users ON users.id = audit_entries.actor_id")
 	if q.after != nil {
 		at, err := time.Parse(time.RFC3339Nano, q.after[0])
-		if err != nil {
+		if err != nil || !inTimeRange(at.UTC()) {
 			return Page[AuditRecord]{}, q.invalidCursor()
 		}
 		afterID, err := uuid.Parse(q.after[1])

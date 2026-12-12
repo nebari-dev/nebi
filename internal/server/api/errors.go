@@ -79,8 +79,9 @@ type errorMapping struct {
 	target error
 	status int
 	code   apigen.ErrorCode
-	// details returns the response's details for err. Nil means {}.
-	details func(err error) map[string]any
+	// details returns the response's details for err. Nil means {}. An
+	// error is a server bug: the response is a 500 internal_error.
+	details func(err error) (map[string]any, error)
 }
 
 // coreErrors maps the typed errors of core (internal/server/core/errors.go)
@@ -109,12 +110,12 @@ var coreErrors = []errorMapping{
 
 // invalidParameterDetails are the details of a 422 invalid_parameter: the
 // parameter's name and the value it was given.
-func invalidParameterDetails(err error) map[string]any {
+func invalidParameterDetails(err error) (map[string]any, error) {
 	var p *core.InvalidParameterError
 	if !errors.As(err, &p) {
-		return nil
+		return nil, nil
 	}
-	return map[string]any{"parameter": p.Name, "value": p.Value}
+	return map[string]any{"parameter": p.Name, "value": p.Value}, nil
 }
 
 // toAPIError is the response err is written as.
@@ -131,7 +132,11 @@ func toAPIError(err error) *apiError {
 		}
 		e := &apiError{status: m.status, code: m.code, message: err.Error()}
 		if m.details != nil {
-			e.details = m.details(err)
+			details, derr := m.details(err)
+			if derr != nil {
+				return internalError(fmt.Errorf("the details of %s: %w (the refusal: %w)", m.code, derr, err))
+			}
+			e.details = details
 		}
 		return e
 	}
@@ -175,16 +180,19 @@ func writeErrorResponse(w http.ResponseWriter, e *apiError) {
 	body, err := json.Marshal(apigen.ErrorResponse{Error: apigen.ErrorBody{
 		Code: e.code, Message: e.message, Details: details,
 	}})
+	status := e.status
 	if err != nil {
+		// Never the refusal with a body that does not say it.
+		status = http.StatusInternalServerError
 		body = []byte(`{"error":{"code":"internal_error","message":"internal error","details":{}}}`)
 	}
 	h := w.Header()
 	h.Set("Content-Type", "application/json")
 	setSecurityHeaders(h)
-	if e.status == http.StatusUnauthorized {
+	if status == http.StatusUnauthorized {
 		h.Set("WWW-Authenticate", "Bearer")
 	}
-	w.WriteHeader(e.status)
+	w.WriteHeader(status)
 	_, _ = w.Write(body)
 }
 

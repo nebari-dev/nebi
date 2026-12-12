@@ -505,7 +505,11 @@ type PushVersionRequest struct {
 
 	// CreatedAt The creation time, as in Version: part of the ID at microsecond
 	// precision in UTC. More than five minutes after the server's
-	// clock is a 422 `invalid_creation_time`.
+	// clock is a 422 `invalid_creation_time`. A time before
+	// 0000-01-01T00:00:00Z or after 9999-12-31T23:59:59.999999Z in
+	// UTC, which a response could not carry back, and
+	// 0001-01-01T00:00:00Z, the zero time of the server's language,
+	// are a 400 `invalid_body` for this field.
 	CreatedAt time.Time `json:"created_at"`
 
 	// Description The version's description. Left out when it has none.
@@ -1158,9 +1162,10 @@ type ClientInterface interface {
 	// create a project.
 	//
 	// Refusals:
-	// - 400 `invalid_body`: the body is not a CreateProjectRequest, or a
-	//   record in `version.publications` has an empty part. `details` has
-	//   `field` when one field is wrong.
+	// - 400 `invalid_body`: the body is not a CreateProjectRequest,
+	//   `version.created_at` is outside the years 0000 to 9999 in UTC, or
+	//   a record in `version.publications` has an empty part. `details`
+	//   has `field` when one field is wrong.
 	// - 401 `unauthorized`: the token is missing, expired, malformed or not
 	//   from the server's identity provider.
 	// - 409 `name_taken`: a project with that name exists on the server,
@@ -1213,9 +1218,10 @@ type ClientInterface interface {
 	// create a project.
 	//
 	// Refusals:
-	// - 400 `invalid_body`: the body is not a CreateProjectRequest, or a
-	//   record in `version.publications` has an empty part. `details` has
-	//   `field` when one field is wrong.
+	// - 400 `invalid_body`: the body is not a CreateProjectRequest,
+	//   `version.created_at` is outside the years 0000 to 9999 in UTC, or
+	//   a record in `version.publications` has an empty part. `details`
+	//   has `field` when one field is wrong.
 	// - 401 `unauthorized`: the token is missing, expired, malformed or not
 	//   from the server's identity provider.
 	// - 409 `name_taken`: a project with that name exists on the server,
@@ -1584,7 +1590,8 @@ type ClientInterface interface {
 	// Needs Can edit on the project, or a server admin.
 	//
 	// Refusals:
-	// - 400 `invalid_body`: the body is not a PushVersionRequest, or a
+	// - 400 `invalid_body`: the body is not a PushVersionRequest,
+	//   `created_at` is outside the years 0000 to 9999 in UTC, or a
 	//   record in `publications` has an empty part. `details` has `field`
 	//   when one field is wrong.
 	// - 401 `unauthorized`: the token is missing, expired, malformed or not
@@ -1637,7 +1644,8 @@ type ClientInterface interface {
 	// Needs Can edit on the project, or a server admin.
 	//
 	// Refusals:
-	// - 400 `invalid_body`: the body is not a PushVersionRequest, or a
+	// - 400 `invalid_body`: the body is not a PushVersionRequest,
+	//   `created_at` is outside the years 0000 to 9999 in UTC, or a
 	//   record in `publications` has an empty part. `details` has `field`
 	//   when one field is wrong.
 	// - 401 `unauthorized`: the token is missing, expired, malformed or not
@@ -1873,9 +1881,10 @@ func (c *Client) ListProjects(ctx context.Context, params *ListProjectsParams, r
 // create a project.
 //
 // Refusals:
-//   - 400 `invalid_body`: the body is not a CreateProjectRequest, or a
-//     record in `version.publications` has an empty part. `details` has
-//     `field` when one field is wrong.
+//   - 400 `invalid_body`: the body is not a CreateProjectRequest,
+//     `version.created_at` is outside the years 0000 to 9999 in UTC, or
+//     a record in `version.publications` has an empty part. `details`
+//     has `field` when one field is wrong.
 //   - 401 `unauthorized`: the token is missing, expired, malformed or not
 //     from the server's identity provider.
 //   - 409 `name_taken`: a project with that name exists on the server,
@@ -1938,9 +1947,10 @@ func (c *Client) CreateProjectWithBody(ctx context.Context, contentType string, 
 // create a project.
 //
 // Refusals:
-//   - 400 `invalid_body`: the body is not a CreateProjectRequest, or a
-//     record in `version.publications` has an empty part. `details` has
-//     `field` when one field is wrong.
+//   - 400 `invalid_body`: the body is not a CreateProjectRequest,
+//     `version.created_at` is outside the years 0000 to 9999 in UTC, or
+//     a record in `version.publications` has an empty part. `details`
+//     has `field` when one field is wrong.
 //   - 401 `unauthorized`: the token is missing, expired, malformed or not
 //     from the server's identity provider.
 //   - 409 `name_taken`: a project with that name exists on the server,
@@ -2429,7 +2439,8 @@ func (c *Client) ListVersions(ctx context.Context, id ProjectID, params *ListVer
 // Needs Can edit on the project, or a server admin.
 //
 // Refusals:
-//   - 400 `invalid_body`: the body is not a PushVersionRequest, or a
+//   - 400 `invalid_body`: the body is not a PushVersionRequest,
+//     `created_at` is outside the years 0000 to 9999 in UTC, or a
 //     record in `publications` has an empty part. `details` has `field`
 //     when one field is wrong.
 //   - 401 `unauthorized`: the token is missing, expired, malformed or not
@@ -2492,7 +2503,8 @@ func (c *Client) PushVersionWithBody(ctx context.Context, id ProjectID, contentT
 // Needs Can edit on the project, or a server admin.
 //
 // Refusals:
-//   - 400 `invalid_body`: the body is not a PushVersionRequest, or a
+//   - 400 `invalid_body`: the body is not a PushVersionRequest,
+//     `created_at` is outside the years 0000 to 9999 in UTC, or a
 //     record in `publications` has an empty part. `details` has `field`
 //     when one field is wrong.
 //   - 401 `unauthorized`: the token is missing, expired, malformed or not
@@ -3701,9 +3713,10 @@ type ClientWithResponsesInterface interface {
 	// create a project.
 	//
 	// Refusals:
-	// - 400 `invalid_body`: the body is not a CreateProjectRequest, or a
-	//   record in `version.publications` has an empty part. `details` has
-	//   `field` when one field is wrong.
+	// - 400 `invalid_body`: the body is not a CreateProjectRequest,
+	//   `version.created_at` is outside the years 0000 to 9999 in UTC, or
+	//   a record in `version.publications` has an empty part. `details`
+	//   has `field` when one field is wrong.
 	// - 401 `unauthorized`: the token is missing, expired, malformed or not
 	//   from the server's identity provider.
 	// - 409 `name_taken`: a project with that name exists on the server,
@@ -3756,9 +3769,10 @@ type ClientWithResponsesInterface interface {
 	// create a project.
 	//
 	// Refusals:
-	// - 400 `invalid_body`: the body is not a CreateProjectRequest, or a
-	//   record in `version.publications` has an empty part. `details` has
-	//   `field` when one field is wrong.
+	// - 400 `invalid_body`: the body is not a CreateProjectRequest,
+	//   `version.created_at` is outside the years 0000 to 9999 in UTC, or
+	//   a record in `version.publications` has an empty part. `details`
+	//   has `field` when one field is wrong.
 	// - 401 `unauthorized`: the token is missing, expired, malformed or not
 	//   from the server's identity provider.
 	// - 409 `name_taken`: a project with that name exists on the server,
@@ -4141,7 +4155,8 @@ type ClientWithResponsesInterface interface {
 	// Needs Can edit on the project, or a server admin.
 	//
 	// Refusals:
-	// - 400 `invalid_body`: the body is not a PushVersionRequest, or a
+	// - 400 `invalid_body`: the body is not a PushVersionRequest,
+	//   `created_at` is outside the years 0000 to 9999 in UTC, or a
 	//   record in `publications` has an empty part. `details` has `field`
 	//   when one field is wrong.
 	// - 401 `unauthorized`: the token is missing, expired, malformed or not
@@ -4194,7 +4209,8 @@ type ClientWithResponsesInterface interface {
 	// Needs Can edit on the project, or a server admin.
 	//
 	// Refusals:
-	// - 400 `invalid_body`: the body is not a PushVersionRequest, or a
+	// - 400 `invalid_body`: the body is not a PushVersionRequest,
+	//   `created_at` is outside the years 0000 to 9999 in UTC, or a
 	//   record in `publications` has an empty part. `details` has `field`
 	//   when one field is wrong.
 	// - 401 `unauthorized`: the token is missing, expired, malformed or not
@@ -6111,9 +6127,10 @@ func (c *ClientWithResponses) ListProjectsWithResponse(ctx context.Context, para
 // create a project.
 //
 // Refusals:
-//   - 400 `invalid_body`: the body is not a CreateProjectRequest, or a
-//     record in `version.publications` has an empty part. `details` has
-//     `field` when one field is wrong.
+//   - 400 `invalid_body`: the body is not a CreateProjectRequest,
+//     `version.created_at` is outside the years 0000 to 9999 in UTC, or
+//     a record in `version.publications` has an empty part. `details`
+//     has `field` when one field is wrong.
 //   - 401 `unauthorized`: the token is missing, expired, malformed or not
 //     from the server's identity provider.
 //   - 409 `name_taken`: a project with that name exists on the server,
@@ -6172,9 +6189,10 @@ func (c *ClientWithResponses) CreateProjectWithBodyWithResponse(ctx context.Cont
 // create a project.
 //
 // Refusals:
-//   - 400 `invalid_body`: the body is not a CreateProjectRequest, or a
-//     record in `version.publications` has an empty part. `details` has
-//     `field` when one field is wrong.
+//   - 400 `invalid_body`: the body is not a CreateProjectRequest,
+//     `version.created_at` is outside the years 0000 to 9999 in UTC, or
+//     a record in `version.publications` has an empty part. `details`
+//     has `field` when one field is wrong.
 //   - 401 `unauthorized`: the token is missing, expired, malformed or not
 //     from the server's identity provider.
 //   - 409 `name_taken`: a project with that name exists on the server,
@@ -6629,7 +6647,8 @@ func (c *ClientWithResponses) ListVersionsWithResponse(ctx context.Context, id P
 // Needs Can edit on the project, or a server admin.
 //
 // Refusals:
-//   - 400 `invalid_body`: the body is not a PushVersionRequest, or a
+//   - 400 `invalid_body`: the body is not a PushVersionRequest,
+//     `created_at` is outside the years 0000 to 9999 in UTC, or a
 //     record in `publications` has an empty part. `details` has `field`
 //     when one field is wrong.
 //   - 401 `unauthorized`: the token is missing, expired, malformed or not
@@ -6688,7 +6707,8 @@ func (c *ClientWithResponses) PushVersionWithBodyWithResponse(ctx context.Contex
 // Needs Can edit on the project, or a server admin.
 //
 // Refusals:
-//   - 400 `invalid_body`: the body is not a PushVersionRequest, or a
+//   - 400 `invalid_body`: the body is not a PushVersionRequest,
+//     `created_at` is outside the years 0000 to 9999 in UTC, or a
 //     record in `publications` has an empty part. `details` has `field`
 //     when one field is wrong.
 //   - 401 `unauthorized`: the token is missing, expired, malformed or not

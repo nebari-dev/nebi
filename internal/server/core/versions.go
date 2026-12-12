@@ -298,7 +298,9 @@ func repeatedFirstPush(db *gorm.DB, caller Caller, name, firstID string) (*Creat
 //  5. the line rule: its base is the project's latest version (a
 //     *NotLatestError).
 //
-// A publication record without a reference or a digest is an
+// A creation time the server cannot store and give back unchanged (see
+// checkCreationTime) is an *InvalidFieldError for "created_at", checked
+// before 2. A publication record without a reference or a digest is an
 // *InvalidFieldError, checked after 4.
 //
 // The line rule is one conditional write, the move of the project's
@@ -447,6 +449,9 @@ func normalizePushed(v PushedVersion) PushedVersion {
 // the files beyond what the pixi.toml parser reports to the caller who
 // sent them.
 func (s *Service) checkPushed(v PushedVersion, field string) error {
+	if err := checkCreationTime(v.CreatedAt, field+"created_at"); err != nil {
+		return err
+	}
 	if _, err := artifact.ParseManifest(v.Manifest); err != nil {
 		return fmt.Errorf("%w: pixi.toml: %w", ErrInvalidVersion, err)
 	}

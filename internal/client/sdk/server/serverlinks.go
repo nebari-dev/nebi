@@ -27,6 +27,13 @@ type LinkDetails struct {
 	Link ProjectLink `json:"link"`
 	// Active is true when the link's server is the connected one.
 	Active bool `json:"active"`
+	// ServerProject is the server project as the copy of the server
+	// project list last read it: its owners and the user's role. Nil when
+	// the copy does not hold it (after a disconnect, when access was
+	// removed or the project was deleted, before the list was first read)
+	// and when the link is not active, since the copy holds the projects of
+	// the connected server only.
+	ServerProject *ServerProject `json:"server_project,omitempty"`
 	// Sync is the project's sync state, "gone" and "denied" included, as
 	// GetSync returns it. Nil when the link is not active: only the link to
 	// the connected server has a sync state.
@@ -89,10 +96,29 @@ func (s *Service) ListLinks(ctx context.Context, projectID uuid.UUID) ([]LinkDet
 			// The view read the link and its copy in one transaction:
 			// report what the sync state was computed from.
 			d.Link, d.ServerVersions = *v.link, len(v.line)
+			if d.ServerProject, err = listedProject(db, r.ServerProjectID); err != nil {
+				return nil, err
+			}
 		}
 		out = append(out, d)
 	}
 	return out, nil
+}
+
+// listedProject returns the server project from the copy of the server
+// project list, or nil when the copy does not hold it.
+func listedProject(db *gorm.DB, id string) (*ServerProject, error) {
+	var rows []ServerProject
+	if err := db.Where("id = ?", id).Limit(1).Find(&rows).Error; err != nil {
+		return nil, fmt.Errorf("reading server project %s from the copy of the server project list: %w", id, err)
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	if rows[0].Owners == nil {
+		rows[0].Owners = []string{}
+	}
+	return &rows[0], nil
 }
 
 // Unlink removes a link: in one transaction it deletes the link and its copy

@@ -823,3 +823,47 @@ func TestCountLinkedProjects(t *testing.T) {
 	_, err := h.svc.CountLinkedProjects(ctx, "https://user:secret@example.com")
 	mustErr(t, err, ErrInvalidURL)
 }
+
+// The details of a link carry the server project as the copy of the
+// server project list holds it, with its owners and the user's role, with
+// no request to the server. They have none while the copy does not hold
+// it, and none for a link that is not active.
+func TestListLinksServerProject(t *testing.T) {
+	t.Parallel()
+	h := newListHarness(t, apigen.AuthTypeNone)
+	ctx := ctxT(t)
+	p, _, serverID := h.linkedProject("demo", "python >=3.12")
+	if d := h.listLinks(p.ID)[0]; d.ServerProject != nil {
+		t.Fatalf("server project %+v before the list holds it", *d.ServerProject)
+	}
+	h.list.setRole(serverID, apigen.RoleEdit)
+	h.list.setOwners(serverID, apigen.UserRef{ID: "1", Username: "carol"})
+	h.mustRefresh()
+	d := h.listLinks(p.ID)[0]
+	if sp := d.ServerProject; sp == nil || sp.ID != serverID || sp.Name != "demo" || sp.Role != RoleEdit ||
+		!reflect.DeepEqual(sp.Owners, []string{"carol"}) || sp.LatestVersionID != h.fake.line(serverID)[0] {
+		t.Fatalf("server project %+v", sp)
+	}
+
+	// The project is no longer listed: the details have no server project.
+	h.fake.deny(serverID, true)
+	h.mustRefresh()
+	if d := h.listLinks(p.ID)[0]; d.ServerProject != nil {
+		t.Fatalf("server project %+v after the list dropped it", *d.ServerProject)
+	}
+	h.fake.deny(serverID, false)
+	h.mustRefresh()
+
+	// Another server, and no connection: the link is inactive, with no
+	// server project.
+	h.connectTo()
+	if d := h.listLinks(p.ID)[0]; d.Active || d.ServerProject != nil {
+		t.Fatalf("inactive link %+v", d)
+	}
+	if err := h.svc.Disconnect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if d := h.listLinks(p.ID)[0]; d.Active || d.ServerProject != nil {
+		t.Fatalf("link after a disconnect %+v", d)
+	}
+}

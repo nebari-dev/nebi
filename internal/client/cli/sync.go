@@ -486,6 +486,18 @@ func runPush(c *syncSession, args []string, opts pushOptions) error {
 		return explainSync(err, p.Name)
 	}
 
+	return printPushed(c, p.Name, id, final)
+}
+
+// printPushed says what a completed push job did, from its result, so the
+// summary is what the server took and not what the check before it
+// expected.
+func printPushed(c *syncSession, name string, id uuid.UUID, final jobs.Job) error {
+	var did api.PushResult
+	if err := json.Unmarshal(final.Result, &did); err != nil {
+		return fmt.Errorf("reading the result of push job %s: %w", final.ID, err)
+	}
+
 	ps, err := c.s.GetSync(c.ctx, id)
 	if err != nil {
 		return err
@@ -497,16 +509,17 @@ func runPush(c *syncSession, args []string, opts pushOptions) error {
 	}
 
 	switch {
-	case check.CreatesProject:
-		fmt.Fprintf(os.Stderr, "Created the server project and pushed %s of project %s to %s\n", countVersions(len(check.Versions)), terminalSafe(p.Name), where)
-	case len(check.Versions) > 0:
-		fmt.Fprintf(os.Stderr, "Pushed %s of project %s to %s\n", countVersions(len(check.Versions)), terminalSafe(p.Name), where)
+	case did.CreatedProject:
+		fmt.Fprintf(os.Stderr, "Created the server project and pushed %s of project %s to %s\n", countVersions(len(did.Pushed)), terminalSafe(name), where)
+	case did.LinkedProject:
+		fmt.Fprintf(os.Stderr, "Linked project %s to %s, which has its first version, and pushed %s\n", terminalSafe(name), where, countVersions(len(did.Pushed)))
+	case len(did.Pushed) > 0:
+		fmt.Fprintf(os.Stderr, "Pushed %s of project %s to %s\n", countVersions(len(did.Pushed)), terminalSafe(name), where)
 	default:
-		fmt.Fprintf(os.Stderr, "No version to push: project %s has every version on %s\n", terminalSafe(p.Name), where)
+		fmt.Fprintf(os.Stderr, "No version to push: project %s has every version on %s\n", terminalSafe(name), where)
 	}
 
-	// TagConflicts are among TagChanges.
-	for _, t := range check.TagChanges {
+	for _, t := range did.Tags {
 		if t.VersionID == "" {
 			fmt.Fprintf(os.Stderr, "Removed tag %s on the server\n", terminalSafe(t.Name))
 		} else {
@@ -514,8 +527,8 @@ func runPush(c *syncSession, args []string, opts pushOptions) error {
 		}
 	}
 
-	if check.PublicationChanges > 0 {
-		fmt.Fprintf(os.Stderr, "Sent %s to the server\n", countRecords(check.PublicationChanges))
+	if n := did.PublicationsSet + did.PublicationsRemoved; n > 0 {
+		fmt.Fprintf(os.Stderr, "Sent %s to the server\n", countRecords(n))
 	}
 
 	return nil

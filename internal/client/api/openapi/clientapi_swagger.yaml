@@ -340,7 +340,9 @@ definitions:
         description: |-
           Result is what the job reported it did, once it has: for a rebase, a
           list of RebasedVersion, each moved version's old and new ID, oldest
-          first. Absent for other job types.
+          first; for a push that completed, a PushResult; for a reset to the
+          server that completed, {"deleted": [IDs], "pulled": n}. Absent for
+          other job types.
         items:
           type: object
         type: array
@@ -2873,8 +2875,12 @@ paths:
         the versions do not build on the server''s latest; with tag_conflict, naming
         the tags, when a tag changed here and on the server and overwrite_tags is
         false; and with nothing_to_push, server_name_taken, version_rejected, server_project_gone,
-        server_denied, server_unreachable or server_auth_expired. The request itself
-        makes no server call.'
+        server_denied, server_unreachable or server_auth_expired. A job that completes
+        has a result, an api.PushResult: whether it created the server project or
+        linked to one that has the project''s first version, the versions the server
+        took, the tag changes it took, and how many publication records it set and
+        removed. A client reports that, not what POST /projects/{id}/push/check expected.
+        The request itself makes no server call.'
       parameters:
       - description: Project ID
         format: uuid

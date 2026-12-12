@@ -790,3 +790,29 @@ func TestVersionRefOverBothSets(t *testing.T) {
 		}
 	})
 }
+
+// TestPushSaysWhatTheJobDid: the summary of a push is the job's result: a
+// project whose link was removed and that pushes again links to the
+// server project, which has every version and tag, and pushes nothing.
+func TestPushSaysWhatTheJobDid(t *testing.T) {
+	eachPath(t, func(t *testing.T, k *syncKit) {
+		a := k.machine("a", "alice")
+		k.mustRunOn(a,
+			[]string{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"},
+			[]string{"project", "version", "create", "demo", "--from", "latest", "--manifest", k.manifest("demo", "python >=3.12", "numpy >=2"), "-m", "numpy", "--tag", "stable"},
+		)
+
+		r := k.run(a, false, "", "push", "demo")
+		if r.exit != 0 || !strings.Contains(r.stderr, "Created the server project and pushed 2 versions of project demo") || !strings.Contains(r.stderr, "Put tag stable on version") {
+			t.Fatalf("first push: %+v", r)
+		}
+
+		k.mustRunOn(a, []string{"server", "link", "remove", "demo", "--force"})
+
+		r = k.run(a, false, "", "push", "demo")
+		if r.exit != 0 || !strings.Contains(r.stderr, "Linked project demo to <server>, server project demo, which has its first version, and pushed 0 versions") ||
+			strings.Contains(r.stderr, "Created") || strings.Contains(r.stderr, "Put tag") {
+			t.Fatalf("push after the link was removed: %+v", r)
+		}
+	})
+}

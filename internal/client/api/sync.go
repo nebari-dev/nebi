@@ -348,6 +348,36 @@ type VersionPublishedDetails struct {
 	Publications []VersionPublication `json:"publications"`
 }
 
+// PushResult is the result of a push job that completed (Job.Result): what
+// the push changed on the server, as the server answered it.
+type PushResult struct {
+	// CreatedProject is true when the push created the server project
+	// with its first version.
+	CreatedProject bool `json:"created_project" example:"false"`
+	// LinkedProject is true when a first push found that the server has a
+	// project of that name whose first version is this project's, and
+	// linked to it rather than creating one.
+	LinkedProject bool `json:"linked_project" example:"false"`
+	// Pushed are the versions the server took, oldest first; a version it
+	// had already is not among them.
+	Pushed []string `json:"pushed"`
+	// Tags are the tag changes the server took, in the order sent.
+	Tags []PushedTag `json:"tags"`
+	// PublicationsSet counts the publication records the server took.
+	PublicationsSet int `json:"publications_set" example:"0"`
+	// PublicationsRemoved counts the publication records the push removed
+	// from the server.
+	PublicationsRemoved int `json:"publications_removed" example:"0"`
+}
+
+// PushedTag is a tag change a push made on the server.
+type PushedTag struct {
+	Name string `json:"name" example:"stable"`
+	// VersionID is the version the tag is on now; empty when the push
+	// removed it.
+	VersionID string `json:"version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
+}
+
 // RebasedVersion is one version a rebase moved: its ID before and after.
 // The result of a rebase job (Job.Result) is a list of them, oldest first.
 type RebasedVersion struct {

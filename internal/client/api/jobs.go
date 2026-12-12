@@ -52,7 +52,9 @@ type Job struct {
 	VersionID string `json:"version_id,omitempty" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
 	// Result is what the job reported it did, once it has: for a rebase, a
 	// list of RebasedVersion, each moved version's old and new ID, oldest
-	// first. Absent for other job types.
+	// first; for a push that completed, a PushResult; for a reset to the
+	// server that completed, {"deleted": [IDs], "pulled": n}. Absent for
+	// other job types.
 	Result    json.RawMessage `json:"result,omitempty" swaggertype:"array,object"`
 	CreatedAt time.Time       `json:"created_at" example:"2026-11-30T10:00:00Z"`
 	// StartedAt is absent until the job starts, and for a job cancelled

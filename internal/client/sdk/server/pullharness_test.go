@@ -2,9 +2,7 @@ package server
 
 import (
 	"bytes"
-	"context"
 	"fmt"
-	"io"
 	"testing"
 
 	"github.com/google/uuid"
@@ -12,7 +10,6 @@ import (
 
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
-	"github.com/nebari-dev/nebi/internal/client/sdk/server/serverapi"
 	"github.com/nebari-dev/nebi/internal/server/api/apigen"
 )
 
@@ -78,47 +75,20 @@ func (h *linkHarness) teammate(author string, token string) *linkHarness {
 	return m
 }
 
-// importServer imports the server project's whole line as a new local
-// project called name, as an import from a server does (the import itself
-// is a later part of https://github.com/nebari-dev/nebi/issues/734), links
-// the two and refreshes the link.
+// importServer imports the server project as a new local project called
+// name, through ImportServerProject, and fails the test unless the import
+// completes. On a fake server it serves the server project list first,
+// which the import reads.
 func (h *linkHarness) importServer(serverID, name string) *local.Project {
 	h.t.Helper()
-	ctx := ctxT(h.t)
-	c, err := h.svc.connected(ctx)
-	if err != nil {
-		h.t.Fatal(err)
+	if h.ts != nil && h.ts.stub.GetProjectFunc == nil {
+		installProjectList(h.ts, h.fake)
 	}
-	p, job, err := h.local.ImportProject(ctx, local.ImportRequest{
-		Name:    name,
-		JobType: jobs.TypeServerImport,
-		FetchLine: func(ctx context.Context, _ io.Writer, record func(local.PulledVersion) error) (string, error) {
-			line, err := h.svc.readVersions(ctx, c, serverID, nil)
-			if err != nil {
-				return "", err
-			}
-			if len(line) == 0 {
-				return "", fmt.Errorf("server project %s has no versions", serverID)
-			}
-			for _, sv := range line {
-				resp, err := c.api.GetVersionWithResponse(ctx, serverID, sv.ID)
-				got, err := decoded(c, resp, err, func() *serverapi.VersionWithFiles { return resp.JSON200 })
-				if err != nil {
-					return "", err
-				}
-				sv.Manifest, sv.Lock = got.Manifest, got.Lock
-				if err := record(pulledVersionOf(sv)); err != nil {
-					return "", err
-				}
-			}
-			return line[len(line)-1].ID, nil
-		},
-	})
+	p, job, err := h.svc.ImportServerProject(ctxT(h.t), ImportServerProjectRequest{ServerProjectID: serverID, Name: name})
 	if err != nil {
-		h.t.Fatal(err)
+		h.t.Fatalf("ImportServerProject: %v", err)
 	}
 	h.wait(job)
-	h.link(p, serverID)
 	return p
 }
 

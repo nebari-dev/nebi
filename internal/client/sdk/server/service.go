@@ -9,8 +9,9 @@
 // project's versions, tags and publication records (push.go), the pull of
 // a project's versions and tags (pull.go), the rebase and the reset to the
 // server (rebase.go, reset.go), the automatic pull that refreshes the
-// linked projects on a timer (run.go), and the copy of the server project
-// list (projects.go).
+// linked projects on a timer (run.go), the copy of the server project
+// list (projects.go), and the import of a server project as a new local
+// project (import.go).
 //
 // Every call to a nebi server goes through the client generated from
 // internal/server/api/openapi.yaml, in the subpackage serverapi, over an

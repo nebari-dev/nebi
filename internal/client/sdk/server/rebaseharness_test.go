@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"testing"
 	"time"
 
 	"github.com/google/uuid"
@@ -73,29 +74,18 @@ func (testPublication) TableName() string { return "test_publications" }
 // versions as author, with this package's hooks and the stand-ins for
 // sdk/registry's in its options, in the order the composition roots use.
 func (h *linkHarness) newLocal(author string) {
+	h.t.Helper()
+	h.newLocalWith(h.runner, fakePixi{}, author)
+}
+
+// newLocalWith is newLocal with the job runner and the pixi the project
+// SDK uses: a test that needs a job's own error or a failing install
+// passes its own.
+func (h *linkHarness) newLocalWith(runner local.JobRunner, pixi local.PixiRunner, author string) {
 	t := h.t
 	t.Helper()
-	if err := h.db.AutoMigrate(&testPublication{}); err != nil {
-		t.Fatal(err)
-	}
-	svc, err := local.New(local.Options{
-		DB:                  h.db,
-		Jobs:                h.runner,
-		Pixi:                fakePixi{},
-		DataDir:             t.TempDir(),
-		ProjectsDir:         filepath.Join(t.TempDir(), "projects"),
-		Author:              author,
-		DeleteHooks:         []local.DeleteHook{DeleteLinks},
-		VersionDeleteChecks: []local.VersionDeleteCheck{CheckVersionDelete, publicationCheck},
-		VersionHooks:        []local.VersionHook{movePublications, VersionChanged},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		h.runner.Close()
-		svc.Close()
-	})
+	svc := newLocalService(t, h.harness, runner, pixi, author)
+	t.Cleanup(h.runner.Close)
 	h.local = svc
 	h.publications = func(ctx context.Context, projectID uuid.UUID) ([]PublishedRef, error) {
 		var rows []testPublication
@@ -108,6 +98,32 @@ func (h *linkHarness) newLocal(author string) {
 		}
 		return out, nil
 	}
+}
+
+// newLocalService returns a project SDK over h's database with the options
+// newLocal gives it, and closes it when the test ends. A test that needs a
+// second one over the same database, as after a restart, calls it itself.
+func newLocalService(t *testing.T, h *harness, runner local.JobRunner, pixi local.PixiRunner, author string) *local.Service {
+	t.Helper()
+	if err := h.db.AutoMigrate(&testPublication{}); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := local.New(local.Options{
+		DB:                  h.db,
+		Jobs:                runner,
+		Pixi:                pixi,
+		DataDir:             t.TempDir(),
+		ProjectsDir:         filepath.Join(t.TempDir(), "projects"),
+		Author:              author,
+		DeleteHooks:         []local.DeleteHook{DeleteLinks},
+		VersionDeleteChecks: []local.VersionDeleteCheck{CheckVersionDelete, publicationCheck},
+		VersionHooks:        []local.VersionHook{movePublications, VersionChanged},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(svc.Close)
+	return svc
 }
 
 // publicationCheck refuses the delete of a version with publications,

@@ -467,6 +467,12 @@ func (s *Service) GetServerProject(ctx context.Context, serverProjectID string) 
 	if err != nil {
 		return nil, err
 	}
+	return s.getServerProject(ctx, c, serverProjectID)
+}
+
+// getServerProject is GetServerProject with c, the client for the stored
+// connection. An import calls it with the client its job uses.
+func (s *Service) getServerProject(ctx context.Context, c *apiClient, serverProjectID string) (*ServerProjectSummary, error) {
 	parsed, err := uuid.Parse(serverProjectID)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %.64q is not a server project ID", ErrServerProjectNotFound, serverProjectID)

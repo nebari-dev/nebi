@@ -303,7 +303,9 @@ func TestResolvePullRef(t *testing.T) {
 
 // A diverged project pulls nothing: the pull fails with a DivergedError
 // that names the missing versions and what changed in them, and records no
-// version and no tag, also for a named version.
+// version and no tag, also for a named version. That includes a version
+// both sides have (v1), whose pull records no version: only the state check
+// keeps it from bringing the server's tag down (assumption 26).
 func TestPullDiverged(t *testing.T) {
 	t.Parallel()
 	h := newPullHarness(t)
@@ -315,7 +317,7 @@ func TestPullDiverged(t *testing.T) {
 	link := h.linkOf(p.ID)
 	before, here := h.snapshot(link.ID), h.localState(p.ID)
 
-	for _, ref := range []string{"", s2.ID} {
+	for _, ref := range []string{"", s2.ID, v1.ID} {
 		err := h.pullNow(PullRequest{ProjectID: p.ID, VersionID: ref, ResetTags: true}, nil)
 		var de *DivergedError
 		if !errors.As(err, &de) || !errors.Is(err, ErrDiverged) || de.Unpushed != 1 || de.LatestVersionID != s2.ID ||

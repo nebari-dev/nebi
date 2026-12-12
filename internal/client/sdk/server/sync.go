@@ -108,7 +108,11 @@ type ProjectSync struct {
 	Tags         []TagSync `json:"tags"`
 	TagsDiverged bool      `json:"tags_diverged"`
 	// PublicationsToSend counts the publication records a push would set
-	// or remove on the server.
+	// or remove on the server. It includes a record the server has as it
+	// is published here, reported by the signed-in user, that this machine
+	// has not recorded as sent: a push that stopped after the server stored
+	// it. The push sets it again, which changes nothing on the server, so
+	// that an unpublish here can remove it later.
 	PublicationsToSend int `json:"publications_to_send"`
 }
 
@@ -166,6 +170,12 @@ type syncView struct {
 	line []ServerVersion
 	tags []ServerTag
 	pubs []ServerPublication
+	// user is the username the connection is signed in as; noAuth is true
+	// on a server with authentication disabled, where every request runs
+	// as one user. They say which publication records the server has from
+	// this machine's user (reportedByUser).
+	user   string
+	noAuth bool
 
 	here     map[string]int // version ID -> index in versions
 	onServer map[string]int // version ID -> index in line
@@ -189,6 +199,7 @@ func (s *Service) loadView(ctx context.Context, projectID uuid.UUID) (*syncView,
 		return nil, err
 	}
 	if conn != nil {
+		v.user, v.noAuth = conn.Username, conn.Auth == AuthNone
 		err = db.Transaction(func(tx *gorm.DB) error {
 			link, err := linkOn(tx, projectID, conn.URL)
 			if err != nil || link == nil {
@@ -391,6 +402,18 @@ func tagState(here, server, synced *string) TagState {
 // or ready to push, which the copy lacks or has on another version or
 // digest; and the records this machine sent that are no longer published
 // here.
+//
+// A reference the copy has on the same version and digest is set too when
+// the copy's record is not marked as sent here and the server has it from
+// this machine's user (reportedByUser): this machine sent it, and the push
+// stopped before it recorded the answer (the answer was lost, or the
+// process ended), or a first push was answered 200, which writes no
+// record. Setting it changes nothing on the server, and records it as sent
+// here, so an unpublish here removes it with the next push (assumption 48
+// of https://github.com/nebari-dev/nebi/issues/733). A record of the same
+// reference, version and digest that another user reported is not taken as
+// sent here; on a server with authentication disabled every client is the
+// same user, so none can be told apart.
 func (v *syncView) publicationChanges(refs []PublishedRef) (set []PublishedRef, remove []ServerPublication) {
 	if v.link == nil {
 		return nil, nil
@@ -406,7 +429,7 @@ func (v *syncView) publicationChanges(refs []PublishedRef) (set []PublishedRef, 
 		if st := v.state[r.VersionID]; st != SyncOnServer && st != SyncReadyToPush {
 			continue
 		}
-		if p, ok := copied[key]; ok && p.VersionID == r.VersionID && p.Digest == r.Digest {
+		if p, ok := copied[key]; ok && p.VersionID == r.VersionID && p.Digest == r.Digest && (p.SentHere || !v.reportedByUser(p)) {
 			continue
 		}
 		set = append(set, r)
@@ -417,6 +440,13 @@ func (v *syncView) publicationChanges(refs []PublishedRef) (set []PublishedRef, 
 		}
 	}
 	return set, remove
+}
+
+// reportedByUser reports whether the server has the record p from the
+// user this machine is signed in as. On a server with authentication
+// disabled every request runs as one user, so every record is.
+func (v *syncView) reportedByUser(p ServerPublication) bool {
+	return v.noAuth || (v.user != "" && p.ReportedBy == v.user)
 }
 
 // rows is ListVersions' list (see ListVersions).

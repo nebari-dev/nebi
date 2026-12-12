@@ -469,6 +469,10 @@ func (s *Service) firstPush(ctx context.Context, c *apiClient, log io.Writer, pr
 		var err error
 		link, err = createLink(tx, newLink{ProjectID: projectID, ServerURL: c.conn.URL, ServerProjectID: proj.ID, ServerProjectName: proj.Name}, s.now())
 		if err != nil || !created {
+			// A 200 wrote none of the records: the rest of the push sets
+			// those the server lacks, and those it has from the lost
+			// first attempt (publicationChanges), which marks them as
+			// sent here.
 			return err
 		}
 		// The records went in with the version. The refresh below reads

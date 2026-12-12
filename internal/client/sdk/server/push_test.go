@@ -219,11 +219,14 @@ func TestFirstPushSentAgain(t *testing.T) {
 	if !strings.Contains(log.String(), "already has version") {
 		t.Fatalf("log does not say the project was there:\n%s", log.String())
 	}
-	// The record went with the lost first attempt; this machine did not
-	// see it sent, so it is not marked as sent here, and the server keeps
-	// it as it is.
+	// The record went with the lost first attempt, and the 200 wrote
+	// nothing: the push set it again, which changed nothing on the server,
+	// and marked it as sent here.
 	if got := h.serverPubs(serverID); len(got) != 1 {
 		t.Fatalf("server records %v", got)
+	}
+	if got := h.copyPubs(link.ID); len(got) != 1 || !strings.HasSuffix(got[0], " true") {
+		t.Fatalf("copy records %v", got)
 	}
 	if ps := h.sync(p.ID); ps.State != StateInSync {
 		t.Fatalf("after the push: %+v", ps)

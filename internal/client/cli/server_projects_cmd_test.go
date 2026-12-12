@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -663,6 +664,140 @@ func TestImportFromServerJobError(t *testing.T) {
 			stdout, _ := mustRun(t, "job", "show", list[0].ID)
 			if !strings.Contains(stdout, "Error code:") || !strings.Contains(stdout, api.CodeNotFound) {
 				t.Errorf("job show printed %q", stdout)
+			}
+		})
+	}
+}
+
+// TestServerProjectNamesAndIDs: an ID wins over a project named like it,
+// and a name whose project was deleted and created again on the server
+// after the copy of the list was read is looked up again, in process and
+// routed.
+func TestServerProjectNamesAndIDs(t *testing.T) {
+	newServer := func(t *testing.T) *spServer {
+		s := spScriptServer(t)
+		// bob names a project with the ID of alice's demo, and shares it
+		// with her.
+		s.project(s.ids["demo"], s.bob, 1)
+		s.share(s.ids["demo"], s.alice, core.RoleView)
+
+		return s
+	}
+
+	recreate := func(s *spServer) {
+		s.delete("other")
+		s.project("other", s.alice, 2)
+	}
+
+	steps := []spStep{
+		{stdin: "{token}\n", args: []string{"server", "connect", "{server}", "--token-stdin"}},
+		// The order of the list depends on the IDs, which differ between
+		// runs.
+		{args: []string{"server", "project", "list", "--refresh"}, differs: true},
+		/* 2 */ cmd("server", "project", "show", "{id:demo}", "--json"),
+		/* 3 */ cmd("import", "--from-server", "{id:demo}", "--name", "by-id"),
+		/* 4 */ {args: []string{"server", "project", "show", "other", "--json"}, before: recreate},
+		/* 5 */ {args: []string{"import", "--from-server", "other"}},
+		/* 6 */ {args: []string{"server", "project", "show", "other"}, before: func(s *spServer) { s.delete("other") }},
+	}
+
+	got := spCompare(t, newServer, steps)
+
+	wantSteps(t, steps, got, map[int][]string{
+		2: {`"name": "demo"`, `"version_count": 3`, "is the ID of server project demo, which is used", "is named <uuid> too"},
+		3: {"Importing server project demo (3 versions", "is the ID of server project demo"},
+		4: {`"name": "other"`, `"version_count": 2`},
+		5: {"Importing server project other (2 versions"},
+		6: {`no project on the server has that name: "other"`},
+	}, map[int]string{6: "has that name"})
+
+	if strings.Contains(got[6].err, "<uuid>") {
+		t.Errorf("the error names an ID that was not typed: %s", got[6].err)
+	}
+}
+
+// spFindHandle is a handle with a copy of the server project list, the list
+// a refresh reads, and the projects the server has, by ID.
+type spFindHandle struct {
+	handle
+	copied, fresh api.ServerProjectList
+	server        map[string]api.ServerProject
+	refreshes     int
+	asked         []string
+}
+
+func (h *spFindHandle) ListServerProjects(context.Context, string) (api.ServerProjectList, error) {
+	return h.copied, nil
+}
+
+func (h *spFindHandle) RefreshServerProjects(context.Context) (api.ServerProjectList, error) {
+	h.refreshes++
+	h.copied = h.fresh
+
+	return h.fresh, nil
+}
+
+func (h *spFindHandle) GetServerProject(_ context.Context, id string) (api.ServerProject, error) {
+	h.asked = append(h.asked, id)
+	if p, ok := h.server[id]; ok {
+		return p, nil
+	}
+
+	return api.ServerProject{}, fmt.Errorf("%w: project %s", sdkserver.ErrServerProjectNotFound, id)
+}
+
+// TestResolveServerProject: which project a name or an ID names, from the
+// copy of the list, the server, and one refresh.
+func TestResolveServerProject(t *testing.T) {
+	const (
+		real     = "0d6f7b8e-1c2d-4e3f-8a9b-0c1d2e3f4a5b"
+		impostor = "0a0a0a0a-1c2d-4e3f-8a9b-0c1d2e3f4a5b"
+		renewed  = "0b0b0b0b-1c2d-4e3f-8a9b-0c1d2e3f4a5b"
+	)
+
+	demo := api.ServerProject{ID: real, Name: "demo"}
+	fake := api.ServerProject{ID: impostor, Name: real}
+	again := api.ServerProject{ID: renewed, Name: "demo"}
+	list := func(ps ...api.ServerProject) api.ServerProjectList { return api.ServerProjectList{Projects: ps} }
+	server := func(ps ...api.ServerProject) map[string]api.ServerProject {
+		m := map[string]api.ServerProject{}
+		for _, p := range ps {
+			m[p.ID] = p
+		}
+
+		return m
+	}
+
+	for _, tc := range []struct {
+		name      string
+		h         *spFindHandle
+		arg       string
+		want      string
+		wantErr   string
+		refreshes int
+	}{
+		{"an ID wins over a name listed first", &spFindHandle{copied: list(fake, demo), server: server(fake, demo)}, real, real, "", 0},
+		{"an ID the copy lacks wins over a name in it", &spFindHandle{copied: list(fake), fresh: list(fake, demo), server: server(fake, demo)}, real, real, "", 0},
+		{"an ID no project has is a name after a refresh", &spFindHandle{copied: list(), fresh: list(fake), server: server(fake)}, real, impostor, "", 1},
+		{"a name in another case", &spFindHandle{copied: list(demo), server: server(demo)}, "DEMO", real, "", 0},
+		{"a name the copy lacks", &spFindHandle{copied: list(), fresh: list(demo), server: server(demo)}, "demo", real, "", 1},
+		{"a name deleted and created again", &spFindHandle{copied: list(demo), fresh: list(again), server: server(again)}, "demo", renewed, "", 1},
+		{"a name deleted", &spFindHandle{copied: list(demo), fresh: list(), server: server()}, "demo", "", `no project on the server has that name: "demo"`, 1},
+		{"an ID deleted", &spFindHandle{copied: list(demo), fresh: list(), server: server()}, real, "", "no project on the server has that ID: " + real + ", and no project", 1},
+		{"no such name", &spFindHandle{copied: list(demo), fresh: list(demo), server: server(demo)}, "nosuch", "", `has that name: "nosuch"`, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := resolveServerProject(t.Context(), tc.h, tc.arg)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) || (tc.arg != real && strings.Contains(err.Error(), real)) {
+					t.Fatalf("error %v, want %q", err, tc.wantErr)
+				}
+			} else if err != nil || got.ID != tc.want {
+				t.Fatalf("got %+v, %v, want %s", got, err, tc.want)
+			}
+
+			if tc.h.refreshes != tc.refreshes {
+				t.Errorf("%d refreshes, want %d", tc.h.refreshes, tc.refreshes)
 			}
 		})
 	}

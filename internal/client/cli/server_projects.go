@@ -239,45 +239,136 @@ Examples:
 // was given, after a refresh of the list.
 var errNoServerProjectNamed = errors.New("no project on the server has that name")
 
-// findServerProject returns the ID of the server project arg names: a
-// project of this machine's copy of the list with that name or ID, or the
-// ID itself, which the server is then asked about. A name the copy does
-// not hold makes it refresh the list once, and look again.
-func findServerProject(ctx context.Context, s handle, arg string) (string, error) {
-	find := func(l api.ServerProjectList) (string, bool) {
-		for _, p := range l.Projects {
-			if strings.EqualFold(p.Name, arg) || strings.EqualFold(p.ID, arg) {
-				return p.ID, true
+// matchServerProject returns the project of list that arg names. A project
+// whose ID is arg wins over one whose name is arg, which a teammate may
+// have chosen to look like the ID; then a project with that exact name;
+// then one with that name in another case. other is a different project
+// whose name is arg, when the one returned matched by its ID.
+func matchServerProject(list api.ServerProjectList, arg string) (match, other *api.ServerProject) {
+	byName := func(same func(a, b string) bool) *api.ServerProject {
+		for i := range list.Projects {
+			if same(list.Projects[i].Name, arg) {
+				return &list.Projects[i]
 			}
 		}
 
-		return "", false
+		return nil
 	}
 
+	exact := func(a, b string) bool { return a == b }
+
+	for i := range list.Projects {
+		if strings.EqualFold(list.Projects[i].ID, arg) {
+			if o := byName(exact); o != nil && o.ID != list.Projects[i].ID {
+				return &list.Projects[i], o
+			}
+
+			return &list.Projects[i], nil
+		}
+	}
+
+	if p := byName(exact); p != nil {
+		return p, nil
+	}
+
+	return byName(strings.EqualFold), nil
+}
+
+// resolveServerProject reads from the server the project arg names, by its
+// name or its ID (matchServerProject), from this machine's copy of the
+// list. An ID the copy does not hold is asked about as it is, before a
+// project whose name is that ID. The copy may be out of date: when it
+// holds no project that arg names, or the server has no project with the
+// ID taken, the list is read from the server once and arg looked up again,
+// by its name too. Errors name arg, as it was typed.
+func resolveServerProject(ctx context.Context, s handle, arg string) (api.ServerProject, error) {
 	list, err := s.ListServerProjects(ctx, "")
 	if err != nil {
-		return "", err
+		return api.ServerProject{}, err
 	}
 
-	if id, ok := find(list); ok {
-		return id, nil
+	_, isID := uuid.Parse(arg)
+	refreshed := false
+
+	// An ID the copy does not hold is asked about before a project of the
+	// copy whose name looks like it is taken.
+	id := ""
+	if m, other := matchServerProject(list, arg); m != nil && (isID != nil || strings.EqualFold(m.ID, arg)) {
+		id = m.ID
+		noteIDWins(m, other, arg)
+	} else if isID == nil {
+		id = arg
+	} else {
+		if list, err = refreshForLookUp(ctx, s, arg); err != nil {
+			return api.ServerProject{}, err
+		}
+
+		refreshed = true
+
+		m, other := matchServerProject(list, arg)
+		if m == nil {
+			return api.ServerProject{}, notFoundText(arg, isID == nil)
+		}
+
+		id = m.ID
+		noteIDWins(m, other, arg)
 	}
 
-	if id, err := uuid.Parse(arg); err == nil {
-		return id.String(), nil
+	p, err := s.GetServerProject(ctx, id)
+	if errors.Is(err, sdkserver.ErrServerProjectNotFound) && !refreshed {
+		// The copy gave an ID the server no longer has (the project was
+		// deleted, and maybe created again under the same name), or arg
+		// is an ID the copy does not hold that may be a name.
+		if list, rerr := refreshForLookUp(ctx, s, arg); rerr == nil {
+			if m, other := matchServerProject(list, arg); m != nil && m.ID != id {
+				noteIDWins(m, other, arg)
+				p, err = s.GetServerProject(ctx, m.ID)
+			}
+		}
 	}
 
-	list, err = s.RefreshServerProjects(ctx)
+	if errors.Is(err, sdkserver.ErrServerProjectNotFound) {
+		return api.ServerProject{}, notFoundText(arg, isID == nil)
+	}
+
 	if err != nil {
-		return "", fmt.Errorf("no project called %q in this machine's copy of the server project list, and the list could not be read again: %w",
+		return api.ServerProject{}, withExpiredHint(ctx, s, err)
+	}
+
+	return p, nil
+}
+
+// refreshForLookUp reads the server project list from the server, to look
+// arg up again.
+func refreshForLookUp(ctx context.Context, s handle, arg string) (api.ServerProjectList, error) {
+	list, err := s.RefreshServerProjects(ctx)
+	if err != nil {
+		return api.ServerProjectList{}, fmt.Errorf("no project called %q in this machine's copy of the server project list, and the list could not be read again: %w",
 			terminalSafe(arg), withExpiredHint(ctx, s, err))
 	}
 
-	if id, ok := find(list); ok {
-		return id, nil
+	return list, nil
+}
+
+// notFoundText is the error for an arg that names no server project.
+func notFoundText(arg string, isID bool) error {
+	if isID {
+		return fmt.Errorf("%w: %s, and no project on the server is called that; run 'nebi server project list' to see the projects you can view",
+			sdkserver.ErrServerProjectNotFound, terminalSafe(arg))
 	}
 
-	return "", fmt.Errorf("%w: %q; run 'nebi server project list' to see the projects you can view", errNoServerProjectNamed, terminalSafe(arg))
+	return fmt.Errorf("%w: %q; run 'nebi server project list' to see the projects you can view", errNoServerProjectNamed, terminalSafe(arg))
+}
+
+// noteIDWins says on stderr that arg is the ID of m, which was taken, and
+// the name of other, which was not.
+func noteIDWins(m, other *api.ServerProject, arg string) {
+	if other == nil {
+		return
+	}
+
+	fmt.Fprintf(os.Stderr, "%s is the ID of server project %s, which is used; server project %s (ID %s) is named %s too: name it by its ID to use it.\n",
+		terminalSafe(arg), terminalSafe(m.Name), terminalSafe(other.Name), terminalSafe(other.ID), terminalSafe(arg))
 }
 
 // withExpiredHint says how to sign in again after ErrAuthExpired.
@@ -354,14 +445,9 @@ func printServerProjects(out io.Writer, projects []api.ServerProject) error {
 }
 
 func runServerProjectShow(ctx context.Context, s handle, arg string, outputJSON bool) error {
-	id, err := findServerProject(ctx, s, arg)
+	p, err := resolveServerProject(ctx, s, arg)
 	if err != nil {
 		return err
-	}
-
-	p, err := s.GetServerProject(ctx, id)
-	if err != nil {
-		return withExpiredHint(ctx, s, err)
 	}
 
 	if outputJSON {
@@ -392,14 +478,9 @@ func runServerProjectShow(ctx context.Context, s handle, arg string, outputJSON 
 // is gone or not shared is reported before a local project exists, and its
 // name is the default local name.
 func runImportFromServer(ctx context.Context, s handle, arg string, req sdkserver.ImportServerProjectRequest) error {
-	id, err := findServerProject(ctx, s, arg)
+	sp, err := resolveServerProject(ctx, s, arg)
 	if err != nil {
 		return err
-	}
-
-	sp, err := s.GetServerProject(ctx, id)
-	if err != nil {
-		return withExpiredHint(ctx, s, err)
 	}
 
 	req.ServerProjectID = sp.ID

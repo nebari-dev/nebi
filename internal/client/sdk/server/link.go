@@ -818,10 +818,7 @@ func DeleteLinks(tx *gorm.DB, projectID uuid.UUID) error {
 // refuse the delete.
 func CheckVersionDelete(tx *gorm.DB, req local.DeleteVersionRequest) error {
 	var urls []string
-	err := tx.Model(&ProjectLink{}).
-		Where("project_id = ? AND id IN (?)", req.ProjectID,
-			tx.Model(&ServerVersion{}).Select("link_id").Where("id = ?", req.VersionID)).
-		Order("server_url").Pluck("server_url", &urls).Error
+	err := versionOnServerQuery(tx, req).Pluck("server_url", &urls).Error
 	if err != nil {
 		return fmt.Errorf("checking whether version %s is on a server: %w", local.ShortID(req.VersionID), err)
 	}
@@ -829,6 +826,17 @@ func CheckVersionDelete(tx *gorm.DB, req local.DeleteVersionRequest) error {
 		return nil
 	}
 	return fmt.Errorf("%w: version %s is on %s; remove the link to delete it here", local.ErrVersionOnServer, local.ShortID(req.VersionID), urls[0])
+}
+
+// versionOnServerQuery selects the server URLs of the project's links
+// whose copy holds the version, in order. It goes through the project's
+// links and looks the version up by the copy's primary key (link_id, id),
+// so a delete reads no other link's copy.
+func versionOnServerQuery(tx *gorm.DB, req local.DeleteVersionRequest) *gorm.DB {
+	return tx.Table("client_project_links").
+		Joins("JOIN client_server_versions ON client_server_versions.link_id = client_project_links.id AND client_server_versions.id = ?", req.VersionID).
+		Where("client_project_links.project_id = ?", req.ProjectID).
+		Order("client_project_links.server_url")
 }
 
 // VersionChanged keeps the copies of the project's links right when

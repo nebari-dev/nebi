@@ -1,6 +1,7 @@
 package server
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -162,5 +163,34 @@ func TestDeleteProjectDeletesItsLinks(t *testing.T) {
 	}
 	if len(h.fake.line(serverID)) != 1 {
 		t.Error("the server project changed")
+	}
+}
+
+// TestDeleteCheckReadsOnlyTheProjectsLinks: the delete check finds the
+// version through the project's links and the copy's primary key: its
+// query plan scans no copy of the line.
+func TestDeleteCheckReadsOnlyTheProjectsLinks(t *testing.T) {
+	t.Parallel()
+	h := newLinkHarness(t)
+	p, v1, _ := h.linkedProject("demo")
+	req := local.DeleteVersionRequest{ProjectID: p.ID, VersionID: v1.ID}
+	query := h.db.ToSQL(func(tx *gorm.DB) *gorm.DB {
+		var urls []string
+		return versionOnServerQuery(tx, req).Pluck("server_url", &urls)
+	})
+	var plan []struct {
+		Detail string
+	}
+	if err := h.db.Raw("EXPLAIN QUERY PLAN " + query).Scan(&plan).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range plan {
+		if strings.HasPrefix(step.Detail, "SCAN client_server_versions") {
+			t.Fatalf("the delete check scans the copies of the line: %+v", plan)
+		}
+	}
+	var urls []string
+	if err := versionOnServerQuery(h.db, req).Pluck("server_url", &urls).Error; err != nil || len(urls) != 1 {
+		t.Fatalf("server URLs of the version: %v, %v", urls, err)
 	}
 }

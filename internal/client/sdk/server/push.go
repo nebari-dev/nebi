@@ -161,6 +161,41 @@ func (p *pushPlan) check() *PushCheck {
 }
 
 // pushJob is what Push hands its job.
+// PushResult is the result of a completed push job (jobs.ReportResult):
+// what the push changed on the server, as the server answered it, so a
+// client says what happened rather than what the check before it
+// expected.
+type PushResult struct {
+	// CreatedProject is true when the push created the server project
+	// with its first version.
+	CreatedProject bool `json:"created_project"`
+	// LinkedProject is true when a first push found that the server has a
+	// project of that name whose first version is this project's, such as
+	// one an earlier push made whose answer was lost, and linked to it
+	// rather than creating one.
+	LinkedProject bool `json:"linked_project"`
+	// Pushed are the full IDs of the versions the server took, oldest
+	// first. A version the server had already is not among them.
+	Pushed []string `json:"pushed"`
+	// Tags are the tag changes the server took, in the order they were
+	// sent.
+	Tags []PushedTag `json:"tags"`
+	// PublicationsSet is the number of publication records the server
+	// took, with a version or on their own.
+	PublicationsSet int `json:"publications_set"`
+	// PublicationsRemoved is the number of publication records the push
+	// removed from the server.
+	PublicationsRemoved int `json:"publications_removed"`
+}
+
+// PushedTag is a tag change a push made on the server.
+type PushedTag struct {
+	Name string `json:"name"`
+	// VersionID is the full ID of the version the tag is on now; empty
+	// when the push removed it.
+	VersionID string `json:"version_id"`
+}
+
 type pushJob struct {
 	projectID uuid.UUID
 	// versionID is the resolved ID of the version asked for, "" for the
@@ -425,12 +460,13 @@ func (s *Service) runPush(ctx context.Context, log io.Writer, job *pushJob) erro
 	if err := plan.refusal(c.host, job.overwrite); err != nil {
 		return err
 	}
+	res := &PushResult{Pushed: []string{}, Tags: []PushedTag{}}
 	if plan.link == nil {
 		name, err := s.serverName(ctx, job.projectID, job.serverName)
 		if err != nil {
 			return err
 		}
-		if err := s.firstPush(ctx, c, log, job.projectID, name, plan); err != nil {
+		if err := s.firstPush(ctx, c, log, job.projectID, name, plan, res); err != nil {
 			return err
 		}
 		// The rest is an ordinary push to the project the first push made,
@@ -440,12 +476,15 @@ func (s *Service) runPush(ctx context.Context, log io.Writer, job *pushJob) erro
 		}
 		switch err := plan.refusal(c.host, job.overwrite); {
 		case errors.Is(err, ErrNothingToPush):
-			return nil
+			return jobs.ReportResult(ctx, res)
 		case err != nil:
 			return err
 		}
 	}
-	return s.sendPlan(ctx, c, log, plan, job.overwrite)
+	if err := s.sendPlan(ctx, c, log, plan, job.overwrite, res); err != nil {
+		return err
+	}
+	return jobs.ReportResult(ctx, res)
 }
 
 // firstPush creates the server project with the first version of the
@@ -456,7 +495,7 @@ func (s *Service) runPush(ctx context.Context, log io.Writer, job *pushJob) erro
 // finds no link: the server answers it 200 with the project it created,
 // and no second project is made. When the answer arrived, the link is
 // recorded even if the job was cancelled meanwhile.
-func (s *Service) firstPush(ctx context.Context, c *apiClient, log io.Writer, projectID uuid.UUID, name string, plan *pushPlan) error {
+func (s *Service) firstPush(ctx context.Context, c *apiClient, log io.Writer, projectID uuid.UUID, name string, plan *pushPlan, res *PushResult) error {
 	jobs.ReportStage(ctx, "create_project")
 	first := plan.chain[0]
 	// Records past the most a push carries are not sent here: the plan made
@@ -510,8 +549,12 @@ func (s *Service) firstPush(ctx context.Context, c *apiClient, log io.Writer, pr
 		return err
 	}
 	if created {
+		res.CreatedProject = true
+		res.Pushed = append(res.Pushed, first.ID)
+		res.PublicationsSet += len(refs)
 		fmt.Fprintf(log, "created project %s on %s with version %s\n", proj.Name, c.host, local.ShortID(first.ID))
 	} else {
+		res.LinkedProject = true
 		fmt.Fprintf(log, "project %s on %s already has version %s; linked to it\n", proj.Name, c.host, local.ShortID(first.ID))
 	}
 	jobs.ReportStage(ctx, "refresh")
@@ -565,7 +608,7 @@ func checkCreated(ctx context.Context, c *apiClient, name, firstID string, proj 
 
 // sendPlan sends the plan of a linked project: its versions, then its tag
 // changes, then its publication records (steps 4 to 7 of a push).
-func (s *Service) sendPlan(ctx context.Context, c *apiClient, log io.Writer, plan *pushPlan, overwrite func(TagSync) bool) error {
+func (s *Service) sendPlan(ctx context.Context, c *apiClient, log io.Writer, plan *pushPlan, overwrite func(TagSync) bool, res *PushResult) error {
 	link := plan.link
 	later := append([]PublishedRef{}, plan.pubsSet...)
 	// sameFiles is the newest version on the server with each content
@@ -611,6 +654,10 @@ func (s *Service) sendPlan(ctx context.Context, c *apiClient, log io.Writer, pla
 		if err := s.recordPushed(ctx, c, link, serverVersionOf(*got), refs); err != nil {
 			return err
 		}
+		if created {
+			res.Pushed = append(res.Pushed, v.ID)
+			res.PublicationsSet += len(refs)
+		}
 		note := ""
 		if same, ok := sameFiles[v.ContentHash]; ok && same != v.ID {
 			note = fmt.Sprintf("; it has the same files as version %s on the server", local.ShortID(same))
@@ -628,7 +675,9 @@ func (s *Service) sendPlan(ctx context.Context, c *apiClient, log io.Writer, pla
 		}
 		if refused != nil {
 			conflicts = append(conflicts, *refused)
+			continue
 		}
+		res.Tags = append(res.Tags, PushedTag{Name: t.Name, VersionID: t.VersionID})
 	}
 
 	var failed []error
@@ -639,7 +688,9 @@ func (s *Service) sendPlan(ctx context.Context, c *apiClient, log io.Writer, pla
 				return err
 			}
 			failed = append(failed, err)
+			continue
 		}
+		res.PublicationsSet++
 	}
 	for _, p := range plan.pubsRemove {
 		jobs.ReportStage(ctx, "push_publications")
@@ -648,7 +699,9 @@ func (s *Service) sendPlan(ctx context.Context, c *apiClient, log io.Writer, pla
 				return err
 			}
 			failed = append(failed, err)
+			continue
 		}
+		res.PublicationsRemoved++
 	}
 
 	if len(conflicts) == 0 && len(failed) == 0 {

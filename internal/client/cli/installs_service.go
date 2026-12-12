@@ -14,12 +14,17 @@ import (
 // the project SDK in this process and returns what the client API would.
 
 func (s *service) GetVersion(ctx context.Context, projectID uuid.UUID, ref string) (api.Version, error) {
-	v, err := s.sdk.GetVersion(ctx, projectID, ref)
+	conn, err := s.serverSDK()
 	if err != nil {
 		return api.Version{}, err
 	}
 
-	return apiconv.Version(v), nil
+	row, err := conn.GetVersion(ctx, projectID, ref)
+	if err != nil {
+		return api.Version{}, err
+	}
+
+	return apiconv.VersionSync(projectID, row), nil
 }
 
 func (s *service) InstallVersion(ctx context.Context, projectID uuid.UUID, versionID *string, force bool) (api.Job, error) {

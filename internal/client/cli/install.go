@@ -112,7 +112,7 @@ func runProjectInstall(ctx context.Context, s handle, name string, ref *string, 
 
 	var versionID *string
 	if ref != nil {
-		v, err := resolveVersion(ctx, s, p, id, *ref)
+		v, err := resolveHere(ctx, s, p, id, *ref)
 		if err != nil {
 			return err
 		}

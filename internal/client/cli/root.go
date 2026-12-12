@@ -39,6 +39,7 @@ Environment variables:
 	rootCmd.AddCommand(newUnpublishCmd())
 	rootCmd.AddCommand(newImportCmd())
 	rootCmd.AddCommand(newJobCmd())
+	rootCmd.AddCommand(newStatusCmd(), newPushCmd(), newPullCmd(), newRebaseCmd())
 
 	return rootCmd
 }

@@ -15,16 +15,35 @@ import (
 // in this process and returns what the client API would.
 
 func (s *service) ListVersions(ctx context.Context, projectID uuid.UUID) ([]api.Version, error) {
-	list, err := s.sdk.ListVersions(ctx, projectID)
+	conn, err := s.serverSDK()
 	if err != nil {
 		return nil, err
 	}
 
-	return apiconv.VersionList(list).Versions, nil
+	rows, err := conn.ListVersions(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+
+	return apiconv.VersionSyncList(projectID, rows).Versions, nil
 }
 
 func (s *service) GetVersionFile(ctx context.Context, projectID uuid.UUID, ref string, file local.VersionFile) (string, error) {
-	return s.sdk.GetVersionFile(ctx, projectID, ref, file)
+	conn, err := s.serverSDK()
+	if err != nil {
+		return "", err
+	}
+
+	f, err := conn.GetVersionFiles(ctx, projectID, ref)
+	if err != nil {
+		return "", err
+	}
+
+	if file == local.FileLock {
+		return f.Lock, nil
+	}
+
+	return f.Manifest, nil
 }
 
 func (s *service) WorkingCopyStatus(ctx context.Context, projectID uuid.UUID) (api.WorkingCopy, error) {

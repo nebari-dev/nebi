@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/nebari-dev/nebi/internal/artifact"
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/apiconv"
@@ -227,7 +228,25 @@ func runOwnerHelper() error {
 		return err
 	}
 
-	conn, err := sdkserver.New(sdkserver.Options{DB: db, Local: svc, Secrets: secrets})
+	// The publications a push sends, as boot adapts them.
+	published := func(ctx context.Context, projectID uuid.UUID) ([]sdkserver.PublishedRef, error) {
+		pubs, err := regs.ListPublications(ctx, projectID)
+		if err != nil {
+			return nil, err
+		}
+
+		var out []sdkserver.PublishedRef
+
+		for _, p := range pubs {
+			if p.Status == registry.PublicationPublished {
+				out = append(out, sdkserver.PublishedRef{VersionID: p.VersionID, Host: p.Host, Repository: p.Repository, Tag: p.Tag, Digest: p.Digest})
+			}
+		}
+
+		return out, nil
+	}
+
+	conn, err := sdkserver.New(sdkserver.Options{DB: db, Local: svc, Secrets: secrets, Publications: published})
 	if err != nil {
 		return err
 	}

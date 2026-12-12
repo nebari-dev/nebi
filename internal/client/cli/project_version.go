@@ -20,8 +20,8 @@ import (
 func newProjectVersionCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "version",
-		Short: "List, show, create, tag and download the versions of a project",
-		Long: `List, show, create, tag and download the versions of a project.
+		Short: "List, show, create, tag, delete and download the versions of a project",
+		Long: `List, show, create, tag, delete and download the versions of a project.
 
 A version is an immutable snapshot of a project's pixi.toml and pixi.lock. The
 versions of a project are one chain: every new version is recorded on the
@@ -37,6 +37,7 @@ characters of a version ID.`,
 	cmd.AddCommand(newProjectVersionCreateCmd())
 	cmd.AddCommand(newProjectVersionTagCmd())
 	cmd.AddCommand(newProjectVersionDownloadCmd())
+	cmd.AddCommand(newProjectVersionDeleteCmd())
 
 	return cmd
 }
@@ -54,6 +55,13 @@ the description, the tags (latest on the latest version), the short version ID,
 how the version came to this machine, its author, when it was created, and
 whether it is installed. Without a project, the project whose directory holds
 the current directory is listed.
+
+On a project linked to the connected server, the list also holds the versions
+that are on the server only, and two more columns: SYNC says where each
+version is (on server, to push, needs rebase or server only, with "newest" on
+the server's latest version), and SERVER TAGS the server's tags on it. They
+are read from this machine's copy of the server project: no server call is
+made.
 
 Usage:
   nebi project version list [project] [--json]
@@ -396,13 +404,46 @@ type versionColumn struct {
 // order. The description leads, as the version's main label, with the tags
 // next to it. A column is added by adding an entry.
 var versionListColumns = []versionColumn{
-	{"DESCRIPTION", func(v api.Version) string { return orDash(oneLine(v.Description)) }},
-	{"TAGS", func(v api.Version) string { return orDash(strings.Join(v.Tags, ",")) }},
+	{"DESCRIPTION", func(v api.Version) string { return orDash(terminalSafe(oneLine(v.Description))) }},
+	{"TAGS", func(v api.Version) string { return orDash(terminalSafe(strings.Join(v.Tags, ","))) }},
 	{"VERSION", func(v api.Version) string { return local.ShortID(v.ID) }},
-	{"ORIGIN", func(v api.Version) string { return v.Origin }},
-	{"AUTHOR", func(v api.Version) string { return orDash(v.Author) }},
+	{"ORIGIN", func(v api.Version) string { return orDash(v.Origin) }},
+	{"AUTHOR", func(v api.Version) string { return orDash(terminalSafe(v.Author)) }},
 	{"CREATED", func(v api.Version) string { return v.CreatedAt.Local().Format(time.DateTime) }},
 	{"INSTALLED", func(v api.Version) string { return yesOrEmpty(v.Installed) }},
+}
+
+// versionSyncColumns are added after versionListColumns when the project
+// is linked to the connected server: its versions then have a sync state.
+var versionSyncColumns = []versionColumn{
+	{"SYNC", syncText},
+	{"SERVER TAGS", func(v api.Version) string { return orDash(terminalSafe(strings.Join(v.ServerTags, ","))) }},
+}
+
+// syncText is where a version is relative to the server.
+func syncText(v api.Version) string {
+	var s string
+
+	switch v.SyncState {
+	case "":
+		return "-"
+	case api.SyncOnServer:
+		s = "on server"
+	case api.SyncReadyToPush:
+		s = "to push"
+	case api.SyncNeedsRebase:
+		s = "needs rebase"
+	case api.SyncServerOnly:
+		s = "server only"
+	default:
+		s = terminalSafe(v.SyncState)
+	}
+
+	if v.NewestOnServer {
+		s += ", newest"
+	}
+
+	return s
 }
 
 func runProjectVersionList(ctx context.Context, s handle, args []string, outputJSON bool) error {
@@ -428,17 +469,22 @@ func runProjectVersionList(ctx context.Context, s handle, args []string, outputJ
 		return nil
 	}
 
-	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	row := make([]string, len(versionListColumns))
+	columns := versionListColumns
+	if slices.ContainsFunc(list, func(v api.Version) bool { return v.SyncState != "" }) {
+		columns = append(slices.Clone(columns), versionSyncColumns...)
+	}
 
-	for i, c := range versionListColumns {
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	row := make([]string, len(columns))
+
+	for i, c := range columns {
 		row[i] = c.header
 	}
 
 	fmt.Fprintln(w, strings.Join(row, "\t"))
 
 	for _, v := range list {
-		for i, c := range versionListColumns {
+		for i, c := range columns {
 			row[i] = c.value(v)
 		}
 
@@ -462,14 +508,37 @@ type versionField struct {
 // order. A line is added by adding an entry.
 var versionShowFields = []versionField{
 	{"Version", func(v api.Version) string { return v.ID }},
-	{"Description", func(v api.Version) string { return orDash(oneLine(v.Description)) }},
-	{"Tags", func(v api.Version) string { return orDash(strings.Join(v.Tags, ", ")) }},
+	{"Description", func(v api.Version) string { return orDash(terminalSafe(oneLine(v.Description))) }},
+	{"Tags", func(v api.Version) string { return orDash(safeJoin(v.Tags)) }},
 	{"Base", func(v api.Version) string { return versionText(v.BaseVersionID) }},
-	{"Origin", func(v api.Version) string { return v.Origin }},
-	{"Author", func(v api.Version) string { return orDash(v.Author) }},
+	{"Origin", func(v api.Version) string { return orDash(v.Origin) }},
+	{"Author", func(v api.Version) string { return orDash(terminalSafe(v.Author)) }},
 	{"Created", func(v api.Version) string { return v.CreatedAt.Local().Format(time.DateTime) }},
 	{"Installed", func(v api.Version) string { return yesNo(v.Installed) }},
 	{"Content hash", func(v api.Version) string { return v.ContentHash }},
+}
+
+// versionSyncFields are the lines 'nebi project version show' adds for a
+// version of a project linked to the connected server.
+var versionSyncFields = []versionField{
+	{"Sync", syncText},
+	{"Server tags", func(v api.Version) string { return orDash(safeJoin(v.ServerTags)) }},
+	{"Pushed by", func(v api.Version) string { return orDash(terminalSafe(v.PushedBy)) }},
+	{"Pushed", func(v api.Version) string {
+		if v.PushedAt == nil {
+			return "-"
+		}
+
+		return v.PushedAt.Local().Format(time.DateTime)
+	}},
+	{"Server publications", func(v api.Version) string {
+		refs := make([]string, len(v.ServerPublications))
+		for i, p := range v.ServerPublications {
+			refs[i] = p.Host + "/" + p.Repository + ":" + p.Tag + " (by " + p.ReportedBy + ")"
+		}
+
+		return orDash(safeJoin(refs))
+	}},
 }
 
 func runProjectVersionShow(ctx context.Context, s handle, ref string, args []string, opts showOptions) error {
@@ -515,8 +584,13 @@ func runProjectVersionShow(ctx context.Context, s handle, ref string, args []str
 		return writeJSON(v)
 	}
 
+	fields := versionShowFields
+	if v.SyncState != "" {
+		fields = append(slices.Clone(fields), versionSyncFields...)
+	}
+
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	for _, f := range versionShowFields {
+	for _, f := range fields {
 		fmt.Fprintf(w, "%s:\t%s\n", f.label, f.value(v))
 	}
 
@@ -544,7 +618,7 @@ func runProjectVersionCreate(ctx context.Context, s handle, args []string, opts 
 		return nil
 	}
 
-	from, err := resolveVersion(ctx, s, p, id, *opts.from)
+	from, err := resolveHere(ctx, s, p, id, *opts.from)
 	if err != nil {
 		return err
 	}
@@ -654,7 +728,7 @@ func runProjectVersionTag(ctx context.Context, s handle, ref string, args, add, 
 		return err
 	}
 
-	v, err := resolveVersion(ctx, s, p, id, ref)
+	v, err := resolveHere(ctx, s, p, id, ref)
 	if err != nil {
 		return err
 	}
@@ -789,7 +863,7 @@ func runProjectTags(ctx context.Context, s handle, args []string, outputJSON boo
 	fmt.Fprintln(w, "TAG\tVERSION\tDESCRIPTION")
 
 	for _, t := range out.Tags {
-		fmt.Fprintf(w, "%s\t%s\t%s\n", t.Name, local.ShortID(t.VersionID), orDash(oneLine(descriptions[t.VersionID])))
+		fmt.Fprintf(w, "%s\t%s\t%s\n", terminalSafe(t.Name), local.ShortID(t.VersionID), orDash(terminalSafe(oneLine(descriptions[t.VersionID]))))
 	}
 
 	if err := w.Flush(); err != nil {

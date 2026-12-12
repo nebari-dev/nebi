@@ -139,6 +139,26 @@ var codeErrors = map[string][]error{
 	api.CodeSignInDenied:           {sdkserver.ErrSignInDenied},
 	api.CodeSignInExpired:          {sdkserver.ErrSignInExpired},
 	api.CodeSignInApproved:         {sdkserver.ErrSignInApproved},
+
+	// Syncing a project with the server, and deleting a version: the
+	// routes of syncs_client.go, and the codes of their failed jobs.
+	api.CodeNotLinked:         {sdkserver.ErrNotLinked},
+	api.CodeNotLatest:         {sdkserver.ErrNotLatest},
+	api.CodeDiverged:          {sdkserver.ErrDiverged},
+	api.CodeTagConflict:       {sdkserver.ErrTagConflict},
+	api.CodeNothingToPush:     {sdkserver.ErrNothingToPush},
+	api.CodeNothingToRebase:   {sdkserver.ErrNothingToRebase},
+	api.CodeVersionInstalled:  {local.ErrVersionInstalled},
+	api.CodeVersionRejected:   {sdkserver.ErrVersionRejected, local.ErrVersionIDMismatch},
+	api.CodeServerNameTaken:   {sdkserver.ErrServerNameTaken},
+	api.CodeServerProjectGone: {sdkserver.ErrServerProjectGone},
+	api.CodeServerDenied:      {sdkserver.ErrForbidden},
+	api.CodeVersionServerOnly: {sdkserver.ErrVersionServerOnly},
+	api.CodeConcurrentChange:  {sdkserver.ErrConcurrentChange, local.ErrTagChanged, local.ErrBaseNotLatest, local.ErrRebaseMismatch},
+	api.CodeVersionOnServer:   {local.ErrVersionOnServer},
+	api.CodeVersionPublished:  {local.ErrVersionPublished},
+	api.CodeVersionNotHead:    {local.ErrVersionNotHead},
+	api.CodeOnlyVersion:       {local.ErrOnlyVersion},
 }
 
 // Is reports whether target is a runner or SDK error for e's code.

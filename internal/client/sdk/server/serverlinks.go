@@ -62,7 +62,7 @@ type LinkDetails struct {
 // the connection are read again. When a link was added, removed or
 // replaced, or the connection changed, in between, the whole read is done
 // again, up to three times, and then ListLinks fails with an error that
-// says to read the links again. So the answer is the project's links as
+// says to read the links again and is an ErrConcurrentChange. So the answer is the project's links as
 // both reads found them, every one of them, and only those; the active
 // link is the one whose sync state was computed, and its Link and
 // ServerVersions are what that state was computed from.
@@ -79,8 +79,9 @@ func (s *Service) ListLinks(ctx context.Context, projectID uuid.UUID) ([]LinkDet
 }
 
 // errLinksChanged: a project's links, or the connection, changed while
-// ListLinks read them.
-var errLinksChanged = errors.New("the project's server links or the server connection changed while they were read")
+// ListLinks read them. It is an ErrConcurrentChange, so the client API
+// answers it as one.
+var errLinksChanged error = concurrentError("the project's server links or the server connection changed while they were read")
 
 // linksRead is what one transaction of ListLinks reads.
 type linksRead struct {

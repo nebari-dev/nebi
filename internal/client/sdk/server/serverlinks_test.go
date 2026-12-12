@@ -1037,8 +1037,8 @@ func TestListLinksKeepChanging(t *testing.T) {
 			return err
 		})
 	})
-	if _, err := h.svc.ListLinks(ctxT(t), p.ID); !errors.Is(err, errLinksChanged) || !strings.Contains(err.Error(), "list them again") {
-		t.Fatalf("ListLinks = %v, want errLinksChanged", err)
+	if _, err := h.svc.ListLinks(ctxT(t), p.ID); !errors.Is(err, errLinksChanged) || !errors.Is(err, ErrConcurrentChange) || !strings.Contains(err.Error(), "list them again") {
+		t.Fatalf("ListLinks = %v, want errLinksChanged, an ErrConcurrentChange", err)
 	}
 	if ran.Load() != 3 {
 		t.Fatalf("the links changed %d times, want 3", ran.Load())

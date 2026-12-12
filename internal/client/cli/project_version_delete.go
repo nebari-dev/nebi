@@ -63,50 +63,18 @@ func runProjectVersionDelete(c *syncSession, ref string, args []string, forget b
 		return err
 	}
 
-	// The question is asked only when the publications are all that keeps
-	// the version: a version on the server, the installed one or one that
-	// is not the latest is refused first, so nothing is unpublished for a
-	// delete that then fails.
-	latest := p.LatestVersionID != nil && *p.LatestVersionID == v.ID
-	if !forget && latest && !v.Installed && v.SyncState != api.SyncOnServer && c.terminal() {
-		pubs, err := c.s.ListPublications(c.ctx, id)
-		if err != nil {
-			return err
-		}
-
-		var published []api.Publication
-
-		for _, pub := range pubs {
-			if pub.VersionID == v.ID && pub.Status == "published" {
-				published = append(published, pub)
-			}
-		}
-
-		if len(published) > 0 {
-			if err := c.release(); err != nil {
-				return err
-			}
-
-			unpublish := c.ask.ask(fmt.Sprintf("Version %s is published: %s. Unpublish it from its registries first? "+
-				"No keeps what was published in the registries and forgets the publications", local.ShortID(v.ID), publishedText(published)))
-
-			if err := c.open(); err != nil {
-				return err
-			}
-
-			if unpublish {
-				for _, pub := range published {
-					if err := unpublishFirst(c, pub); err != nil {
-						return err
-					}
-				}
-			}
-
-			forget = true
-		}
+	// The delete runs first without forgetting the publications: the SDK
+	// refuses for a publication only when nothing else refuses the delete,
+	// so the question comes only then, and nothing is unpublished for a
+	// delete that would fail anyway.
+	err = c.s.DeleteVersion(c.ctx, id, v.ID, forget)
+	if code, _ := errorCode(err); code == api.CodeVersionPublished && c.terminal() {
+		err = askAndDelete(c, id, []string{v.ID}, func(forget bool) error {
+			return c.s.DeleteVersion(c.ctx, id, v.ID, forget)
+		})
 	}
 
-	if err := c.s.DeleteVersion(c.ctx, id, v.ID, forget); err != nil {
+	if err != nil {
 		if errors.Is(err, local.ErrVersionOnServer) {
 			return &syncError{err: err, msg: fmt.Sprintf("version %s is on the server, and only a version that is not can be deleted here: the next pull would bring it back", local.ShortID(v.ID))}
 		}

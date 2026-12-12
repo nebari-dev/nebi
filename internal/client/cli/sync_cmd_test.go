@@ -640,7 +640,7 @@ func checkStory(t *testing.T, r map[string]commandResult) {
 	want("delete published forget", 0, "Deleted version <version> of project demo")
 	want("discard installed", 1, "pull failed: unpushed version <version> is installed; uninstall it first with 'nebi project uninstall demo'")
 	want("discard no terminal", 1, "refusing to discard 1 version of project demo without confirmation")
-	want("discard published", 1, "pull failed: unpushed versions are published: version <version> at <registry-host>/bob/demo:", "--forget-publications")
+	want("discard published", 1, "pull failed: version <version> is published to <registry-host>/bob/demo:", "--forget-publications")
 	want("discard asked no", 0, "These versions are not on the server", "Added scipy", "Aborted.")
 	want("discard forced", 0, "Discarded 1 version and pulled 1 version of project demo; the latest version is <version>")
 	want("bob in sync", 0, "in sync")

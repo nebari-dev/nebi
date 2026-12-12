@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"strings"
 	"testing"
@@ -171,6 +172,155 @@ func TestDiscardSaysWhatTheJobDid(t *testing.T) {
 			"pull", "demo", "--discard-unpushed", "--forget-publications")
 		if r.exit != 0 || !strings.Contains(r.stderr, "Discarded 1 version and pulled 2 versions of project demo") {
 			t.Fatalf("discard: %+v", r)
+		}
+	})
+}
+
+// publications returns demo's publications on m.
+func (k *syncKit) publications(m *kitMachine) []api.Publication {
+	k.t.Helper()
+
+	k.use(m)
+
+	stdout, printed, err := runCLI(k.t, "project", "publications", "demo", "--json")
+	if err != nil {
+		k.t.Fatalf("project publications: %v\n%s", err, printed)
+	}
+
+	var list api.PublicationList
+	if err := json.Unmarshal([]byte(stdout), &list); err != nil {
+		k.t.Fatalf("project publications --json: %v\n%s", err, stdout)
+	}
+
+	return list.Publications
+}
+
+// inRegistry reports whether the registry still has what pub published.
+func (k *syncKit) inRegistry(pub api.Publication) bool {
+	k.t.Helper()
+
+	return manifestExists(k.t, k.registry, pub.Repository, pub.Digest)
+}
+
+// publishLatest publishes demo's latest version on m to its registry reg
+// and returns the publication.
+func (k *syncKit) publishLatest(m *kitMachine) api.Publication {
+	k.t.Helper()
+
+	k.mustRunOn(m, []string{"publish", "demo", "--registry", "reg"})
+
+	pubs := k.publications(m)
+	for _, pub := range pubs {
+		if pub.Status == "published" && k.inRegistry(pub) {
+			return pub
+		}
+	}
+
+	k.t.Fatalf("no publication in the registry: %+v", pubs)
+
+	return api.Publication{}
+}
+
+// TestRefusedDeleteUnpublishesNothing: a delete that is refused for
+// another reason than its publications unpublishes nothing, whatever the
+// answer would have been: the question is never asked.
+func TestRefusedDeleteUnpublishesNothing(t *testing.T) {
+	eachPath(t, func(t *testing.T, k *syncKit) {
+		a := k.machine("a", "alice")
+		k.mustRunOn(a,
+			[]string{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"},
+			[]string{"registry", "add", "--name", "reg", "--url", k.registry + "/team"},
+		)
+
+		// The project's only version.
+		only := k.publishLatest(a)
+
+		r := k.run(a, true, "y\n", "project", "version", "delete", "latest", "demo")
+		if r.exit != 1 || !strings.Contains(r.err, "only version") || strings.Contains(r.stderr, "Unpublish") || !k.inRegistry(only) {
+			t.Fatalf("delete of the only version: %+v", r)
+		}
+
+		// A version on the server of a link that is not to the connected
+		// server.
+		k.mustRunOn(a,
+			[]string{"push", "demo"},
+			[]string{"project", "version", "create", "demo", "--from", "latest", "--manifest", k.manifest("numpy", "python >=3.12", "numpy >=2"), "-m", "numpy"},
+			[]string{"push", "demo"},
+		)
+		pushed := k.publishLatest(a)
+		k.mustRunOn(a, []string{"server", "disconnect", "--force"})
+
+		r = k.run(a, true, "y\n", "project", "version", "delete", "latest", "demo")
+		if r.exit != 1 || !strings.Contains(r.err, "is on the server") || strings.Contains(r.stderr, "Unpublish") || !k.inRegistry(pushed) {
+			t.Fatalf("delete of a version on the server: %+v", r)
+		}
+	})
+}
+
+// TestDeleteAsksAboutPublications: deleting a published version on a
+// terminal asks whether to unpublish it first: a yes deletes it from the
+// registry and then deletes the version, a no deletes the version and
+// leaves the registry's copy.
+func TestDeleteAsksAboutPublications(t *testing.T) {
+	eachPath(t, func(t *testing.T, k *syncKit) {
+		a := k.machine("a", "alice")
+		numpy := k.manifest("numpy", "python >=3.12", "numpy >=2")
+		k.mustRunOn(a,
+			[]string{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"},
+			[]string{"registry", "add", "--name", "reg", "--url", k.registry + "/team"},
+			[]string{"project", "version", "create", "demo", "--from", "latest", "--manifest", numpy, "-m", "kept in the registry"},
+		)
+
+		kept := k.publishLatest(a)
+
+		r := k.run(a, true, "n\n", "project", "version", "delete", "latest", "demo")
+		if r.exit != 0 || !strings.Contains(r.stderr, "Unpublish it from its registries first?") || strings.Contains(r.stderr, "Unpublishing") ||
+			!strings.Contains(r.stderr, "Deleted version") || !k.inRegistry(kept) || len(k.publications(a)) != 0 {
+			t.Fatalf("delete, answered no: %+v", r)
+		}
+
+		k.mustRunOn(a, []string{"project", "version", "create", "demo", "--from", "latest", "--manifest", numpy, "-m", "unpublished"})
+		gone := k.publishLatest(a)
+
+		r = k.run(a, true, "y\n", "project", "version", "delete", "latest", "demo")
+		if r.exit != 0 || !strings.Contains(r.stderr, "Unpublishing") || !strings.Contains(r.stderr, "Deleted version") ||
+			k.inRegistry(gone) || len(k.publications(a)) != 0 {
+			t.Fatalf("delete, answered yes: %+v", r)
+		}
+	})
+}
+
+// TestDiscardAsksAboutPublications: 'nebi pull --discard-unpushed' of a
+// published version asks whether to unpublish it first, once the reset is
+// refused for that alone: a yes deletes it from the registry, a no leaves
+// the registry's copy, and both discard the version.
+func TestDiscardAsksAboutPublications(t *testing.T) {
+	eachPath(t, func(t *testing.T, k *syncKit) {
+		a := k.machine("a", "alice")
+		numpy := k.manifest("numpy", "python >=3.12", "numpy >=2")
+		k.mustRunOn(a,
+			[]string{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"},
+			[]string{"push", "demo"},
+			[]string{"registry", "add", "--name", "reg", "--url", k.registry + "/team"},
+			[]string{"project", "version", "create", "demo", "--from", "latest", "--manifest", numpy, "-m", "kept in the registry"},
+		)
+
+		kept := k.publishLatest(a)
+
+		r := k.run(a, true, "y\nn\n", "pull", "demo", "--discard-unpushed")
+		if r.exit != 0 || !strings.Contains(r.stderr, "Unpublish it from its registries first?") || strings.Contains(r.stderr, "Unpublishing") ||
+			!strings.Contains(r.stderr, "Discarded 1 version") || !k.inRegistry(kept) || len(k.publications(a)) != 0 {
+			t.Fatalf("discard, answered no: %+v", r)
+		}
+
+		k.mustRunOn(a, []string{"project", "version", "create", "demo", "--from", "latest", "--manifest", numpy, "-m", "unpublished"})
+		gone := k.publishLatest(a)
+
+		// --force skips the confirmation, not the question.
+		r = k.run(a, true, "y\n", "pull", "demo", "--discard-unpushed", "--force")
+		if r.exit != 0 || !strings.Contains(r.stderr, "Unpublishing") || !strings.Contains(r.stderr, "Discarded 1 version") ||
+			k.inRegistry(gone) || len(k.publications(a)) != 0 {
+			t.Fatalf("discard, answered yes: %+v", r)
 		}
 	})
 }

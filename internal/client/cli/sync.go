@@ -628,7 +628,7 @@ func runPull(c *syncSession, args []string, opts pullOptions) error {
 	}
 
 	if opts.discard {
-		return runDiscard(c, p, id, before, opts)
+		return runDiscard(c, p, id, opts)
 	}
 
 	if before.State == api.StateDiverged {
@@ -727,7 +727,7 @@ func divergedError(ps api.ProjectSync) error {
 
 // runDiscard is 'nebi pull --discard-unpushed': it deletes the unpushed
 // versions and pulls the server's, after the confirmations.
-func runDiscard(c *syncSession, p api.ProjectSummary, id uuid.UUID, ps api.ProjectSync, opts pullOptions) error {
+func runDiscard(c *syncSession, p api.ProjectSummary, id uuid.UUID, opts pullOptions) error {
 	list, err := c.s.ListVersions(c.ctx, id)
 	if err != nil {
 		return err
@@ -746,19 +746,6 @@ func runDiscard(c *syncSession, p api.ProjectSummary, id uuid.UUID, ps api.Proje
 		if v.Installed {
 			return &syncError{err: local.ErrVersionInstalled, msg: fmt.Sprintf("unpushed version %s is installed; uninstall it first with 'nebi project uninstall %s', or install another version",
 				local.ShortID(v.ID), shellWord(p.Name))}
-		}
-	}
-
-	pubs, err := c.s.ListPublications(c.ctx, id)
-	if err != nil {
-		return err
-	}
-
-	var published []api.Publication
-
-	for _, pub := range pubs {
-		if pub.Status == "published" && slices.ContainsFunc(unpushed, func(v api.Version) bool { return v.ID == pub.VersionID }) {
-			published = append(published, pub)
 		}
 	}
 
@@ -785,35 +772,8 @@ func runDiscard(c *syncSession, p api.ProjectSummary, id uuid.UUID, ps api.Proje
 		}
 	}
 
-	forget := opts.forgetPublications
-	unpublish := false
-
-	if len(published) > 0 && !forget {
-		if !c.terminal() {
-			return &syncError{err: local.ErrVersionPublished, msg: fmt.Sprintf("unpushed versions are published: %s; "+
-				"add --forget-publications to discard them anyway, which forgets the publications and leaves what was published in the registries",
-				publishedText(published))}
-		}
-
-		if err := c.release(); err != nil {
-			return err
-		}
-
-		unpublish = c.ask.ask(fmt.Sprintf("Unpushed versions are published: %s. Unpublish them from their registries first? "+
-			"No keeps what was published in the registries and forgets the publications", publishedText(published)))
-		forget = true
-	}
-
 	if err := c.open(); err != nil {
 		return err
-	}
-
-	if unpublish {
-		for _, pub := range published {
-			if err := unpublishFirst(c, pub); err != nil {
-				return err
-			}
-		}
 	}
 
 	// The reset deletes the versions listed here and no other: one recorded
@@ -823,20 +783,38 @@ func runDiscard(c *syncSession, p api.ProjectSummary, id uuid.UUID, ps api.Proje
 		agreed[i] = v.ID
 	}
 
-	job, err := c.s.ResetToServer(c.ctx, id, api.ResetToServerRequest{UnpushedVersionIDs: agreed, ForgetPublications: forget})
+	var final jobs.Job
+
+	reset := func(forget bool) error {
+		job, err := c.s.ResetToServer(c.ctx, id, api.ResetToServerRequest{UnpushedVersionIDs: agreed, ForgetPublications: forget})
+		if err != nil {
+			return err
+		}
+
+		fmt.Fprintf(os.Stderr, "Discarding the unpushed versions of project %s and pulling the server's\n", terminalSafe(p.Name))
+
+		if final, err = finishJob(c, job, opts.json); err != nil {
+			return err
+		}
+
+		if final.Status != jobs.StatusCompleted {
+			return jobFailure("reset", final)
+		}
+
+		return nil
+	}
+
+	// The reset runs first without forgetting the publications: the SDK
+	// refuses for a publication only when nothing else refuses the
+	// delete, so the question comes only then, and nothing is unpublished
+	// for a reset that would fail anyway.
+	err = reset(opts.forgetPublications)
+	if code, _ := errorCode(err); code == api.CodeVersionPublished && c.terminal() {
+		err = askAndDelete(c, id, agreed, reset)
+	}
+
 	if err != nil {
 		return explainSync(err, p.Name)
-	}
-
-	fmt.Fprintf(os.Stderr, "Discarding the unpushed versions of project %s and pulling the server's\n", terminalSafe(p.Name))
-
-	final, err := finishJob(c, job, opts.json)
-	if err != nil {
-		return err
-	}
-
-	if final.Status != jobs.StatusCompleted {
-		return explainSync(jobFailure("reset", final), p.Name)
 	}
 
 	after, err := c.s.GetProject(c.ctx, id)
@@ -857,6 +835,59 @@ func runDiscard(c *syncSession, p api.ProjectSummary, id uuid.UUID, ps api.Proje
 		countVersions(len(did.Deleted)), countVersions(did.Pulled), terminalSafe(p.Name), versionText(after.LatestVersionID))
 
 	return nil
+}
+
+// askAndDelete asks the question of assumption 39 of
+// https://github.com/nebari-dev/nebi/issues/733 about the publications of
+// the versions, once their delete (again) was refused for publications
+// only, and runs it again. On a yes the publications are unpublished and
+// the delete runs again without forgetting publications, so one made
+// while the user was asked refuses it rather than being forgotten unseen.
+// On a no the delete runs again forgetting them: the registries keep what
+// was published.
+func askAndDelete(c *syncSession, id uuid.UUID, versionIDs []string, again func(forget bool) error) error {
+	pubs, err := c.s.ListPublications(c.ctx, id)
+	if err != nil {
+		return err
+	}
+
+	var published []api.Publication
+
+	versions := map[string]bool{}
+
+	for _, pub := range pubs {
+		if pub.Status != "failed" && slices.Contains(versionIDs, pub.VersionID) {
+			published = append(published, pub)
+			versions[pub.VersionID] = true
+		}
+	}
+
+	if err := c.release(); err != nil {
+		return err
+	}
+
+	question := fmt.Sprintf("Unpushed versions are published: %s. Unpublish them from their registries first? ", publishedText(published))
+	if len(versions) == 1 {
+		question = fmt.Sprintf("Version %s is published: %s. Unpublish it from its registries first? ", local.ShortID(published[0].VersionID), publishedText(published))
+	}
+
+	unpublish := c.ask.ask(question + "No keeps what was published in the registries and forgets the publications")
+
+	if err := c.open(); err != nil {
+		return err
+	}
+
+	if !unpublish {
+		return again(true)
+	}
+
+	for _, pub := range published {
+		if err := unpublishFirst(c, pub); err != nil {
+			return err
+		}
+	}
+
+	return again(false)
 }
 
 // publishedText lists publications by version and reference.

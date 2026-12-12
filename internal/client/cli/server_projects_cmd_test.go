@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -800,5 +801,106 @@ func TestResolveServerProject(t *testing.T) {
 				t.Errorf("%d refreshes, want %d", tc.h.refreshes, tc.refreshes)
 			}
 		})
+	}
+}
+
+// spHostileBody is an error body whose code and message hold terminal
+// controls: a set title, a bell and a clear screen.
+const spHostileBody = `{"error":{"code":"x\u001b]0;PWNED\u0007\u001b[2J","message":"\u001b[2Jhostile message"}}`
+
+// TestServerProjectsHostileErrors: a server, or a proxy, that answers with
+// an error whose code and message hold terminal controls does not get them
+// printed, by the commands or in an import job's error, in process and
+// routed.
+func TestServerProjectsHostileErrors(t *testing.T) {
+	var proxies []*spProxy
+
+	newServer := func(t *testing.T) *spServer {
+		s := spScriptServer(t)
+		proxies = append(proxies, newSPProxy(t, s))
+
+		return s
+	}
+
+	proxyURL := func(i int) string { return proxies[i].srv.URL }
+	hostile := func(path string) func(*spServer) {
+		return func(*spServer) { proxies[len(proxies)-1].answer(path, http.StatusTeapot, spHostileBody) }
+	}
+
+	steps := []spStep{
+		{stdin: "{token}\n", args: []string{"server", "connect", "{proxy}", "--token-stdin"}},
+		/* 1 */ {args: []string{"server", "project", "show", "{id:demo}"}, before: hostile("/projects")},
+		/* 2 */ cmd("server", "project", "list", "--refresh"),
+		/* 3 */ cmd("import", "--from-server", "{id:demo}"),
+		// Only the versions: the project is read, and the import job fails.
+		/* 4 */ {args: []string{"import", "--from-server", "{id:demo}", "--name", "x"}, before: hostile("/versions")},
+		/* 5 */ cmd("project", "show", "x"),
+	}
+
+	none := newStandIn(t, apigen.AuthTypeNone)
+
+	var results [2][]commandResult
+
+	for i, p := range serverPaths {
+		r := spRun{s: newServer(t), none: none.URL(), path: t.TempDir(), random: uuid.NewString()}
+		r.dataDir = setupServerPath(t, p.routed)
+
+		filled := make([]spStep, len(steps))
+		for j, st := range steps {
+			filled[j] = st
+			filled[j].args = make([]string, len(st.args))
+			for k, a := range st.args {
+				filled[j].args[k] = strings.ReplaceAll(a, "{proxy}", proxyURL(i))
+			}
+		}
+
+		normalize := r.normalize()
+		host := strings.TrimPrefix(proxyURL(i), "http://")
+		for _, res := range r.run(t, filled) {
+			res.stdout = strings.ReplaceAll(strings.ReplaceAll(res.stdout, proxyURL(i), "<proxy>"), host, "<proxy-host>")
+			res.stderr = strings.ReplaceAll(strings.ReplaceAll(res.stderr, proxyURL(i), "<proxy>"), host, "<proxy-host>")
+			res.err = strings.ReplaceAll(strings.ReplaceAll(normalize(res.err), proxyURL(i), "<proxy>"), host, "<proxy-host>")
+			results[i] = append(results[i], res)
+		}
+	}
+
+	for i := range steps {
+		if results[0][i] != results[1][i] {
+			t.Errorf("step %d %v differs:\nin process: %+v\nrouted:     %+v", i, steps[i].args, results[0][i], results[1][i])
+		}
+
+		for _, res := range results {
+			out := res[i].stdout + res[i].stderr + res[i].err
+			if strings.ContainsAny(out, "\x1b\x07") || strings.Contains(out, "hostile message") || strings.Contains(out, "PWNED") {
+				t.Errorf("step %d %v printed the server's error: %q", i, steps[i].args, out)
+			}
+		}
+	}
+
+	wantSteps(t, steps, results[1], map[int][]string{
+		1: {"<proxy-host> answered 418"},
+		2: {"<proxy-host> answered 418"},
+		3: {"<proxy-host> answered 418"},
+		4: {"import job failed", "<proxy-host> answered 418", "no project was created"},
+		5: {"not found"},
+	}, map[int]string{1: "418", 2: "418", 3: "418", 4: "import job failed", 5: "not found"})
+}
+
+// TestEscapeError: an escaped error's text holds no terminal control, and
+// errors.Is and errors.As see what it wraps.
+func TestEscapeError(t *testing.T) {
+	exit := &ExitError{Code: 3, Err: errors.New("x\x1b[2J")}
+	err := escapeError(fmt.Errorf("job: %w: %w", sdkserver.ErrForbidden, exit))
+
+	if strings.ContainsAny(err.Error(), "\x1b") || !strings.Contains(err.Error(), `x\x1b[2J`) {
+		t.Errorf("text %q", err.Error())
+	}
+
+	if !errors.Is(err, sdkserver.ErrForbidden) || exitCode(err) != 3 {
+		t.Errorf("escapeError hides what it wraps: %v", err)
+	}
+
+	if escapeError(nil) != nil {
+		t.Error("escapeError(nil) is not nil")
 	}
 }

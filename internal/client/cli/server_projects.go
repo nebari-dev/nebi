@@ -95,9 +95,9 @@ Examples:
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
 
-			return withHandle(cmd, "server project list", func(ctx context.Context, s handle) error {
+			return escapeError(withHandle(cmd, "server project list", func(ctx context.Context, s handle) error {
 				return runServerProjectList(ctx, s, search, refresh, outputJSON)
-			})
+			}))
 		},
 	}
 
@@ -129,9 +129,9 @@ Examples:
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
 
-			return withHandle(cmd, "server project show", func(ctx context.Context, s handle) error {
+			return escapeError(withHandle(cmd, "server project show", func(ctx context.Context, s handle) error {
 				return runServerProjectShow(ctx, s, args[0], outputJSON)
-			})
+			}))
 		},
 	}
 
@@ -180,9 +180,9 @@ Examples:
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
 
-			return withHandle(cmd, "server link list", func(ctx context.Context, s handle) error {
+			return escapeError(withHandle(cmd, "server link list", func(ctx context.Context, s handle) error {
 				return runServerLinkList(ctx, s, args[0], outputJSON)
-			})
+			}))
 		},
 	}
 
@@ -222,7 +222,7 @@ Examples:
 			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
 
 			if err := runServerLinkRemove(cmd.Context(), cmd.InOrStdin(), args[0], server, force); err != nil {
-				return fmt.Errorf("server link remove failed: %w", err)
+				return escapeError(fmt.Errorf("server link remove failed: %w", err))
 			}
 
 			return nil
@@ -778,4 +778,22 @@ func clip(s string, n int) string {
 	r := []rune(s)
 
 	return string(r[:n-3]) + "..."
+}
+
+// escapedError is an error whose text is escaped (terminalSafe), so text a
+// server sent, in an error of the SDK or in a job's error, cannot reach a
+// terminal as a control. errors.Is and errors.As see the error it wraps.
+type escapedError struct{ err error }
+
+func (e escapedError) Error() string { return terminalSafe(e.err.Error()) }
+func (e escapedError) Unwrap() error { return e.err }
+
+// escapeError is err escaped, or nil. The commands that read from a server
+// return their errors through it.
+func escapeError(err error) error {
+	if err == nil {
+		return nil
+	}
+
+	return escapedError{err: err}
 }

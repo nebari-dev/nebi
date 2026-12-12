@@ -3,8 +3,12 @@ package cli
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -302,4 +306,51 @@ func (m *spMachine) push(p *local.Project) {
 
 func spManifest(name, python string) string {
 	return "[workspace]\nname = \"" + name + "\"\nchannels = [\"conda-forge\"]\nplatforms = [\"linux-64\"]\n\n[dependencies]\npython = \"" + python + "\"\n"
+}
+
+// spProxy is a proxy in front of the real server that, once told to, answers
+// the requests whose path contains a text with a status and a body of its
+// own, as a hostile server or a proxy could.
+type spProxy struct {
+	srv *httptest.Server
+	// rule is the answer, nil to pass every request on.
+	rule atomic.Pointer[spProxyRule]
+}
+
+type spProxyRule struct {
+	path   string
+	status int
+	body   string
+}
+
+func newSPProxy(t *testing.T, s *spServer) *spProxy {
+	t.Helper()
+
+	target, err := url.Parse(s.URL())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	p := &spProxy{}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	p.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if rule := p.rule.Load(); rule != nil && strings.Contains(r.URL.Path, rule.path) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(rule.status)
+			_, _ = w.Write([]byte(rule.body))
+
+			return
+		}
+
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(p.srv.Close)
+
+	return p
+}
+
+// answer makes the proxy answer requests whose path contains path with
+// status and body.
+func (p *spProxy) answer(path string, status int, body string) {
+	p.rule.Store(&spProxyRule{path: path, status: status, body: body})
 }

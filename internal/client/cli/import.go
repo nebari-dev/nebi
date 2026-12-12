@@ -98,11 +98,11 @@ Examples:
 			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
 
 			if cmd.Flags().Changed("from-server") {
-				return withHandle(cmd, "import", func(ctx context.Context, s handle) error {
+				return escapeError(withHandle(cmd, "import", func(ctx context.Context, s handle) error {
 					return runImportFromServer(ctx, s, fromServer, sdkserver.ImportServerProjectRequest{
 						Name: req.Name, Path: req.Path, Version: version, Install: req.Install,
 					})
-				})
+				}))
 			}
 
 			req.Reference = args[0]

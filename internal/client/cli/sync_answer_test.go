@@ -38,7 +38,7 @@ func (d *duringQuestion) Read(p []byte) (int, error) {
 }
 
 // eachPath runs fn on a new kit in this process and through each
-// machine's app, on SQLite: the real-server story covers Postgres.
+// machine's app, on each database driver of coretest.
 func eachPath(t *testing.T, fn func(t *testing.T, k *syncKit)) {
 	t.Helper()
 
@@ -50,10 +50,6 @@ func eachPath(t *testing.T, fn func(t *testing.T, k *syncKit)) {
 
 		t.Run(name, func(t *testing.T) {
 			coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
-				if d.Options.Driver != "sqlite" {
-					t.Skip("the story test runs on Postgres")
-				}
-
 				fn(t, newSyncKit(t, d, routed))
 			})
 		})

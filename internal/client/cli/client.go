@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/nebari-dev/nebi/internal/artifact"
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
@@ -80,7 +81,7 @@ var codeErrors = map[string][]error{
 	api.CodeNotFound:                 {local.ErrNotFound, registry.ErrNotFound},
 	api.CodeInvalidName:              {local.ErrInvalidName},
 	api.CodeNoPlatform:               {local.ErrNoPlatform},
-	api.CodeInvalidManifest:          {local.ErrInvalidManifest},
+	api.CodeInvalidManifest:          {local.ErrInvalidManifest, artifact.ErrInvalid},
 	api.CodeInvalidTag:               {local.ErrInvalidTag},
 	api.CodeInvalidPath:              {local.ErrInvalidPath},
 	api.CodeNameTaken:                {local.ErrNameTaken, registry.ErrNameTaken},
@@ -114,6 +115,9 @@ var codeErrors = map[string][]error{
 	api.CodeNotPublished:             {registry.ErrNotPublished},
 	api.CodeRegistryRemoved:          {registry.ErrRegistryRemoved},
 	api.CodeUnpublishUnsupported:     {registry.ErrUnpublishUnsupported},
+	api.CodeInvalidLock:              {artifact.ErrInvalidLock},
+	api.CodeUnsupportedLockVersion:   {artifact.ErrUnsupportedLockVersion},
+	api.CodeFilesNotFetched:          {sdkserver.ErrFilesNotFetched},
 
 	api.CodeAmbiguousRegistry: {registry.ErrAmbiguousRegistry},
 	api.CodeReferenceNotFound: {registry.ErrReferenceNotFound},

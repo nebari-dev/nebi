@@ -20,8 +20,8 @@ import (
 func newProjectVersionCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "version",
-		Short: "List, show, create and tag the versions of a project",
-		Long: `List, show, create and tag the versions of a project.
+		Short: "List, show, create, tag and download the versions of a project",
+		Long: `List, show, create, tag and download the versions of a project.
 
 A version is an immutable snapshot of a project's pixi.toml and pixi.lock. The
 versions of a project are one chain: every new version is recorded on the
@@ -36,6 +36,7 @@ characters of a version ID.`,
 	cmd.AddCommand(newProjectVersionShowCmd())
 	cmd.AddCommand(newProjectVersionCreateCmd())
 	cmd.AddCommand(newProjectVersionTagCmd())
+	cmd.AddCommand(newProjectVersionDownloadCmd())
 
 	return cmd
 }
@@ -76,63 +77,106 @@ Examples:
 	return cmd
 }
 
-// showMode is what 'nebi project version show' prints. A later flag, such
-// as one that prints the resolved packages, adds a mode.
+// showMode is what 'nebi project version show' prints.
 type showMode int
 
 const (
 	showDetails showMode = iota
-	showJSON
 	showManifest
 	showLock
+	showSpec
+	showPackages
 )
 
+// showOptions are the flags of 'nebi project version show'. json prints
+// the API's body of the details, the specification or the packages.
+type showOptions struct {
+	mode     showMode
+	json     bool
+	platform string
+}
+
+// errPlatformNeedsPackages: --platform was given without --packages.
+var errPlatformNeedsPackages = errors.New("--platform needs --packages")
+
 func newProjectVersionShowCmd() *cobra.Command {
-	var outputJSON, manifest, lock bool
+	var (
+		opts                           showOptions
+		manifest, lock, spec, packages bool
+	)
 
 	cmd := &cobra.Command{
 		Use:   "show <version> [project]",
-		Short: "Show a version of a project, or its pixi.toml or pixi.lock",
+		Short: "Show a version of a project, its environment, packages, pixi.toml or pixi.lock",
 		Long: `Show a version of a project: its full ID, description, tags, the version it is
 recorded on, how it came to this machine, its author, when it was created,
-whether it is installed and its content hash. --manifest prints its pixi.toml
-and --lock its pixi.lock, as they were recorded, instead. Without a project,
-the project whose directory holds the current directory is used.
+whether it is installed and its content hash. Without a project, the project
+whose directory holds the current directory is used.
 
-<version> is latest, a tag, a full version ID or a unique prefix of one.
+Instead of the version itself:
+  --spec       prints its environment specification, read from its pixi.toml:
+               the platforms, the channels and the requested packages of the
+               default feature, and the tables it does not show.
+  --packages   prints the packages its pixi.lock resolved, for each environment
+               and platform, with their download sizes; --platform keeps one
+               platform. A size pixi.lock does not record (PyPI packages
+               usually have none) is shown as -, and the total is then a lower
+               bound. Nothing is solved or downloaded.
+  --manifest   prints its pixi.toml, as it was recorded.
+  --lock       prints its pixi.lock, as it was recorded.
+--json prints the version, the specification or the packages as JSON.
+
+<version> is latest, a tag, a full version ID or a unique prefix of one. On a
+project linked to the connected server it can also be a version that is only
+on the server, named by its ID, a prefix or a server tag: --spec and
+--packages read it from this machine's copy of the server's line, which a
+refresh keeps, and make no server call.
 
 Usage:
   nebi project version show <version> [project] [--json | --manifest | --lock]
+  nebi project version show <version> [project] --spec [--json]
+  nebi project version show <version> [project] --packages [--platform <platform>] [--json]
 
 Examples:
   nebi project version show latest                  # The latest version of the project in this directory
   nebi project version show v1 myproject            # The version of myproject tagged v1
   nebi project version show 9f2c1e7 myproject --json
-  nebi project version show v1 myproject --manifest > pixi.toml`,
+  nebi project version show v1 myproject --manifest > pixi.toml
+  nebi project version show latest myproject --spec
+  nebi project version show latest myproject --packages --platform linux-64`,
 		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if cmd.Flags().Changed("platform") && !packages {
+				return errPlatformNeedsPackages
+			}
+
 			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
 
-			mode := showDetails
 			switch {
-			case outputJSON:
-				mode = showJSON
 			case manifest:
-				mode = showManifest
+				opts.mode = showManifest
 			case lock:
-				mode = showLock
+				opts.mode = showLock
+			case spec:
+				opts.mode = showSpec
+			case packages:
+				opts.mode = showPackages
 			}
 
 			return withHandle(cmd, "project version show", func(ctx context.Context, s handle) error {
-				return runProjectVersionShow(ctx, s, args[0], args[1:], mode)
+				return runProjectVersionShow(ctx, s, args[0], args[1:], opts)
 			})
 		},
 	}
 
 	f := cmd.Flags()
-	f.BoolVar(&outputJSON, "json", false, "Output as JSON")
+	f.BoolVar(&opts.json, "json", false, "Output as JSON")
 	f.BoolVar(&manifest, "manifest", false, "Print the version's pixi.toml")
 	f.BoolVar(&lock, "lock", false, "Print the version's pixi.lock")
+	f.BoolVar(&spec, "spec", false, "Print the version's environment specification")
+	f.BoolVar(&packages, "packages", false, "Print the packages the version's pixi.lock resolved")
+	f.StringVar(&opts.platform, "platform", "", "With --packages, only this platform, such as linux-64")
+	cmd.MarkFlagsMutuallyExclusive("manifest", "lock", "spec", "packages")
 	cmd.MarkFlagsMutuallyExclusive("json", "manifest", "lock")
 
 	return cmd
@@ -428,13 +472,17 @@ var versionShowFields = []versionField{
 	{"Content hash", func(v api.Version) string { return v.ContentHash }},
 }
 
-func runProjectVersionShow(ctx context.Context, s handle, ref string, args []string, mode showMode) error {
+func runProjectVersionShow(ctx context.Context, s handle, ref string, args []string, opts showOptions) error {
 	p, id, err := projectArg(ctx, s, args)
 	if err != nil {
 		return err
 	}
 
-	switch mode {
+	switch mode := opts.mode; mode {
+	case showSpec:
+		return showVersionSpec(ctx, s, p, id, ref, opts.json)
+	case showPackages:
+		return showVersionPackages(ctx, s, p, id, ref, opts.platform, opts.json)
 	case showManifest, showLock:
 		if err := checkVersionRef(p, ref); err != nil {
 			return err
@@ -463,7 +511,7 @@ func runProjectVersionShow(ctx context.Context, s handle, ref string, args []str
 	}
 
 	// --json prints the body of GET /projects/{id}/versions/{version}.
-	if mode == showJSON {
+	if opts.json {
 		return writeJSON(v)
 	}
 

@@ -179,7 +179,9 @@ func visibleProjects(db *gorm.DB, caller Caller, req PageRequest) (Page[VisibleP
 		if err != nil {
 			return Page[VisibleProject]{}, q.invalidCursor()
 		}
-		query = query.Where("("+name+" > ? OR ("+name+" = ? AND "+id+" > ?))", q.after[0], q.after[0], afterID.String())
+		// A row comparison, which an index on the columns in order
+		// answers as a range (see postgresIndexes).
+		query = query.Where("("+name+", "+id+") > (?, ?)", q.after[0], afterID.String())
 	}
 	var rows []visibleRow
 	if err := query.Order(name + ", " + id).Limit(q.limit + 1).Scan(&rows).Error; err != nil {
@@ -197,7 +199,8 @@ func visibleProjects(db *gorm.DB, caller Caller, req PageRequest) (Page[VisibleP
 // byteSort is the text column as an expression that sorts and compares
 // byte by byte, as Go compares strings, on both drivers. SQLite does so
 // already; Postgres would use the database's collation. A keyed read
-// compares and orders with the same expression.
+// compares and orders with the same expression, which on Postgres an
+// index of postgresIndexes answers.
 func byteSort(db *gorm.DB, column string) string {
 	if db.Dialector.Name() == string(DriverPostgres) {
 		return column + ` COLLATE "C"`

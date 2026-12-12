@@ -105,7 +105,7 @@ func (s *Service) ListPublications(ctx context.Context, caller Caller, projectID
 	query := publicationQuery(db).Where("project_publications.project_id = ?", projectID)
 	if q.after != nil {
 		h, r, t := q.after[0], q.after[1], q.after[2]
-		query = query.Where("("+host+" > ? OR ("+host+" = ? AND ("+repo+" > ? OR ("+repo+" = ? AND "+tag+" > ?))))", h, h, r, r, t)
+		query = query.Where("("+host+", "+repo+", "+tag+") > (?, ?, ?)", h, r, t)
 	}
 	rows, err := scanPublications(query.Order(host + ", " + repo + ", " + tag).Limit(q.limit + 1))
 	if err != nil {

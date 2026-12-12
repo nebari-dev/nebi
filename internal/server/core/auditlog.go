@@ -50,7 +50,9 @@ func (s *Service) AuditLog(ctx context.Context, caller Caller, req PageRequest) 
 			return Page[AuditRecord]{}, q.invalidCursor()
 		}
 		at = utcMicro(at)
-		query = query.Where("(audit_entries.at < ? OR (audit_entries.at = ? AND "+id+" < ?))", at, at, afterID.String())
+		// A row comparison, which the index on at answers as a range of
+		// times; an OR of the two cases is a filter on every newer entry.
+		query = query.Where("(audit_entries.at, "+id+") < (?, ?)", at, afterID.String())
 	}
 	var rows []struct {
 		AuditEntry    `gorm:"embedded"`

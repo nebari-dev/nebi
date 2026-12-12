@@ -361,3 +361,43 @@ func TestWriteAuditKeySpellings(t *testing.T) {
 		}
 	})
 }
+
+// TestAuditLogPagingThroughOneTime checks that pages of entries that all
+// share one time read each of them once: the cursor's ID orders them.
+func TestAuditLogPagingThroughOneTime(t *testing.T) {
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		t.Parallel()
+		svc, _ := d.Service(t, core.Options{Now: coretest.NewClock(time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)).Now})
+		want := map[string]bool{}
+		for i := range 20 {
+			id := uuid.NewString()
+			if err := core.WriteAudit(svc, uuid.New(), core.ActionProjectDelete, core.TargetProject, id, fmt.Sprint(i), nil); err != nil {
+				t.Fatal(err)
+			}
+			want[id] = true
+		}
+		seen := map[string]int{}
+		req := core.PageRequest{Limit: ptr(3)}
+		for {
+			p, err := svc.AuditLog(context.Background(), core.Caller{Admin: true}, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range p.Items {
+				seen[r.TargetID]++
+			}
+			if p.NextCursor == "" {
+				break
+			}
+			req.Cursor = p.NextCursor
+		}
+		for id := range want {
+			if seen[id] != 1 {
+				t.Errorf("entry %s read %d times", id, seen[id])
+			}
+		}
+		if len(seen) != len(want) {
+			t.Errorf("read %d entries, want %d", len(seen), len(want))
+		}
+	})
+}

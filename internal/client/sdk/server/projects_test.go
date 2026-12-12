@@ -695,6 +695,25 @@ func TestGetServerProject(t *testing.T) {
 	_, err = h.svc.GetServerProject(ctxT(t), uuid.NewString())
 	mustErr(t, err, ErrServerProjectNotFound)
 
+	// A 404 or a 403 from a proxy is not the server's answer: it is the
+	// *ServerError, and the project stays in the copy.
+	for _, status := range []int{http.StatusNotFound, http.StatusForbidden} {
+		h.ts.answer(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/html")
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte("<html><body>proxy says no</body></html>"))
+		})
+		_, err = h.svc.GetServerProject(ctxT(t), id)
+		h.ts.answer(nil)
+		var se *ServerError
+		if !errors.As(err, &se) || se.Status != status || errors.Is(err, ErrServerProjectNotFound) || errors.Is(err, ErrForbidden) {
+			t.Fatalf("GetServerProject with a proxy's %d = %v", status, err)
+		}
+		if got := names(h.listed("")); !reflect.DeepEqual(got, []string{"demo"}) {
+			t.Fatalf("names after a proxy's %d: %v", status, got)
+		}
+	}
+
 	// An ID that is not a UUID is not looked up.
 	h.net.forbid.Store(true)
 	for _, bad := range []string{"", "demo", "../projects", strings.ToUpper(id) + "x"} {

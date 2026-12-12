@@ -523,10 +523,13 @@ func (s *Service) GetServerProject(ctx context.Context, serverProjectID string) 
 // getProjectError maps the server's refusal of GET /projects/{id}, and
 // removes the project's row from the copy when the server says it does not
 // exist or cannot be viewed. The removal is bookkeeping, as a link's
-// status is: it is written when the caller's context has ended.
+// status is: it is written when the caller's context has ended. As for a
+// link (linkError), only an answer in the server's error shape counts: a
+// 404 or a 403 from a proxy in front of the server says nothing about the
+// project, and is returned as the *ServerError it is.
 func (s *Service) getProjectError(ctx context.Context, c *apiClient, started time.Time, id string, err error) error {
 	var se *ServerError
-	if !errors.As(err, &se) {
+	if !errors.As(err, &se) || !se.fromBody {
 		return err
 	}
 	switch {

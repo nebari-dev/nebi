@@ -172,7 +172,16 @@ var errCopyChanged = errors.New("the copy of the server's line changed during th
 // server's line only grows), and recordTagAgreed, putPublication and
 // removePublication for each tag and record the push or pull sent or
 // brought down. Each of them moves Revision, so a refresh that read the
-// server before it does not commit, and reads again.
+// server before it does not commit, and reads again. Their callers check
+// first in the transaction that the link still exists (requireLink), so
+// they bring back no row of a link that was removed meanwhile.
+//
+// A link goes with its whole copy in one transaction (deleteLink, from
+// Unlink and from the delete of its project through DeleteLinks), which
+// needs no Revision: a writer that comes after finds the link gone through
+// claimCopy or requireLink, which both answer with linkRemoved's error
+// (ErrNotLinked, or local.ErrNotFound when the project went too). Nothing
+// else writes the copy's tables, and nothing writes their rows by hand.
 
 // maxRefreshAttempts bounds the reads of the server one refresh makes when
 // other writers keep changing the copy between its read and its commit.

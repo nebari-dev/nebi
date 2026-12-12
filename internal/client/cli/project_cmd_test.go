@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -21,9 +20,6 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/setup"
 )
-
-// versionIDPattern is a whole version ID: a SHA-256 in hex.
-var versionIDPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // setupCLI points the commands at a data directory and a projects
 // directory of the test's own, and replaces pixi with fakePixi (see

@@ -162,7 +162,7 @@ func TestServerCommandsRouted(t *testing.T) {
 		0:  "Not connected to a server",
 		2:  "Not connected to a server",
 		7:  "Connected to <none>, which has authentication disabled",
-		11: "Replaced the connection to <none>. Connect to it again to use it.\nConnected to <oidc> with the access token, signed in as alice@example.com",
+		11: "Replaced the connection to <none>. No local project is linked to a project on it.\nConnected to <oidc> with the access token, signed in as alice@example.com",
 		18: "Disconnected from <oidc>. Local projects and their versions stay on this machine.",
 		19: "Not connected to a server",
 	} {

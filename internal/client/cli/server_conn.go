@@ -15,9 +15,8 @@ import (
 // API (server_owner.go), which then holds the connection, its tokens and a
 // pending sign-in. Both return the client API's types and the SDK's errors.
 //
-// The server project list and a project's server links are later parts of
-// that issue: they add interfaces of their own next to this one, embedded
-// in handle, and their commands under 'nebi server' (see newServerCmd).
+// The server project list, the import from a server and a project's
+// server links are serverProjects (server_projects.go).
 type serverConnection interface {
 	// ProbeServer asks the server at url how it authenticates. It stores
 	// nothing.

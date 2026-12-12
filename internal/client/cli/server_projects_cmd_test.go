@@ -1,0 +1,564 @@
+package cli
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/nebari-dev/nebi/internal/client/api"
+	"github.com/nebari-dev/nebi/internal/client/jobs"
+	"github.com/nebari-dev/nebi/internal/client/sdk/local"
+	sdkserver "github.com/nebari-dev/nebi/internal/client/sdk/server"
+	"github.com/nebari-dev/nebi/internal/client/setup"
+	"github.com/nebari-dev/nebi/internal/server/api/apigen"
+	"github.com/nebari-dev/nebi/internal/server/core"
+)
+
+// spStep is one command of a script of server project commands. Its stdin
+// and args may hold placeholders that spRun fills for the run: {server}
+// and {none}, the URLs of the real server and of a stand-in with
+// authentication disabled; {token}, alice's token; {id:<name>}, a server
+// project's ID; {v:<name>:<i>} and {p:<name>:<i>}, the ID and an
+// eight-character prefix of the i-th version of a server project's line;
+// {random}, a UUID no project has; {path}, a directory of the run. before,
+// when set, runs first, as a change on the server.
+type spStep struct {
+	stdin  string
+	args   []string
+	before func(s *spServer)
+}
+
+// spRun is one run of a script: a server and a data directory of its own.
+type spRun struct {
+	s       *spServer
+	none    string
+	path    string
+	random  string
+	dataDir string
+}
+
+// fill replaces the placeholders in v.
+func (r spRun) fill(v string) string {
+	repl := []string{"{server}", r.s.URL(), "{none}", r.none, "{token}", r.s.aliceToken, "{random}", r.random, "{path}", r.path}
+	for name, id := range r.s.ids {
+		repl = append(repl, "{id:"+name+"}", id)
+	}
+
+	for name, line := range r.s.versions {
+		for i, id := range line {
+			repl = append(repl, fmt.Sprintf("{v:%s:%d}", name, i), id, fmt.Sprintf("{p:%s:%d}", name, i), id[:8])
+		}
+	}
+
+	return strings.NewReplacer(repl...).Replace(v)
+}
+
+// normalize replaces what differs between two runs.
+func (r spRun) normalize() func(string) string {
+	return serverNormalizer(r.dataDir, map[string]string{
+		r.s.URL(): "<server>", r.s.host(): "<server-host>", r.none: "<none>", strings.TrimPrefix(r.none, "http://"): "<none-host>",
+		r.path: "<path>",
+	})
+}
+
+// run runs the steps and returns what each printed, its error and its exit
+// code, normalized.
+func (r spRun) run(t *testing.T, steps []spStep) []commandResult {
+	t.Helper()
+
+	normalize := r.normalize()
+	out := make([]commandResult, len(steps))
+
+	for i, step := range steps {
+		if step.before != nil {
+			step.before(r.s)
+		}
+
+		args := make([]string, len(step.args))
+		for j, a := range step.args {
+			args[j] = r.fill(a)
+		}
+
+		stdout, stderr, _, err := runCLIFull(t, t.Context(), strings.NewReader(r.fill(step.stdin)), args...)
+
+		res := commandResult{stdout: normalize(stdout), stderr: normalize(stderr), exit: exitCode(err)}
+		if err != nil {
+			res.err = normalize(err.Error())
+		}
+
+		for _, s := range []string{stdout, stderr, res.err} {
+			if strings.Contains(s, r.s.aliceToken) {
+				t.Errorf("step %d %v printed the token", i, step.args)
+			}
+		}
+
+		out[i] = res
+	}
+
+	return out
+}
+
+// spScriptServer is the real server every script run starts with: alice
+// owns demo (three versions, the first tagged stable) and other, bob owns
+// team-env, which alice can view, and bobs, which she cannot.
+func spScriptServer(t *testing.T) *spServer {
+	t.Helper()
+
+	s := newSPServer(t, spSQLite(t))
+	s.project("demo", s.alice, 3)
+	s.tag("demo", "stable", 0)
+	s.project("other", s.alice, 1)
+	s.project("team-env", s.bob, 2)
+	s.share("team-env", s.alice, core.RoleView)
+	s.project("bobs", s.bob, 1)
+
+	return s
+}
+
+// spCompare runs the steps on both paths and fails on a difference. It
+// returns the routed results.
+func spCompare(t *testing.T, newServer func(*testing.T) *spServer, steps []spStep) []commandResult {
+	t.Helper()
+
+	none := newStandIn(t, apigen.AuthTypeNone)
+
+	var results [2][]commandResult
+
+	for i, p := range serverPaths {
+		run := spRun{s: newServer(t), none: none.URL(), path: filepath.Join(t.TempDir(), "given"), random: "0d6f7b8e-1c2d-4e3f-8a9b-0c1d2e3f4a5b"}
+		run.dataDir = setupServerPath(t, p.routed)
+		results[i] = run.run(t, steps)
+	}
+
+	for i := range steps {
+		if results[0][i] != results[1][i] {
+			t.Errorf("step %d %v differs:\nin process: %+v\nrouted:     %+v", i, steps[i].args, results[0][i], results[1][i])
+		}
+	}
+
+	return results[1]
+}
+
+// wantSteps checks each step's error (empty for none) and that its output
+// holds each of the texts.
+func wantSteps(t *testing.T, steps []spStep, got []commandResult, want map[int][]string, wantErr map[int]string) {
+	t.Helper()
+
+	for i, r := range got {
+		werr, failed := wantErr[i]
+		if failed != (r.err != "") || !strings.Contains(r.err, werr) {
+			t.Errorf("step %d %v: error %q, want %q", i, steps[i].args, r.err, werr)
+		}
+
+		if failed != (r.exit != 0) {
+			t.Errorf("step %d %v: exit %d", i, steps[i].args, r.exit)
+		}
+
+		for _, w := range want[i] {
+			if !strings.Contains(r.stdout+r.stderr+r.err, w) {
+				t.Errorf("step %d %v printed %+v, want %q", i, steps[i].args, r, w)
+			}
+		}
+	}
+}
+
+func cmd(args ...string) spStep { return spStep{args: args} }
+
+// TestServerProjectCommandsRouted runs the server project, import and
+// server link commands in this process and through the client API of an
+// app, against the real server, and compares output, errors and exit
+// codes.
+func TestServerProjectCommandsRouted(t *testing.T) {
+	steps := []spStep{
+		/* 0 */ cmd("server", "project", "list"),
+		/* 1 */ cmd("import", "--from-server", "demo"),
+		// A server whose list cannot be read: the list was never read.
+		/* 2 */ cmd("server", "connect", "{none}"),
+		/* 3 */ cmd("server", "project", "list"),
+		/* 4 */ cmd("server", "project", "list", "--refresh"),
+		/* 5 */ {stdin: "{token}\n", args: []string{"server", "connect", "{server}", "--token-stdin"}},
+		/* 6 */ cmd("server", "project", "list"),
+		/* 7 */ cmd("server", "project", "list", "--search", " DEM "),
+		/* 8 */ cmd("server", "project", "list", "--search", "zzz"),
+		/* 9 */ cmd("server", "project", "list", "--json"),
+		/* 10 */ cmd("server", "project", "show", "demo"),
+		/* 11 */ cmd("server", "project", "show", "{id:demo}", "--json"),
+		/* 12 */ {args: []string{"server", "project", "show", "late"}, before: func(s *spServer) { s.project("late", s.alice, 1) }},
+		/* 13 */ cmd("server", "project", "show", "nosuch"),
+		/* 14 */ cmd("server", "project", "show", "{random}"),
+		/* 15 */ cmd("server", "project", "show", "{id:bobs}"),
+		/* 16 */ cmd("import", "--from-server", "demo"),
+		/* 17 */ cmd("import", "--from-server", "demo"),
+		/* 18 */ cmd("import", "--from-server", "demo", "--name", "demo-tag", "--version", "stable"),
+		/* 19 */ cmd("import", "--from-server", "{id:demo}", "--name", "demo-id", "--version", "{v:demo:0}"),
+		/* 20 */ cmd("import", "--from-server", "demo", "--name", "demo-prefix", "--version", "{p:demo:1}", "--path", "{path}"),
+		/* 21 */ cmd("import", "--from-server", "team-env", "--name", "team", "--install"),
+		/* 22 */ cmd("import", "--from-server", "other"),
+		/* 23 */ cmd("import", "--from-server", "{random}", "--name", "x"),
+		/* 24 */ cmd("import", "--from-server", "{id:bobs}", "--name", "x"),
+		/* 25 */ cmd("import", "ghcr.io/acme/env:v1", "--from-server", "demo", "--name", "x"),
+		/* 26 */ cmd("import", "--from-server", "demo", "--registry", "ghcr", "--name", "x"),
+		/* 27 */ cmd("import", "--from-server", "demo", "--name", "x", "--version", "nosuch"),
+		/* 28 */ cmd("import", "--from-server", "demo", "--name", "demo-tag"),
+		/* 29 */ cmd("server", "project", "list"),
+		/* 30 */ cmd("server", "link", "list", "demo"),
+		/* 31 */ cmd("server", "link", "list", "demo", "--json"),
+		/* 32 */ cmd("project", "list"),
+		/* 33 */ cmd("project", "show", "demo-tag"),
+		/* 34 */ cmd("server", "link", "remove", "demo-tag"),
+		/* 35 */ cmd("server", "link", "remove", "demo-tag", "--force"),
+		/* 36 */ cmd("server", "link", "list", "demo-tag"),
+		/* 37 */ cmd("server", "link", "remove", "demo-tag", "--force"),
+		/* 38 */ cmd("server", "link", "remove", "nosuch", "--force"),
+		/* 39 */ cmd("server", "link", "remove", "demo", "--server", "nebi.example.com", "--force"),
+		// The project is deleted on the server, and team-env no longer
+		// shared with alice.
+		/* 40 */ {args: []string{"server", "project", "list", "--refresh"}, before: func(s *spServer) { s.delete("demo"); s.unshare("team-env", s.alice) }},
+		/* 41 */ cmd("server", "link", "list", "demo"),
+		/* 42 */ cmd("server", "link", "list", "team"),
+		/* 43 */ cmd("server", "status"),
+		// Another connection replaces this one: its linked projects stop
+		// syncing.
+		/* 44 */ cmd("server", "connect", "{none}"),
+		/* 45 */ cmd("server", "link", "list", "other"),
+		/* 46 */ cmd("server", "link", "remove", "other", "--server", "{server}", "--force"),
+		/* 47 */ cmd("server", "link", "list", "other"),
+		/* 48 */ cmd("import", "ghcr.io/acme/env:v1", "--name", "x", "--version", "v1"),
+		/* 49 */ cmd("import", "--name", "x"),
+		/* 50 */ cmd("import", "ghcr.io/acme/env:v1"),
+	}
+
+	got := spCompare(t, func(t *testing.T) *spServer { return spScriptServer(t) }, steps)
+
+	wantSteps(t, steps, got, map[int][]string{
+		3:  {"has not been read yet", "--refresh"},
+		5:  {"Replaced the connection to <none>. No local project is linked to a project on it."},
+		6:  {"NAME", "OWNERS", "demo", "alice", "owner", "other", "team-env", "bob", "view", "Project list read <time>"},
+		7:  {"demo"},
+		8:  {`No server projects match "zzz".`},
+		9:  {`"synced_at": "<time>"`, `"local_projects": []`},
+		10: {"Name:", "demo", "Owners:", "alice", "Your role:", "owner", "Versions:", "3", "Local projects:"},
+		11: {`"name": "demo"`, `"version_count": 3`},
+		12: {"Name:", "late"},
+		13: {"no project on the server has that name", `"nosuch"`},
+		14: {"no project on the server has that ID"},
+		15: {"no access to the project"},
+		16: {`Importing server project demo (3 versions, with its latest version in the directory) as project "demo" at `, `Imported project "demo"`},
+		17: {"name is already taken", "--name"},
+		18: {`as project "demo-tag"`, `version "stable"`},
+		19: {`as project "demo-id"`},
+		20: {`as project "demo-prefix" at `, "<path>"},
+		21: {`Imported and installed project "team"`},
+		22: {`Imported project "other"`},
+		23: {"no project on the server has that ID"},
+		24: {"no access to the project"},
+		25: {"mutually exclusive"},
+		26: {"--registry does not go with --from-server"},
+		27: {"import job failed", "no tag or version", "no project was created"},
+		28: {"name is already taken", "choose another local name with --name"},
+		29: {"demo, demo-id, demo-prefix, demo-tag", "team"},
+		30: {"SERVER", "<server>", "demo", "owner", "in_sync"},
+		31: {`"server_links": [`, `"active": true`, `"role": "owner"`, `"state": "in_sync"`},
+		32: {"SERVER_PROJECT", "<server>"},
+		33: {"Server links:", "demo on <server>"},
+		34: {"without confirmation", "--force"},
+		35: {`Removed the link of project "demo-tag" to project demo on <server>. Nothing was deleted here or on the server.`},
+		36: {`Project "demo-tag" is not linked to a project on a server.`},
+		37: {"is not linked to a project on a server"},
+		38: {"not found"},
+		39: {"has no link to https://nebi.example.com"},
+		41: {"deleted on the server, since <time>"},
+		42: {"no longer shared with you, since <time>"},
+		43: {"Linked projects:", "5"},
+		44: {"Replaced the connection to <server>, signed in as alice@example.com. 5 local projects are linked to projects on it and stop syncing"},
+		45: {"not connected to this server"},
+		46: {`Removed the link of project "other" to project other on <server>`},
+		47: {`Project "other" is not linked`},
+	}, map[int]string{
+		0: "not connected", 1: "not connected", 4: "not a nebi server this client can use",
+		13: "has that name", 14: "has that ID", 15: "no access", 17: "already taken",
+		23: "has that ID", 24: "no access", 25: "mutually exclusive", 26: "--registry", 27: "import job failed",
+		28: "already taken", 34: "without confirmation", 37: "not linked", 38: "not found", 39: "has no link",
+		48: "--version goes with --from-server", 49: "give a registry reference, or --from-server", 50: `required flag(s) "name" not set`,
+	})
+
+	// The list holds no project alice cannot view.
+	if strings.Contains(got[6].stdout, "bobs") {
+		t.Errorf("the list holds a project alice cannot view: %s", got[6].stdout)
+	}
+}
+
+// TestImportFromServerFiles: an import records the whole line, and writes
+// the latest version, or the one --version names, to the directory.
+func TestImportFromServerFiles(t *testing.T) {
+	s := spScriptServer(t)
+	setupCLI(t)
+	spConnect(t, s)
+
+	mustRun(t, "import", "--from-server", "demo")
+	mustRun(t, "import", "--from-server", "demo", "--name", "demo-tag", "--version", "stable")
+	mustRun(t, "import", "--from-server", s.ids["demo"], "--name", "demo-prefix", "--version", s.versions["demo"][1][:8])
+
+	for name, want := range map[string]int{"demo": 2, "demo-tag": 0, "demo-prefix": 1} {
+		p := showProject(t, name)
+		if p.VersionCount != 3 || p.LatestVersionID == nil || *p.LatestVersionID != s.versions["demo"][2] {
+			t.Errorf("%s: %+v, want the whole line", name, p)
+		}
+
+		data, err := os.ReadFile(filepath.Join(p.Path, "pixi.toml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if want := fmt.Sprintf("python = \"3.%d.*\"", want); !strings.Contains(string(data), want) {
+			t.Errorf("%s: pixi.toml %q, want %q", name, data, want)
+		}
+
+		if len(p.ServerLinks) != 1 || p.ServerLinks[0].ServerProjectID != s.ids["demo"] || !p.ServerLinks[0].Active {
+			t.Errorf("%s: server links %+v", name, p.ServerLinks)
+		}
+	}
+}
+
+// spConnect connects the CLI to s as alice.
+func spConnect(t *testing.T, s *spServer) {
+	t.Helper()
+
+	if _, _, _, err := runCLIFull(t, t.Context(), strings.NewReader(s.aliceToken+"\n"), "server", "connect", s.URL(), "--token-stdin"); err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+}
+
+// TestServerProjectsEscapeControls: a username and a description from the
+// server with terminal controls are printed escaped by list and show, on
+// both paths, and exact in --json.
+func TestServerProjectsEscapeControls(t *testing.T) {
+	const (
+		user = "bob\x1b[2Jx"
+		desc = "red \x1b[31malert\nnext\u202eline"
+	)
+
+	newServer := func(t *testing.T) *spServer {
+		s := spScriptServer(t)
+		s.update(&core.User{}, "id = ?", s.bob.ID, "username", user)
+		s.update(&core.ProjectVersion{}, "id = ?", s.versions["team-env"][1], "description", desc)
+
+		return s
+	}
+
+	steps := []spStep{
+		{stdin: "{token}\n", args: []string{"server", "connect", "{server}", "--token-stdin"}},
+		cmd("server", "project", "list"),
+		cmd("server", "project", "show", "team-env"),
+		cmd("server", "project", "list", "--json"),
+	}
+
+	got := spCompare(t, newServer, steps)
+
+	for i := 1; i <= 2; i++ {
+		out := got[i].stdout + got[i].stderr
+		if strings.ContainsAny(out, "\x1b\u202e") {
+			t.Errorf("step %d printed a terminal control: %q", i, out)
+		}
+
+		for _, want := range []string{`bob\x1b[2Jx`, `red \x1b[31malert`} {
+			if !strings.Contains(out, want) {
+				t.Errorf("step %d printed %q, want %q", i, out, want)
+			}
+		}
+	}
+
+	if !strings.Contains(got[2].stdout, `red \x1b[31malert\nnext\u202eline`) {
+		t.Errorf("show printed %q", got[2].stdout)
+	}
+
+	// Only the fields that came from the server: the times are normalized.
+	var list struct {
+		Projects []struct {
+			Name              string   `json:"name"`
+			Owners            []string `json:"owners"`
+			LatestDescription string   `json:"latest_description"`
+			LatestPushedBy    string   `json:"latest_pushed_by"`
+		} `json:"projects"`
+	}
+	if err := json.Unmarshal([]byte(got[3].stdout), &list); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, p := range list.Projects {
+		if p.Name == "team-env" && (p.Owners[0] != user || p.LatestDescription != desc || p.LatestPushedBy != user) {
+			t.Errorf("--json changed the server's values: %+v", p)
+		}
+	}
+}
+
+// spAddLink adds a link of the local project called name to a project on
+// another server, as a push of the project to that server would have
+// made, by writing the client database (the owner holds it open, which
+// SQLite allows).
+func spAddLink(t *testing.T, dataDir, name, serverURL string) {
+	t.Helper()
+
+	db, err := setup.OpenDatabase(filepath.Join(dataDir, setup.DatabaseFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sqlDB, _ := db.DB()
+	defer sqlDB.Close()
+
+	var p local.Project
+	if err := db.Where("name = ?", name).First(&p).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	link := sdkserver.ProjectLink{ID: uuid.New(), ProjectID: p.ID, ServerURL: serverURL, ServerProjectID: uuid.NewString(), ServerProjectName: name, Status: "ok"}
+	if err := db.Create(&link).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestServerLinkRemoveSeveralLinks: a project with links to two servers
+// needs --server, which picks the one to remove; and a person confirms a
+// removal on a terminal, or aborts it.
+func TestServerLinkRemoveSeveralLinks(t *testing.T) {
+	steps := []spStep{
+		{stdin: "{token}\n", args: []string{"server", "connect", "{server}", "--token-stdin"}},
+		cmd("import", "--from-server", "demo"),
+		cmd("server", "link", "list", "demo"),
+		cmd("server", "link", "remove", "demo", "--force"),
+		{stdin: "n\n", args: []string{"server", "link", "remove", "demo", "--server", "https://NEBI.example.com/"}},
+		cmd("server", "link", "list", "demo"),
+		{stdin: "y\n", args: []string{"server", "link", "remove", "demo", "--server", "https://NEBI.example.com/"}},
+		cmd("server", "link", "list", "demo"),
+		{stdin: "y\n", args: []string{"server", "link", "remove", "demo"}},
+		cmd("server", "link", "list", "demo"),
+	}
+
+	none := newStandIn(t, apigen.AuthTypeNone)
+
+	var results [2][]commandResult
+
+	for i, p := range serverPaths {
+		run := spRun{s: spScriptServer(t), none: none.URL(), path: t.TempDir(), random: uuid.NewString()}
+		run.dataDir = setupServerPath(t, p.routed)
+		results[i] = run.run(t, steps[:2])
+		spAddLink(t, run.dataDir, "demo", "https://nebi.example.com")
+
+		// The removals that are not forced are confirmed on a terminal.
+		orig := stdinIsTerminal
+		stdinIsTerminal = func(io.Reader) bool { return true }
+		results[i] = append(results[i], run.run(t, steps[2:])...)
+		stdinIsTerminal = orig
+	}
+
+	for i := range steps {
+		if results[0][i] != results[1][i] {
+			t.Errorf("step %d %v differs:\nin process: %+v\nrouted:     %+v", i, steps[i].args, results[0][i], results[1][i])
+		}
+	}
+
+	wantSteps(t, steps, results[1], map[int][]string{
+		2: {"https://nebi.example.com", "not connected to this server", "<server>", "in_sync"},
+		3: {"linked to projects on 2 servers", "--server <url>"},
+		4: {"Remove the link of project \"demo\" to project demo on https://nebi.example.com?", "Aborted."},
+		5: {"https://nebi.example.com"},
+		6: {`Removed the link of project "demo" to project demo on https://nebi.example.com.`},
+		8: {`Remove the link of project "demo" to project demo on <server>?`, "Removed the link"},
+		9: {`Project "demo" is not linked`},
+	}, map[int]string{3: "--server"})
+
+	if strings.Contains(results[1][7].stdout, "nebi.example.com") {
+		t.Errorf("the removed link is still listed: %s", results[1][7].stdout)
+	}
+}
+
+// TestServerLinkRemoveBusyRouted: while a job of the project runs in the
+// app, its link is not removed.
+func TestServerLinkRemoveBusyRouted(t *testing.T) {
+	s := spScriptServer(t)
+	dataDir := setupCLI(t)
+	gateDir, c := startGatedOwnerHelper(t, dataDir)
+	t.Cleanup(func() { release(t, gateDir, "demo") })
+
+	spConnect(t, s)
+	mustRun(t, "import", "--from-server", "demo")
+	p := showProject(t, "demo")
+	hold(t, gateDir, "demo")
+
+	job, err := c.InstallProject(t.Context(), uuid.MustParse(p.ID), api.InstallRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	waitJobStatus(t, c, job.ID, jobs.StatusRunning)
+
+	_, _, err = runCLI(t, "server", "link", "remove", "demo", "--force")
+	if !errors.Is(err, local.ErrProjectBusy) || !strings.Contains(err.Error(), job.ID) {
+		t.Fatalf("remove while busy: %v, want ErrProjectBusy naming %s", err, job.ID)
+	}
+
+	release(t, gateDir, "demo")
+	waitJobStatus(t, c, job.ID, jobs.StatusCompleted)
+	mustRun(t, "server", "link", "remove", "demo", "--force")
+}
+
+// TestServerProjectErrorsAreTyped: the codes of the server project and
+// link errors match the SDK's errors on the routed path.
+func TestServerProjectErrorsAreTyped(t *testing.T) {
+	for code, target := range map[string]error{
+		api.CodeServerProjectNotFound: sdkserver.ErrServerProjectNotFound,
+		api.CodeServerDenied:          sdkserver.ErrForbidden,
+		api.CodeNotFound:              sdkserver.ErrLinkNotFound,
+	} {
+		if err := error(&APIError{Code: code}); !errors.Is(err, target) {
+			t.Errorf("code %s does not match %v", code, target)
+		}
+	}
+}
+
+// TestImportFromServerJobError: an import whose job fails gives the job's
+// error code, which errors.Is matches to the SDK's error on both paths, and
+// 'nebi job show' prints the code of the failed import job.
+func TestImportFromServerJobError(t *testing.T) {
+	for _, p := range serverPaths {
+		t.Run(p.name, func(t *testing.T) {
+			s := spScriptServer(t)
+			dataDir := setupServerPath(t, p.routed)
+			spConnect(t, s)
+
+			_, _, err := runCLI(t, "import", "--from-server", "demo", "--name", "x", "--version", "nosuchtag")
+			if !errors.Is(err, local.ErrNotFound) || !strings.Contains(err.Error(), "the import job failed") ||
+				!strings.Contains(err.Error(), "no project was created") {
+				t.Fatalf("import = %v, want the job's not_found", err)
+			}
+
+			if !p.routed {
+				return
+			}
+
+			// The job outlives the command in the app.
+			c := ownerClient(t, dataDir)
+			list, err := c.ListJobs(t.Context(), jobs.ListFilter{Types: []jobs.Type{jobs.TypeServerImport}, Statuses: []jobs.Status{jobs.StatusFailed}})
+			if err != nil || len(list) != 1 {
+				t.Fatalf("failed import jobs: %+v, %v", list, err)
+			}
+
+			if list[0].ErrorCode != api.CodeNotFound {
+				t.Errorf("GET /jobs = %+v, want error_code not_found", list[0])
+			}
+
+			stdout, _ := mustRun(t, "job", "show", list[0].ID)
+			if !strings.Contains(stdout, "Error code:") || !strings.Contains(stdout, api.CodeNotFound) {
+				t.Errorf("job show printed %q", stdout)
+			}
+		})
+	}
+}

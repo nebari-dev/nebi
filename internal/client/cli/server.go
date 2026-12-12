@@ -22,13 +22,16 @@ import (
 
 // newServerCmd is the 'nebi server' group
 // (https://github.com/nebari-dev/nebi/issues/734): the connection to a
-// nebi server. The later parts of that issue add 'nebi server project' and
-// 'nebi server link' here, each a subcommand group of its own.
+// nebi server, with 'nebi server project' and 'nebi server link', each a
+// subcommand group of its own (server_projects.go).
 func newServerCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "server",
 		Short: "Connect this machine to a nebi server",
-		Long: `Connect this machine to a nebi server, see the connection, and disconnect.
+		Long: `Connect this machine to a nebi server, see the connection, and disconnect; list
+the server's projects ('nebi server project'), and a local project's links to
+them ('nebi server link'). A server project is imported with
+'nebi import --from-server'.
 
 This machine is connected to at most one server at a time, and the nebi app and
 the CLI share the connection. Connecting to another server replaces it.
@@ -47,6 +50,8 @@ with authentication disabled can be connected.`,
 	cmd.AddCommand(newServerConnectCmd())
 	cmd.AddCommand(newServerStatusCmd())
 	cmd.AddCommand(newServerDisconnectCmd())
+	cmd.AddCommand(newServerProjectCmd())
+	cmd.AddCommand(newServerLinkCmd())
 
 	return cmd
 }
@@ -244,35 +249,40 @@ func runServerConnect(ctx context.Context, s serverConnection, rawURL, token str
 	}
 
 	if old := before.Connection; old != nil && old.URL != conn.URL {
-		fmt.Fprintln(os.Stderr, replacedText(*old))
+		fmt.Fprintln(os.Stderr, replacedText(*old, before.LinkedProjects))
 	}
 
 	switch conn.Auth {
 	case api.ServerAuthNone:
 		fmt.Fprintf(os.Stderr, "Connected to %s, which has authentication disabled\n", conn.URL)
 	case api.ServerAuthToken:
-		fmt.Fprintf(os.Stderr, "Connected to %s with the access token, signed in as %s\n", conn.URL, conn.SignedInAs)
+		fmt.Fprintf(os.Stderr, "Connected to %s with the access token, signed in as %s\n", conn.URL, terminalSafe(conn.SignedInAs))
 		fmt.Fprintln(os.Stderr, "The token is not refreshed: once it expires, connect again with a new one.")
 	default:
-		fmt.Fprintf(os.Stderr, "Connected to %s, signed in as %s\n", conn.URL, conn.SignedInAs)
+		fmt.Fprintf(os.Stderr, "Connected to %s, signed in as %s\n", conn.URL, terminalSafe(conn.SignedInAs))
 	}
 
 	return nil
 }
 
-// replacedText says which connection a connect replaced.
-//
-// TODO(https://github.com/nebari-dev/nebi/issues/734): once links exist,
-// add how many local projects are linked to a project on old.URL, which
-// stop syncing until this machine connects to it again. Until then no
-// count is shown, rather than a zero that would be made up.
-func replacedText(old api.ServerConnection) string {
+// replacedText says which connection a connect replaced, and how many
+// local projects are linked to a project on its server: they stop syncing
+// until this machine connects to it again, and nothing is lost.
+func replacedText(old api.ServerConnection, linked int) string {
 	who := ""
 	if old.SignedInAs != "" {
-		who = ", signed in as " + old.SignedInAs
+		who = ", signed in as " + terminalSafe(old.SignedInAs)
 	}
 
-	return fmt.Sprintf("Replaced the connection to %s%s. Connect to it again to use it.", old.URL, who)
+	projects := "No local project is linked to a project on it."
+	switch {
+	case linked == 1:
+		projects = "1 local project is linked to a project on it and stops syncing until this machine connects to it again."
+	case linked > 1:
+		projects = fmt.Sprintf("%d local projects are linked to projects on it and stop syncing until this machine connects to it again.", linked)
+	}
+
+	return fmt.Sprintf("Replaced the connection to %s%s. %s", old.URL, who, projects)
 }
 
 // signIn starts a sign-in to the server info names, shows the user where to
@@ -453,7 +463,7 @@ func printServerStatus(out io.Writer, st api.ServerStatus) error {
 	fmt.Fprintf(w, "Authentication:\t%s\n", authText(c.Auth))
 
 	if c.Auth != api.ServerAuthNone {
-		fmt.Fprintf(w, "Signed in as:\t%s\n", orDash(c.SignedInAs))
+		fmt.Fprintf(w, "Signed in as:\t%s\n", orDash(terminalSafe(c.SignedInAs)))
 		fmt.Fprintf(w, "Credentials:\t%s\n", credentialsText(*c, timeNow()))
 	}
 
@@ -470,6 +480,7 @@ func printServerStatus(out io.Writer, st api.ServerStatus) error {
 	}
 
 	fmt.Fprintf(w, "Project list read:\t%s\n", synced)
+	fmt.Fprintf(w, "Linked projects:\t%d\n", st.LinkedProjects)
 	fmt.Fprintf(w, "Connected:\t%s\n", timeText(&c.ConnectedAt))
 	fmt.Fprintf(w, "Verified:\t%s\n", timeText(&c.VerifiedAt))
 	fmt.Fprintf(w, "Tokens kept in:\t%s\n", secretStoreText(st.SecretStore))
@@ -553,7 +564,7 @@ func runServerDisconnect(ctx context.Context, stdin io.Reader, force bool) (err 
 
 		who := ""
 		if st.Connection.SignedInAs != "" {
-			who = ", signed in as " + st.Connection.SignedInAs
+			who = ", signed in as " + terminalSafe(st.Connection.SignedInAs)
 		}
 
 		fmt.Fprintf(os.Stderr, "Disconnect from %s%s? Local projects and their versions stay on this machine. [y/N] ", st.Connection.URL, who)

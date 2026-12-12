@@ -718,7 +718,7 @@ func (s *Service) sendTag(ctx context.Context, c *apiClient, log io.Writer, link
 		fmt.Fprintf(log, "set tag %s on version %s\n", t.Name, local.ShortID(got.VersionID))
 	}
 	err := s.db.WithContext(context.WithoutCancel(ctx)).Transaction(func(tx *gorm.DB) error {
-		if err := requireLink(tx, link.ID); err != nil {
+		if err := requireLink(tx, link.ID, link.ProjectID); err != nil {
 			return err
 		}
 		return recordTagAgreed(tx, link.ID, t.Name, agreed)
@@ -756,7 +756,7 @@ func (s *Service) setPublication(ctx context.Context, c *apiClient, log io.Write
 	pub := serverPublicationOf(*got)
 	pub.LinkID, pub.SentHere = link.ID, true
 	err = s.db.WithContext(context.WithoutCancel(ctx)).Transaction(func(tx *gorm.DB) error {
-		if err := requireLink(tx, link.ID); err != nil {
+		if err := requireLink(tx, link.ID, link.ProjectID); err != nil {
 			return err
 		}
 		return putPublication(tx, pub)

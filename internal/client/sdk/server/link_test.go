@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -193,4 +194,42 @@ func TestDeleteCheckReadsOnlyTheProjectsLinks(t *testing.T) {
 	if err := versionOnServerQuery(h.db, req).Pluck("server_url", &urls).Error; err != nil || len(urls) != 1 {
 		t.Fatalf("server URLs of the version: %v, %v", urls, err)
 	}
+}
+
+// TestRequireLink: requireLink and claimCopy say "the link is gone" the
+// same way, through linkRemoved: ErrNotLinked when only the link was
+// removed, local.ErrNotFound when the project was deleted with it.
+func TestRequireLink(t *testing.T) {
+	t.Parallel()
+	h := newLinkHarness(t)
+	ctx := ctxT(t)
+	check := func(link *ProjectLink, want error) {
+		t.Helper()
+		err := h.db.Transaction(func(tx *gorm.DB) error { return requireLink(tx, link.ID, link.ProjectID) })
+		if want == nil && err != nil || want != nil && !errors.Is(err, want) {
+			t.Fatalf("requireLink = %v, want %v", err, want)
+		}
+		if want == nil {
+			return
+		}
+		err = h.db.Transaction(func(tx *gorm.DB) error { return claimCopy(tx, link.ID, link.ProjectID, link.Revision) })
+		if !errors.Is(err, want) || errors.Is(err, errCopyChanged) {
+			t.Fatalf("claimCopy = %v, want %v", err, want)
+		}
+	}
+
+	p, _, _ := h.linkedProject("removed")
+	link := h.linkOf(p.ID)
+	check(link, nil)
+	if err := h.db.Transaction(func(tx *gorm.DB) error { return deleteLink(tx, link.ID) }); err != nil {
+		t.Fatal(err)
+	}
+	check(link, ErrNotLinked)
+
+	p, _, _ = h.linkedProject("deleted")
+	link = h.linkOf(p.ID)
+	if _, err := h.local.DeleteProject(ctx, p.ID, local.DeleteProjectOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	check(link, local.ErrNotFound)
 }

@@ -209,28 +209,41 @@ func claimCopy(tx *gorm.DB, linkID uuid.UUID, projectID uuid.UUID, revision int6
 	if res.RowsAffected == 1 {
 		return nil
 	}
-	current, err := linkByID(tx, linkID)
+	if err := requireLink(tx, linkID, projectID); err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: another write changed it after the server was read", errCopyChanged)
+}
+
+// requireLink returns nil when the link exists in tx, and linkRemoved's
+// error when it does not: it was removed (Unlink), or deleted with its
+// project, while the operation that writes its copy read the server. A
+// write to the copy that is not claimed (see "Writing the copy") calls it
+// first in its transaction, so it never brings back rows of a link that is
+// gone; claimCopy answers the same way.
+func requireLink(tx *gorm.DB, linkID, projectID uuid.UUID) error {
+	link, err := linkByID(tx, linkID)
 	if err != nil {
 		return err
 	}
-	if current != nil {
-		return fmt.Errorf("%w: another write changed it after the server was read", errCopyChanged)
+	if link == nil {
+		return linkRemoved(tx, projectID)
 	}
-	return linkRemoved(tx, projectID)
+	return nil
 }
 
-// linkRemoved is the error for a link that no longer exists during a
-// refresh: local.ErrNotFound when its project was deleted, ErrNotLinked
-// when only the link was removed.
+// linkRemoved is the one error for a link of the project that no longer
+// exists while an operation on it runs: local.ErrNotFound when the project
+// was deleted, ErrNotLinked when only the link was removed.
 func linkRemoved(tx *gorm.DB, projectID uuid.UUID) error {
 	var projects int64
 	if err := tx.Model(&local.Project{}).Where("id = ?", projectID).Count(&projects).Error; err != nil {
 		return fmt.Errorf("checking project %s: %w", projectID, err)
 	}
 	if projects == 0 {
-		return fmt.Errorf("%w: project %s was deleted during the refresh", local.ErrNotFound, projectID)
+		return fmt.Errorf("%w: project %s was deleted meanwhile", local.ErrNotFound, projectID)
 	}
-	return fmt.Errorf("%w: the link was removed during the refresh", ErrNotLinked)
+	return fmt.Errorf("%w: the link was removed meanwhile", ErrNotLinked)
 }
 
 // newLink is what createLink records.

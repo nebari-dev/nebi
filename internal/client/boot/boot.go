@@ -34,11 +34,18 @@
 //  8. It publishes owner.json again, with the address and the session
 //     token.
 //  9. It serves the client API, behind the token, and the client UI.
+//  10. It starts the server SDK's background work (startSync): when a
+//     connection is stored, it refreshes the copy of the server project
+//     list (https://github.com/nebari-dev/nebi/issues/734, "When the list
+//     is refreshed"), and it runs the automatic pull (sdkserver.Service.Run,
+//     https://github.com/nebari-dev/nebi/issues/733). Only the owner does:
+//     a process that does not get the lock never gets here.
 //
-// Shutdown stops accepting requests, closes the job runner so running jobs
-// are cancelled and waited for, closes the service and the database, and
-// releases the lock, which removes owner.json. The wait is bounded; jobs
-// that outlast it keep the database and the lock until they end.
+// Shutdown stops accepting requests, stops the background work and closes
+// the job runner so running jobs are cancelled and waited for, closes the
+// service and the database, and releases the lock, which removes
+// owner.json. The wait is bounded; jobs that outlast it keep the database
+// and the lock until they end.
 package boot
 
 import (
@@ -152,6 +159,11 @@ type Instance struct {
 	// ended or the shutdown wait is over.
 	cancelRequests context.CancelFunc
 
+	// stopSync cancels the background work startSync started, and
+	// syncDone is closed once it has returned. Both are nil until then.
+	stopSync context.CancelFunc
+	syncDone chan struct{}
+
 	serveDone chan struct{}
 	serveErr  error
 
@@ -167,6 +179,38 @@ var newPixiRunner = func(ctx context.Context, path string) (local.PixiRunner, er
 
 // findPixi is FindPixi. Tests replace it.
 var findPixi = FindPixi
+
+// runSync is the owner's background work with the server, until ctx ends:
+// the refresh of the server project list at start, then the automatic
+// pull. Tests replace it.
+var runSync = func(ctx context.Context, conn *sdkserver.Service, logger *slog.Logger) {
+	refreshServerProjects(ctx, conn, logger)
+	if err := conn.Run(ctx); err != nil {
+		logger.Error("the automatic pull from the server did not start", "error", err)
+	}
+}
+
+// refreshServerProjects refreshes the copy of the server project list when
+// a connection is stored and its credentials have not expired: the list
+// is refreshed when nebi-web or the desktop app starts with a stored
+// connection (https://github.com/nebari-dev/nebi/issues/734). A failure is
+// logged; the copy stays as it was.
+func refreshServerProjects(ctx context.Context, conn *sdkserver.Service, logger *slog.Logger) {
+	stored, err := conn.GetConnection(ctx)
+	if errors.Is(err, sdkserver.ErrNotConnected) {
+		return
+	}
+	if err != nil {
+		logger.Warn("reading the server connection", "error", err)
+		return
+	}
+	if stored.AuthExpired {
+		return
+	}
+	if _, err := conn.RefreshServerProjects(ctx); err != nil && ctx.Err() == nil {
+		logger.Warn("refreshing the server project list", "error", err)
+	}
+}
 
 // testHook, when a test sets it, is called after each startup step with
 // the step's name. It is nil outside tests.
@@ -309,6 +353,7 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 		Local:        inst.svc,
 		Secrets:      secretStore,
 		Publications: publishedRefs(inst.regs),
+		Logger:       opts.Logger,
 	}); err != nil {
 		return nil, err
 	}
@@ -371,6 +416,8 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 			inst.serveErr = err
 		}
 	}()
+	// 10. The background work with the server.
+	inst.startSync()
 	opts.Logger.Info("nebi client started", "kind", opts.Kind, "address", inst.Addr(),
 		"data_dir", owner.Dir(), "pid", os.Getpid())
 	return inst, nil
@@ -395,6 +442,16 @@ func (i *Instance) recover(ctx context.Context) {
 	if err := i.regs.RecoverPublications(ctx); err != nil {
 		i.logger.Warn("repairing the records of interrupted publishes and unpublishes", "error", err)
 	}
+}
+
+// startSync starts runSync in the background, until Shutdown.
+func (i *Instance) startSync() {
+	ctx, cancel := context.WithCancel(context.Background())
+	i.stopSync, i.syncDone = cancel, make(chan struct{})
+	go func() {
+		defer close(i.syncDone)
+		runSync(ctx, i.conn, i.logger)
+	}()
 }
 
 // mount serves the API under /api/ and the UI everywhere else.
@@ -561,17 +618,23 @@ func (i *Instance) stopServing(ctx context.Context) <-chan struct{} {
 	return done
 }
 
-// closeRunner closes the job runner, which cancels the running jobs, and
-// returns a channel that is closed once they have returned.
+// closeRunner stops the background work with the server and closes the
+// job runner, which cancels the running jobs, and returns a channel that
+// is closed once both have returned: the background work uses the
+// database and submits jobs, so it counts as one.
 func (i *Instance) closeRunner() <-chan struct{} {
 	done := make(chan struct{})
-	if i.runner == nil {
-		close(done)
-		return done
+	if i.stopSync != nil {
+		i.stopSync()
 	}
 	go func() {
 		defer close(done)
-		i.runner.Close()
+		if i.runner != nil {
+			i.runner.Close()
+		}
+		if i.syncDone != nil {
+			<-i.syncDone
+		}
 	}()
 	return done
 }

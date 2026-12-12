@@ -111,6 +111,15 @@ type ImportRequest struct {
 	// tx.Statement.Context is the import job's. It can put tags on the
 	// versions recorded with TagImportedVersions. Only with FetchLine.
 	Completed func(tx *gorm.DB, projectID uuid.UUID, versionIDs []string, log io.Writer) error
+
+	// Ended, when set, runs once in the import job after the transaction
+	// that ends the import has committed, outside any transaction, and
+	// before the install that Install asks for. It is for work that
+	// follows a successful import and does not decide it, such as
+	// sdk/server refreshing the server project list: an error from it is
+	// written to log and does not fail the import. A failed or cancelled
+	// import does not run it. It goes with either Fetch or FetchLine.
+	Ended func(ctx context.Context, projectID uuid.UUID, log io.Writer) error
 }
 
 // check refuses a request that does not say how to fetch its versions, or
@@ -235,8 +244,8 @@ func importUnfinished(db *gorm.DB, projectID uuid.UUID) (bool, error) {
 //     returned (with req.Origin, no base and no tags), sets the working
 //     copy version, runs req.Recorded or req.Completed, and deletes the
 //     pendingImport record. The job reports the version in the directory
-//     as its VersionID. With req.Install it then installs that version
-//     with the install step.
+//     as its VersionID, and runs req.Ended. With req.Install it then
+//     installs that version with the install step.
 //
 // Until the import has ended, the project reads as creating while the job
 // is active, and every write to it from outside the import job, but
@@ -429,6 +438,11 @@ func (s *Service) importJob(projectID uuid.UUID, dir string, req ImportRequest) 
 		}
 		ended = true
 		jobs.ReportVersion(ctx, v.ID)
+		if req.Ended != nil {
+			if err := req.Ended(ctx, projectID, log); err != nil {
+				fmt.Fprintf(log, "after the import: %v\n", err)
+			}
+		}
 		if !req.Install {
 			return nil
 		}

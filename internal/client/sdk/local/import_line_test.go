@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -937,4 +938,89 @@ func TestTagImportedVersions(t *testing.T) {
 		t.Fatalf("job = %+v", job)
 	}
 	h.assertLineGone(q.ID)
+}
+
+// Ended runs once, after the transaction that ends the import has
+// committed, outside it, and before the install; its error is written to
+// the job's log and fails nothing. A failed import does not run it, and an
+// import through Fetch runs it too.
+func TestImportEnded(t *testing.T) {
+	line := serverLine(3)
+	// ended returns an Ended that records its calls and what it saw, and
+	// fails with err.
+	type call struct {
+		projectID uuid.UUID
+		records   int64
+		installs  int
+	}
+	ended := func(h *harness, calls *[]call, err error) func(context.Context, uuid.UUID, io.Writer) error {
+		return func(ctx context.Context, id uuid.UUID, log io.Writer) error {
+			c := call{projectID: id}
+			// Read through another connection than the job's: it sees
+			// the end of the import, which has committed. A write would
+			// wait for a transaction still open.
+			if err := h.db.Model(&pendingImport{}).Where("project_id = ?", id).Count(&c.records).Error; err != nil {
+				return err
+			}
+			if err := h.db.Create(&ProjectTag{ProjectID: id, Name: "after", VersionID: line[0].ID}).Error; err != nil {
+				return err
+			}
+			_, installs := h.pixi.calls()
+			c.installs = len(installs)
+			*calls = append(*calls, c)
+			return err
+		}
+	}
+
+	t.Run("after the import, before the install", func(t *testing.T) {
+		h := newHarness(t)
+		var calls []call
+		req := lineRequest("from-server", (&lineFetch{line: line, checkout: line[2].ID}).fetch)
+		req.Install = true
+		req.Ended = ended(h, &calls, errors.New("the list was not refreshed"))
+		p, job := h.startImport(req)
+		if done := h.wait(job); done.Status != jobs.StatusCompleted {
+			t.Fatalf("job = %+v", done)
+		}
+		if want := []call{{projectID: p.ID}}; !reflect.DeepEqual(calls, want) {
+			t.Fatalf("Ended saw %+v, want %+v", calls, want)
+		}
+		if _, installs := h.pixi.calls(); len(installs) != 1 {
+			t.Fatalf("%d installs", len(installs))
+		}
+		logs, _ := h.runner.Logs(job.ID)
+		if !strings.Contains(string(logs), "the list was not refreshed") {
+			t.Fatalf("the log lacks Ended's error:\n%s", logs)
+		}
+	})
+
+	t.Run("through Fetch", func(t *testing.T) {
+		h := newHarness(t)
+		var calls []call
+		req := importRequest("from-registry", &fetchCounter{spec: importedSpec()})
+		req.Ended = func(_ context.Context, id uuid.UUID, _ io.Writer) error {
+			calls = append(calls, call{projectID: id})
+			return nil
+		}
+		p, done := h.mustImport(req)
+		if done.Status != jobs.StatusCompleted || len(calls) != 1 || calls[0].projectID != p.ID {
+			t.Fatalf("job %+v, Ended saw %+v", done, calls)
+		}
+	})
+
+	t.Run("a failed import", func(t *testing.T) {
+		h := newHarness(t)
+		var calls []call
+		req := lineRequest("from-server", (&lineFetch{line: line, err: errors.New("server went away")}).fetch)
+		req.Ended = ended(h, &calls, nil)
+		req.Completed = func(*gorm.DB, uuid.UUID, []string, io.Writer) error { return nil }
+		p, job := h.startImport(req)
+		if done := h.wait(job); done.Status != jobs.StatusFailed {
+			t.Fatalf("job = %+v", done)
+		}
+		if len(calls) != 0 {
+			t.Fatalf("a failed import ran Ended: %+v", calls)
+		}
+		h.assertLineGone(p.ID)
+	})
 }

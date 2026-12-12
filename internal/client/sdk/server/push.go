@@ -23,6 +23,23 @@ import (
 // install or a solve, makes a push or a pull wait its turn instead.
 var syncJobTypes = []jobs.Type{jobs.TypePush, jobs.TypePull, jobs.TypeRebase, jobs.TypeResetToServer}
 
+// maxPublicationsPerPush is the most publication records one push or first
+// push of a version carries: the spec's maxItems of a pushed version's
+// publications (core.MaxPublicationsPerPush on the server). A version with
+// more is pushed with the first of them, and the others are set one at a
+// time after it (splitPublications).
+const maxPublicationsPerPush = 100
+
+// splitPublications splits the publication records of a version into those
+// its push carries, at most maxPublicationsPerPush, and the rest, which the
+// push sets one at a time once the version is on the server.
+func splitPublications(refs []PublishedRef) (with, after []PublishedRef) {
+	if len(refs) <= maxPublicationsPerPush {
+		return refs, nil
+	}
+	return refs[:maxPublicationsPerPush], refs[maxPublicationsPerPush:]
+}
+
 // PushRequest asks for a push of a project's versions to the connected
 // server.
 type PushRequest struct {
@@ -423,7 +440,9 @@ func (s *Service) runPush(ctx context.Context, log io.Writer, job *pushJob) erro
 func (s *Service) firstPush(ctx context.Context, c *apiClient, log io.Writer, projectID uuid.UUID, name string, plan *pushPlan) error {
 	jobs.ReportStage(ctx, "create_project")
 	first := plan.chain[0]
-	refs := plan.pubsWith[first.ID]
+	// Records past the most a push carries are not sent here: the plan made
+	// after the first push finds them missing from the copy and sets them.
+	refs, _ := splitPublications(plan.pubsWith[first.ID])
 	body, err := s.pushBody(ctx, projectID, first.ID, refs)
 	if err != nil {
 		return err
@@ -493,7 +512,11 @@ func (s *Service) sendPlan(ctx context.Context, c *apiClient, log io.Writer, pla
 	later := append([]PublishedRef{}, plan.pubsSet...)
 	for i, v := range plan.chain {
 		jobs.ReportStage(ctx, "push_versions")
-		refs := plan.pubsWith[v.ID]
+		// Records past the most a push carries are set after the tags, as
+		// those of a version already on the server are. A push that stops
+		// before them leaves them out of the copy, so the next push sets
+		// them.
+		refs, rest := splitPublications(plan.pubsWith[v.ID])
 		body, err := s.pushBody(ctx, link.ProjectID, v.ID, refs)
 		if err != nil {
 			return err
@@ -519,6 +542,7 @@ func (s *Service) sendPlan(ctx context.Context, c *apiClient, log io.Writer, pla
 			later = append(later, refs...)
 			refs = nil
 		}
+		later = append(later, rest...)
 		if err := s.recordPushed(ctx, c, link, serverVersionOf(*got), refs); err != nil {
 			return err
 		}

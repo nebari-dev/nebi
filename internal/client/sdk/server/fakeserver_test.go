@@ -225,6 +225,11 @@ func (fs *fakeServer) commit(id, manifest, description string) fakeVersion {
 // maxMissing is the most versions the details of a not_latest list.
 const maxMissing = 100
 
+// fakeMaxPublicationsPerPush is the most publication records one push or
+// first push carries: the spec's maxItems of a pushed version's
+// publications, core.MaxPublicationsPerPush on the real server.
+const fakeMaxPublicationsPerPush = 100
+
 // accept pushes v onto the project's line by the line rule, as
 // pushVersion does after its checks of the body. It returns the refusal,
 // or nil when v is in the line now.
@@ -509,6 +514,11 @@ func (fs *fakeServer) getVersion(_ context.Context, req apigen.GetVersionRequest
 // checkPush checks a pushed version's body as pushVersion does, before the
 // line rule.
 func (fs *fakeServer) checkPush(body apigen.PushVersionRequest) (fakeVersion, *refusal) {
+	if len(body.Publications) > fakeMaxPublicationsPerPush {
+		// The spec's maxItems, which the real server checks before any
+		// other rule of the body.
+		return fakeVersion{}, invalidBody("publications")
+	}
 	if r := checkReferences(body.Publications); r != nil {
 		return fakeVersion{}, r
 	}

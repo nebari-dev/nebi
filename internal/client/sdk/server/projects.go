@@ -343,24 +343,13 @@ func serverProjectOf(host string, p serverapi.Project) (ServerProject, error) {
 	}, nil
 }
 
-// copyFor begins a write of the copy in tx: it takes the database's write
-// lock, and returns the stored connection after checking that it is still
-// the one c is for. A connection that was replaced or removed is
-// ErrNotConnected: what was read through it belongs to no stored
-// connection.
-//
-// The lock is taken first, with an update of the connection's row that
-// changes nothing, so a transaction that meets another writer waits for it
-// (SQLite's busy timeout) instead of failing as one does that read first
-// and then asks to write.
+// copyFor begins a write of the copy in tx: it returns the stored
+// connection after checking that it is still the one c is for. A
+// connection that was replaced or removed is ErrNotConnected: what was read
+// through it belongs to no stored connection. The client database begins
+// every transaction with the write lock (setup.OpenDatabase), so the
+// connection read here cannot change before tx commits.
 func copyFor(tx *gorm.DB, c *apiClient) (*Connection, error) {
-	res := tx.Exec("UPDATE "+Connection{}.TableName()+" SET id = id WHERE id = ?", c.conn.ID)
-	if res.Error != nil {
-		return nil, fmt.Errorf("locking the server connection: %w", res.Error)
-	}
-	if res.RowsAffected == 0 {
-		return nil, errConnectionGone(c.host)
-	}
 	conn, err := readConnection(tx)
 	if errors.Is(err, ErrNotConnected) || (err == nil && conn.ID != c.conn.ID) {
 		return nil, errConnectionGone(c.host)

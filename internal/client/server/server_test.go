@@ -74,7 +74,7 @@ func testOptionsDB(t *testing.T, runnerOpts jobs.Options, pixi local.PixiRunner,
 	// Opened as setup.OpenDatabase opens the client database: a publish
 	// job writes its rows while the request that started it still writes,
 	// and without the busy timeout one of them fails with SQLITE_BUSY.
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "nebi-client.db")+"?_pragma=busy_timeout(10000)&_pragma=foreign_keys(ON)"), &gorm.Config{
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "nebi-client.db")+"?_pragma=busy_timeout(10000)&_pragma=foreign_keys(ON)&_txlock=immediate"), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
 	})
 	if err != nil {

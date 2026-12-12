@@ -120,6 +120,10 @@ func Migrate(db *gorm.DB) error {
 
 // Options configures a Service. DB and Secrets are required.
 type Options struct {
+	// DB is the client database, opened by setup.OpenDatabase: on SQLite
+	// every transaction begins with the write lock (BEGIN IMMEDIATE), so a
+	// transaction that reads and then writes waits for another writer
+	// instead of failing with SQLITE_BUSY.
 	DB *gorm.DB
 	// Local is the project SDK over the same database. The sync state
 	// reads the project's versions through it, and an import creates its

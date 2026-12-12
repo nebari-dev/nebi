@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
@@ -836,5 +837,42 @@ func TestRunProjectFailuresDoNotBackOff(t *testing.T) {
 	}
 	if w = rt.tick(w); w.d != time.Minute {
 		t.Fatalf("Run waits %s after a round whose one refresh was rejected, want a minute", w.d)
+	}
+}
+
+// A link that another process marks gone after the round read the links,
+// and before the link's turn, is skipped: the round makes no request for
+// its project, and the link stays gone.
+func TestRunSkipsALinkMarkedDuringTheRound(t *testing.T) {
+	t.Parallel()
+	h := newPullHarness(t)
+	pa, _, a := h.linkedProject("a", "python >=3.12")
+	pb, _, b := h.linkedProject("b", "python >=3.12")
+	links := map[string]uuid.UUID{a: h.linkOf(pa.ID).ID, b: h.linkOf(pb.ID).ID}
+	calls := h.countCalls(nil)
+
+	// At the round's first request, the project of the other link is
+	// marked gone, as another process's refresh would.
+	var first, other atomic.Value
+	h.net.onRequest(func(r *http.Request) {
+		for id, mine := range map[string]string{a: b, b: a} {
+			if strings.Contains(r.URL.Path, "/projects/"+id) && first.CompareAndSwap(nil, id) {
+				other.Store(mine)
+				h.withDB(func(tx *gorm.DB) error { return markLink(tx, links[mine], linkGone, h.clock.Now()) })
+			}
+		}
+	})
+	rt, _ := h.startRun()
+	rt.next()
+	h.net.onRequest(nil)
+	marked, _ := other.Load().(string)
+	if marked == "" {
+		t.Fatal("the round made no request")
+	}
+	if n := calls.get(marked); n != 0 {
+		t.Fatalf("the round made %d requests for a link marked gone before its turn", n)
+	}
+	if got := h.linkOf(map[string]*local.Project{a: pa, b: pb}[marked].ID).Status; got != linkGone {
+		t.Fatalf("the marked link is %s", got)
 	}
 }

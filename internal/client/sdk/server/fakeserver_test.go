@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -25,8 +26,12 @@ import (
 // changing nothing, when it is in the line already), compare-and-set tag
 // writes, one publication record per reference, keyed pages, and the
 // refusals not_found, forbidden, not_latest, tag_conflict, name_taken,
-// version_id_mismatch, invalid_creation_time, invalid_version and
-// invalid_parameter.
+// version_id_mismatch, invalid_creation_time, invalid_version,
+// invalid_body and invalid_parameter. Like the real server it checks a
+// page's limit (1 to 500), ties a cursor to the list it was issued for
+// (the project, and for versions the after it was read with), refuses a
+// reserved or malformed tag name and an empty publication field, and has
+// a role that can view a project but not edit it (viewOnly).
 //
 // Tests change the server directly through its methods (a teammate's push
 // is commit, a tag change setTag), or through the stub, as the client
@@ -59,6 +64,7 @@ type fakeProject struct {
 	tags   map[string]apigen.Tag
 	pubs   map[publicationKey]apigen.Publication
 	denied bool // the user cannot view or edit it
+	viewer bool // the user can view it, and not edit it
 }
 
 // fakeVersion is a version of a line with its files.
@@ -142,6 +148,15 @@ func (fs *fakeServer) deny(id string, denied bool) {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
 	fs.projects[id].denied = denied
+}
+
+// viewOnly makes the user a viewer of the project (true): reads are
+// answered and writes refused with 403 forbidden, as the real server
+// refuses a caller without Can edit. False gives the user edit again.
+func (fs *fakeServer) viewOnly(id string, viewer bool) {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	fs.projects[id].viewer = viewer
 }
 
 // line returns the IDs of the project's line, the first first.
@@ -287,11 +302,33 @@ func (fs *fakeServer) project(id string) (*fakeProject, *refusal) {
 	return p, nil
 }
 
+// editable returns the project for a write, or not_found, or forbidden
+// when the user cannot view it or is only a viewer. fs.mu is held.
+func (fs *fakeServer) editable(id string) (*fakeProject, *refusal) {
+	p, r := fs.project(id)
+	if r != nil {
+		return nil, r
+	}
+	if p.viewer {
+		return nil, &refusal{status: http.StatusForbidden, code: apigen.ErrorCodeForbidden}
+	}
+	return p, nil
+}
+
 // begin counts the operation and runs refuse. fs.mu is held.
 func (fs *fakeServer) begin(op, id string, cursor *string) *refusal {
 	fs.calls[op]++
 	if fs.refuse != nil {
 		return fs.refuse(op, id, cursor)
+	}
+	return nil
+}
+
+// checkLimit refuses a limit below 1 or above 500, as the spec's Limit
+// parameter does.
+func checkLimit(asked *int) *refusal {
+	if asked != nil && (*asked < 1 || *asked > 500) {
+		return invalidParameter("limit", fmt.Sprint(*asked))
 	}
 	return nil
 }
@@ -311,6 +348,41 @@ func (fs *fakeServer) limit(asked *int) int {
 func invalidParameter(name, value string) *refusal {
 	return &refusal{status: http.StatusUnprocessableEntity, code: apigen.ErrorCodeInvalidParameter,
 		details: map[string]any{"parameter": name, "value": value}}
+}
+
+// invalidBody is the refusal of a body that is not the JSON the route
+// takes.
+func invalidBody() *refusal {
+	return &refusal{status: http.StatusBadRequest, code: apigen.ErrorCodeInvalidBody}
+}
+
+// fakeVersionID is the spec's pattern of a version ID.
+var fakeVersionID = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// scopedPage is page for a list whose cursors are issued for scope (the
+// project, and the after of a version list): a cursor is scope, a newline
+// and the key, and a cursor of another scope is an invalid_parameter, as
+// the real server refuses a cursor not issued for the list.
+func scopedPage(scope string, keys []string, cursor *string, n int) (from, to int, next string, r *refusal) {
+	var key *string
+	if cursor != nil {
+		k, ok := strings.CutPrefix(*cursor, scope+"\n")
+		if !ok {
+			return 0, 0, "", invalidParameter("cursor", *cursor)
+		}
+		key = &k
+	}
+	from, to, next, r = page(keys, key, n)
+	if r != nil {
+		if cursor != nil {
+			r = invalidParameter("cursor", *cursor)
+		}
+		return 0, 0, "", r
+	}
+	if next != "" {
+		next = scope + "\n" + next
+	}
+	return from, to, next, nil
 }
 
 // page returns the keys of one page: those after cursor (all with no
@@ -345,12 +417,20 @@ func (fs *fakeServer) listVersions(_ context.Context, req apigen.ListVersionsReq
 	if r := fs.begin("listVersions", req.ID, req.Params.Cursor); r != nil {
 		return refused(r)
 	}
+	if r := checkLimit(req.Params.Limit); r != nil {
+		return refused(r)
+	}
 	p, r := fs.project(req.ID)
 	if r != nil {
 		return refused(r)
 	}
 	start := 0
+	scope := req.ID + " -"
 	if a := req.Params.After; a != nil {
+		if !fakeVersionID.MatchString(*a) {
+			return refused(invalidParameter("after", *a))
+		}
+		scope = req.ID + " " + *a
 		start = -1
 		for i, v := range p.line {
 			if v.ID == *a {
@@ -366,7 +446,7 @@ func (fs *fakeServer) listVersions(_ context.Context, req apigen.ListVersionsReq
 	for i, v := range sel {
 		keys[i] = v.ID
 	}
-	from, to, next, r := page(keys, req.Params.Cursor, fs.limit(req.Params.Limit))
+	from, to, next, r := scopedPage(scope, keys, req.Params.Cursor, fs.limit(req.Params.Limit))
 	if r != nil {
 		return refused(r)
 	}
@@ -451,7 +531,10 @@ func (fs *fakeServer) pushVersion(_ context.Context, req apigen.PushVersionReque
 	r := fs.begin("pushVersion", req.ID, nil)
 	var p *fakeProject
 	if r == nil {
-		p, r = fs.project(req.ID)
+		p, r = fs.editable(req.ID)
+	}
+	if r == nil {
+		r = checkReferences(req.Body.Publications)
 	}
 	var already bool
 	if r == nil {
@@ -479,6 +562,17 @@ func (fs *fakeServer) pushVersion(_ context.Context, req apigen.PushVersionReque
 	return apigen.PushVersion201JSONResponse(p.storedVersion(v.ID)), nil
 }
 
+// checkReferences refuses a publication reference with an empty part, as
+// the spec's minLength does: the body is then not a valid request.
+func checkReferences(refs []apigen.PublicationReference) *refusal {
+	for _, ref := range refs {
+		if ref.Host == "" || ref.Repository == "" || ref.Tag == "" || ref.Digest == "" {
+			return invalidBody()
+		}
+	}
+	return nil
+}
+
 // projectOf is a project as the API returns it.
 func (fs *fakeServer) projectOf(p *fakeProject) apigen.Project {
 	latest := p.line[len(p.line)-1]
@@ -504,6 +598,9 @@ func (fs *fakeServer) createProject(_ context.Context, req apigen.CreateProjectR
 	}
 	if req.Body.Version.BaseVersionID != nil {
 		return refused(&refusal{status: http.StatusUnprocessableEntity, code: apigen.ErrorCodeInvalidVersion})
+	}
+	if r := checkReferences(req.Body.Version.Publications); r != nil {
+		return refused(r)
 	}
 	v, r := fs.checkPush(req.Body.Version)
 	if r != nil {
@@ -537,6 +634,9 @@ func (fs *fakeServer) listTags(_ context.Context, req apigen.ListTagsRequestObje
 	if r := fs.begin("listTags", req.ID, req.Params.Cursor); r != nil {
 		return refused(r)
 	}
+	if r := checkLimit(req.Params.Limit); r != nil {
+		return refused(r)
+	}
 	p, r := fs.project(req.ID)
 	if r != nil {
 		return refused(r)
@@ -546,7 +646,7 @@ func (fs *fakeServer) listTags(_ context.Context, req apigen.ListTagsRequestObje
 		keys = append(keys, name)
 	}
 	sort.Strings(keys)
-	from, to, next, r := page(keys, req.Params.Cursor, fs.limit(req.Params.Limit))
+	from, to, next, r := scopedPage(req.ID, keys, req.Params.Cursor, fs.limit(req.Params.Limit))
 	if r != nil {
 		return refused(r)
 	}
@@ -576,7 +676,13 @@ func (fs *fakeServer) setTagOp(_ context.Context, req apigen.SetTagRequestObject
 	if r := fs.begin("setTag", req.ID, nil); r != nil {
 		return refused(r)
 	}
-	p, r := fs.project(req.ID)
+	if err := artifact.CheckTagName(req.Tag); err != nil {
+		return refused(invalidParameter("tag", req.Tag))
+	}
+	if !fakeVersionID.MatchString(req.Body.VersionID) || (req.Body.ExpectedVersionID != nil && !fakeVersionID.MatchString(*req.Body.ExpectedVersionID)) {
+		return refused(invalidBody())
+	}
+	p, r := fs.editable(req.ID)
 	if r != nil {
 		return refused(r)
 	}
@@ -618,7 +724,13 @@ func (fs *fakeServer) deleteTagOp(_ context.Context, req apigen.DeleteTagRequest
 	if r := fs.begin("deleteTag", req.ID, nil); r != nil {
 		return refused(r)
 	}
-	p, r := fs.project(req.ID)
+	if err := artifact.CheckTagName(req.Tag); err != nil {
+		return refused(invalidParameter("tag", req.Tag))
+	}
+	if e := req.Params.ExpectedVersionID; e != nil && !fakeVersionID.MatchString(*e) {
+		return refused(invalidParameter("expected_version_id", *e))
+	}
+	p, r := fs.editable(req.ID)
 	if r != nil {
 		return refused(r)
 	}
@@ -645,6 +757,9 @@ func (fs *fakeServer) listPublications(_ context.Context, req apigen.ListPublica
 	if r := fs.begin("listPublications", req.ID, req.Params.Cursor); r != nil {
 		return refused(r)
 	}
+	if r := checkLimit(req.Params.Limit); r != nil {
+		return refused(r)
+	}
 	p, r := fs.project(req.ID)
 	if r != nil {
 		return refused(r)
@@ -657,7 +772,7 @@ func (fs *fakeServer) listPublications(_ context.Context, req apigen.ListPublica
 		keys = append(keys, c)
 	}
 	sort.Strings(keys)
-	from, to, next, r := page(keys, req.Params.Cursor, fs.limit(req.Params.Limit))
+	from, to, next, r := scopedPage(req.ID, keys, req.Params.Cursor, fs.limit(req.Params.Limit))
 	if r != nil {
 		return refused(r)
 	}
@@ -677,13 +792,13 @@ func (fs *fakeServer) setPublicationOp(_ context.Context, req apigen.SetPublicat
 	if r := fs.begin("setPublication", req.ID, nil); r != nil {
 		return refused(r)
 	}
-	p, r := fs.project(req.ID)
+	b := req.Body
+	if b.Host == "" || b.Repository == "" || b.Tag == "" || b.Digest == "" || !fakeVersionID.MatchString(b.VersionID) {
+		return refused(invalidBody())
+	}
+	p, r := fs.editable(req.ID)
 	if r != nil {
 		return refused(r)
-	}
-	b := req.Body
-	if b.Host == "" || b.Repository == "" || b.Tag == "" || b.Digest == "" {
-		return refused(&refusal{status: http.StatusBadRequest, code: apigen.ErrorCodeInvalidBody})
 	}
 	if p.storedVersion(b.VersionID).ID == "" {
 		return refused(&refusal{status: http.StatusNotFound, code: apigen.ErrorCodeNotFound, details: map[string]any{"version_id": b.VersionID}})
@@ -704,7 +819,13 @@ func (fs *fakeServer) deletePublicationOp(_ context.Context, req apigen.DeletePu
 	if r := fs.begin("deletePublication", req.ID, nil); r != nil {
 		return apigen.DeletePublicationdefaultJSONResponse{StatusCode: r.status, Body: r.body()}, nil
 	}
-	p, r := fs.project(req.ID)
+	for _, q := range []struct{ name, value string }{{"host", req.Params.Host}, {"repository", req.Params.Repository}, {"tag", req.Params.Tag}} {
+		if q.value == "" {
+			r := invalidParameter(q.name, q.value)
+			return apigen.DeletePublicationdefaultJSONResponse{StatusCode: r.status, Body: r.body()}, nil
+		}
+	}
+	p, r := fs.editable(req.ID)
 	if r != nil {
 		return apigen.DeletePublicationdefaultJSONResponse{StatusCode: r.status, Body: r.body()}, nil
 	}

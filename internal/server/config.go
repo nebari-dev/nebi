@@ -307,9 +307,12 @@ func (s settings) logLevel() (slog.Level, error) {
 }
 
 // logger returns the logger log.format and log.level ask for, writing to w.
+// Only at debug does a line name the source line that wrote it: that is
+// the absolute path of the file on the machine that built the executable,
+// noise to an operator and of use only to someone reading the code.
 func (s settings) logger(w io.Writer) *slog.Logger {
 	level, _ := s.logLevel() // checked by validate
-	opts := &slog.HandlerOptions{Level: level, AddSource: true}
+	opts := &slog.HandlerOptions{Level: level, AddSource: level <= slog.LevelDebug}
 	if s.Log.Format == "json" {
 		return slog.New(slog.NewJSONHandler(w, opts))
 	}

@@ -1,9 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -123,6 +125,22 @@ func TestSettingsBasePath(t *testing.T) {
 		s := load(t, "auth:\n  type: none\n", map[string]string{"NEBI_SERVER_BASE_PATH": in}, Config{})
 		if s.Server.BasePath != want {
 			t.Errorf("server.base_path %q is %q, want %q", in, s.Server.BasePath, want)
+		}
+	}
+}
+
+// TestLoggerSource checks that a log line names the source line that wrote
+// it only at log.level debug: in production it would be the absolute path
+// of the source file on the machine that built the executable.
+func TestLoggerSource(t *testing.T) {
+	for _, format := range []string{"text", "json"} {
+		for level, want := range map[string]bool{"debug": true, "info": false, "warn": false} {
+			s := load(t, "auth:\n  type: none\n", map[string]string{"NEBI_LOG_FORMAT": format, "NEBI_LOG_LEVEL": level}, Config{})
+			var out bytes.Buffer
+			s.logger(&out).Warn("a line")
+			if got := strings.Contains(out.String(), "source"); got != want {
+				t.Errorf("log.format %s, log.level %s: %q; want the source: %v", format, level, out.String(), want)
+			}
 		}
 	}
 }

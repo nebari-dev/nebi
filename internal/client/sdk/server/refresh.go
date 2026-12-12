@@ -500,19 +500,36 @@ func checkFiles(sv ServerVersion, got *serverapi.VersionWithFiles) error {
 	return nil
 }
 
-// linkError turns the server's answer that the link's project does not
-// exist, or that the user cannot view it, into ErrServerProjectGone or
-// ErrForbidden, and marks the link gone or denied. Only an answer in the
-// server's error shape with that code counts: a 404 or a 403 from a proxy
-// in front of the server says nothing about the project. A 404 that names
-// a version (VersionNotFoundDetails) is about the version, not the
-// project, and is returned as it is, as is every other error.
+// linkError maps the error of a read of the link's server project (a list
+// or a version's files), which needs Can view: the server's answer that
+// the project does not exist, or that the user cannot view it, is
+// ErrServerProjectGone or ErrForbidden, and the link is marked gone or
+// denied. Only an answer in the server's error shape with that code counts:
+// a 404 or a 403 from a proxy in front of the server says nothing about the
+// project. A 404 that names a version (VersionNotFoundDetails) is about the
+// version, not the project, and is returned as it is, as is every other
+// error.
 //
-// Pass it only the errors of reads, which need Can view. A 403 on a write
-// (a push, a tag or a record) says that the user cannot edit the project,
-// and they may still view it: that is not denied, and the caller returns
-// the error without marking the link.
+// Pass it only the errors of reads. The errors of writes go to writeError.
 func (s *Service) linkError(ctx context.Context, link *ProjectLink, err error) error {
+	return s.projectError(ctx, link, err, false)
+}
+
+// writeError maps the error of a write to the link's server project (a
+// push of a version, a tag set or removed, a publication record set or
+// removed), which needs Can edit. It is linkError's mapping with one
+// difference: a 403 says that the user cannot edit the project, and they
+// may still view it. That is ErrForbidden, and the link is not marked
+// denied; a read decides that (a push refreshes first, and a viewer's
+// refresh succeeds). The server's 404 for a project that does not exist
+// marks the link gone, as for a read: the project is gone whatever the
+// user's role.
+func (s *Service) writeError(ctx context.Context, link *ProjectLink, err error) error {
+	return s.projectError(ctx, link, err, true)
+}
+
+// projectError is linkError, and writeError when write is set.
+func (s *Service) projectError(ctx context.Context, link *ProjectLink, err error, write bool) error {
 	var se *ServerError
 	if err == nil || !errors.As(err, &se) || !se.fromBody {
 		return err
@@ -521,6 +538,8 @@ func (s *Service) linkError(ctx context.Context, link *ProjectLink, err error) e
 	switch {
 	case se.Status == http.StatusNotFound && se.Code == string(serverapi.ErrorCodeNotFound) && se.Details["version_id"] == nil:
 		status, err = linkGone, fmt.Errorf("%w: %s", ErrServerProjectGone, se.Host)
+	case se.Status == http.StatusForbidden && se.Code == string(serverapi.ErrorCodeForbidden) && write:
+		return fmt.Errorf("%w: %s: the user cannot edit the project", ErrForbidden, se.Host)
 	case se.Status == http.StatusForbidden && se.Code == string(serverapi.ErrorCodeForbidden):
 		status, err = linkDenied, fmt.Errorf("%w: %s", ErrForbidden, se.Host)
 	default:

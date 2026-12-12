@@ -803,18 +803,6 @@ func recordRefused(err error) bool {
 	return false
 }
 
-// writeError maps the error of a write to the link's server project. A 403
-// is ErrForbidden: the user cannot edit the project. The link is not marked
-// denied, which says that the user cannot view it, and a refresh decides.
-// Other errors are mapped as linkError maps them.
-func (s *Service) writeError(ctx context.Context, link *ProjectLink, err error) error {
-	var se *ServerError
-	if errors.As(err, &se) && se.Status == http.StatusForbidden && se.Code == string(serverapi.ErrorCodeForbidden) {
-		return fmt.Errorf("%w: %s: the user cannot edit the project", ErrForbidden, se.Host)
-	}
-	return s.linkError(ctx, link, err)
-}
-
 // pushError maps the error of the push of version id.
 func (s *Service) pushError(ctx context.Context, link *ProjectLink, id string, err error) error {
 	if rejected := versionRejected(err, id); rejected != nil {

@@ -405,3 +405,86 @@ func TestPushConnectionAndLinkStates(t *testing.T) {
 		}
 	})
 }
+
+// A user who can view the project and not edit it (the fake server's
+// viewOnly) is refused each write of a push with ErrForbidden: a version, a
+// tag set, a tag removed, a publication record set and one removed. The
+// push's refresh, a read, succeeds; the link is not marked denied, and
+// neither the copy nor the server changes.
+func TestPushAsViewer(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		change func(h *linkHarness, p *local.Project, v1 *local.ProjectVersion)
+	}{
+		{"a version", func(h *linkHarness, p *local.Project, _ *local.ProjectVersion) {
+			h.createVersion(p, "python >=3.12", "numpy >=2")
+		}},
+		{"a tag set", func(h *linkHarness, p *local.Project, v1 *local.ProjectVersion) { h.setTag(p, "stable", v1.ID) }},
+		{"a tag removed", func(h *linkHarness, p *local.Project, _ *local.ProjectVersion) { h.deleteTag(p, "old") }},
+		{"a record set", func(h *linkHarness, p *local.Project, v1 *local.ProjectVersion) {
+			h.setRefs(p.ID, ref(v1.ID, "acme/demo", "one"), ref(v1.ID, "acme/demo", "two"))
+		}},
+		{"a record removed", func(h *linkHarness, p *local.Project, _ *local.ProjectVersion) { h.setRefs(p.ID) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			h := newPushHarness(t)
+			p, v1, serverID := h.linkedProject("demo", "python >=3.12")
+			link := h.linkOf(p.ID)
+			// A tag and a record this machine sent while it could edit.
+			h.setTag(p, "old", v1.ID)
+			h.setRefs(p.ID, ref(v1.ID, "acme/demo", "one"))
+			h.mustPush(PushRequest{ProjectID: p.ID})
+			h.fake.viewOnly(serverID, true)
+
+			c.change(h, p, v1)
+			// The push's refresh succeeds for a viewer and records when it
+			// read the line: refresh first, so the copy is compared as of
+			// now.
+			h.refresh(p.ID)
+			before := h.snapshot(link.ID)
+			line, tags, pubs := h.fake.line(serverID), h.serverTags(serverID), h.serverPubs(serverID)
+			err := h.pushNow(PushRequest{ProjectID: p.ID}, nil)
+			if !errors.Is(err, ErrForbidden) || errors.Is(err, ErrServerProjectGone) {
+				t.Fatalf("push as a viewer = %v, want ErrForbidden", err)
+			}
+			if l := h.linkOf(p.ID); l.Status != linkOK {
+				t.Fatalf("the refused push marked the link %s", l.Status)
+			}
+			if after := h.snapshot(link.ID); after != before {
+				t.Fatalf("the refused push changed the copy:\n%s\nwant\n%s", after, before)
+			}
+			if !reflect.DeepEqual(h.fake.line(serverID), line) || !reflect.DeepEqual(h.serverTags(serverID), tags) || !reflect.DeepEqual(h.serverPubs(serverID), pubs) {
+				t.Fatal("the refused push changed the server")
+			}
+		})
+	}
+}
+
+// A 403 on a write whose body is not in the server's error shape, such as a
+// proxy's page, is not the server saying the user cannot edit: the push
+// fails with the *ServerError, not ErrForbidden, and the link stays ok.
+func TestPushProxyForbidden(t *testing.T) {
+	t.Parallel()
+	h := newPushHarness(t)
+	p, _, _ := h.linkedProject("demo", "python >=3.12")
+	h.createVersion(p, "python >=3.12", "numpy >=2")
+	h.onPush(http.MethodPost, "/versions", 1, func(*http.Request) {
+		h.ts.answer(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/html")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte("<html><body>proxy says no</body></html>"))
+		})
+	})
+	err := h.pushNow(PushRequest{ProjectID: p.ID}, nil)
+	h.net.onRequest(nil)
+	h.ts.answer(nil)
+	var se *ServerError
+	if !errors.As(err, &se) || se.Status != http.StatusForbidden || errors.Is(err, ErrForbidden) {
+		t.Fatalf("push = %v, want the proxy's 403 as a *ServerError", err)
+	}
+	if l := h.linkOf(p.ID); l.Status != linkOK {
+		t.Fatalf("a proxy's 403 marked the link %s", l.Status)
+	}
+}

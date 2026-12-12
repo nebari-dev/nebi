@@ -237,12 +237,13 @@ func TestRealServerRefusedPush(t *testing.T) {
 }
 
 // A user who can view the project and not edit it is refused with
-// ErrForbidden, and the link is not marked denied.
+// ErrForbidden, for a version, a tag and a publication record, and the
+// link is not marked denied.
 func TestRealServerViewerPush(t *testing.T) {
 	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
 		srv := startServer(t, d)
 		h := newRealHarness(t, srv, "bob")
-		p, _ := h.createProject("demo", "python >=3.12")
+		p, v1 := h.createProject("demo", "python >=3.12")
 		if err := h.realPush(t, PushRequest{ProjectID: p.ID}); err != nil {
 			t.Fatalf("first push: %v", err)
 		}
@@ -280,6 +281,29 @@ func TestRealServerViewerPush(t *testing.T) {
 		}
 		if ps := h.sync(p.ID); ps.State != StateAhead {
 			t.Fatalf("after the refused push: %+v", ps)
+		}
+
+		// A tag and a publication record are writes too: each is refused
+		// with ErrForbidden, on its own, and the link stays ok.
+		for _, c := range []struct {
+			what   string
+			change func()
+		}{
+			{"a tag", func() { h.setTag(p, "stable", v1.ID) }},
+			{"a publication record", func() { h.deleteTag(p, "stable"); h.setRefs(p.ID, ref(v1.ID, "acme/demo", "one")) }},
+		} {
+			c.change()
+			h.realRefresh(t, p.ID)
+			before := h.snapshot(link.ID)
+			if err := h.realPush(t, PushRequest{ProjectID: p.ID, VersionID: v1.ID}); !errors.Is(err, ErrForbidden) {
+				t.Fatalf("push of %s as a viewer = %v, want ErrForbidden", c.what, err)
+			}
+			if l := h.linkOf(p.ID); l.Status != linkOK {
+				t.Fatalf("the refused push of %s marked the link %s", c.what, l.Status)
+			}
+			if after := h.snapshot(link.ID); after != before {
+				t.Fatalf("the refused push of %s changed the copy:\n%s\nwant\n%s", c.what, after, before)
+			}
 		}
 	})
 }

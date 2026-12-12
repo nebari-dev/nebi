@@ -205,7 +205,9 @@ func (s *Service) CheckPush(ctx context.Context, req PushRequest) (*PushCheck, e
 // The job waits its turn behind the project's other jobs, such as an
 // install. The job fails with a *NotLatestError (ErrNotLatest) when the
 // versions do not build on the server's latest, before or while it sends
-// them; with a *TagConflictError (ErrTagConflict) when a tag changed here
+// them (ErrNotLatest alone when the server's refusal names no version
+// this machine lacks and the copy cannot be refreshed to read the rest);
+// with a *TagConflictError (ErrTagConflict) when a tag changed here
 // and on the server and OverwriteTags is false, before anything is sent,
 // or for a tag the server refused after the versions went through; with
 // ErrNothingToPush, ErrServerNameTaken, ErrVersionRejected,
@@ -734,8 +736,10 @@ func (s *Service) recordPushed(ctx context.Context, c *apiClient, link *ProjectL
 // line moved after the refresh. The copy is refreshed so the sync state
 // shows what is missing, and the error carries the missing versions with
 // what changed in each. When the refresh fails, it carries the versions
-// the server named, without what changed: at most 100 of them, the first
-// first, with the server's count of them all in MissingCount.
+// the server named that are not on this machine, without what changed:
+// at most 100 of them, the first first, with the server's count of them
+// all, less those it named that are here, in MissingCount (an upper bound
+// when MissingCountAtMost is set).
 func (s *Service) notLatest(ctx context.Context, c *apiClient, log io.Writer, link *ProjectLink, se *ServerError) error {
 	err := s.refreshLink(ctx, c, link)
 	if err == nil {
@@ -754,14 +758,32 @@ func (s *Service) notLatest(ctx context.Context, c *apiClient, log io.Writer, li
 	if raw, jerr := json.Marshal(se.Details); jerr == nil {
 		_ = json.Unmarshal(raw, &details)
 	}
-	out := &NotLatestError{Host: c.host, LatestVersionID: details.LatestVersionID, Missing: []MissingVersion{}}
-	for _, mv := range details.Missing {
-		out.Missing = append(out.Missing, MissingVersion{ServerVersion: serverVersionOf(mv), Added: []string{}, Removed: []string{}, Changed: []string{}})
-	}
-	if len(out.Missing) == 0 {
+	if len(details.Missing) == 0 {
 		return fmt.Errorf("%w: %s refused the push as not_latest and named no missing version", ErrUnsupportedServer, c.host)
 	}
-	out.MissingCount = max(details.MissingCount, len(out.Missing))
+	// With base_in_line false the list starts at the first version of the
+	// line, which this machine may have.
+	versions, err := s.local.ListVersions(ctx, link.ProjectID)
+	if err != nil {
+		return err
+	}
+	here := make(map[string]bool, len(versions))
+	for _, v := range versions {
+		here[v.ID] = true
+	}
+	out := &NotLatestError{Host: c.host, LatestVersionID: details.LatestVersionID, Missing: []MissingVersion{}}
+	for _, mv := range details.Missing {
+		if !here[mv.ID] {
+			out.Missing = append(out.Missing, MissingVersion{ServerVersion: serverVersionOf(mv), Added: []string{}, Removed: []string{}, Changed: []string{}})
+		}
+	}
+	listedHere := len(details.Missing) - len(out.Missing)
+	out.MissingCount = max(details.MissingCount, len(details.Missing)) - listedHere
+	out.MissingCountAtMost = out.MissingCount > len(out.Missing) && (!details.BaseInLine || listedHere > 0)
+	if len(out.Missing) == 0 {
+		return fmt.Errorf("%w: %s refused the push, and has no version this machine lacks among those it named; the copy of its line could not be refreshed to read the rest: push again",
+			ErrNotLatest, c.host)
+	}
 	return out
 }
 

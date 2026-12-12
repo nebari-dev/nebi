@@ -105,10 +105,17 @@ type NotLatestError struct {
 	// MissingCount is how many versions this machine is missing: the
 	// length of Missing, unless the copy of the server's line could not be
 	// refreshed after the server refused a push. Missing then holds the
-	// versions the server's refusal listed, at most 100, and MissingCount
-	// the count the refusal gave, which can be larger; a refresh reads the
-	// rest.
+	// versions the server's refusal listed (at most 100) that are not on
+	// this machine, and MissingCount the count the refusal gave less the
+	// listed versions that are on this machine, which can be larger than
+	// the length of Missing; a refresh reads the rest.
 	MissingCount int
+	// MissingCountAtMost is true when MissingCount is only an upper bound:
+	// the refusal counted versions it did not list, and some of those may
+	// be on this machine. That is so when the server did not find the
+	// pushed version's base in its line, and counted from its first
+	// version, or when some of the versions it listed are on this machine.
+	MissingCountAtMost bool
 }
 
 // Error says how many versions the server has that this machine lacks, and
@@ -119,7 +126,11 @@ func (e *NotLatestError) Error() string {
 	if n == 1 {
 		noun = "version"
 	}
-	return fmt.Sprintf("%v: %s has %d %s this machine does not have; rebase the unpushed versions onto them, or discard the unpushed versions", ErrNotLatest, e.Host, n, noun)
+	bound := ""
+	if e.MissingCountAtMost {
+		bound = "up to "
+	}
+	return fmt.Sprintf("%v: %s has %s%d %s this machine does not have; rebase the unpushed versions onto them, or discard the unpushed versions", ErrNotLatest, e.Host, bound, n, noun)
 }
 
 // Unwrap makes errors.Is(err, ErrNotLatest) true.

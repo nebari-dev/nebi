@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 
@@ -80,7 +82,8 @@ var errFileExists = errors.New("file already exists")
 // file that is there by then. The temporary file is removed on every
 // failure, an interrupt (ctx ending) included: ctx is checked once more
 // before the move, since a write in this process does not stop when ctx
-// ends.
+// ends. The file is created with the mode any new file gets (0o666 less
+// the umask).
 func runProjectVersionDownload(ctx context.Context, s handle, ref string, args []string, output string) (err error) {
 	p, id, err := projectArg(ctx, s, args)
 	if err != nil {
@@ -99,7 +102,7 @@ func runProjectVersionDownload(ctx context.Context, s handle, ref string, args [
 		}
 	}
 
-	tmp, err := os.CreateTemp(dir, ".nebi-download-*.zip.part")
+	tmp, err := createTemp(dir, ".nebi-download-", ".zip.part")
 	if err != nil {
 		return fmt.Errorf("unable to create a file in %s: %w", dir, err)
 	}
@@ -124,10 +127,6 @@ func runProjectVersionDownload(ctx context.Context, s handle, ref string, args [
 		return fmt.Errorf("unable to write %s: %w", tmp.Name(), err)
 	}
 
-	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
-		return fmt.Errorf("unable to write %s: %w", tmp.Name(), err)
-	}
-
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -144,6 +143,24 @@ func runProjectVersionDownload(ctx context.Context, s handle, ref string, args [
 	fmt.Fprintf(os.Stderr, "Wrote pixi.toml and pixi.lock of version %s of project %q to %s\n", local.ShortID(archive.VersionID), p.Name, dest)
 
 	return nil
+}
+
+// createTemp creates a new file in dir named prefix, a random number and
+// suffix, as os.CreateTemp does, but with mode 0o666 less the umask, the
+// mode of any file a program creates, and not os.CreateTemp's 0o600: the
+// download is moved into place as it is, and must not end up readable by
+// fewer users, or more, than another file the user creates there.
+func createTemp(dir, prefix, suffix string) (*os.File, error) {
+	for range 10000 {
+		name := filepath.Join(dir, prefix+strconv.FormatUint(uint64(rand.Uint32()), 10)+suffix)
+
+		f, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o666)
+		if !errors.Is(err, fs.ErrExist) {
+			return f, err
+		}
+	}
+
+	return nil, &fs.PathError{Op: "createtemp", Path: filepath.Join(dir, prefix+"*"+suffix), Err: fs.ErrExist}
 }
 
 // refuseExisting returns errFileExists, with what to do, when path exists.

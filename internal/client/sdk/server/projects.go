@@ -240,7 +240,7 @@ func (s *Service) RefreshServerProjects(ctx context.Context) (*ServerProjectList
 	if err != nil {
 		return nil, err
 	}
-	started := s.now().UTC()
+	started := s.now().UTC().Truncate(time.Microsecond)
 	rows, err := s.readProjects(ctx, c)
 	if err != nil {
 		return nil, err
@@ -274,6 +274,12 @@ func (s *Service) readProjects(ctx context.Context, c *apiClient) ([]ServerProje
 		list, err := decoded(c, resp, err, func() *serverapi.ProjectList { return resp.JSON200 })
 		if err != nil {
 			return nil, listError(c, err)
+		}
+		if list.Projects == nil {
+			// The spec's list is never null. An answer without one, such as
+			// a 200 {} from something that is not the server, must not
+			// empty the copy.
+			return nil, fmt.Errorf("%w: %s answered a page with no project list", ErrUnsupportedServer, c.host)
 		}
 		for _, p := range list.Projects {
 			row, err := serverProjectOf(c.host, p)
@@ -356,11 +362,24 @@ func serverProjectOf(host string, p serverapi.Project) (ServerProject, error) {
 	}, nil
 }
 
-// copyFor reads, in tx, the stored connection and checks that it is still
+// copyFor begins a write of the copy in tx: it takes the database's write
+// lock, and returns the stored connection after checking that it is still
 // the one c is for. A connection that was replaced or removed is
 // ErrNotConnected: what was read through it belongs to no stored
 // connection.
+//
+// The lock is taken first, with an update of the connection's row that
+// changes nothing, so a transaction that meets another writer waits for it
+// (SQLite's busy timeout) instead of failing as one does that read first
+// and then asks to write.
 func copyFor(tx *gorm.DB, c *apiClient) (*Connection, error) {
+	res := tx.Exec("UPDATE "+Connection{}.TableName()+" SET id = id WHERE id = ?", c.conn.ID)
+	if res.Error != nil {
+		return nil, fmt.Errorf("locking the server connection: %w", res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return nil, errConnectionGone(c.host)
+	}
 	conn, err := readConnection(tx)
 	if errors.Is(err, ErrNotConnected) || (err == nil && conn.ID != c.conn.ID) {
 		return nil, errConnectionGone(c.host)
@@ -464,7 +483,8 @@ func (s *Service) refreshLinks(ctx context.Context, c *apiClient, rows []ServerP
 //
 // It returns ErrNotConnected, ErrAuthExpired and ErrUnreachable from the
 // connection, ErrServerProjectNotFound when no project on the server has
-// that ID (an ID that is not a UUID is not looked up), ErrForbidden when
+// that ID (an ID that is not a UUID is not looked up; one that is is looked
+// up in its canonical form), ErrForbidden when
 // the user cannot view it, and ErrUnsupportedServer when the answer is not
 // a project in the spec's shape or is another project. Another refusal of
 // the server is a *ServerError. When the server answers that the project
@@ -477,10 +497,12 @@ func (s *Service) GetServerProject(ctx context.Context, serverProjectID string) 
 	if err != nil {
 		return nil, err
 	}
-	if _, err := uuid.Parse(serverProjectID); err != nil {
+	parsed, err := uuid.Parse(serverProjectID)
+	if err != nil {
 		return nil, fmt.Errorf("%w: %.64q is not a server project ID", ErrServerProjectNotFound, serverProjectID)
 	}
-	started := s.now().UTC()
+	serverProjectID = parsed.String()
+	started := s.now().UTC().Truncate(time.Microsecond)
 	resp, err := c.api.GetProjectWithResponse(ctx, serverProjectID)
 	p, err := decoded(c, resp, err, func() *serverapi.Project { return resp.JSON200 })
 	if err != nil {

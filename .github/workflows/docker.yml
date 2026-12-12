@@ -76,10 +76,10 @@ jobs:
 
       - name: Compute version
         id: version
-        # git describe matches the format internal/api/handlers/version.go parses
-        # (e.g. v0.12-rc3-4-ge8f6759 -> 0.12-rc3.dev+e8f6759). fetch-depth: 0 above
-        # makes tags available. Without this the image bakes VERSION=dev and the
-        # UI shows "vdev".
+        # The binaries report this version as it is (e.g. v0.12-rc3-4-ge8f6759),
+        # nebi-server from GET /api/v1/version. fetch-depth: 0 above makes tags
+        # available. Without this the image bakes VERSION=dev, which the
+        # version checks below refuse.
         run: echo "version=$(git describe --tags --always --dirty)" >> "$GITHUB_OUTPUT"
 
       # The apt upgrade layer's cache key otherwise never changes, so the GHA

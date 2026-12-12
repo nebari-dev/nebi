@@ -600,9 +600,14 @@ func (s *Service) pushBody(ctx context.Context, projectID uuid.UUID, id string, 
 // is bookkeeping of what the server holds now, so it runs whether or not
 // the job's context has ended.
 //
-// The version goes after the copy's latest, which is its base. When the
-// copy holds it already (a refresh read it) nothing changes but the
-// records. Otherwise the copy is behind the server, and is refreshed.
+// The version goes after its base in the copy, through applyLine with
+// after, which adds nothing and removes nothing when a refresh recorded it
+// already, and keeps the versions a refresh recorded after it (see
+// "Writing the copy" in link.go). A version with no base is the first of
+// the server's line, which the copy of a linked project holds already.
+// When the copy does not hold the base, or holds another version after it,
+// the copy is behind the server: it is refreshed, and the version recorded
+// again.
 func (s *Service) recordPushed(ctx context.Context, c *apiClient, link *ProjectLink, sv ServerVersion, refs []PublishedRef) error {
 	bctx := context.WithoutCancel(ctx)
 	record := func() error {
@@ -615,17 +620,17 @@ func (s *Service) recordPushed(ctx context.Context, c *apiClient, link *ProjectL
 				return linkRemoved(tx, link.ProjectID)
 			}
 			*link = *current
-			if sameID(link.LatestVersionID, sv.BaseVersionID) {
+			if sv.BaseVersionID != nil {
 				if _, err := applyLine(tx, link, sv.BaseVersionID, []ServerVersion{sv}); err != nil {
 					return err
 				}
 			} else {
 				var n int64
-				if err := tx.Model(&ServerVersion{}).Where("link_id = ? AND id = ?", link.ID, sv.ID).Count(&n).Error; err != nil {
+				if err := tx.Model(&ServerVersion{}).Where("link_id = ? AND id = ? AND base_version_id IS NULL", link.ID, sv.ID).Count(&n).Error; err != nil {
 					return fmt.Errorf("reading the copy of the server's line: %w", err)
 				}
 				if n == 0 {
-					return errCopyChanged
+					return fmt.Errorf("%w: it does not start with version %s", errCopyChanged, local.ShortID(sv.ID))
 				}
 			}
 			for _, r := range refs {

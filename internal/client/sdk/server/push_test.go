@@ -553,3 +553,40 @@ func TestPushBusy(t *testing.T) {
 		t.Fatalf("server line %v", got)
 	}
 }
+
+// A refresh that runs while a version is pushed, and records it and a
+// teammate's version after it before the push records the server's
+// answer: the push's write of the version keeps both, and the latest is
+// the teammate's (rule 1 of "Writing the copy": a write that records the
+// server's answer to a push never removes a version).
+func TestPushRecordKeepsLaterVersions(t *testing.T) {
+	t.Parallel()
+	h := newPushHarness(t)
+	p, v1, serverID := h.linkedProject("demo", "python >=3.12")
+	a2 := h.createVersion(p, "python >=3.12", "numpy >=2")
+	link := h.linkOf(p.ID)
+	var b3 fakeVersion
+	h.onPush(http.MethodPost, "/versions", 1, func(*http.Request) {
+		// Before the push reaches the server: the version gets there
+		// first, a teammate pushes after it, and a refresh of this machine
+		// records both.
+		h.push(serverID, a2)
+		b3 = h.fake.commit(serverID, testManifest("demo", "numpy >=2", "scipy >=1"), "from a teammate")
+		if _, err := h.svc.Refresh(context.Background(), p.ID); err != nil {
+			t.Errorf("the refresh during the push: %v", err)
+		}
+	})
+	if err := h.pushNow(PushRequest{ProjectID: p.ID}, nil); err != nil {
+		t.Fatalf("push: %v", err)
+	}
+	h.net.onRequest(nil)
+	if got := h.copyIDs(link.ID); !reflect.DeepEqual(got, []string{v1.ID, a2.ID, b3.ID}) {
+		t.Fatalf("copy %v, want v1, a2 and the teammate's b3", got)
+	}
+	if l := h.linkOf(p.ID); deref(l.LatestVersionID) != b3.ID {
+		t.Fatalf("latest %s, want the teammate's", deref(l.LatestVersionID))
+	}
+	if ps := h.sync(p.ID); ps.State != StateBehind || len(ps.Missing) != 1 || ps.Missing[0].ID != b3.ID {
+		t.Fatalf("after the push: %+v", ps)
+	}
+}

@@ -458,9 +458,8 @@ func (s *Service) firstPush(ctx context.Context, c *apiClient, log io.Writer, pr
 	if proj == nil {
 		return fmt.Errorf("%w: %s did not answer in the shape the API defines", ErrUnsupportedServer, c.host)
 	}
-	if created && proj.LatestVersion.ID != first.ID {
-		return fmt.Errorf("%w: %s created project %s with version %s, not %s",
-			ErrUnsupportedServer, c.host, proj.Name, local.ShortID(proj.LatestVersion.ID), local.ShortID(first.ID))
+	if err := checkCreated(ctx, c, name, first.ID, proj, created); err != nil {
+		return err
 	}
 	// Bookkeeping: the server project exists now, so the link is recorded
 	// whether or not the job's context has ended.
@@ -505,6 +504,42 @@ func (s *Service) firstPush(ctx context.Context, c *apiClient, log io.Writer, pr
 	// depend on it.
 	if err := s.refreshProjects(ctx); err != nil {
 		fmt.Fprintf(log, "the server project list was not refreshed: %v\n", err)
+	}
+	return nil
+}
+
+// checkCreated checks the server's answer to a first push of the version
+// firstID under name, before a link is made to the project it names: the
+// project has that name and an ID of the spec's form, and its first
+// version is firstID. A 201 says so with its latest version. A 200 is the
+// project as it is now: it says so when the project holds one version, and
+// the first version of its line is read otherwise. An answer the spec rules
+// out is ErrUnsupportedServer.
+func checkCreated(ctx context.Context, c *apiClient, name, firstID string, proj *serverapi.Project, created bool) error {
+	wrong := func(format string, args ...any) error {
+		return fmt.Errorf("%w: %s answered the first push of version %s as project %s with %s",
+			ErrUnsupportedServer, c.host, local.ShortID(firstID), name, fmt.Sprintf(format, args...))
+	}
+	if proj.Name != name {
+		return wrong("a project named %q", proj.Name)
+	}
+	if _, err := uuid.Parse(proj.ID); err != nil {
+		return wrong("the project ID %q", proj.ID)
+	}
+	switch {
+	case proj.LatestVersion.ID == firstID && (created || proj.VersionCount == 1):
+		return nil
+	case created:
+		return wrong("version %s", local.ShortID(proj.LatestVersion.ID))
+	}
+	one := 1
+	resp, err := c.api.ListVersionsWithResponse(ctx, proj.ID, &serverapi.ListVersionsParams{Limit: &one})
+	got, err := decoded(c, resp, err, func() *serverapi.VersionList { return resp.JSON200 })
+	if err != nil {
+		return err
+	}
+	if len(got.Versions) == 0 || got.Versions[0].ID != firstID || got.Versions[0].BaseVersionID != nil {
+		return wrong("a line that does not start with it")
 	}
 	return nil
 }
@@ -787,6 +822,13 @@ func (s *Service) setPublication(ctx context.Context, c *apiClient, log io.Write
 	got, err := decoded(c, resp, err, func() *serverapi.Publication { return resp.JSON200 })
 	if err != nil {
 		return s.writeError(ctx, link, fmt.Errorf("publication record %s/%s:%s: %w", r.Host, r.Repository, r.Tag, err))
+	}
+	// The answer is recorded as sent here, which a later push may remove:
+	// it must be the record that was sent.
+	if got.Host != r.Host || got.Repository != r.Repository || got.Tag != r.Tag || got.VersionID != r.VersionID || got.Digest != r.Digest {
+		return fmt.Errorf("%w: %s answered the publication record %s/%s:%s of version %s (%s) with %s/%s:%s of version %s (%s)",
+			ErrUnsupportedServer, c.host, r.Host, r.Repository, r.Tag, local.ShortID(r.VersionID), r.Digest,
+			got.Host, got.Repository, got.Tag, local.ShortID(got.VersionID), got.Digest)
 	}
 	pub := serverPublicationOf(*got)
 	pub.LinkID, pub.SentHere = link.ID, true

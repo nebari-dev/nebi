@@ -105,3 +105,33 @@ func TestRealServerPushLeavesTeammatesMatchingRecord(t *testing.T) {
 		}
 	})
 }
+
+// A first push sent again after the project gained a version is answered
+// 200 by the real server with the project as it is now, and is linked once
+// the first version of its line is read.
+func TestRealServerFirstPushSentAgainAfterAnotherPush(t *testing.T) {
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		srv := startServer(t, d)
+		h := newRealHarness(t, srv, "alice")
+		p, v1 := h.createProject("demo", "python >=3.12")
+		c, body := h.sentBody(p.ID, v1.ID, ref(v1.ID, "acme/demo", "one"))
+		body.Publications = nil
+		h.sendFirstPush("demo", c, body)
+		var proj core.Project
+		if err := srv.DB.Where("name = ?", "demo").First(&proj).Error; err != nil {
+			t.Fatal(err)
+		}
+		b2 := h.teammatePush(t, proj.ID.String(), v1.ID, "python >=3.12", "numpy >=2")
+
+		if err := h.realPush(t, PushRequest{ProjectID: p.ID}); err != nil {
+			t.Fatalf("push: %v", err)
+		}
+		link := h.linkOf(p.ID)
+		if link.ServerProjectID != proj.ID.String() {
+			t.Fatalf("link to %s, want %s", link.ServerProjectID, proj.ID)
+		}
+		if got := h.copyIDs(link.ID); len(got) != 2 || got[0] != v1.ID || got[1] != b2 {
+			t.Fatalf("copy %v", got)
+		}
+	})
+}

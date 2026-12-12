@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -646,7 +647,7 @@ func TestRunRefusesAnInvalidConfiguration(t *testing.T) {
 		{"port too high", "auth:\n  type: none\n", map[string]string{"NEBI_SERVER_PORT": "70000"}, "server.port (NEBI_SERVER_PORT) is 70000"},
 		{"port not a number", "auth:\n  type: none\n", map[string]string{"NEBI_SERVER_PORT": "http"}, "server.port"},
 		{"negative read timeout", "auth:\n  type: none\nserver:\n  read_timeout_seconds: -1\n", nil, "server.read_timeout_seconds"},
-		{"base path that is not a path", "auth:\n  type: none\nserver:\n  base_path: /a b\n", nil, "base path"},
+		{"base path that is not a path", "auth:\n  type: none\nserver:\n  base_path: /a b\n", nil, `server.base_path (NEBI_SERVER_BASE_PATH) is not valid: the base path "/a b" is not a plain path`},
 		{"unknown database driver", "auth:\n  type: none\n", map[string]string{"NEBI_DATABASE_DRIVER": "mysql"}, `database.driver (NEBI_DATABASE_DRIVER) is "mysql"`},
 		{"negative pool size", "auth:\n  type: none\n", map[string]string{"NEBI_DATABASE_MAX_OPEN_CONNS": "-1"}, "database.max_open_conns"},
 		{"SQLite DSN with a query", "auth:\n  type: none\n", map[string]string{"NEBI_DATABASE_DSN": "nebi.db?_pragma=foreign_keys(1)"}, "no query string"},
@@ -670,6 +671,8 @@ func TestRunRefusesAnInvalidConfiguration(t *testing.T) {
 			if !strings.Contains(err.Error(), c.want) {
 				t.Errorf("Run: %v; want an error with %q", err, c.want)
 			}
+			// Nothing is created before a refusal that needs no database.
+			assertNoDatabase(t, d)
 			// The listener given to Run is closed.
 			if _, err := net.Dial("tcp", ln.Addr().String()); err == nil {
 				t.Error("the listener is still open")
@@ -703,6 +706,29 @@ func TestRunRefusesAnInvalidConfiguration(t *testing.T) {
 		if !strings.Contains(err.Error(), "listening on 127.0.0.1:") {
 			t.Errorf("Run: %v", err)
 		}
+		assertNoDatabase(t, d)
+	})
+
+	t.Run("SQLite database in a missing directory", func(t *testing.T) {
+		t.Parallel()
+		dir := filepath.Join(t.TempDir(), "missing")
+		d := coretest.Database{Options: core.DatabaseOptions{
+			Driver: core.DriverSQLite,
+			DSN:    filepath.Join(dir, "nebi.db"),
+		}}
+		err := refuse(t, server.Config{
+			ConfigFile: configFile(t, d, "auth:\n  type: none\n"),
+			LookupEnv:  lookupIn(nil),
+			Listener:   mustListen(t),
+			LogOutput:  io.Discard,
+		})
+		want := fmt.Sprintf("database.dsn (NEBI_DATABASE_DSN) is %q: the directory %q does not exist", d.Options.DSN, dir)
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("Run: %v; want an error with %q", err, want)
+		}
+		if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("Run created the directory: %v", err)
+		}
 	})
 
 	t.Run("unreachable database", func(t *testing.T) {
@@ -724,6 +750,14 @@ func TestRunRefusesAnInvalidConfiguration(t *testing.T) {
 			t.Errorf("Run: %v", err)
 		}
 	})
+}
+
+// assertNoDatabase fails the test when the SQLite database of d exists.
+func assertNoDatabase(t *testing.T, d coretest.Database) {
+	t.Helper()
+	if _, err := os.Stat(d.Options.DSN); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Run created the database %s before it refused to start (%v)", d.Options.DSN, err)
+	}
 }
 
 // refuse runs a server that must refuse to start, and returns its error.

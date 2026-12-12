@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -51,7 +52,9 @@ type serverSettings struct {
 	Host string `mapstructure:"host"`
 	Port int    `mapstructure:"port"`
 	// BasePath is a prefix every route is under, for a server behind a
-	// proxy, such as "/nebi".
+	// proxy, such as "/nebi". loadSettings leaves it as
+	// api.CleanBasePath returns it: "" or one leading "/" and no trailing
+	// one.
 	BasePath string `mapstructure:"base_path"`
 	// ReadTimeoutSeconds bounds the time to read a whole request. Zero
 	// turns the bound off. When the key is not set it is derived from
@@ -180,6 +183,7 @@ func loadSettings(cfg Config) (settings, error) {
 	if err := s.validate(); err != nil {
 		return settings{}, err
 	}
+	s.Server.BasePath, _ = api.CleanBasePath(s.Server.BasePath) // checked by validate
 	return s, nil
 }
 
@@ -202,6 +206,9 @@ func (s settings) validate() error {
 	if s.Server.ReadTimeoutSeconds < 0 {
 		return invalid("server.read_timeout_seconds", "is %d: it must be 0 (no limit) or more", s.Server.ReadTimeoutSeconds)
 	}
+	if _, err := api.CleanBasePath(s.Server.BasePath); err != nil {
+		return invalid("server.base_path", "is not valid: %v", err)
+	}
 
 	switch core.Driver(s.Database.Driver) {
 	case core.DriverSQLite, core.DriverPostgres:
@@ -210,6 +217,14 @@ func (s settings) validate() error {
 	}
 	if strings.TrimSpace(s.Database.DSN) == "" {
 		return invalid("database.dsn", "must be set")
+	}
+	if core.Driver(s.Database.Driver) == core.DriverSQLite {
+		// SQLite creates the file but not its directory, and its own
+		// error for a missing directory is "out of memory".
+		dir := filepath.Dir(s.Database.DSN)
+		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+			return invalid("database.dsn", "is %q: the directory %q does not exist", s.Database.DSN, dir)
+		}
 	}
 	for key, n := range map[string]int{
 		"database.max_idle_conns":    s.Database.MaxIdleConns,

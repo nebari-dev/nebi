@@ -118,10 +118,11 @@ func TestSettingsPrecedence(t *testing.T) {
 	}
 }
 
-func TestCleanBasePath(t *testing.T) {
+func TestSettingsBasePath(t *testing.T) {
 	for in, want := range map[string]string{"": "", "/": "", "nebi": "/nebi", "/nebi/": "/nebi", " /a/b/ ": "/a/b"} {
-		if got := cleanBasePath(in); got != want {
-			t.Errorf("cleanBasePath(%q) = %q, want %q", in, got, want)
+		s := load(t, "auth:\n  type: none\n", map[string]string{"NEBI_SERVER_BASE_PATH": in}, Config{})
+		if s.Server.BasePath != want {
+			t.Errorf("server.base_path %q is %q, want %q", in, s.Server.BasePath, want)
 		}
 	}
 }

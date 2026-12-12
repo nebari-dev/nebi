@@ -154,9 +154,9 @@ func New(opts Options) (*Server, error) {
 	default:
 		return nil, fmt.Errorf("api: auth.type %q is not oidc or none", auth.Type)
 	}
-	basePath, err := cleanBasePath(opts.BasePath)
+	basePath, err := CleanBasePath(opts.BasePath)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("api: %w", err)
 	}
 	if opts.BodyLimit < 0 {
 		return nil, fmt.Errorf("api: the body limit %d is negative", opts.BodyLimit)
@@ -209,22 +209,23 @@ func New(opts Options) (*Server, error) {
 	return s, nil
 }
 
-// cleanBasePath returns the base path with one leading "/" and no
+// CleanBasePath returns the base path with one leading "/" and no
 // trailing one, or "" for none. Space around it and the slashes at its
 // ends are dropped, so "nebi", "/nebi" and "/nebi/" are the same. Each
 // segment must be made of letters, digits and "-", ".", "_" and "~" (the
 // characters a URL never escapes), and must not be empty, "." or "..":
 // anything else could be pattern syntax of http.ServeMux, which panics on
 // a pattern it cannot parse or that can never match, or a path a request
-// never has once cleaned.
-func cleanBasePath(p string) (string, error) {
+// never has once cleaned. The composition root checks
+// server.base_path with it before it opens the database.
+func CleanBasePath(p string) (string, error) {
 	trimmed := strings.Trim(strings.TrimSpace(p), "/")
 	if trimmed == "" {
 		return "", nil
 	}
 	for seg := range strings.SplitSeq(trimmed, "/") {
 		if seg == "" || seg == "." || seg == ".." || strings.IndexFunc(seg, notPathChar) >= 0 {
-			return "", fmt.Errorf("api: the base path %q is not a plain path: each segment must be letters, digits, '-', '.', '_' or '~', and not empty, '.' or '..'", p)
+			return "", fmt.Errorf("the base path %q is not a plain path: each segment must be letters, digits, '-', '.', '_' or '~', and not empty, '.' or '..'", p)
 		}
 	}
 	return "/" + trimmed, nil

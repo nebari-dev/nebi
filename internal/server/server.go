@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"os"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/nebari-dev/nebi/internal/server/api"
@@ -80,12 +79,20 @@ func Run(ctx context.Context, cfg Config) error {
 	logger := s.logger(logOutput)
 	logger.Info("starting nebi-server", "version", cfg.Version, "commit", cfg.Commit)
 
+	// Every refusal that needs no database comes before the database is
+	// opened, so a server that cannot start creates and changes nothing.
 	listener := cfg.Listener
 	defer func() {
 		if listener != nil {
 			_ = listener.Close()
 		}
 	}()
+	if listener == nil {
+		addr := net.JoinHostPort(s.Server.Host, strconv.Itoa(s.Server.Port))
+		if listener, err = net.Listen("tcp", addr); err != nil {
+			return fmt.Errorf("listening on %s: %w", addr, err)
+		}
+	}
 
 	db, err := core.Open(s.databaseOptions())
 	if err != nil {
@@ -120,13 +127,6 @@ func Run(ctx context.Context, cfg Config) error {
 	})
 	if err != nil {
 		return err
-	}
-
-	if listener == nil {
-		addr := net.JoinHostPort(s.Server.Host, strconv.Itoa(s.Server.Port))
-		if listener, err = net.Listen("tcp", addr); err != nil {
-			return fmt.Errorf("listening on %s: %w", addr, err)
-		}
 	}
 
 	// The HTTP layer's background work, the identity provider's discovery
@@ -165,7 +165,7 @@ func Run(ctx context.Context, cfg Config) error {
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(listener) }()
 	logger.Info("nebi-server listening", "address", listener.Addr().String(),
-		"api", "http://"+listener.Addr().String()+cleanBasePath(s.Server.BasePath)+api.Prefix)
+		"api", "http://"+listener.Addr().String()+s.Server.BasePath+api.Prefix)
 
 	select {
 	case err := <-served:
@@ -192,13 +192,4 @@ func Run(ctx context.Context, cfg Config) error {
 	<-served
 	logger.Info("nebi-server stopped")
 	return nil
-}
-
-// cleanBasePath is server.base_path as the routes use it: one leading "/"
-// and no trailing one, or "".
-func cleanBasePath(p string) string {
-	if p = strings.Trim(strings.TrimSpace(p), "/"); p == "" {
-		return ""
-	}
-	return "/" + p
 }

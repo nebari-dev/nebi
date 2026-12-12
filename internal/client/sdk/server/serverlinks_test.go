@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -865,5 +866,67 @@ func TestListLinksServerProject(t *testing.T) {
 	}
 	if d := h.listLinks(p.ID)[0]; d.Active || d.ServerProject != nil {
 		t.Fatalf("link after a disconnect %+v", d)
+	}
+}
+
+// switchConnectionAfterLinksRead changes the stored connection's URL to
+// another server's once, after the links of a project were read: at the
+// first query that runs outside a transaction after the query of
+// client_project_links, so the change is not made under a transaction of
+// the reader.
+func (h *linkHarness) switchConnectionAfterLinksRead(otherURL string) (switched *atomic.Bool) {
+	h.t.Helper()
+	var linksRead, done atomic.Bool
+	switched = &atomic.Bool{}
+	err := h.db.Callback().Query().Before("gorm:query").Register("test:switch_connection", func(db *gorm.DB) {
+		if done.Load() {
+			return
+		}
+		if db.Statement.Table == (ProjectLink{}).TableName() {
+			linksRead.Store(true)
+			return
+		}
+		if _, inTx := db.Statement.ConnPool.(gorm.TxCommitter); !linksRead.Load() || inTx {
+			return
+		}
+		done.Store(true)
+		if err := db.Session(&gorm.Session{NewDB: true}).Exec("UPDATE client_server_connections SET url = ?", otherURL).Error; err != nil {
+			h.t.Errorf("switching the connection: %v", err)
+			return
+		}
+		switched.Store(true)
+	})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.t.Cleanup(func() { _ = h.db.Callback().Query().Remove("test:switch_connection") })
+	return switched
+}
+
+// A connection that changes while ListLinks reads never drops a link from
+// the answer: the link read is listed, inactive when its sync state could
+// not be computed against the connection, with the size of its copy.
+func TestListLinksConnectionChangesDuringTheRead(t *testing.T) {
+	t.Parallel()
+	h := newLinkHarness(t)
+	p, _, _ := h.linkedProject("demo")
+	h.fake.commit(h.linkOf(p.ID).ServerProjectID, testManifest("demo", "numpy >=2"), "numpy")
+	h.refresh(p.ID)
+	link := h.linkOf(p.ID)
+
+	switched := h.switchConnectionAfterLinksRead("http://elsewhere.example")
+	links, err := h.svc.ListLinks(ctxT(t), p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !switched.Load() {
+		t.Fatal("the connection was not switched during the read")
+	}
+	if len(links) != 1 {
+		t.Fatalf("ListLinks = %+v, want the project's link", links)
+	}
+	d := links[0]
+	if d.Link.ID != link.ID || d.Active || d.Sync != nil || d.ServerProject != nil || d.ServerVersions != 2 {
+		t.Fatalf("link read while the connection changed: %+v", d)
 	}
 }

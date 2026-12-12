@@ -2,8 +2,10 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -52,73 +54,98 @@ type LinkDetails struct {
 // and the local versions. It never contacts a server, and works with no
 // connection, when every link is inactive. It returns local.ErrNotFound for
 // an unknown project.
+//
+// Every link the project has is in the answer, also when the connection
+// changes while it is read: the links, the copies' sizes and the copy of
+// the server project list are read in one transaction, and the active link
+// is the one whose sync state was computed. A link whose sync state could
+// not be computed against the connection, because the connection changed
+// in between, is returned as inactive.
 func (s *Service) ListLinks(ctx context.Context, projectID uuid.UUID) ([]LinkDetails, error) {
-	db := s.db.WithContext(ctx)
-	var projects int64
-	if err := db.Model(&local.Project{}).Where("id = ?", projectID).Count(&projects).Error; err != nil {
-		return nil, fmt.Errorf("checking project %s: %w", projectID, err)
-	}
-	if projects == 0 {
-		return nil, fmt.Errorf("%w: project %s", local.ErrNotFound, projectID)
-	}
-	conn, err := readConnection(db)
-	if err != nil && !errors.Is(err, ErrNotConnected) {
+	var (
+		conn     *Connection
+		links    []ProjectLink
+		counts   = map[uuid.UUID]int{}
+		projects = map[string]*ServerProject{}
+	)
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var n int64
+		if err := tx.Model(&local.Project{}).Where("id = ?", projectID).Count(&n).Error; err != nil {
+			return fmt.Errorf("checking project %s: %w", projectID, err)
+		}
+		if n == 0 {
+			return fmt.Errorf("%w: project %s", local.ErrNotFound, projectID)
+		}
+		var err error
+		if conn, err = readConnection(tx); err != nil && !errors.Is(err, ErrNotConnected) {
+			return err
+		}
+		if err := tx.Where("project_id = ?", projectID).Order("server_url").Find(&links).Error; err != nil {
+			return fmt.Errorf("reading the server links of project %s: %w", projectID, err)
+		}
+		var sizes []struct {
+			LinkID uuid.UUID
+			N      int
+		}
+		if err := tx.Model(&ServerVersion{}).Select("link_id, COUNT(*) AS n").
+			Where("link_id IN (?)", tx.Model(&ProjectLink{}).Select("id").Where("project_id = ?", projectID)).
+			Group("link_id").Scan(&sizes).Error; err != nil {
+			return fmt.Errorf("counting the copies of the servers' lines: %w", err)
+		}
+		for _, c := range sizes {
+			counts[c.LinkID] = c.N
+		}
+		// The copy of the server project list holds the projects of the
+		// connected server only.
+		var ids []string
+		for _, l := range links {
+			if conn != nil && l.ServerURL == conn.URL {
+				ids = append(ids, l.ServerProjectID)
+			}
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		var rows []ServerProject
+		if err := tx.Where("id IN ?", ids).Find(&rows).Error; err != nil {
+			return fmt.Errorf("reading the copy of the server project list: %w", err)
+		}
+		for i := range rows {
+			if rows[i].Owners == nil {
+				rows[i].Owners = []string{}
+			}
+			projects[rows[i].ID] = &rows[i]
+		}
+		return nil
+	}, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
 		return nil, err
 	}
 
-	var links []ProjectLink
-	if err := db.Where("project_id = ?", projectID).Order("server_url").Find(&links).Error; err != nil {
-		return nil, fmt.Errorf("reading the server links of project %s: %w", projectID, err)
+	var view *syncView
+	if conn != nil && slices.ContainsFunc(links, func(l ProjectLink) bool { return l.ServerURL == conn.URL }) {
+		if view, err = s.loadView(ctx, projectID); err != nil {
+			return nil, err
+		}
 	}
-
 	out := make([]LinkDetails, 0, len(links))
 	for _, r := range links {
-		d := LinkDetails{Link: r, Active: conn != nil && r.ServerURL == conn.URL}
-		if !d.Active {
-			var n int64
-			if err := db.Model(&ServerVersion{}).Where("link_id = ?", r.ID).Count(&n).Error; err != nil {
-				return nil, fmt.Errorf("counting the copy of the server's line: %w", err)
-			}
-			d.ServerVersions = int(n)
-		} else {
-			v, err := s.loadView(ctx, projectID)
-			if err != nil {
-				return nil, err
-			}
-			if v.link == nil || v.link.ID != r.ID {
-				// The link was removed, or the connection changed, since
-				// the links were read.
-				continue
-			}
-			if d.Sync, err = s.projectSync(ctx, v); err != nil {
+		d := LinkDetails{Link: r, ServerVersions: counts[r.ID]}
+		if view != nil && view.link != nil && view.link.ID == r.ID {
+			d.Active = true
+			if d.Sync, err = s.projectSync(ctx, view); err != nil {
 				return nil, err
 			}
 			// The view read the link and its copy in one transaction:
 			// report what the sync state was computed from.
-			d.Link, d.ServerVersions = *v.link, len(v.line)
-			if d.ServerProject, err = listedProject(db, r.ServerProjectID); err != nil {
-				return nil, err
+			d.Link, d.ServerVersions = *view.link, len(view.line)
+			if r.ServerURL == conn.URL {
+				d.ServerProject = projects[r.ServerProjectID]
 			}
 		}
 		out = append(out, d)
 	}
 	return out, nil
-}
-
-// listedProject returns the server project from the copy of the server
-// project list, or nil when the copy does not hold it.
-func listedProject(db *gorm.DB, id string) (*ServerProject, error) {
-	var rows []ServerProject
-	if err := db.Where("id = ?", id).Limit(1).Find(&rows).Error; err != nil {
-		return nil, fmt.Errorf("reading server project %s from the copy of the server project list: %w", id, err)
-	}
-	if len(rows) == 0 {
-		return nil, nil
-	}
-	if rows[0].Owners == nil {
-		rows[0].Owners = []string{}
-	}
-	return &rows[0], nil
 }
 
 // Unlink removes a link: in one transaction it deletes the link and its copy

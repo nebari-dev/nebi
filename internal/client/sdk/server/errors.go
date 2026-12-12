@@ -79,6 +79,11 @@ var (
 	// ErrServerNameTaken: a first push names a project that exists on the
 	// server, whether or not the user can see it.
 	ErrServerNameTaken = errors.New("the server has a project with that name")
+	// ErrDiverged: a pull of a project with unpushed versions that are not
+	// based on the server's latest version. Nothing is pulled. It is
+	// returned as a *DivergedError, which carries the versions this machine
+	// is missing.
+	ErrDiverged = errors.New("the project's unpushed versions and the server's versions have diverged")
 )
 
 // NotLatestError is ErrNotLatest with what the client is missing: the
@@ -107,6 +112,45 @@ func (e *NotLatestError) Error() string {
 
 // Unwrap makes errors.Is(err, ErrNotLatest) true.
 func (e *NotLatestError) Unwrap() error { return ErrNotLatest }
+
+// DivergedError is ErrDiverged with what the client is missing: the
+// versions of the server's line that are not on this machine, the first
+// first, each with who pushed it, when, and the requested packages it
+// changed, as a NotLatestError carries them
+// (https://github.com/nebari-dev/nebi/issues/733, assumption 26).
+type DivergedError struct {
+	// Host is the server's normalized host.
+	Host string
+	// LatestVersionID is the server's latest version.
+	LatestVersionID string
+	// Unpushed counts the versions on this machine that are not on the
+	// server.
+	Unpushed int
+	// Missing is never empty.
+	Missing []MissingVersion
+}
+
+// Error says how many versions each side has that the other lacks, that
+// nothing was pulled, and the two ways out.
+func (e *DivergedError) Error() string {
+	verb := "are"
+	if e.Unpushed == 1 {
+		verb = "is"
+	}
+	return fmt.Sprintf("%v: %s has %s this machine does not have, and this machine has %s that %s not on the server; nothing was pulled; rebase the unpushed versions onto the server's, or discard the unpushed versions",
+		ErrDiverged, e.Host, versions(len(e.Missing)), versions(e.Unpushed), verb)
+}
+
+// Unwrap makes errors.Is(err, ErrDiverged) true.
+func (e *DivergedError) Unwrap() error { return ErrDiverged }
+
+// versions is "1 version" or "n versions".
+func versions(n int) string {
+	if n == 1 {
+		return "1 version"
+	}
+	return fmt.Sprintf("%d versions", n)
+}
 
 // TagConflictError is ErrTagConflict with the tags: each as this machine
 // knows it, with where it is here (VersionID) and on the server

@@ -238,6 +238,11 @@ type Service struct {
 	// part fills in; they are fields only so tests can see when they run.
 	emptyProjects   func(tx *gorm.DB) error
 	refreshProjects func(ctx context.Context) error
+
+	// pulled, when set, runs in a pull job after each version it records,
+	// with the job's context. It is nil outside tests, which use it to
+	// cancel a pull between two versions.
+	pulled func(ctx context.Context, versionID string)
 }
 
 // New returns a Service. Its tables must exist; see Migrate.

@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"github.com/nebari-dev/nebi/internal/artifact"
 	"github.com/nebari-dev/nebi/internal/server/api/apigen"
 )
 
@@ -259,6 +260,26 @@ func TestServerProjectListRefusesBadEntries(t *testing.T) {
 		"no version":     func(p *apigen.Project) { p.LatestVersion.ID = "" },
 		"bad version ID": func(p *apigen.Project) { p.LatestVersion.ID = strings.Repeat("Z", 64) },
 		"no versions":    func(p *apigen.Project) { p.VersionCount = 0 },
+		"no owners":      func(p *apigen.Project) { p.Owners = []apigen.UserRef{} },
+		"owners null":    func(p *apigen.Project) { p.Owners = nil },
+		"no creation time": func(p *apigen.Project) {
+			p.CreatedAt = time.Time{}
+		},
+		"no push time": func(p *apigen.Project) { p.LatestVersion.PushedAt = time.Time{} },
+		"long description": func(p *apigen.Project) {
+			p.LatestVersion.Description = strings.Repeat("é", artifact.MaxDescriptionLen+1)
+		},
+		"NUL in description": func(p *apigen.Project) { p.LatestVersion.Description = "a\x00b" },
+		"NUL in an owner": func(p *apigen.Project) {
+			p.Owners = append(p.Owners, apigen.UserRef{ID: uuid.NewString(), Username: "carol\x00"})
+		},
+		"NUL in the pusher": func(p *apigen.Project) { p.LatestVersion.PushedBy.Username = "\x00" },
+		"long owner": func(p *apigen.Project) {
+			p.Owners[0].Username = strings.Repeat("a", maxUsernameBytes+1)
+		},
+		"long pusher": func(p *apigen.Project) {
+			p.LatestVersion.PushedBy.Username = strings.Repeat("a", maxUsernameBytes+1)
+		},
 	}
 	for name, edit := range cases {
 		h.list.setEdit(func(p *apigen.Project) {
@@ -275,6 +296,58 @@ func TestServerProjectListRefusesBadEntries(t *testing.T) {
 	h.list.setEdit(nil)
 	if got := names(h.mustRefresh()); !reflect.DeepEqual(got, []string{"good", "other"}) {
 		t.Fatalf("names %v", got)
+	}
+}
+
+// What the server can send is kept as it is: a description of
+// artifact.MaxDescriptionLen characters, and control characters in a
+// description or a username, which the server stores (a client escapes them
+// where it shows them).
+func TestServerProjectListKeepsServerText(t *testing.T) {
+	t.Parallel()
+	h := newListHarness(t, apigen.AuthTypeNone)
+	id := h.serverProject("demo", 1)
+	long := strings.Repeat("é", artifact.MaxDescriptionLen)
+	odd := "line one\nline two\r\n\x1b[31mred\x1b[0m\u202e"
+	user := "eve\x1b]0;title\x07"
+	for _, desc := range []string{long, odd} {
+		h.list.setEdit(func(p *apigen.Project) {
+			p.LatestVersion.Description = desc
+			p.LatestVersion.PushedBy.Username = user
+			p.Owners = []apigen.UserRef{{ID: uuid.NewString(), Username: user}}
+		})
+		l := h.mustRefresh()
+		got := l.Projects[0]
+		if got.ID != id || got.LatestDescription != desc || got.LatestPushedBy != user || !reflect.DeepEqual(got.Owners, []string{user}) {
+			t.Fatalf("stored %q by %q, owners %q", got.LatestDescription, got.LatestPushedBy, got.Owners)
+		}
+	}
+	h.list.setEdit(nil)
+}
+
+// The pages one refresh reads are bounded in bytes in all: a server that
+// sends more, even one small page at a time, is not one the client can
+// use, and the copy stays.
+func TestServerProjectListByteBound(t *testing.T) {
+	t.Parallel()
+	h := newListHarness(t, apigen.AuthTypeNone)
+	h.fake.setPageSize(1)
+	for i := range 4 {
+		h.serverProject(fmt.Sprintf("p%d", i), 1)
+	}
+	h.mustRefresh()
+	before := h.copyState()
+	h.list.setEdit(func(p *apigen.Project) { p.LatestVersion.Description = strings.Repeat("x", 3000) })
+	// Each page is about 3.5 KB: three fit, four do not.
+	h.svc.projectListBytes = 12_000
+	_, err := h.svc.RefreshServerProjects(ctxT(t))
+	mustErr(t, err, ErrUnsupportedServer)
+	if after := h.copyState(); after != before {
+		t.Fatal("a list past the byte bound changed the copy")
+	}
+	h.svc.projectListBytes = 16_000
+	if l := h.mustRefresh(); len(l.Projects) != 4 {
+		t.Fatalf("%d projects", len(l.Projects))
 	}
 }
 

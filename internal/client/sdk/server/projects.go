@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -213,6 +214,15 @@ func summaries(rows []ServerProject, linked map[string][]LocalProjectRef) []Serv
 // list between the read of the server and the transaction that writes it.
 var errProjectsChanged = errors.New("the copy of the server project list changed during the read")
 
+// maxProjectListBytes bounds the bytes of the pages one refresh of the
+// server project list reads, which it holds until it stores them. Each
+// page is capped (Service.maxResponseBytes) and so are the number of
+// pages and of entries (Service.pages), but a server could still send one
+// entry per page with a field of many MiB. 256 MiB is far above a real
+// list: 100,000 projects (maxListEntries) of a few KiB each. A list that
+// is larger is ErrUnsupportedServer.
+const maxProjectListBytes = 256 << 20
+
 // RefreshServerProjects reads the whole server project list from the
 // server, replaces this machine's copy with it and returns the copy, as
 // ListServerProjects returns it with no search.
@@ -331,16 +341,21 @@ func claimProjects(tx *gorm.DB, connID uuid.UUID, revision int64) error {
 // entry. It pages as a read of a link's lists does (Service.pages): a
 // server that sends a cursor it sent before, or pages past the bounds of
 // one read (maxListPages pages, maxListEntries projects), is
-// ErrUnsupportedServer.
+// ErrUnsupportedServer, and so is one whose pages hold more than
+// s.projectListBytes (maxProjectListBytes) in all.
 func (s *Service) readProjects(ctx context.Context, c *apiClient) ([]ServerProject, error) {
 	var out []ServerProject
 	seen := map[string]bool{}
+	var size int64
 	err := s.pages(c, func(cursor *string) (int, string, error) {
 		limit := pageLimit
 		resp, err := c.api.ListProjectsWithResponse(ctx, &serverapi.ListProjectsParams{Limit: &limit, Cursor: cursor})
 		list, err := decoded(c, resp, err, func() *serverapi.ProjectList { return resp.JSON200 })
 		if err != nil {
 			return 0, "", listError(c, err)
+		}
+		if size += int64(len(resp.Body)); size > s.projectListBytes {
+			return 0, "", fmt.Errorf("%w: %s sent a project list of more than %d bytes", ErrUnsupportedServer, c.host, s.projectListBytes)
 		}
 		if list.Projects == nil {
 			// The spec's list is never null. An answer without one, such as
@@ -378,13 +393,26 @@ func listError(c *apiClient, err error) error {
 	return err
 }
 
+// maxUsernameBytes bounds a username in a server project: the owners and
+// the user who pushed the latest version. The spec sets no bound on a
+// username; the server cuts one to 255 bytes and may add a suffix of at
+// most 17. The bound leaves room for a server that cuts it otherwise, and
+// keeps a list of 100,000 projects small.
+const maxUsernameBytes = 1024
+
 // serverProjectOf checks a project the server returned and returns its row
 // in the copy. The ID has to be a UUID, the name a valid project name
 // (assumption 38 of https://github.com/nebari-dev/nebi/issues/734), the
-// role one of the three, the latest version ID a version ID and the
-// version count at least 1: an entry that breaks one is a server this
-// client cannot use. Users are stored by username: a UserRef holds no
-// email.
+// role one of the three, the owners not empty, the latest version ID a
+// version ID, the version count at least 1, the creation and push times
+// set, the description at most artifact.MaxDescriptionLen characters and
+// each username at most maxUsernameBytes bytes, and the description and
+// the usernames text the server can store (valid UTF-8, no NUL): an entry
+// that breaks one is a server this client cannot use. Other control
+// characters are kept as they are: the server stores them in a
+// description, and a username is what the identity provider named the
+// user, so a client escapes them where it shows them. Users are stored by
+// username: a UserRef holds no email.
 func serverProjectOf(host string, p serverapi.Project) (ServerProject, error) {
 	bad := func(what string) (ServerProject, error) {
 		return ServerProject{}, fmt.Errorf("%w: %s listed a project with %s", ErrUnsupportedServer, host, what)
@@ -407,6 +435,30 @@ func serverProjectOf(host string, p serverapi.Project) (ServerProject, error) {
 	if p.VersionCount < 1 {
 		return bad("no versions")
 	}
+	if len(p.Owners) == 0 {
+		return bad("no owners")
+	}
+	if p.CreatedAt.IsZero() {
+		return bad("no creation time")
+	}
+	if p.LatestVersion.PushedAt.IsZero() {
+		return bad("a latest version with no push time")
+	}
+	if !storableText(p.LatestVersion.Description) {
+		return bad("a latest description that is not valid UTF-8 text, or holds a NUL character")
+	}
+	if n := utf8.RuneCountInString(p.LatestVersion.Description); n > artifact.MaxDescriptionLen {
+		return bad(fmt.Sprintf("a latest description of %d characters, more than %d", n, artifact.MaxDescriptionLen))
+	}
+	users := append([]serverapi.UserRef{p.LatestVersion.PushedBy}, p.Owners...)
+	for _, u := range users {
+		switch {
+		case len(u.Username) > maxUsernameBytes:
+			return bad(fmt.Sprintf("a username of %d bytes, more than %d", len(u.Username), maxUsernameBytes))
+		case !storableText(u.Username):
+			return bad("a username that is not valid UTF-8 text, or holds a NUL character")
+		}
+	}
 	owners := make([]string, 0, len(p.Owners))
 	for _, o := range p.Owners {
 		owners = append(owners, o.Username)
@@ -423,6 +475,12 @@ func serverProjectOf(host string, p serverapi.Project) (ServerProject, error) {
 		VersionCount:      p.VersionCount,
 		CreatedAt:         p.CreatedAt.UTC(),
 	}, nil
+}
+
+// storableText says whether s is text the server stores: valid UTF-8 with
+// no NUL character. The server refuses or drops anything else.
+func storableText(s string) bool {
+	return utf8.ValidString(s) && !strings.ContainsRune(s, 0)
 }
 
 // copyFor begins a write of the copy in tx: it returns the stored

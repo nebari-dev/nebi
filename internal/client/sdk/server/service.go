@@ -227,6 +227,9 @@ type Service struct {
 	// listBounds caps one read of a list: maxListPages and
 	// maxListEntries. Tests lower them.
 	listBounds struct{ pages, entries int }
+	// projectListBytes caps the bytes of the pages one refresh of the
+	// server project list reads: maxProjectListBytes. Tests lower it.
+	projectListBytes int64
 	// projectsMu makes the refreshes of the server project list in this
 	// process wait for each other, so they do not make each other read
 	// the server again (see "Writing the copy of the list" in
@@ -334,6 +337,7 @@ func New(opts Options) (*Service, error) {
 		connMu:           newCtxMutex(),
 		credMu:           newCtxMutex(),
 		projectsMu:       newCtxMutex(),
+		projectListBytes: maxProjectListBytes,
 		retired:          map[uuid.UUID]bool{},
 		orphans:          map[uuid.UUID]bool{},
 		wake:             make(chan struct{}, 1),

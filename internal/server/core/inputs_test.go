@@ -349,3 +349,105 @@ func TestCursorWithUnstorableKey(t *testing.T) {
 		}
 	})
 }
+
+// TestOverlongStringsAreRefused checks the bounds internal/artifact gives
+// the text of a version and of a publication record: a value of the bound
+// is accepted, counted in characters, and one character more is refused
+// for its field, before anything is written.
+func TestOverlongStringsAreRefused(t *testing.T) {
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		t.Parallel()
+		f := newLine(t, d, 1)
+		ctx := context.Background()
+		// Two bytes a character, so a bound in bytes would refuse the
+		// values of the bound.
+		text := func(n int) string { return strings.Repeat("é", n) }
+		pub := func(host, repo, tag, digest int) core.ReportedPublication {
+			return core.ReportedPublication{PublicationRef: core.PublicationRef{Host: text(host), Repository: text(repo), Tag: text(tag)}, Digest: text(digest)}
+		}
+		atBound := pub(artifact.MaxRegistryHostLen, artifact.MaxRepositoryLen, artifact.MaxRegistryTagLen, artifact.MaxDigestLen)
+		for _, c := range []struct {
+			field string
+			edit  func(v *core.PushedVersion)
+		}{
+			{"author", func(v *core.PushedVersion) { v.Author = text(artifact.MaxAuthorLen + 1) }},
+			{"description", func(v *core.PushedVersion) { v.Description = text(artifact.MaxDescriptionLen + 1) }},
+			{"publications[1].host", func(v *core.PushedVersion) {
+				v.Publications = append(v.Publications, pub(artifact.MaxRegistryHostLen+1, 1, 1, 1))
+			}},
+			{"publications[1].repository", func(v *core.PushedVersion) {
+				v.Publications = append(v.Publications, pub(1, artifact.MaxRepositoryLen+1, 1, 1))
+			}},
+			{"publications[1].tag", func(v *core.PushedVersion) {
+				v.Publications = append(v.Publications, pub(1, 1, artifact.MaxRegistryTagLen+1, 1))
+			}},
+			{"publications[1].digest", func(v *core.PushedVersion) {
+				v.Publications = append(v.Publications, pub(1, 1, 1, artifact.MaxDigestLen+1))
+			}},
+		} {
+			v := f.next(1)
+			v.Publications = []core.ReportedPublication{atBound}
+			c.edit(&v)
+			rehash(&v)
+			_, err := f.svc.PushVersion(ctx, f.editor, f.project.ID, v)
+			if fe, ok := errors.AsType[*core.InvalidFieldError](err); !ok || fe.Name != c.field {
+				t.Errorf("push, %s over its bound: got %v", c.field, err)
+			}
+			_, err = f.svc.CreateProject(ctx, f.editor, core.CreateProjectRequest{Name: "other", Version: func() core.PushedVersion {
+				first := coretest.NewVersion(nil, coretest.Manifest("other", 1), coretest.Lock(1), "ada", coretest.VersionTime(1))
+				first.Publications = []core.ReportedPublication{atBound}
+				c.edit(&first)
+				rehash(&first)
+				return first
+			}()})
+			if fe, ok := errors.AsType[*core.InvalidFieldError](err); !ok || fe.Name != "version."+c.field {
+				t.Errorf("first push, %s over its bound: got %v", c.field, err)
+			}
+		}
+		for _, c := range []struct {
+			field string
+			rp    core.ReportedPublication
+		}{
+			{"host", pub(artifact.MaxRegistryHostLen+1, 1, 1, 1)},
+			{"repository", pub(1, artifact.MaxRepositoryLen+1, 1, 1)},
+			{"tag", pub(1, 1, artifact.MaxRegistryTagLen+1, 1)},
+			{"digest", pub(1, 1, 1, artifact.MaxDigestLen+1)},
+		} {
+			_, err := f.svc.SetPublication(ctx, f.editor, f.project.ID, core.SetPublicationRequest{VersionID: f.latest(), PublicationRef: c.rp.PublicationRef, Digest: c.rp.Digest})
+			if fe, ok := errors.AsType[*core.InvalidFieldError](err); !ok || fe.Name != c.field {
+				t.Errorf("set a record, %s over its bound: got %v", c.field, err)
+			}
+			if c.field == "digest" {
+				continue
+			}
+			_, err = f.svc.RemovePublication(ctx, f.editor, f.project.ID, c.rp.PublicationRef)
+			if p, ok := errors.AsType[*core.InvalidParameterError](err); !ok || p.Name != c.field {
+				t.Errorf("remove a record, %s over its bound: got %v", c.field, err)
+			}
+		}
+		if n := count(t, f.db, &core.ProjectVersion{}); n != 1 {
+			t.Errorf("%d versions after the refusals", n)
+		}
+		if n := count(t, f.db, &core.ProjectPublication{}); n != 0 {
+			t.Errorf("%d records after the refusals", n)
+		}
+
+		// At the bounds, everything is stored and read back.
+		v := f.next(2)
+		v.Author = text(artifact.MaxAuthorLen)
+		v.Description = text(artifact.MaxDescriptionLen)
+		v.Publications = []core.ReportedPublication{atBound}
+		rehash(&v)
+		if _, err := f.svc.PushVersion(ctx, f.editor, f.project.ID, v); err != nil {
+			t.Fatalf("a version at the bounds: %v", err)
+		}
+		got, err := f.svc.GetVersion(ctx, f.viewer, f.project.ID, v.ID)
+		if err != nil || got.Author != v.Author || got.Description != v.Description {
+			t.Errorf("the version at the bounds read back as %v, %v", got, err)
+		}
+		pubs, err := f.svc.ListPublications(ctx, f.viewer, f.project.ID, core.PageRequest{})
+		if err != nil || len(pubs.Items) != 1 || pubs.Items[0].Repository != atBound.Repository {
+			t.Errorf("the record at the bounds read back as %v, %v", pubs.Items, err)
+		}
+	})
+}

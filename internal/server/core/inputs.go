@@ -3,6 +3,9 @@ package core
 import (
 	"fmt"
 	"time"
+	"unicode/utf8"
+
+	"github.com/nebari-dev/nebi/internal/artifact"
 )
 
 // The checks on the values a client sends that the database or the JSON
@@ -65,21 +68,31 @@ type input struct {
 	name  string
 	value string
 	kind  inputKind
+	// max is the most characters it may have, from internal/artifact; 0
+	// is no bound.
+	max int
 }
 
 // checkInputs refuses the first of ins that is not text both drivers
 // store as it is (storable): Postgres refuses a NUL byte or invalid UTF-8
-// in text, which would be a 500, and SQLite would keep it. Every function
+// in text, which would be a 500, and SQLite would keep it. It refuses one
+// with more characters than its bound too, so that no response that holds
+// it, such as a page of versions, grows without bound. Every function
 // of core that takes a string from a client runs it on what its request
 // type's inputs method lists, before the string reaches a query, so a
 // field added to a request type is checked once it is listed there; a
 // test fails while it is not (TestInputsListEveryString).
 func checkInputs(ins []input) error {
 	for _, in := range ins {
-		if storable(in.value) {
+		problem := ""
+		switch {
+		case !storable(in.value):
+			problem = "is not valid UTF-8 text, or holds a NUL character"
+		case in.max > 0 && utf8.RuneCountInString(in.value) > in.max:
+			problem = fmt.Sprintf("is longer than %d characters", in.max)
+		default:
 			continue
 		}
-		const problem = "is not valid UTF-8 text, or holds a NUL character"
 		switch in.kind {
 		case inParameter:
 			return invalidParameter(in.name, in.value, problem)
@@ -107,8 +120,8 @@ func (v PushedVersion) inputs(prefix string) []input {
 		{name: prefix + "id", value: v.ID},
 		{name: prefix + "base_version_id", value: optional(v.BaseVersionID)},
 		{name: prefix + "content_hash", value: v.ContentHash},
-		{name: prefix + "author", value: v.Author},
-		{name: prefix + "description", value: v.Description},
+		{name: prefix + "author", value: v.Author, max: artifact.MaxAuthorLen},
+		{name: prefix + "description", value: v.Description, max: artifact.MaxDescriptionLen},
 		{name: "pixi.toml", value: v.Manifest, kind: inFile},
 		{name: "pixi.lock", value: v.Lock, kind: inFile},
 	}
@@ -127,10 +140,10 @@ func (r CreateProjectRequest) inputs() []input {
 // named with prefix.
 func (r ReportedPublication) inputs(prefix string) []input {
 	return []input{
-		{name: prefix + "host", value: r.Host},
-		{name: prefix + "repository", value: r.Repository},
-		{name: prefix + "tag", value: r.Tag},
-		{name: prefix + "digest", value: r.Digest},
+		{name: prefix + "host", value: r.Host, max: artifact.MaxRegistryHostLen},
+		{name: prefix + "repository", value: r.Repository, max: artifact.MaxRepositoryLen},
+		{name: prefix + "tag", value: r.Tag, max: artifact.MaxRegistryTagLen},
+		{name: prefix + "digest", value: r.Digest, max: artifact.MaxDigestLen},
 	}
 }
 
@@ -143,9 +156,9 @@ func (r SetPublicationRequest) inputs() []input {
 // inputs are the strings of a reference in the query of a delete.
 func (r PublicationRef) inputs() []input {
 	return []input{
-		{name: "host", value: r.Host, kind: inParameter},
-		{name: "repository", value: r.Repository, kind: inParameter},
-		{name: "tag", value: r.Tag, kind: inParameter},
+		{name: "host", value: r.Host, kind: inParameter, max: artifact.MaxRegistryHostLen},
+		{name: "repository", value: r.Repository, kind: inParameter, max: artifact.MaxRepositoryLen},
+		{name: "tag", value: r.Tag, kind: inParameter, max: artifact.MaxRegistryTagLen},
 	}
 }
 

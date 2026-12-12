@@ -958,7 +958,8 @@ paths:
         - 403 `forbidden`: the caller cannot edit the project.
         - 404 `not_found`: no project has that ID.
         - 422 `invalid_parameter`: the ID is not a UUID, or `host`,
-          `repository` or `tag` is missing or empty.
+          `repository` or `tag` is missing, empty or longer than its
+          `maxLength`.
         - 503 `identity_provider_unavailable`: the server has not reached its
           identity provider yet.
       security:
@@ -1138,6 +1139,7 @@ components:
       schema:
         type: string
         minLength: 1
+        maxLength: 259
     PublicationRepository:
       name: repository
       in: query
@@ -1146,6 +1148,7 @@ components:
       schema:
         type: string
         minLength: 1
+        maxLength: 1024
     PublicationTag:
       name: tag
       in: query
@@ -1154,6 +1157,7 @@ components:
       schema:
         type: string
         minLength: 1
+        maxLength: 128
 
   schemas:
     ErrorResponse:
@@ -1617,10 +1621,18 @@ components:
           description: The content hash, as in Version.
         author:
           type: string
-          description: The author, as in Version. Part of the ID.
+          maxLength: 256
+          description: |
+            The author, as in Version. Part of the ID. At most 256
+            characters (`artifact.MaxAuthorLen`): a client refuses to record
+            a longer one.
         description:
           type: string
-          description: The version's description. Left out when it has none.
+          maxLength: 4096
+          description: |
+            The version's description. Left out when it has none. At most
+            4096 characters (`artifact.MaxDescriptionLen`): a client refuses
+            to record a longer one.
           x-go-type-skip-optional-pointer: true
         created_at:
           type: string
@@ -1820,18 +1832,22 @@ components:
         host:
           type: string
           minLength: 1
-          description: The registry host, such as `ghcr.io`.
+          maxLength: 259
+          description: The registry host, such as `ghcr.io`, with its port when it has one.
         repository:
           type: string
           minLength: 1
+          maxLength: 1024
           description: The repository, such as `acme/data-science`.
         tag:
           type: string
           minLength: 1
+          maxLength: 128
           description: The tag in the registry.
         digest:
           type: string
           minLength: 1
+          maxLength: 256
           description: The digest of the published manifest, such as `sha256:3a7b...`.
 
     Publication:

@@ -418,3 +418,33 @@ func TestBodyPatternsEndpoint(t *testing.T) {
 		}
 	})
 }
+
+// TestSpecLengthsAreTheSharedBounds keeps the maxLength of each text field
+// a client sends equal to the bound internal/artifact gives it, which the
+// client and core apply.
+func TestSpecLengthsAreTheSharedBounds(t *testing.T) {
+	want := map[string]int{
+		"author": artifact.MaxAuthorLen, "description": artifact.MaxDescriptionLen,
+		"host": artifact.MaxRegistryHostLen, "repository": artifact.MaxRepositoryLen,
+		"tag": artifact.MaxRegistryTagLen, "digest": artifact.MaxDigestLen,
+	}
+	seen := map[string]bool{}
+	for _, op := range specStringInputs(t) {
+		for _, in := range op.inputs {
+			last := in.name[strings.LastIndexByte(in.name, '.')+1:]
+			bound, ok := want[last]
+			if !ok || (last == "tag" && in.in == "path") {
+				continue
+			}
+			seen[last] = true
+			if in.schema.MaxLength == nil || *in.schema.MaxLength != uint64(bound) {
+				t.Errorf("%s %s %s: maxLength %v, want %d", op.id, in.in, in.name, in.schema.MaxLength, bound)
+			}
+		}
+	}
+	for name := range want {
+		if !seen[name] {
+			t.Errorf("no request of the spec has a field %s", name)
+		}
+	}
+}

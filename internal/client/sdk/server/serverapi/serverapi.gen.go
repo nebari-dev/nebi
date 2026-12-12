@@ -443,7 +443,7 @@ type Publication struct {
 	// Digest The digest of the published manifest, such as `sha256:3a7b...`.
 	Digest string `json:"digest"`
 
-	// Host The registry host, such as `ghcr.io`.
+	// Host The registry host, such as `ghcr.io`, with its port when it has one.
 	Host string `json:"host"`
 
 	// ReportedAt When the record was last set or moved, by the server's clock.
@@ -480,7 +480,7 @@ type PublicationReference struct {
 	// Digest The digest of the published manifest, such as `sha256:3a7b...`.
 	Digest string `json:"digest"`
 
-	// Host The registry host, such as `ghcr.io`.
+	// Host The registry host, such as `ghcr.io`, with its port when it has one.
 	Host string `json:"host"`
 
 	// Repository The repository, such as `acme/data-science`.
@@ -494,7 +494,9 @@ type PublicationReference struct {
 // and the content hash again from these fields and refuses the
 // version when they differ.
 type PushVersionRequest struct {
-	// Author The author, as in Version. Part of the ID.
+	// Author The author, as in Version. Part of the ID. At most 256
+	// characters (`artifact.MaxAuthorLen`): a client refuses to record
+	// a longer one.
 	Author string `json:"author"`
 
 	// BaseVersionID The ID of the version this one is based on, which has to be the
@@ -514,7 +516,9 @@ type PushVersionRequest struct {
 	// are a 400 `invalid_body` for this field.
 	CreatedAt time.Time `json:"created_at"`
 
-	// Description The version's description. Left out when it has none.
+	// Description The version's description. Left out when it has none. At most
+	// 4096 characters (`artifact.MaxDescriptionLen`): a client refuses
+	// to record a longer one.
 	Description string `json:"description,omitempty"`
 
 	// ID The version's ID, as in Version.
@@ -541,7 +545,7 @@ type SetPublicationRequest struct {
 	// Digest The digest of the published manifest, such as `sha256:3a7b...`.
 	Digest string `json:"digest"`
 
-	// Host The registry host, such as `ghcr.io`.
+	// Host The registry host, such as `ghcr.io`, with its port when it has one.
 	Host string `json:"host"`
 
 	// Repository The repository, such as `acme/data-science`.
@@ -1309,7 +1313,8 @@ type ClientInterface interface {
 	// - 403 `forbidden`: the caller cannot edit the project.
 	// - 404 `not_found`: no project has that ID.
 	// - 422 `invalid_parameter`: the ID is not a UUID, or `host`,
-	//   `repository` or `tag` is missing or empty.
+	//   `repository` or `tag` is missing, empty or longer than its
+	//   `maxLength`.
 	// - 503 `identity_provider_unavailable`: the server has not reached its
 	//   identity provider yet.
 	//
@@ -2068,7 +2073,8 @@ func (c *Client) GetProject(ctx context.Context, id ProjectID, reqEditors ...Req
 //   - 403 `forbidden`: the caller cannot edit the project.
 //   - 404 `not_found`: no project has that ID.
 //   - 422 `invalid_parameter`: the ID is not a UUID, or `host`,
-//     `repository` or `tag` is missing or empty.
+//     `repository` or `tag` is missing, empty or longer than its
+//     `maxLength`.
 //   - 503 `identity_provider_unavailable`: the server has not reached its
 //     identity provider yet.
 //
@@ -3864,7 +3870,8 @@ type ClientWithResponsesInterface interface {
 	// - 403 `forbidden`: the caller cannot edit the project.
 	// - 404 `not_found`: no project has that ID.
 	// - 422 `invalid_parameter`: the ID is not a UUID, or `host`,
-	//   `repository` or `tag` is missing or empty.
+	//   `repository` or `tag` is missing, empty or longer than its
+	//   `maxLength`.
 	// - 503 `identity_provider_unavailable`: the server has not reached its
 	//   identity provider yet.
 	//
@@ -6302,7 +6309,8 @@ func (c *ClientWithResponses) GetProjectWithResponse(ctx context.Context, id Pro
 //   - 403 `forbidden`: the caller cannot edit the project.
 //   - 404 `not_found`: no project has that ID.
 //   - 422 `invalid_parameter`: the ID is not a UUID, or `host`,
-//     `repository` or `tag` is missing or empty.
+//     `repository` or `tag` is missing, empty or longer than its
+//     `maxLength`.
 //   - 503 `identity_provider_unavailable`: the server has not reached its
 //     identity provider yet.
 //

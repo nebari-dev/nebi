@@ -1,199 +1,769 @@
-package server
+package server_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
-	"log/slog"
+	"net"
 	"net/http"
-	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
-	"testing/synctest"
 	"time"
 
-	"github.com/google/uuid"
-	"github.com/nebari-dev/nebi/internal/limits"
-	"github.com/nebari-dev/nebi/internal/queue"
-	"github.com/nebari-dev/nebi/internal/worker"
+	"gorm.io/gorm"
+
+	"github.com/nebari-dev/nebi/internal/auth/authtest"
+	"github.com/nebari-dev/nebi/internal/server"
+	"github.com/nebari-dev/nebi/internal/server/core"
+	"github.com/nebari-dev/nebi/internal/server/core/coretest"
 )
 
-func TestShutdownWaitsForWorker(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		workerCtx, cancelWorker := context.WithCancel(context.Background())
-		defer cancelWorker()
-		workerDone := make(chan struct{})
-		result := make(chan error, 1)
-		go func() {
-			result <- shutdown(context.Background(), &http.Server{}, cancelWorker, workerDone)
-		}()
-		synctest.Wait()
-		if workerCtx.Err() != context.Canceled {
-			t.Fatal("worker was not cancelled")
-		}
-		select {
-		case err := <-result:
-			t.Fatalf("shutdown returned before worker cleanup: %v", err)
-		default:
-		}
-		close(workerDone)
-		if err := <-result; err != nil {
-			t.Fatal(err)
-		}
-	})
+const clientID = "nebi"
+
+// instance is a server Run runs in the test.
+type instance struct {
+	// URL is the root of the server, without the base path.
+	URL  string
+	logs *syncBuffer
+	stop context.CancelFunc
+	done chan error
 }
 
-func TestShutdownBoundsWorkerWait(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		err := shutdown(ctx, &http.Server{}, func() {}, make(chan struct{}))
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("expected a bounded worker wait, got %v", err)
-		}
-	})
+// options of a server a test starts.
+type options struct {
+	// yaml is added to the configuration file, after the database section.
+	yaml string
+	// env are the NEBI_ variables Run sees. No other variable is seen.
+	env             map[string]string
+	shutdownTimeout time.Duration
 }
 
-func TestResolveBindHost(t *testing.T) {
-	tests := []struct {
-		name      string
-		localMode bool
-		host      string
-		want      string
-	}{
-		{name: "local mode defaults to loopback", localMode: true, host: "", want: "127.0.0.1"},
-		{name: "local mode whitespace defaults to loopback", localMode: true, host: "  ", want: "127.0.0.1"},
-		{name: "local mode explicit host respected", localMode: true, host: "0.0.0.0", want: "0.0.0.0"},
-		{name: "team mode keeps all-interface default", localMode: false, host: "", want: ""},
-		{name: "team mode explicit host respected", localMode: false, host: "10.0.0.5", want: "10.0.0.5"},
+// configFile writes a configuration file for d with extra after its
+// database section, and returns its path.
+func configFile(t *testing.T, d coretest.Database, extra string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	content := fmt.Sprintf("database:\n  driver: %s\n  dsn: %q\n", d.Options.Driver, d.Options.DSN) + extra
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
 	}
+	return path
+}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := resolveBindHost(tt.localMode, tt.host)
-			if got != tt.want {
-				t.Fatalf("expected %q, got %q", tt.want, got)
-			}
-		})
+func lookupIn(env map[string]string) func(string) (string, bool) {
+	return func(k string) (string, bool) {
+		v, ok := env[k]
+		return v, ok
 	}
 }
 
-func TestListenAddress(t *testing.T) {
-	tests := []struct {
-		name string
-		host string
-		port int
-		want string
-	}{
-		{name: "empty host uses all interfaces", host: "", port: 8460, want: ":8460"},
-		{name: "whitespace host uses all interfaces", host: "   ", port: 9000, want: ":9000"},
-		{name: "ipv4 host", host: "127.0.0.1", port: 8460, want: "127.0.0.1:8460"},
-		{name: "ipv6 host", host: "::1", port: 8460, want: "[::1]:8460"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := listenAddress(tt.host, tt.port)
-			if got != tt.want {
-				t.Fatalf("expected %q, got %q", tt.want, got)
-			}
-		})
-	}
-}
-
-func TestDisplayHost(t *testing.T) {
-	tests := []struct {
-		name string
-		host string
-		want string
-	}{
-		{name: "empty host", host: "", want: "localhost"},
-		{name: "whitespace host", host: "  ", want: "localhost"},
-		{name: "all interfaces ipv4", host: "0.0.0.0", want: "localhost"},
-		{name: "all interfaces ipv6", host: "::", want: "localhost"},
-		{name: "loopback ipv4", host: "127.0.0.1", want: "127.0.0.1"},
-		{name: "loopback ipv6", host: "::1", want: "::1"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := displayHost(tt.host)
-			if got != tt.want {
-				t.Fatalf("expected %q, got %q", tt.want, got)
-			}
-		})
-	}
-}
-
-func TestServerURL(t *testing.T) {
-	tests := []struct {
-		name     string
-		host     string
-		port     int
-		basePath string
-		want     string
-	}{
-		{name: "empty host defaults to localhost display", host: "", port: 8460, want: "http://localhost:8460"},
-		{name: "ipv4 host", host: "127.0.0.1", port: 8460, want: "http://127.0.0.1:8460"},
-		{name: "ipv6 host is bracketed", host: "::1", port: 8460, want: "http://[::1]:8460"},
-		{name: "all interfaces display localhost", host: "0.0.0.0", port: 9000, basePath: "/api/v1", want: "http://localhost:9000/api/v1"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := serverURL(tt.host, tt.port, tt.basePath)
-			if got != tt.want {
-				t.Fatalf("expected %q, got %q", tt.want, got)
-			}
-		})
-	}
-}
-
-// A pending job has no worker output to end its HTTP stream. Worker shutdown
-// must close that subscription so http.Server.Shutdown can drain the request.
-func TestShutdownEndsPendingJobStream(t *testing.T) {
-	q := queue.NewMemoryQueue(1)
-	defer q.Close()
-	w := worker.New(q, nil, nil, nil, slog.Default(), limits.Defaults(), 1)
-	workerCtx, cancelWorker := context.WithCancel(context.Background())
-	defer cancelWorker()
-	workerDone := make(chan struct{})
-	go func() { defer close(workerDone); _ = w.Start(workerCtx) }()
-	subscribed := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		stream := w.GetBroker().Subscribe(uuid.New())
-		close(subscribed)
-		select {
-		case <-stream:
-		case <-r.Context().Done():
-		}
-	}))
-	defer srv.Close()
-	requestCtx, cancelRequest := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancelRequest()
-	request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, srv.URL, nil)
+// start runs a server on d on a loopback port and waits until it answers
+// GET /api/v1/health under base, or fails the test. It is stopped when the
+// test ends.
+func start(t *testing.T, d coretest.Database, base string, o options) *instance {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	result := make(chan error, 1)
-	go func() {
-		response, err := srv.Client().Do(request)
-		if err == nil {
-			_, err = io.Copy(io.Discard, response.Body)
-			response.Body.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	in := &instance{URL: "http://" + ln.Addr().String(), logs: &syncBuffer{}, stop: cancel, done: make(chan error, 1)}
+	cfg := server.Config{
+		Version:         "v1.2.3",
+		Commit:          "abc1234",
+		ConfigFile:      configFile(t, d, o.yaml),
+		LookupEnv:       lookupIn(o.env),
+		Listener:        ln,
+		LogOutput:       in.logs,
+		ShutdownTimeout: o.shutdownTimeout,
+	}
+	go func() { in.done <- server.Run(ctx, cfg) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-in.done:
+		case <-time.After(time.Minute):
+			t.Errorf("the server did not stop")
 		}
-		result <- err
-	}()
+	})
+
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		resp, err := http.Get(in.URL + base + "/api/v1/health")
+		if err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				return in
+			}
+		}
+		select {
+		case err := <-in.done:
+			in.done <- err
+			t.Fatalf("Run returned before the server answered: %v\nlogs:\n%s", err, in.logs)
+		case <-time.After(20 * time.Millisecond):
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the server did not answer within 15s\nlogs:\n%s", in.logs)
+		}
+	}
+}
+
+// waitStopped returns what Run returned, within limit.
+func (in *instance) waitStopped(t *testing.T, limit time.Duration) error {
+	t.Helper()
 	select {
-	case <-subscribed:
-	case <-requestCtx.Done():
-		t.Fatal("log request did not subscribe")
+	case err := <-in.done:
+		in.done <- err // for the cleanup
+		return err
+	case <-time.After(limit):
+		t.Fatalf("Run did not return within %s\nlogs:\n%s", limit, in.logs)
+		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+}
+
+type response struct {
+	status int
+	header http.Header
+	body   []byte
+}
+
+func do(t *testing.T, method, url, token string, body io.Reader) response {
+	t.Helper()
+	r, err := tryDo(method, url, token, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// tryDo sends a request and reads the response. Unlike do, it may run on
+// a goroutine of its own.
+func tryDo(method, url, token string, body io.Reader) (response, error) {
+	req, err := http.NewRequest(method, url, body)
+	if err != nil {
+		return response{}, err
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return response{}, fmt.Errorf("%s %s: %w", method, url, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return response{}, fmt.Errorf("%s %s: reading the body: %w", method, url, err)
+	}
+	return response{status: resp.StatusCode, header: resp.Header, body: b}, nil
+}
+
+func (r response) json(t *testing.T) map[string]any {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal(r.body, &m); err != nil {
+		t.Fatalf("not JSON: %v: %s", err, r.body)
+	}
+	return m
+}
+
+// errorCode is the code of an error body.
+func (r response) errorCode(t *testing.T) string {
+	t.Helper()
+	e, ok := r.json(t)["error"].(map[string]any)
+	if !ok {
+		t.Fatalf("not an error body: %s", r.body)
+	}
+	code, _ := e["code"].(string)
+	return code
+}
+
+func newIdP(t *testing.T) *authtest.Server {
+	t.Helper()
+	idp, err := authtest.NewServer(clientID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(idp.Close)
+	return idp
+}
+
+func oidcYAML(idp *authtest.Server) string {
+	return fmt.Sprintf("auth:\n  type: oidc\n  oidc_issuer_url: %s\n  oidc_client_id: %s\n  oidc_admin_groups: admins\n", idp.URL, clientID)
+}
+
+func identity(username string, groups ...string) authtest.Identity {
+	return authtest.Identity{Subject: "sub-" + username, Username: username, Email: username + "@example.com", EmailVerified: true, Groups: groups}
+}
+
+func TestRunServesTheAPI(t *testing.T) {
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		t.Parallel()
+		idp := newIdP(t)
+		in := start(t, d, "", options{yaml: oidcYAML(idp)})
+		api := in.URL + "/api/v1"
+
+		if r := do(t, http.MethodGet, api+"/health", "", nil); r.status != http.StatusOK || r.json(t)["status"] != "ok" {
+			t.Errorf("health: %d %s", r.status, r.body)
+		}
+		v := do(t, http.MethodGet, api+"/version", "", nil)
+		if v.status != http.StatusOK {
+			t.Fatalf("version: %d %s", v.status, v.body)
+		}
+		vj := v.json(t)
+		if vj["version"] != "v1.2.3" || vj["commit"] != "abc1234" || vj["api_version"] != "1.0" {
+			t.Errorf("version: %s", v.body)
+		}
+		for _, gone := range []string{"mode", "features", "logout_url"} {
+			if _, ok := vj[gone]; ok {
+				t.Errorf("version still has %q: %s", gone, v.body)
+			}
+		}
+		ac := do(t, http.MethodGet, api+"/auth/config", "", nil)
+		if acj := ac.json(t); ac.status != http.StatusOK || acj["type"] != "oidc" || acj["issuer_url"] != idp.URL || acj["client_id"] != clientID {
+			t.Errorf("auth/config: %d %s", ac.status, ac.body)
+		}
+		if r := do(t, http.MethodGet, api+"/openapi.yaml", "", nil); r.status != http.StatusOK || !bytes.Contains(r.body, []byte("openapi:")) {
+			t.Errorf("openapi.yaml: %d", r.status)
+		}
+
+		// A token of the identity provider signs in; a group in
+		// auth.oidc_admin_groups makes an admin.
+		me := do(t, http.MethodGet, api+"/auth/me", idp.Token(identity("alice", "admins")), nil)
+		if mej := me.json(t); me.status != http.StatusOK || mej["username"] != "alice" || mej["admin"] != true || mej["email"] != "alice@example.com" {
+			t.Errorf("auth/me as alice: %d %s", me.status, me.body)
+		}
+		if mej := do(t, http.MethodGet, api+"/auth/me", idp.Token(identity("bob", "staff")), nil).json(t); mej["admin"] != false {
+			t.Errorf("bob is not in an admin group and is an admin: %v", mej)
+		}
+		// No token, or a token for another audience, is a 401.
+		r := do(t, http.MethodGet, api+"/auth/me", "", nil)
+		if r.status != http.StatusUnauthorized || r.errorCode(t) != "unauthorized" || !strings.HasPrefix(r.header.Get("WWW-Authenticate"), "Bearer") {
+			t.Errorf("auth/me without a token: %d %v %s", r.status, r.header, r.body)
+		}
+		if r := do(t, http.MethodGet, api+"/auth/me", "not-a-token", nil); r.status != http.StatusUnauthorized {
+			t.Errorf("auth/me with a bad token: %d %s", r.status, r.body)
+		}
+		if r := do(t, http.MethodGet, api+"/admin/audit-log", idp.Token(identity("bob", "staff")), nil); r.status != http.StatusForbidden {
+			t.Errorf("audit log as a user who is not an admin: %d %s", r.status, r.body)
+		}
+
+		// Nothing outside /api/v1 is served, in the error format.
+		for _, path := range []string{"/", "/index.html", "/docs/index.html", "/api/v2/health", "/api/v1"} {
+			r := do(t, http.MethodGet, in.URL+path, "", nil)
+			if r.status != http.StatusNotFound || r.errorCode(t) != "not_found" {
+				t.Errorf("GET %s: %d %s", path, r.status, r.body)
+			}
+		}
+		// No CORS header for anyone.
+		req, _ := http.NewRequest(http.MethodGet, api+"/health", nil)
+		req.Header.Set("Origin", "https://evil.example.com")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if got := resp.Header.Get("Access-Control-Allow-Origin"); got != "" {
+			t.Errorf("Access-Control-Allow-Origin is %q", got)
+		}
+
+		in.stop()
+		if err := in.waitStopped(t, 10*time.Second); err != nil {
+			t.Errorf("Run after a stop: %v", err)
+		}
+	})
+}
+
+func TestRunBasePath(t *testing.T) {
+	d := sqliteDatabase(t)
+	in := start(t, d, "/nebi", options{yaml: "server:\n  base_path: /nebi/\nauth:\n  type: none\n"})
+	if r := do(t, http.MethodGet, in.URL+"/nebi/api/v1/version", "", nil); r.status != http.StatusOK {
+		t.Errorf("version under the base path: %d %s", r.status, r.body)
+	}
+	for _, path := range []string{"/api/v1/health", "/nebi", "/nebi/", "/other/api/v1/health"} {
+		if r := do(t, http.MethodGet, in.URL+path, "", nil); r.status != http.StatusNotFound {
+			t.Errorf("GET %s: %d %s", path, r.status, r.body)
+		}
+	}
+}
+
+func TestRunBodyLimit(t *testing.T) {
+	d := sqliteDatabase(t)
+	in := start(t, d, "", options{yaml: "auth:\n  type: none\nlimits:\n  request_body_bytes: 1024\n"})
+	r := do(t, http.MethodGet, in.URL+"/api/v1/health", "", strings.NewReader(strings.Repeat("x", 1025)))
+	if r.status != http.StatusRequestEntityTooLarge || r.errorCode(t) != "body_too_large" {
+		t.Errorf("a body over limits.request_body_bytes: %d %s", r.status, r.body)
+	}
+	if r := do(t, http.MethodGet, in.URL+"/api/v1/health", "", strings.NewReader(strings.Repeat("x", 1024))); r.status != http.StatusOK {
+		t.Errorf("a body at limits.request_body_bytes: %d %s", r.status, r.body)
+	}
+}
+
+func TestRunWithoutAuthentication(t *testing.T) {
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		t.Parallel()
+		// Only the database and auth.type are set: everything else has
+		// its default.
+		in := start(t, d, "", options{env: map[string]string{"NEBI_AUTH_TYPE": "none"}})
+		me := do(t, http.MethodGet, in.URL+"/api/v1/auth/me", "", nil)
+		if mej := me.json(t); me.status != http.StatusOK || mej["username"] != core.AnonymousUsername || mej["admin"] != true {
+			t.Errorf("auth/me: %d %s", me.status, me.body)
+		}
+		if r := do(t, http.MethodGet, in.URL+"/api/v1/admin/audit-log", "", nil); r.status != http.StatusOK {
+			t.Errorf("audit log: %d %s", r.status, r.body)
+		}
+		if r := do(t, http.MethodGet, in.URL+"/api/v1/auth/config", "", nil); r.json(t)["type"] != "none" {
+			t.Errorf("auth/config: %s", r.body)
+		}
+		if !strings.Contains(in.logs.String(), "authentication is disabled") {
+			t.Errorf("no warning that authentication is disabled; logs:\n%s", in.logs)
+		}
+	})
+}
+
+// TestRunReadsNoRetiredKey starts a server whose configuration file still
+// sets the keys of the old server, which the reworked server does not read
+// (Breaking changes of https://github.com/nebari-dev/nebi/issues/737).
+func TestRunReadsNoRetiredKey(t *testing.T) {
+	d := sqliteDatabase(t)
+	retired := `
+server:
+  mode: production
+  allowed_origins: "https://hub.example.com"
+auth:
+  type: none
+worker:
+  max_parallel_jobs: 0
+storage:
+  projects_dir: /does/not/exist
+pixi_path: /does/not/exist/pixi
+package_manager:
+  pixi_path: /does/not/exist/pixi
+encryption_key: short
+registries:
+  seed_default: true
+  entries:
+    - name: dup
+    - name: dup
+      default: true
+    - url: ""
+      default: true
+limits:
+  manifest_bytes: -1
+  lock_bytes: -1
+  active_jobs_per_user: -1
+  job_timeout_seconds: -1
+  job_cpu_seconds: -1
+`
+	in := start(t, d, "", options{yaml: retired, env: map[string]string{
+		"NEBI_WORKER_MAX_PARALLEL_JOBS": "0",
+		"NEBI_ENCRYPTION_KEY":           "x",
+		"NEBI_SERVER_MODE":              "test",
+		"NEBI_LIMITS_JOB_LOG_BYTES":     "-1",
+	}})
+	if r := do(t, http.MethodGet, in.URL+"/api/v1/health", "", nil); r.status != http.StatusOK {
+		t.Errorf("health: %d %s", r.status, r.body)
+	}
+}
+
+func TestRunEnvironmentAndFlagsOverrideTheFile(t *testing.T) {
+	d := sqliteDatabase(t)
+	// The file asks for OIDC with no issuer, which does not start, and
+	// for a port the flag overrides.
+	path := configFile(t, d, "server:\n  host: 192.0.2.1\n  port: 1\nauth:\n  type: oidc\n")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	if err := shutdown(ctx, srv.Config, cancelWorker, workerDone); err != nil {
-		t.Fatalf("shutdown with pending log stream: %v", err)
+	logs := &syncBuffer{}
+	done := make(chan error, 1)
+	go func() {
+		done <- server.Run(ctx, server.Config{
+			Host:       "127.0.0.1",
+			Port:       port,
+			ConfigFile: path,
+			LookupEnv:  lookupIn(map[string]string{"NEBI_AUTH_TYPE": "none"}),
+			LogOutput:  logs,
+		})
+	}()
+	url := fmt.Sprintf("http://127.0.0.1:%d/api/v1/health", port)
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		resp, err := http.Get(url)
+		if err == nil {
+			_ = resp.Body.Close()
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("Run: %v\nlogs:\n%s", err, logs)
+		case <-time.After(20 * time.Millisecond):
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no answer on --host and --port\nlogs:\n%s", logs)
+		}
 	}
-	if err := <-result; err != nil {
-		t.Fatalf("log request: %v", err)
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("Run: %v", err)
 	}
+}
+
+func TestRunRefusesTheOldServersDatabase(t *testing.T) {
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		t.Parallel()
+		for _, table := range []string{"jobs", "casbin_rule"} {
+			t.Run(table, func(t *testing.T) {
+				if d.Options.Driver == core.DriverPostgres {
+					// Each driver run has one database: drop what the
+					// previous subtest made.
+					db := d.Open(t)
+					for _, tb := range []string{"jobs", "casbin_rule", "projects"} {
+						if err := db.Exec("DROP TABLE IF EXISTS " + tb).Error; err != nil {
+							t.Fatal(err)
+						}
+					}
+				} else {
+					d.Options.DSN = filepath.Join(t.TempDir(), "old.db")
+				}
+				db := d.Open(t)
+				// The old server's projects table, with a NOT NULL column
+				// the reworked server does not write, and its own table.
+				for _, stmt := range []string{
+					"CREATE TABLE projects (id text PRIMARY KEY, name text NOT NULL, status text NOT NULL)",
+					"CREATE TABLE " + table + " (id text PRIMARY KEY)",
+				} {
+					if err := db.Exec(stmt).Error; err != nil {
+						t.Fatal(err)
+					}
+				}
+				before := tables(t, db)
+
+				logs := &syncBuffer{}
+				err := server.Run(context.Background(), server.Config{
+					ConfigFile: configFile(t, d, "auth:\n  type: none\n"),
+					LookupEnv:  lookupIn(nil),
+					Listener:   mustListen(t),
+					LogOutput:  logs,
+				})
+				if !errors.Is(err, core.ErrOldServerDatabase) || !strings.Contains(err.Error(), "use a new, empty database") {
+					t.Fatalf("Run on the old server's database: %v", err)
+				}
+				if after := tables(t, db); strings.Join(after, ",") != strings.Join(before, ",") {
+					t.Errorf("Run changed the tables from %v to %v", before, after)
+				}
+				var cols int64
+				if err := db.Raw(columnCountQuery(d), "projects").Scan(&cols).Error; err != nil || cols != 3 {
+					t.Errorf("the old projects table has %d columns (%v), want 3", cols, err)
+				}
+			})
+		}
+	})
+}
+
+func columnCountQuery(d coretest.Database) string {
+	if d.Options.Driver == core.DriverPostgres {
+		return "SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ?"
+	}
+	return "SELECT count(*) FROM pragma_table_info(?)"
+}
+
+func tables(t *testing.T, db *gorm.DB) []string {
+	t.Helper()
+	names, err := db.Migrator().GetTables()
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// signInLock is a lock that makes a first sign-in wait until it is
+// released: on SQLite the write lock, on Postgres a lock on the identities
+// table.
+type signInLock struct {
+	tx   *gorm.DB
+	once sync.Once
+}
+
+func lockAgainstSignIn(t *testing.T, d coretest.Database) *signInLock {
+	t.Helper()
+	db := d.Open(t)
+	// On SQLite, Begin is BEGIN IMMEDIATE (core.Open), which takes the
+	// write lock.
+	tx := db.Begin()
+	if tx.Error != nil {
+		t.Fatal(tx.Error)
+	}
+	if d.Options.Driver == core.DriverPostgres {
+		if err := tx.Exec("LOCK TABLE identities IN ACCESS EXCLUSIVE MODE").Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	l := &signInLock{tx: tx}
+	t.Cleanup(l.release)
+	return l
+}
+
+func (l *signInLock) release() { l.once.Do(func() { l.tx.Rollback() }) }
+
+// waitForWaiter returns once a request waits on the lock: on Postgres when
+// the database says so, on SQLite, which cannot tell, after a while.
+func waitForWaiter(t *testing.T, d coretest.Database) {
+	t.Helper()
+	if d.Options.Driver != core.DriverPostgres {
+		time.Sleep(500 * time.Millisecond)
+		return
+	}
+	db := d.Open(t)
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		var n int64
+		if err := db.Raw("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").Scan(&n).Error; err != nil {
+			t.Fatal(err)
+		}
+		if n > 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("no request waits on the lock")
+}
+
+// TestRunLetsARunningRequestFinish stops a server while a request waits
+// on the database: the request is answered, and then Run returns nil. A
+// new connection is refused once the server stops.
+func TestRunLetsARunningRequestFinish(t *testing.T) {
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		t.Parallel()
+		idp := newIdP(t)
+		in := start(t, d, "", options{yaml: oidcYAML(idp)})
+		lock := lockAgainstSignIn(t, d)
+
+		answered := make(chan response, 1)
+		token := idp.Token(identity("carol"))
+		go func() {
+			r, err := tryDo(http.MethodGet, in.URL+"/api/v1/auth/me", token, nil)
+			if err != nil {
+				r = response{body: []byte(err.Error())}
+			}
+			answered <- r
+		}()
+		waitForWaiter(t, d)
+
+		in.stop()
+		// The listener closes at once, while the request still runs.
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			resp, err := http.Get(in.URL + "/api/v1/health")
+			if err != nil {
+				break
+			}
+			_ = resp.Body.Close()
+			if time.Now().After(deadline) {
+				t.Fatal("the server still takes new requests after it was stopped")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		select {
+		case err := <-in.done:
+			t.Fatalf("Run returned while a request was running: %v", err)
+		case r := <-answered:
+			t.Fatalf("the request was answered while the database was locked: %d %s", r.status, r.body)
+		default:
+		}
+
+		lock.release()
+		r := <-answered
+		if r.status != http.StatusOK || r.json(t)["username"] != "carol" {
+			t.Errorf("the running request: %d %s", r.status, r.body)
+		}
+		if err := in.waitStopped(t, 10*time.Second); err != nil {
+			t.Errorf("Run: %v\nlogs:\n%s", err, in.logs)
+		}
+	})
+}
+
+// TestRunStopsWithinTheTimeLimit stops a server while a request hangs:
+// Run returns an error once the time limit passes, without waiting for it.
+func TestRunStopsWithinTheTimeLimit(t *testing.T) {
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		t.Parallel()
+		idp := newIdP(t)
+		const limit = 300 * time.Millisecond
+		in := start(t, d, "", options{yaml: oidcYAML(idp), shutdownTimeout: limit})
+		lock := lockAgainstSignIn(t, d)
+
+		answered := make(chan struct{})
+		token := idp.Token(identity("dave"))
+		go func() {
+			defer close(answered)
+			_, _ = tryDo(http.MethodGet, in.URL+"/api/v1/auth/me", token, nil)
+		}()
+		waitForWaiter(t, d)
+
+		stopped := time.Now()
+		in.stop()
+		err := in.waitStopped(t, limit+5*time.Second)
+		if err == nil || !strings.Contains(err.Error(), "requests were still running") {
+			t.Errorf("Run with a request past the time limit: %v", err)
+		}
+		if took := time.Since(stopped); took < limit {
+			t.Errorf("Run returned after %s, before the time limit of %s", took, limit)
+		}
+		lock.release()
+		<-answered
+	})
+}
+
+func TestRunRefusesAnInvalidConfiguration(t *testing.T) {
+	cases := []struct {
+		name string
+		yaml string
+		env  map[string]string
+		want string
+	}{
+		{"unknown auth type", "auth:\n  type: basic\n", nil, `auth.type (NEBI_AUTH_TYPE) is "basic"`},
+		{"oidc without an issuer", "auth:\n  type: oidc\n  oidc_client_id: nebi\n", nil, "auth.oidc_issuer_url (NEBI_AUTH_OIDC_ISSUER_URL) must be set"},
+		{"oidc by default without an issuer", "", nil, "auth.oidc_issuer_url (NEBI_AUTH_OIDC_ISSUER_URL) must be set"},
+		{"oidc without a client ID", "auth:\n  oidc_issuer_url: https://idp.example.com\n", nil, "auth.oidc_client_id (NEBI_AUTH_OIDC_CLIENT_ID) must be set"},
+		{"an issuer that is not a URL", "auth:\n  oidc_issuer_url: idp.example.com\n  oidc_client_id: nebi\n", nil, "auth.oidc_issuer_url (NEBI_AUTH_OIDC_ISSUER_URL) is \"idp.example.com\": it must be an http or https URL"},
+		{"a discovery URL that is not a URL", "auth:\n  oidc_issuer_url: https://idp.example.com\n  oidc_client_id: nebi\n  oidc_discovery_url: ftp://idp\n", nil, "auth.oidc_discovery_url"},
+		{"port zero", "auth:\n  type: none\nserver:\n  port: 0\n", nil, "server.port (NEBI_SERVER_PORT) is 0"},
+		{"port too high", "auth:\n  type: none\n", map[string]string{"NEBI_SERVER_PORT": "70000"}, "server.port (NEBI_SERVER_PORT) is 70000"},
+		{"port not a number", "auth:\n  type: none\n", map[string]string{"NEBI_SERVER_PORT": "http"}, "server.port"},
+		{"negative read timeout", "auth:\n  type: none\nserver:\n  read_timeout_seconds: -1\n", nil, "server.read_timeout_seconds"},
+		{"base path that is not a path", "auth:\n  type: none\nserver:\n  base_path: /a b\n", nil, "base path"},
+		{"unknown database driver", "auth:\n  type: none\n", map[string]string{"NEBI_DATABASE_DRIVER": "mysql"}, `database.driver (NEBI_DATABASE_DRIVER) is "mysql"`},
+		{"negative pool size", "auth:\n  type: none\n", map[string]string{"NEBI_DATABASE_MAX_OPEN_CONNS": "-1"}, "database.max_open_conns"},
+		{"SQLite DSN with a query", "auth:\n  type: none\n", map[string]string{"NEBI_DATABASE_DSN": "nebi.db?_pragma=foreign_keys(1)"}, "no query string"},
+		{"unknown log level", "auth:\n  type: none\nlog:\n  level: loud\n", nil, `log.level (NEBI_LOG_LEVEL) is "loud"`},
+		{"unknown log format", "auth:\n  type: none\nlog:\n  format: xml\n", nil, `log.format (NEBI_LOG_FORMAT) is "xml"`},
+		{"body limit zero", "auth:\n  type: none\nlimits:\n  request_body_bytes: 0\n", nil, "limits.request_body_bytes (NEBI_LIMITS_REQUEST_BODY_BYTES) is 0"},
+		{"configuration file that is not YAML", "auth: [type: none\n", nil, "reading the configuration file"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			d := sqliteDatabase(t)
+			path := configFile(t, d, c.yaml)
+			ln := mustListen(t)
+			done := make(chan error, 1)
+			go func() {
+				done <- server.Run(context.Background(), server.Config{
+					ConfigFile: path,
+					LookupEnv:  lookupIn(c.env),
+					Listener:   ln,
+					LogOutput:  io.Discard,
+				})
+			}()
+			select {
+			case err := <-done:
+				if err == nil || !strings.Contains(err.Error(), c.want) {
+					t.Errorf("Run: %v; want an error with %q", err, c.want)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("Run started with an invalid configuration")
+			}
+			// The listener given to Run is closed.
+			if _, err := net.Dial("tcp", ln.Addr().String()); err == nil {
+				t.Error("the listener is still open")
+			}
+		})
+	}
+
+	t.Run("missing configuration file", func(t *testing.T) {
+		t.Parallel()
+		err := server.Run(context.Background(), server.Config{
+			ConfigFile: filepath.Join(t.TempDir(), "missing.yaml"),
+			LookupEnv:  lookupIn(nil),
+			LogOutput:  io.Discard,
+		})
+		if err == nil || !strings.Contains(err.Error(), "missing.yaml") {
+			t.Errorf("Run: %v", err)
+		}
+	})
+
+	t.Run("port in use", func(t *testing.T) {
+		t.Parallel()
+		ln := mustListen(t)
+		d := sqliteDatabase(t)
+		err := server.Run(context.Background(), server.Config{
+			Host:       "127.0.0.1",
+			Port:       ln.Addr().(*net.TCPAddr).Port,
+			ConfigFile: configFile(t, d, "auth:\n  type: none\n"),
+			LookupEnv:  lookupIn(nil),
+			LogOutput:  io.Discard,
+		})
+		if err == nil || !strings.Contains(err.Error(), "listening on 127.0.0.1:") {
+			t.Errorf("Run: %v", err)
+		}
+	})
+
+	t.Run("unreachable database", func(t *testing.T) {
+		t.Parallel()
+		ln := mustListen(t)
+		addr := ln.Addr().String()
+		_ = ln.Close()
+		d := coretest.Database{Options: core.DatabaseOptions{
+			Driver: core.DriverPostgres,
+			DSN:    "postgres://nebi:nebi@" + addr + "/nebi?sslmode=disable&connect_timeout=5",
+		}}
+		err := server.Run(context.Background(), server.Config{
+			ConfigFile: configFile(t, d, "auth:\n  type: none\n"),
+			LookupEnv:  lookupIn(nil),
+			Listener:   mustListen(t),
+			LogOutput:  io.Discard,
+		})
+		if err == nil || !strings.Contains(err.Error(), "opening the database (database.driver postgres)") {
+			t.Errorf("Run: %v", err)
+		}
+	})
+}
+
+func sqliteDatabase(t *testing.T) coretest.Database {
+	return coretest.Database{Options: core.DatabaseOptions{
+		Driver: core.DriverSQLite,
+		DSN:    filepath.Join(t.TempDir(), "nebi-server.db"),
+	}}
+}
+
+func mustListen(t *testing.T) net.Listener {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	return ln
+}
+
+// syncBuffer is a buffer safe for concurrent use.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }

@@ -9,14 +9,11 @@ import (
 
 const module = "github.com/nebari-dev/nebi"
 
-// oldCompositionRoot is exempt from the boundary below: until part 4 of
-// https://github.com/nebari-dev/nebi/issues/737 replaces it, the package
-// internal/server is the old server's start-up code, which imports the old
-// packages. Part 4 removes this exemption.
-const oldCompositionRoot = module + "/internal/server"
-
 // forbiddenForServer are the packages nothing under internal/server may
-// import, directly or not: the client, and the old server's packages.
+// import, directly or not: the client, the old server's packages, and the
+// packages that stay only for cmd/nebi-cli (internal/config and
+// internal/crypto, "What happens to the old packages" in
+// https://github.com/nebari-dev/nebi/issues/737).
 var forbiddenForServer = []string{
 	module + "/internal/client",
 	module + "/internal/api",
@@ -28,6 +25,8 @@ var forbiddenForServer = []string{
 	module + "/internal/audit",
 	module + "/internal/store",
 	module + "/internal/cliclient",
+	module + "/internal/config",
+	module + "/internal/crypto",
 }
 
 // testIdentityProvider is the in-process identity provider of tests. A
@@ -110,9 +109,6 @@ func TestImports(t *testing.T) {
 	}
 
 	for pkg, pkgDeps := range deps {
-		if pkg == oldCompositionRoot {
-			continue
-		}
 		for _, dep := range pkgDeps {
 			if dep == testIdentityProvider && isTestHelper(pkg) {
 				continue
@@ -141,17 +137,5 @@ func TestImports(t *testing.T) {
 		}
 	} else {
 		t.Logf("%s does not exist yet", apigen)
-	}
-
-	// The exemption is still needed. When this fails, internal/server no
-	// longer imports an old package: remove oldCompositionRoot.
-	exempt := false
-	for _, dep := range deps[oldCompositionRoot] {
-		for _, f := range forbiddenForServer {
-			exempt = exempt || matches(dep, f)
-		}
-	}
-	if !exempt {
-		t.Errorf("%s imports no forbidden package any more: remove its exemption", oldCompositionRoot)
 	}
 }

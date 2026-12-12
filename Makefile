@@ -47,11 +47,9 @@ install-tools: ## Install development tools (swag, oapi-codegen, air, golangci-l
 	@curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b "$$(go env GOPATH)/bin" $(GOLANGCI_LINT_VERSION)
 	@echo "Tools installed successfully"
 
-swagger: ## Generate Swagger documentation and the code generated from the server API spec
-	@echo "Generating Swagger docs..."
+swagger: ## Generate the client API's OpenAPI spec and the code generated from the server API spec
+	@echo "Generating the client API spec..."
 	@PATH="$$PATH:$$(go env GOPATH)/bin"; command -v swag >/dev/null 2>&1 || { echo "swag not found, installing..."; go install github.com/swaggo/swag/cmd/swag@$(SWAG_VERSION); }
-	@PATH="$$PATH:$$(go env GOPATH)/bin" swag init -g main.go -d cmd/nebi-server,internal/api,internal/service,internal/models,internal/limits,internal/metrics,internal/auth -o internal/swagger --packageName swagger --exclude output,cross-platform-example
-	@echo "Swagger docs generated at /internal/swagger"
 	@PATH="$$PATH:$$(go env GOPATH)/bin" swag init -g api.go -d internal/client/api,internal/client/server -o internal/client/api/openapi --packageName openapi --instanceName clientapi --exclude internal/client/api/openapi
 	@echo "Client API OpenAPI spec generated at /internal/client/api/openapi"
 	@$(OAPI_CODEGEN) -config internal/server/api/apigen/oapi-codegen.yaml internal/server/api/openapi.yaml
@@ -134,7 +132,6 @@ test: ## Run tests (unit + e2e)
 clean: ## Clean build artifacts
 	@echo "Cleaning..."
 	@rm -rf bin/
-	@rm -rf internal/swagger/
 	@rm -rf internal/frontend/dist
 	@rm -rf $(FRONTEND_DIR)/dist
 	@rm -f nebi.db

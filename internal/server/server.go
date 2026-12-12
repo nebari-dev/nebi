@@ -1,276 +1,204 @@
-// Package server provides the main server initialization and run logic.
+// Package server is the composition root of the team server
+// (https://github.com/nebari-dev/nebi/issues/737): Run reads the
+// configuration, opens the database, migrates it, builds
+// internal/server/core and internal/server/api over it and serves. It
+// holds no rule of its own.
 package server
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
-	"os/signal"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
-	"github.com/nebari-dev/nebi/internal/api"
-	"github.com/nebari-dev/nebi/internal/api/handlers"
-	"github.com/nebari-dev/nebi/internal/config"
-	nebicrypto "github.com/nebari-dev/nebi/internal/crypto"
-	"github.com/nebari-dev/nebi/internal/db"
-	"github.com/nebari-dev/nebi/internal/executor"
-	"github.com/nebari-dev/nebi/internal/logger"
-	"github.com/nebari-dev/nebi/internal/netguard"
-	"github.com/nebari-dev/nebi/internal/queue"
-	"github.com/nebari-dev/nebi/internal/rbac"
-	"github.com/nebari-dev/nebi/internal/service"
-	"github.com/nebari-dev/nebi/internal/store"
-	"github.com/nebari-dev/nebi/internal/worker"
+	"github.com/nebari-dev/nebi/internal/server/api"
+	"github.com/nebari-dev/nebi/internal/server/core"
 )
 
-// Config holds the server configuration options.
+// DefaultShutdownTimeout is how long Run lets the requests in flight
+// finish once it is asked to stop, when Config.ShutdownTimeout is zero.
+const DefaultShutdownTimeout = 30 * time.Second
+
+// Config is what cmd/nebi-server passes to Run: its flags and the build.
+// Everything else comes from the configuration file and the NEBI_
+// environment variables.
 type Config struct {
-	Host        string      // Bind host/IP (empty = config/default behavior)
-	Port        int         // Port to run the server on (0 = use config default)
-	RuntimeMode config.Mode // Runtime mode: team or local
-	Version     string      // Version string to report
-	Commit      string      // Git commit hash
+	// Host and Port, when set, override server.host and server.port (the
+	// --host and --port flags).
+	Host string
+	Port int
+	// Version and Commit are what GET /version reports about the build.
+	Version string
+	Commit  string
+
+	// The fields below are for tests and for a program that embeds the
+	// server. cmd/nebi-server leaves them empty.
+
+	// ConfigFile is the configuration file to read. Empty means config.yaml
+	// in the working directory, else /etc/nebi/config.yaml, else none.
+	ConfigFile string
+	// LookupEnv reads the NEBI_ environment variables. Nil means
+	// os.LookupEnv.
+	LookupEnv func(string) (string, bool)
+	// Listener, when set, is where Run serves, instead of listening on
+	// server.host and server.port. Run closes it.
+	Listener net.Listener
+	// LogOutput gets the server's log. Nil means os.Stdout.
+	LogOutput io.Writer
+	// ShutdownTimeout is how long the requests in flight may take to
+	// finish once ctx is done. Zero means DefaultShutdownTimeout.
+	ShutdownTimeout time.Duration
 }
 
-// Run starts the server with the given configuration and blocks until the context is canceled.
+// Run runs the team server until ctx is done, then stops taking requests
+// and lets the ones in flight finish within Config.ShutdownTimeout. It
+// returns nil after a clean stop, and an error when the configuration is
+// not valid, the database cannot be opened or belongs to the old server,
+// the server cannot listen, or a request was still running when the time
+// limit passed.
+//
+// It starts nothing else: there is no queue, worker or job of any kind on
+// the server, and one mode.
 func Run(ctx context.Context, cfg Config) error {
-	// Set version in handlers
-	if cfg.Version != "" {
-		handlers.Version = cfg.Version
-	}
-	if cfg.Commit != "" {
-		handlers.Commit = cfg.Commit
-	}
-
-	// Load configuration
-	runtimeMode := cfg.RuntimeMode
-	if runtimeMode == "" {
-		runtimeMode = config.ModeTeam
-	}
-	appCfg, err := config.Load(config.WithMode(runtimeMode))
+	s, err := loadSettings(cfg)
 	if err != nil {
-		return fmt.Errorf("failed to load configuration: %w", err)
-	}
-
-	// Override host/port from CLI flags if provided
-	if strings.TrimSpace(cfg.Host) != "" {
-		appCfg.Server.Host = strings.TrimSpace(cfg.Host)
-	}
-	if cfg.Port != 0 {
-		appCfg.Server.Port = cfg.Port
-	}
-	appCfg.Server.Host = resolveBindHost(appCfg.IsLocalMode(), appCfg.Server.Host)
-
-	// Initialize logger
-	logger.Init(appCfg.Log.Format, appCfg.Log.Level)
-	slog.Info("Starting Nebi server", "version", cfg.Version, "mode", appCfg.Server.Mode)
-	if appCfg.Server.BasePath != "" {
-		slog.Info("Base path configured", "base_path", appCfg.Server.BasePath)
-	}
-
-	// Initialize database
-	database, err := db.New(appCfg.Database)
-	if err != nil {
-		return fmt.Errorf("failed to initialize database: %w", err)
-	}
-	slog.Info("Database initialized", "driver", appCfg.Database.Driver)
-
-	// Run migrations
-	if err := db.Migrate(database, appCfg.Registries.SeedDefault); err != nil {
-		return fmt.Errorf("failed to run migrations: %w", err)
-	}
-	if appCfg.IsLocalMode() {
-		if err := store.MigrateServerDB(database); err != nil {
-			return fmt.Errorf("failed to migrate store tables: %w", err)
+		if cfg.Listener != nil {
+			_ = cfg.Listener.Close()
 		}
-
-		// Auto-connect to remote server if configured via environment. The
-		// token is used as is (it is not refreshed).
-		if remoteURL := os.Getenv("NEBI_REMOTE_URL"); remoteURL != "" {
-			if authToken := os.Getenv("NEBI_AUTH_TOKEN"); authToken != "" {
-				database.Model(&store.Config{}).Where("id = ?", 1).Update("server_url", remoteURL)
-				database.Save(&store.Credentials{ID: 1, Token: authToken})
-				slog.Info("Auto-connected to remote server", "url", remoteURL)
-			}
-		}
+		return fmt.Errorf("configuration: %w", err)
 	}
-	slog.Info("Database migrations completed")
-
-	// Reconcile admin-provisioned registries from config.yaml into the DB.
-	// Runs unconditionally so entries removed from config are cleaned up.
-	if err := service.ReconcileConfigRegistries(database, appCfg.Registries.Entries); err != nil {
-		return fmt.Errorf("failed to reconcile config registries: %w", err)
+	logOutput := cfg.LogOutput
+	if logOutput == nil {
+		logOutput = os.Stdout
 	}
+	logger := s.logger(logOutput)
+	logger.Info("starting nebi-server", "version", cfg.Version, "commit", cfg.Commit)
 
-	// The API and worker share an in-process queue.
-	jobQueue := queue.NewMemoryQueue(100)
-	defer jobQueue.Close()
-
-	// Initialize executor
-	exec, err := executor.NewLocalExecutor(appCfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize executor: %w", err)
-	}
-	slog.Info("Local executor initialized")
-
-	limitCfg := appCfg.Limits
-
-	// Initialize the services used by the in-process worker.
-	workerEncKey, err := nebicrypto.DeriveKey(appCfg.EncryptionKey)
-	if err != nil {
-		return fmt.Errorf("failed to derive encryption key: %w", err)
-	}
-	workerSvc := service.New(database, jobQueue, exec, appCfg.IsLocalMode(), workerEncKey, rbac.NewDefaultProvider(), limitCfg)
-	workerJobSvc := service.NewJobService(database, appCfg.IsLocalMode())
-	if err := workerJobSvc.RecoverInterruptedJobs(ctx); err != nil {
-		return err
-	}
-
-	// Run jobs in the background while the HTTP API remains responsive.
-	w := worker.New(jobQueue, exec, workerSvc, workerJobSvc, slog.Default(), limitCfg, appCfg.Worker.MaxParallelJobs)
-	workerCtx, workerCancel := context.WithCancel(ctx)
-	defer workerCancel()
-	workerDone := make(chan struct{})
-	go func() {
-		defer close(workerDone)
-		if err := w.Start(workerCtx); err != nil && err != context.Canceled {
-			slog.Error("Worker failed", "error", err)
+	listener := cfg.Listener
+	defer func() {
+		if listener != nil {
+			_ = listener.Close()
 		}
 	}()
 
-	router := api.NewRouter(ctx, appCfg, database, jobQueue, exec, w.GetBroker(), slog.Default())
+	db, err := core.Open(s.databaseOptions())
+	if err != nil {
+		return fmt.Errorf("opening the database (database.driver %s): %w", s.Database.Driver, err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		return fmt.Errorf("opening the database: %w", err)
+	}
+	defer func() { _ = sqlDB.Close() }()
+	if err := core.Migrate(ctx, db); err != nil {
+		return fmt.Errorf("migrating the %s database: %w", s.Database.Driver, err)
+	}
+	logger.Info("database ready", "driver", s.Database.Driver)
 
-	var handler http.Handler = router
-	if appCfg.IsLocalMode() {
-		// Local mode is a single-user, on-device setup: scope the
-		// listener to clients on the local machine.
-		allowAnyHost := !netguard.IsLoopbackHost(appCfg.Server.Host)
-		if allowAnyHost {
-			slog.Warn("Local mode is bound to a non-loopback interface; it is intended for local use only",
-				"host", appCfg.Server.Host)
-		}
-		handler = netguard.Middleware(router, allowAnyHost, appCfg.Server.AllowedOriginsList())
+	authDisabled := api.AuthType(s.Auth.Type) == api.AuthNone
+	svc, err := core.New(core.Options{
+		DB:           db,
+		AdminGroups:  splitList(s.Auth.OIDCAdminGroups),
+		AuthDisabled: authDisabled,
+	})
+	if err != nil {
+		return err
+	}
+	handler, err := api.New(api.Options{
+		Core:      svc,
+		Auth:      s.authOptions(),
+		BasePath:  s.Server.BasePath,
+		BodyLimit: s.Limits.RequestBodyBytes,
+		Build:     api.BuildInfo{Version: cfg.Version, Commit: cfg.Commit},
+		Logger:    logger,
+	})
+	if err != nil {
+		return err
 	}
 
-	addr := listenAddress(appCfg.Server.Host, appCfg.Server.Port)
+	if listener == nil {
+		addr := net.JoinHostPort(s.Server.Host, strconv.Itoa(s.Server.Port))
+		if listener, err = net.Listen("tcp", addr); err != nil {
+			return fmt.Errorf("listening on %s: %w", addr, err)
+		}
+	}
+
+	// The HTTP layer's background work, the identity provider's discovery
+	// and key fetches, must outlive ctx: requests still in flight after a
+	// signal may need the keys. It stops when Run returns.
+	bgCtx, stopBackground := context.WithCancel(context.WithoutCancel(ctx))
+	handler.Start(bgCtx)
+	defer func() {
+		stopBackground()
+		handler.Stop()
+	}()
+
+	// requestCtx is the parent of every request's context. It is cancelled
+	// when the time limit to stop passes, so a request still running then
+	// stops waiting on the database.
+	requestCtx, cancelRequests := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancelRequests()
+	readTimeout := time.Duration(s.Server.ReadTimeoutSeconds) * time.Second
+	var writeTimeout time.Duration
+	if readTimeout > 0 {
+		// A request may take the read timeout to arrive, and then has a
+		// minute to be answered.
+		writeTimeout = readTimeout + time.Minute
+	}
 	srv := &http.Server{
-		Addr:              addr,
 		Handler:           handler,
-		ReadHeaderTimeout: config.HTTPReadHeaderTimeout,
-		ReadTimeout:       appCfg.Server.ReadTimeout(),
-		WriteTimeout:      limitCfg.HTTPWriteTimeout(),
-		IdleTimeout:       config.HTTPIdleTimeout,
-		MaxHeaderBytes:    config.HTTPMaxHeaderBytes,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
+		MaxHeaderBytes:    maxHeaderBytes,
+		BaseContext:       func(net.Listener) context.Context { return requestCtx },
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}
 
-	go func() {
-		slog.Info("Server listening", "address", addr)
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			slog.Error("Server failed", "error", err)
-		}
-	}()
+	served := make(chan error, 1)
+	go func() { served <- srv.Serve(listener) }()
+	logger.Info("nebi-server listening", "address", listener.Addr().String(),
+		"api", "http://"+listener.Addr().String()+cleanBasePath(s.Server.BasePath)+api.Prefix)
 
-	url := serverURL(appCfg.Server.Host, appCfg.Server.Port, appCfg.Server.BasePath)
-	fmt.Printf("\n  \033[32m✔\033[0m Server running at \033[1;36m%s\033[0m\n\n", url)
-
-	// Wait for context cancellation
-	<-ctx.Done()
-	slog.Info("Shutting down...")
-
-	// Job cleanup has its own 30-second budget; allow time for final DB writes.
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
-	defer cancel()
-	if err := shutdown(shutdownCtx, srv, func() {
-		workerCancel()
-		jobQueue.Close() // Reject submissions while HTTP requests drain.
-	}, workerDone); err != nil {
-		return err
+	select {
+	case err := <-served:
+		listener = nil // Serve closed it
+		return fmt.Errorf("serving: %w", err)
+	case <-ctx.Done():
 	}
-	slog.Info("Server stopped")
+	listener = nil // Shutdown closes it
 
-	slog.Info("Nebi exited")
+	timeout := cfg.ShutdownTimeout
+	if timeout <= 0 {
+		timeout = DefaultShutdownTimeout
+	}
+	logger.Info("stopping: no new requests, waiting for the running ones", "time_limit", timeout.String())
+	stopCtx, cancelStop := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer cancelStop()
+	if err := srv.Shutdown(stopCtx); err != nil {
+		cancelRequests()
+		_ = srv.Close()
+		<-served
+		logger.Error("stopped before every request finished", "time_limit", timeout.String())
+		return fmt.Errorf("stopping: requests were still running after %s: %w", timeout, err)
+	}
+	<-served
+	logger.Info("nebi-server stopped")
 	return nil
 }
 
-// shutdown waits for both HTTP requests and worker cleanup. Cancellation alone
-// does not ensure the worker has saved its final status and logs.
-func shutdown(ctx context.Context, srv *http.Server, cancelWorker context.CancelFunc, workerDone <-chan struct{}) error {
-	cancelWorker()
-	serverErr := srv.Shutdown(ctx)
-	select {
-	case <-workerDone:
-		return serverErr
-	case <-ctx.Done():
-		return errors.Join(serverErr, fmt.Errorf("waiting for worker shutdown: %w", ctx.Err()))
+// cleanBasePath is server.base_path as the routes use it: one leading "/"
+// and no trailing one, or "".
+func cleanBasePath(p string) string {
+	if p = strings.Trim(strings.TrimSpace(p), "/"); p == "" {
+		return ""
 	}
-}
-
-// resolveBindHost returns the effective bind host. Local mode is a
-// single-user, on-device setup, so when no host is configured it binds
-// loopback only; binding more widely requires an explicit host (config,
-// env, or flag).
-func resolveBindHost(localMode bool, host string) string {
-	host = strings.TrimSpace(host)
-	if localMode && host == "" {
-		return "127.0.0.1"
-	}
-	return host
-}
-
-func listenAddress(host string, port int) string {
-	if strings.TrimSpace(host) == "" {
-		return fmt.Sprintf(":%d", port)
-	}
-	return net.JoinHostPort(strings.TrimSpace(host), strconv.Itoa(port))
-}
-
-func displayHost(host string) string {
-	trimmed := strings.TrimSpace(host)
-	if trimmed == "" || trimmed == "0.0.0.0" || trimmed == "::" {
-		return "localhost"
-	}
-	return trimmed
-}
-
-func serverURL(host string, port int, basePath string) string {
-	hostPort := net.JoinHostPort(displayHost(host), strconv.Itoa(port))
-	url := "http://" + hostPort
-	if basePath != "" {
-		url += basePath
-	}
-	return url
-}
-
-// RunWithSignalHandling starts the server and handles OS signals for graceful shutdown.
-func RunWithSignalHandling(cfg Config) error {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	// Set up signal handling
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-
-	// Run server in goroutine
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- Run(ctx, cfg)
-	}()
-
-	// Wait for signal or error
-	select {
-	case sig := <-quit:
-		slog.Info("Received signal", "signal", sig)
-		cancel()
-		// Wait for server to finish
-		return <-errCh
-	case err := <-errCh:
-		return err
-	}
+	return "/" + p
 }

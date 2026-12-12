@@ -181,7 +181,7 @@ func TestImportServerProject(t *testing.T) {
 		t.Fatalf("server project list %+v", list.Projects)
 	}
 	logs, _ := h.runner.Logs(job.ID)
-	for _, want := range []string{"importing project demo", "pulled version " + short(line[0].ID) + " (1 of 3)", "linked to project demo"} {
+	for _, want := range []string{"importing project demo", "pulled version " + short(line[0].ID) + " (1 of 3)", "linked to project demo with 3 versions, 2 tags and 1 publication record\n"} {
 		if !strings.Contains(string(logs), want) {
 			t.Errorf("job log lacks %q:\n%s", want, logs)
 		}
@@ -496,4 +496,13 @@ func TestImportRefreshesTheListOnceItEnds(t *testing.T) {
 			t.Fatalf("the job log lacks the failed refresh:\n%s", logs)
 		}
 	})
+}
+
+// counted writes 1 in the singular and any other number in the plural.
+func TestCounted(t *testing.T) {
+	for n, want := range map[int]string{0: "0 versions", 1: "1 version", 2: "2 versions"} {
+		if got := counted(n, "version"); got != want {
+			t.Errorf("counted(%d) = %q, want %q", n, got, want)
+		}
+	}
 }

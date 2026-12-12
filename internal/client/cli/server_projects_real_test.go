@@ -45,7 +45,7 @@ func TestRealServerCLI(t *testing.T) {
 		}
 
 		_, stderr := mustRun(t, "import", "--from-server", "analysis", "--name", "mine", "--version", "first")
-		if !strings.Contains(stderr, "2 versions, 2 tags and 1 publication records") {
+		if !strings.Contains(stderr, "2 versions, 2 tags and 1 publication record\n") {
 			t.Errorf("import printed %q, want the versions, tags and publication record", stderr)
 		}
 

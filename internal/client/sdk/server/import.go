@@ -246,9 +246,17 @@ func (imp *serverImport) complete(tx *gorm.DB, projectID uuid.UUID, versionIDs [
 	if err := markRead(tx, link, now); err != nil {
 		return err
 	}
-	fmt.Fprintf(log, "linked to project %s with %d versions, %d tags and %d publication records\n",
-		imp.name, len(read.versions), len(read.tags), len(read.pubs))
+	fmt.Fprintf(log, "linked to project %s with %s, %s and %s\n",
+		imp.name, counted(len(read.versions), "version"), counted(len(read.tags), "tag"), counted(len(read.pubs), "publication record"))
 	return nil
+}
+
+// counted is n and noun, in the plural unless n is 1.
+func counted(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
 }
 
 // resolveImportRef returns the ID of the version of the line read that ref

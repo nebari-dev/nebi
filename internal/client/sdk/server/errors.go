@@ -97,12 +97,19 @@ type NotLatestError struct {
 	LatestVersionID string
 	// Missing is never empty.
 	Missing []MissingVersion
+	// MissingCount is how many versions this machine is missing: the
+	// length of Missing, unless the copy of the server's line could not be
+	// refreshed after the server refused a push. Missing then holds the
+	// versions the server's refusal listed, at most 100, and MissingCount
+	// the count the refusal gave, which can be larger; a refresh reads the
+	// rest.
+	MissingCount int
 }
 
 // Error says how many versions the server has that this machine lacks, and
 // the two ways out.
 func (e *NotLatestError) Error() string {
-	n := len(e.Missing)
+	n := max(e.MissingCount, len(e.Missing))
 	noun := "versions"
 	if n == 1 {
 		noun = "version"

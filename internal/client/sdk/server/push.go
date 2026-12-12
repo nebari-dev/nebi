@@ -104,7 +104,7 @@ func (p *pushPlan) publicationChanges() int {
 func (p *pushPlan) refusal(host string, overwrite bool) error {
 	switch {
 	case len(p.missing) > 0:
-		return &NotLatestError{Host: host, LatestVersionID: deref(p.view.serverLatest()), Missing: p.missing}
+		return &NotLatestError{Host: host, LatestVersionID: deref(p.view.serverLatest()), Missing: p.missing, MissingCount: len(p.missing)}
 	case len(p.conflicts) > 0 && !overwrite:
 		return &TagConflictError{Tags: p.conflicts}
 	case len(p.chain) == 0 && len(p.tagChanges) == 0 && p.publicationChanges() == 0:
@@ -659,7 +659,8 @@ func (s *Service) recordPushed(ctx context.Context, c *apiClient, link *ProjectL
 // line moved after the refresh. The copy is refreshed so the sync state
 // shows what is missing, and the error carries the missing versions with
 // what changed in each. When the refresh fails, it carries the versions
-// the server named, without what changed.
+// the server named, without what changed: at most 100 of them, the first
+// first, with the server's count of them all in MissingCount.
 func (s *Service) notLatest(ctx context.Context, c *apiClient, log io.Writer, link *ProjectLink, se *ServerError) error {
 	err := s.refreshLink(ctx, c, link)
 	if err == nil {
@@ -667,7 +668,7 @@ func (s *Service) notLatest(ctx context.Context, c *apiClient, log io.Writer, li
 		if v, err = s.loadView(ctx, link.ProjectID); err == nil {
 			var missing []MissingVersion
 			if missing, err = s.missing(ctx, v); err == nil && len(missing) > 0 {
-				return &NotLatestError{Host: c.host, LatestVersionID: deref(v.serverLatest()), Missing: missing}
+				return &NotLatestError{Host: c.host, LatestVersionID: deref(v.serverLatest()), Missing: missing, MissingCount: len(missing)}
 			}
 		}
 	}
@@ -685,6 +686,7 @@ func (s *Service) notLatest(ctx context.Context, c *apiClient, log io.Writer, li
 	if len(out.Missing) == 0 {
 		return fmt.Errorf("%w: %s refused the push as not_latest and named no missing version", ErrUnsupportedServer, c.host)
 	}
+	out.MissingCount = max(details.MissingCount, len(out.Missing))
 	return out
 }
 

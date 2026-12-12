@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"reflect"
@@ -588,5 +589,60 @@ func TestPushRecordKeepsLaterVersions(t *testing.T) {
 	}
 	if ps := h.sync(p.ID); ps.State != StateBehind || len(ps.Missing) != 1 || ps.Missing[0].ID != b3.ID {
 		t.Fatalf("after the push: %+v", ps)
+	}
+}
+
+// More than 100 versions land on the server between a push's refresh and
+// its request. When the copy cannot be refreshed after the refusal, the
+// NotLatestError carries the 100 versions the refusal listed and counts
+// all of them; the next push, whose refresh reads the whole line, carries
+// every missing version. Nothing takes the refusal's list for the whole.
+func TestPushNotLatestPastTheRefusalsList(t *testing.T) {
+	t.Parallel()
+	h := newPushHarness(t)
+	p, _, serverID := h.linkedProject("demo", "python >=3.12")
+	h.createVersion(p, "python >=3.12", "numpy >=2")
+	link := h.linkOf(p.ID)
+	n := maxMissing + 1
+	h.onPush(http.MethodPost, "/versions", 1, func(*http.Request) {
+		for i := range n {
+			h.fake.commit(serverID, testManifest("demo", fmt.Sprintf("scipy >=%d", i+1)), "")
+		}
+		// The refresh after the refusal fails.
+		h.fake.setRefuse(func(op, _ string, _ *string) *refusal {
+			if op == "listTags" {
+				return &refusal{status: http.StatusInternalServerError, code: apigen.ErrorCodeInternalError}
+			}
+			return nil
+		})
+	})
+	// The push's refresh records when it read the line: refresh first, so
+	// the copy is compared as of then.
+	h.refresh(p.ID)
+	before := h.snapshot(link.ID)
+	err := h.pushNow(PushRequest{ProjectID: p.ID}, nil)
+	h.net.onRequest(nil)
+	var nl *NotLatestError
+	if !errors.As(err, &nl) || len(nl.Missing) != maxMissing || nl.MissingCount != n {
+		t.Fatalf("push = %v (%+v), want a NotLatestError with %d versions listed and %d counted", err, nl, maxMissing, n)
+	}
+	line := h.fake.line(serverID)
+	if nl.LatestVersionID != line[len(line)-1] || nl.Missing[0].ID != line[1] || nl.Missing[maxMissing-1].ID != line[maxMissing] {
+		t.Fatalf("NotLatestError %s, first %s, last listed %s", nl.LatestVersionID, nl.Missing[0].ID, nl.Missing[maxMissing-1].ID)
+	}
+	if !strings.Contains(err.Error(), fmt.Sprintf("%d versions", n)) {
+		t.Fatalf("message %q", err.Error())
+	}
+	if after := h.snapshot(link.ID); after != before {
+		t.Fatal("the failed refresh changed the copy")
+	}
+
+	h.fake.setRefuse(nil)
+	err = h.pushNow(PushRequest{ProjectID: p.ID}, nil)
+	if !errors.As(err, &nl) || len(nl.Missing) != n || nl.MissingCount != n || nl.Missing[n-1].ID != line[n] {
+		t.Fatalf("the next push = %v (%+v), want every one of the %d missing versions", err, nl, n)
+	}
+	if ps := h.sync(p.ID); ps.State != StateDiverged || len(ps.Missing) != n {
+		t.Fatalf("after the refusal: %+v", ps)
 	}
 }

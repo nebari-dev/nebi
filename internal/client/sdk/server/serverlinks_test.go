@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
@@ -584,6 +585,47 @@ func TestUnlinkDuringRefresh(t *testing.T) {
 			if n := h.linkCount(p.ID); n != 0 {
 				t.Fatalf("%d links after the refresh", n)
 			}
+		})
+	}
+}
+
+// A push that writes the copy of a link that is removed meanwhile, which
+// another process could do since Unlink here waits for the push, fails
+// with ErrNotLinked and brings back no row: neither the tag it sent nor
+// the publication record.
+func TestPushAfterLinkRemoved(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name           string
+		method, suffix string
+	}{
+		{"tag", http.MethodPut, "/tags/stable"},
+		{"publication record", http.MethodPut, "/publications"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			h := newPushHarness(t)
+			ctx := ctxT(t)
+			p, v1, _ := h.linkedProject("demo")
+			link := h.linkOf(p.ID)
+			switch c.name {
+			case "tag":
+				if _, err := h.local.SetTag(ctx, local.SetTagRequest{ProjectID: p.ID, Name: "stable", VersionID: v1.ID}); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				h.setRefs(p.ID, ref(v1.ID, "acme/demo", "one"))
+			}
+			h.onPush(c.method, c.suffix, 1, func(*http.Request) {
+				// Another process removes the link, as Unlink does.
+				if err := h.db.Transaction(func(tx *gorm.DB) error { return deleteLink(tx, link.ID) }); err != nil {
+					t.Error(err)
+				}
+			})
+			err := h.pushNow(PushRequest{ProjectID: p.ID}, nil)
+			h.net.onRequest(nil)
+			mustErr(t, err, ErrNotLinked)
+			h.assertGone(link.ID)
 		})
 	}
 }

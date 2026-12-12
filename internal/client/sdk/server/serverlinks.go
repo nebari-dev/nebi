@@ -163,3 +163,19 @@ func (s *Service) CountLinkedProjects(ctx context.Context, serverURL string) (in
 	}
 	return int(n), nil
 }
+
+// requireLink returns ErrNotLinked, in tx, when the link no longer exists:
+// it was removed, or deleted with its project, while the operation that
+// writes its copy was reading the server. A write to the copy of a link's
+// line that inserts rows checks it first in its transaction, so it never
+// brings back rows of a link that is gone.
+func requireLink(tx *gorm.DB, linkID uuid.UUID) error {
+	link, err := linkByID(tx, linkID)
+	if err != nil {
+		return err
+	}
+	if link == nil {
+		return fmt.Errorf("%w: the link was removed", ErrNotLinked)
+	}
+	return nil
+}

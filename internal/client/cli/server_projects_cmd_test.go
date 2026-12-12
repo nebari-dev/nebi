@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
@@ -28,11 +29,16 @@ import (
 // project's ID; {v:<name>:<i>} and {p:<name>:<i>}, the ID and an
 // eight-character prefix of the i-th version of a server project's line;
 // {random}, a UUID no project has; {path}, a directory of the run. before,
-// when set, runs first, as a change on the server.
+// when set, runs first, as a change on the server; here, when set, runs
+// first, as a change in the client database of the run's data directory.
 type spStep struct {
 	stdin  string
 	args   []string
 	before func(s *spServer)
+	here   func(t *testing.T, dataDir string)
+	// differs marks a step whose error is not the same on both paths: an
+	// error the SDK does not type is internal_error through the API.
+	differs bool
 }
 
 // spRun is one run of a script: a server and a data directory of its own.
@@ -79,6 +85,10 @@ func (r spRun) run(t *testing.T, steps []spStep) []commandResult {
 	for i, step := range steps {
 		if step.before != nil {
 			step.before(r.s)
+		}
+
+		if step.here != nil {
+			step.here(t, r.dataDir)
 		}
 
 		args := make([]string, len(step.args))
@@ -138,7 +148,7 @@ func spCompare(t *testing.T, newServer func(*testing.T) *spServer, steps []spSte
 	}
 
 	for i := range steps {
-		if results[0][i] != results[1][i] {
+		if results[0][i] != results[1][i] && !steps[i].differs {
 			t.Errorf("step %d %v differs:\nin process: %+v\nrouted:     %+v", i, steps[i].args, results[0][i], results[1][i])
 		}
 	}
@@ -396,6 +406,101 @@ func TestServerProjectsEscapeControls(t *testing.T) {
 		if p.Name == "team-env" && (p.Owners[0] != user || p.LatestDescription != desc || p.LatestPushedBy != user) {
 			t.Errorf("--json changed the server's values: %+v", p)
 		}
+	}
+}
+
+// spClientDB opens the client database of dataDir, which the owner may
+// hold open too: SQLite allows it.
+func spClientDB(t *testing.T, dataDir string) *gorm.DB {
+	t.Helper()
+
+	db, err := setup.OpenDatabase(filepath.Join(dataDir, setup.DatabaseFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+
+	return db
+}
+
+// spBreakCopy makes the copy of the server's line of the project's links
+// not one chain, so its sync state cannot be computed.
+func spBreakCopy(name string) func(t *testing.T, dataDir string) {
+	return func(t *testing.T, dataDir string) {
+		t.Helper()
+
+		db := spClientDB(t, dataDir)
+
+		var p local.Project
+		if err := db.Where("name = ?", name).First(&p).Error; err != nil {
+			t.Fatal(err)
+		}
+
+		var links []uuid.UUID
+		if err := db.Model(&sdkserver.ProjectLink{}).Where("project_id = ?", p.ID).Pluck("id", &links).Error; err != nil || len(links) == 0 {
+			t.Fatalf("links of %s: %v, %v", name, links, err)
+		}
+
+		if err := db.Model(&sdkserver.ServerVersion{}).Where("link_id IN ?", links).Update("base_version_id", "nosuch").Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestServerLinkRemoveBrokenCopy: a link whose copy of the server's line
+// cannot be read, so that its sync state cannot be computed, can still be
+// removed through the handle's RemoveServerLink, in process (the service)
+// and routed (DELETE /projects/{id}/server-links/{link_id}).
+//
+// The command itself cannot remove it: 'nebi server link remove' finds the
+// project by its name in the project list, which carries each project's
+// sync state, and the list fails for such a copy, as 'nebi project list'
+// and 'project show' do.
+func TestServerLinkRemoveBrokenCopy(t *testing.T) {
+	for _, p := range serverPaths {
+		t.Run(p.name, func(t *testing.T) {
+			s := spScriptServer(t)
+			dataDir := setupServerPath(t, p.routed)
+			spConnect(t, s)
+			mustRun(t, "import", "--from-server", "demo")
+			spBreakCopy("demo")(t, dataDir)
+
+			db := spClientDB(t, dataDir)
+			var (
+				proj local.Project
+				link sdkserver.ProjectLink
+			)
+			if err := db.Where("name = ?", "demo").First(&proj).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Where("project_id = ?", proj.ID).First(&link).Error; err != nil {
+				t.Fatal(err)
+			}
+
+			h, err := openHandle(t.Context(), io.Discard)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = h.close() }()
+
+			if _, err := h.ListServerLinks(t.Context(), link.ProjectID); err == nil {
+				t.Fatal("the links of the broken copy were listed")
+			}
+
+			if err := h.RemoveServerLink(t.Context(), link.ProjectID, link.ID); err != nil {
+				t.Fatalf("remove: %v", err)
+			}
+
+			links, err := h.ListServerLinks(t.Context(), link.ProjectID)
+			if err != nil || len(links) != 0 {
+				t.Fatalf("links after the removal: %+v, %v", links, err)
+			}
+		})
 	}
 }
 

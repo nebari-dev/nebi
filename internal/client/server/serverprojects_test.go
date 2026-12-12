@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
@@ -77,6 +78,7 @@ type serverProjectsEnv struct {
 	h    http.Handler
 	opts Options
 	gate *netGate
+	db   *gorm.DB
 }
 
 func newServerProjectsEnv(t *testing.T, pixi blockingPixi) serverProjectsEnv {
@@ -89,7 +91,7 @@ func newServerProjectsEnv(t *testing.T, pixi blockingPixi) serverProjectsEnv {
 		t.Fatal(err)
 	}
 	opts.Server = conn
-	return serverProjectsEnv{h: newHandler(t, opts), opts: opts, gate: gate}
+	return serverProjectsEnv{h: newHandler(t, opts), opts: opts, gate: gate, db: db}
 }
 
 // startRealServer starts the reworked server on SQLite.
@@ -333,6 +335,14 @@ func TestServerProjectsAndLinks(t *testing.T) {
 		wantError(t, do(h, http.MethodDelete, linksPath+"/nope"), http.StatusNotFound, api.CodeNotFound)
 		wantError(t, do(h, http.MethodDelete, linksPath+"/"+otherLinkID), http.StatusNotFound, api.CodeNotFound)
 		wantError(t, do(h, http.MethodDelete, "/api/v1/projects/"+random+"/server-links/"+linkID), http.StatusNotFound, api.CodeNotFound)
+		// A copy of the server's line that is not one chain: the links
+		// cannot be listed, and the link can still be removed.
+		if err := e.db.Model(&sdkserver.ServerVersion{}).Where("link_id = ?", linkID).Update("base_version_id", "nosuch").Error; err != nil {
+			t.Fatal(err)
+		}
+		if rec := do(h, http.MethodGet, linksPath); rec.Code == http.StatusOK {
+			t.Fatalf("the links of a broken copy = %s", rec.Body)
+		}
 		if rec := do(h, http.MethodDelete, linksPath+"/"+linkID); rec.Code != http.StatusNoContent {
 			t.Fatalf("remove = %d %s", rec.Code, rec.Body)
 		}

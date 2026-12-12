@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
-	"slices"
 
 	"github.com/google/uuid"
 
@@ -181,13 +180,10 @@ func (s *server) serverLinkRemove(w http.ResponseWriter, r *http.Request) error 
 	}
 	// A link of another project is not found here: the path names the
 	// project. A link does not move between projects, so the check holds
-	// until Unlink runs.
-	links, err := s.opts.Server.ListLinks(r.Context(), id)
-	if err != nil {
+	// until Unlink runs. GetLink reads the link's row only, so a link whose
+	// copy of the server's line cannot be read can still be removed.
+	if _, err := s.opts.Server.GetLink(r.Context(), id, linkID); err != nil {
 		return err
-	}
-	if !slices.ContainsFunc(links, func(d sdkserver.LinkDetails) bool { return d.Link.ID == linkID }) {
-		return fmt.Errorf("%w: project %s has no link %s", sdkserver.ErrLinkNotFound, id, linkID)
 	}
 	if err := s.opts.Server.Unlink(r.Context(), linkID); err != nil {
 		return err

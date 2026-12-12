@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"fmt"
-	"slices"
 
 	"github.com/google/uuid"
 
@@ -95,13 +94,10 @@ func (s *service) RemoveServerLink(ctx context.Context, projectID, linkID uuid.U
 		return err
 	}
 
-	links, err := conn.ListLinks(ctx, projectID)
-	if err != nil {
+	// GetLink reads the link's row only, not the sync state, so a link
+	// whose copy of the server's line cannot be read can still be removed.
+	if _, err := conn.GetLink(ctx, projectID, linkID); err != nil {
 		return err
-	}
-
-	if !slices.ContainsFunc(links, func(d sdkserver.LinkDetails) bool { return d.Link.ID == linkID }) {
-		return fmt.Errorf("%w: project %s has no link %s", sdkserver.ErrLinkNotFound, projectID, linkID)
 	}
 
 	return conn.Unlink(ctx, linkID)

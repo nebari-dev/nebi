@@ -565,7 +565,7 @@ func runServerLinkRemove(ctx context.Context, stdin io.Reader, name, server stri
 		}
 	}
 
-	var confirmed *api.ServerLink
+	var confirmed *api.ProjectServerLink
 	if !force {
 		_, link, err := lookUpLink(ctx, name, want)
 		if err != nil {
@@ -626,10 +626,10 @@ func runServerLinkRemove(ctx context.Context, stdin io.Reader, name, server stri
 
 // lookUpLink finds the link as findLink does, and releases what it opened
 // to read it.
-func lookUpLink(ctx context.Context, name, server string) (_ uuid.UUID, _ api.ServerLink, err error) {
+func lookUpLink(ctx context.Context, name, server string) (_ uuid.UUID, _ api.ProjectServerLink, err error) {
 	s, err := openHandle(ctx, os.Stderr)
 	if err != nil {
-		return uuid.Nil, api.ServerLink{}, err
+		return uuid.Nil, api.ProjectServerLink{}, err
 	}
 	defer func() { err = errors.Join(err, s.close()) }()
 
@@ -638,17 +638,20 @@ func lookUpLink(ctx context.Context, name, server string) (_ uuid.UUID, _ api.Se
 
 // findLink returns the ID of the project called name and its link to the
 // server at server, a normalized URL, or its only link when server is
-// empty.
-func findLink(ctx context.Context, s handle, name, server string) (uuid.UUID, api.ServerLink, error) {
-	id, err := findProjectID(ctx, s, name)
+// empty. It reads the project's server_links, which hold no sync state, so
+// a link whose copy of the server's line cannot be read can be removed.
+func findLink(ctx context.Context, s handle, name, server string) (uuid.UUID, api.ProjectServerLink, error) {
+	p, err := findProject(ctx, s, name)
 	if err != nil {
-		return uuid.Nil, api.ServerLink{}, err
+		return uuid.Nil, api.ProjectServerLink{}, err
 	}
 
-	links, err := s.ListServerLinks(ctx, id)
+	id, err := uuid.Parse(p.ID)
 	if err != nil {
-		return uuid.Nil, api.ServerLink{}, err
+		return uuid.Nil, api.ProjectServerLink{}, fmt.Errorf("project id %q: %w", p.ID, err)
 	}
+
+	links := p.ServerLinks
 
 	urls := make([]string, len(links))
 	for i, l := range links {
@@ -657,7 +660,7 @@ func findLink(ctx context.Context, s handle, name, server string) (uuid.UUID, ap
 
 	switch {
 	case len(links) == 0:
-		return uuid.Nil, api.ServerLink{}, fmt.Errorf("%w: project %q is not linked to a project on a server", sdkserver.ErrLinkNotFound, name)
+		return uuid.Nil, api.ProjectServerLink{}, fmt.Errorf("%w: project %q is not linked to a project on a server", sdkserver.ErrLinkNotFound, name)
 	case server != "":
 		for _, l := range links {
 			if l.ServerURL == server {
@@ -665,10 +668,10 @@ func findLink(ctx context.Context, s handle, name, server string) (uuid.UUID, ap
 			}
 		}
 
-		return uuid.Nil, api.ServerLink{}, fmt.Errorf("%w: project %q has no link to %s; its links are to %s",
+		return uuid.Nil, api.ProjectServerLink{}, fmt.Errorf("%w: project %q has no link to %s; its links are to %s",
 			sdkserver.ErrLinkNotFound, name, terminalSafe(server), safeJoin(urls))
 	case len(links) > 1:
-		return uuid.Nil, api.ServerLink{}, fmt.Errorf("project %q is linked to projects on %d servers (%s); name one with --server <url>",
+		return uuid.Nil, api.ProjectServerLink{}, fmt.Errorf("project %q is linked to projects on %d servers (%s); name one with --server <url>",
 			name, len(links), safeJoin(urls))
 	}
 

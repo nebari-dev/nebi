@@ -65,8 +65,8 @@ func lookupIn(env map[string]string) func(string) (string, bool) {
 }
 
 // start runs a server on d on a loopback port and waits until it answers
-// GET /api/v1/health under base, or fails the test. It is stopped when the
-// test ends.
+// under base and has reached its identity provider, or fails the test. It
+// is stopped when the test ends.
 func start(t *testing.T, d coretest.Database, base string, o options) *instance {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -94,12 +94,14 @@ func start(t *testing.T, d coretest.Database, base string, o options) *instance 
 		}
 	})
 
+	// The server answers health at once, and an authenticated route once
+	// it has reached its identity provider: until then that is a 503.
 	deadline := time.Now().Add(15 * time.Second)
 	for {
-		resp, err := http.Get(in.URL + base + "/api/v1/health")
-		if err == nil {
-			_ = resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
+		health, err := tryDo(http.MethodGet, in.URL+base+"/api/v1/health", "", nil)
+		if err == nil && health.status == http.StatusOK {
+			me, err := tryDo(http.MethodGet, in.URL+base+"/api/v1/auth/me", "", nil)
+			if err == nil && me.status != http.StatusServiceUnavailable {
 				return in
 			}
 		}

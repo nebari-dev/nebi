@@ -20,6 +20,16 @@ import (
 // creation time.
 const MaxCreationTimeAhead = 5 * time.Minute
 
+// MaxPublicationsPerPush is the most publication records a push or a
+// first push may carry: each costs several statements and an audit entry
+// in the push's transaction, which on SQLite holds the write lock of the
+// whole server (about 65 microseconds a record on SQLite and 180 on
+// Postgres, so 6 and 30 ms for 100). A version is published under a few
+// references before its push, far fewer than 100. A client with more
+// pushes the version with the first 100 and sets the others with
+// SetPublication, one request each.
+const MaxPublicationsPerPush = 100
+
 // MaxMissing bounds NotLatestError.Missing.
 const MaxMissing = DefaultLimit
 
@@ -152,6 +162,9 @@ type ListVersionsRequest struct {
 func (s *Service) CreateProject(ctx context.Context, caller Caller, req CreateProjectRequest) (*CreatedProject, error) {
 	if err := artifact.CheckProjectName(req.Name); err != nil {
 		return nil, invalidNameError{err}
+	}
+	if err := checkPublicationCount(req.Version, "version."); err != nil {
+		return nil, err
 	}
 	if err := checkInputs(req.inputs()); err != nil {
 		return nil, err
@@ -305,7 +318,8 @@ func repeatedFirstPush(db *gorm.DB, caller Caller, name, firstID string) (*Creat
 //     *NotLatestError).
 //
 // The fields are checked after 1 and before 2, each refusal an
-// *InvalidFieldError that names the field: every string is text both
+// *InvalidFieldError that names the field: there are at most
+// MaxPublicationsPerPush publication records, every string is text both
 // drivers store as it is (checkInputs; a pixi.toml or a pixi.lock that is
 // not is ErrInvalidVersion), the creation time can be stored and given
 // back (checkCreationTime), and each publication record names a reference
@@ -324,6 +338,9 @@ func (s *Service) PushVersion(ctx context.Context, caller Caller, projectID uuid
 	// to 4, which hash several MB, do not hold the SQLite write lock. It
 	// is checked again in the transaction of the write.
 	if _, _, err := s.Authorize(ctx, caller, projectID, RoleEdit); err != nil {
+		return nil, err
+	}
+	if err := checkPublicationCount(pushed, ""); err != nil {
 		return nil, err
 	}
 	if err := checkInputs(pushed.inputs("")); err != nil {
@@ -455,6 +472,19 @@ func normalizePushed(v PushedVersion) PushedVersion {
 	}
 	v.CreatedAt = utcMicro(v.CreatedAt)
 	return v
+}
+
+// checkPublicationCount refuses a pushed version with more than
+// MaxPublicationsPerPush publication records, as an *InvalidFieldError for
+// its publications, named with prefix. It runs before the other field
+// checks, which read every record.
+func checkPublicationCount(v PushedVersion, prefix string) error {
+	if n := len(v.Publications); n > MaxPublicationsPerPush {
+		return invalidField(prefix+"publications", fmt.Sprintf(
+			"a push carries at most %d publication records, and this one has %d: push with %d and set the others one at a time",
+			MaxPublicationsPerPush, n, MaxPublicationsPerPush))
+	}
+	return nil
 }
 
 // checkPushedFields checks the fields of v, normalized, that its other

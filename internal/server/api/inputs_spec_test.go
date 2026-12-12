@@ -448,3 +448,119 @@ func TestSpecLengthsAreTheSharedBounds(t *testing.T) {
 		}
 	}
 }
+
+// specArrays walks the request body of every operation of the spec for
+// its arrays, named as details.field names them.
+func specArrays(t *testing.T) map[string]map[string]*openapi3.Schema {
+	t.Helper()
+	doc, err := openapi3.NewLoader().LoadFromData(api.OpenAPISpec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]map[string]*openapi3.Schema{}
+	var walk func(ref *openapi3.SchemaRef, prefix string, found func(string, *openapi3.Schema))
+	walk = func(ref *openapi3.SchemaRef, prefix string, found func(string, *openapi3.Schema)) {
+		s := ref.Value
+		for _, r := range s.AllOf {
+			walk(r, prefix, found)
+		}
+		if s.Type.Is(openapi3.TypeArray) {
+			found(prefix, s)
+			walk(s.Items, prefix+"[0]", found)
+			return
+		}
+		for name, p := range s.Properties {
+			if prefix != "" {
+				name = prefix + "." + name
+			}
+			walk(p, name, found)
+		}
+	}
+	for _, item := range doc.Paths.Map() {
+		for _, op := range item.Operations() {
+			if op.RequestBody == nil {
+				continue
+			}
+			walk(op.RequestBody.Value.Content.Get("application/json").Schema, "", func(name string, s *openapi3.Schema) {
+				if out[op.OperationID] == nil {
+					out[op.OperationID] = map[string]*openapi3.Schema{}
+				}
+				out[op.OperationID][name] = s
+			})
+		}
+	}
+	return out
+}
+
+// TestBodyMaxItemsEndpoint sends, for every array of a request body that
+// has a maxItems in the spec, one item more than it allows, and checks the
+// answer is a 400 invalid_body that names the array. It checks that the
+// bound of a push's publication records is core.MaxPublicationsPerPush.
+func TestBodyMaxItemsEndpoint(t *testing.T) {
+	arrays := specArrays(t)
+	if s := arrays["pushVersion"]["publications"]; s == nil || s.MaxItems == nil || *s.MaxItems != core.MaxPublicationsPerPush {
+		t.Fatalf("the spec bounds a push's publications at %v, core at %d", s, core.MaxPublicationsPerPush)
+	}
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		t.Parallel()
+		f := newLineServer(t, d, 2)
+		reqs := specRequests(t, f)
+		checked := 0
+		for id, fields := range arrays {
+			for name, s := range fields {
+				if s.MaxItems == nil {
+					continue
+				}
+				r := reqs[id]
+				var body map[string]any
+				b, _ := json.Marshal(r.body)
+				if err := json.Unmarshal(b, &body); err != nil {
+					t.Fatal(err)
+				}
+				var list []any
+				cur := any(body)
+				for _, part := range strings.Split(name, ".") {
+					cur = cur.(map[string]any)[part]
+				}
+				item := cur.([]any)[0]
+				for range *s.MaxItems + 1 {
+					list = append(list, item)
+				}
+				setField(t, body, name, list)
+				path := strings.NewReplacer("{id}", f.project.ID).Replace(specPath(t, id))
+				what := fmt.Sprintf("%s, %d items in %s", id, len(list), name)
+				e := wantError(t, what, postJSON(t, f.srv, f.admin, specMethod(t, id), path, body), http.StatusBadRequest, apigen.ErrorCodeInvalidBody)
+				if e.Details["field"] != name {
+					t.Errorf("%s: details %v", what, e.Details)
+				}
+				checked++
+			}
+		}
+		if checked == 0 {
+			t.Fatal("no array of a body has a maxItems")
+		}
+	})
+}
+
+// specPath and specMethod are the path and the method of an operation.
+func specPath(t *testing.T, id string) string {
+	t.Helper()
+	for _, op := range specStringInputs(t) {
+		if op.id == id {
+			return op.path
+		}
+	}
+	t.Fatalf("no operation %s", id)
+	return ""
+}
+
+func specMethod(t *testing.T, id string) string {
+	t.Helper()
+	for _, op := range specStringInputs(t) {
+		if op.id == id {
+			return strings.ToUpper(op.method)
+		}
+	}
+	t.Fatalf("no operation %s", id)
+	return ""
+}

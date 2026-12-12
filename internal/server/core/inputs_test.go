@@ -451,3 +451,43 @@ func TestOverlongStringsAreRefused(t *testing.T) {
 		}
 	})
 }
+
+// TestPublicationsPerPush checks that a push and a first push carry at
+// most MaxPublicationsPerPush publication records: as many are stored,
+// one more is refused for the field before anything is written.
+func TestPublicationsPerPush(t *testing.T) {
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		t.Parallel()
+		f := newLine(t, d, 1)
+		ctx := context.Background()
+		records := func(n int) []core.ReportedPublication {
+			out := make([]core.ReportedPublication, n)
+			for i := range out {
+				out[i] = core.ReportedPublication{PublicationRef: core.PublicationRef{Host: "ghcr.io", Repository: "acme/demo", Tag: fmt.Sprintf("v%d", i)}, Digest: "sha256:1"}
+			}
+			return out
+		}
+		over := f.next(1)
+		over.Publications = records(core.MaxPublicationsPerPush + 1)
+		_, err := f.svc.PushVersion(ctx, f.editor, f.project.ID, over)
+		if fe, ok := errors.AsType[*core.InvalidFieldError](err); !ok || fe.Name != "publications" {
+			t.Errorf("a push with one record too many: got %v", err)
+		}
+		first := coretest.NewVersion(nil, coretest.Manifest("other", 1), coretest.Lock(1), "ada", coretest.VersionTime(1))
+		first.Publications = records(core.MaxPublicationsPerPush + 1)
+		_, err = f.svc.CreateProject(ctx, f.editor, core.CreateProjectRequest{Name: "other", Version: first})
+		if fe, ok := errors.AsType[*core.InvalidFieldError](err); !ok || fe.Name != "version.publications" {
+			t.Errorf("a first push with one record too many: got %v", err)
+		}
+		if n := count(t, f.db, &core.ProjectPublication{}); n != 0 {
+			t.Errorf("the refusals stored %d records", n)
+		}
+
+		at := f.next(2)
+		at.Publications = records(core.MaxPublicationsPerPush)
+		res, err := f.svc.PushVersion(ctx, f.editor, f.project.ID, at)
+		if err != nil || len(res.Publications) != core.MaxPublicationsPerPush {
+			t.Fatalf("a push with %d records: %v", core.MaxPublicationsPerPush, err)
+		}
+	})
+}

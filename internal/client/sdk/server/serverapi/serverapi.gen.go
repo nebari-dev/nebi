@@ -533,6 +533,9 @@ type PushVersionRequest struct {
 	// Publications The references the version was published under on the client,
 	// stored with the version in the same transaction, each reported
 	// by the caller at `pushed_at`. Left out or empty when it has none.
+	// At most 100 (`core.MaxPublicationsPerPush`): a client with more
+	// pushes the version with 100 and sets the others with `PUT
+	// /projects/{id}/publications`.
 	Publications []PublicationReference `json:"publications,omitempty"`
 }
 

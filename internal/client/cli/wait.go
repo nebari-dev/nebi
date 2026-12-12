@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -97,6 +98,16 @@ func jobFromAPI(j api.Job) (jobs.Job, error) {
 		// owner sent it.
 		v := j.VersionID
 		out.VersionID = &v
+	}
+	out.ErrorCode, out.Result = j.ErrorCode, j.Result
+	if len(j.ErrorDetails) > 0 {
+		// The runner encodes the details from a map, so they encode back
+		// the same, with their keys in order.
+		raw, err := json.Marshal(j.ErrorDetails)
+		if err != nil {
+			return jobs.Job{}, fmt.Errorf("error details of job %s from the owner: %w", j.ID, err)
+		}
+		out.ErrorDetails = raw
 	}
 	return out, nil
 }

@@ -7,6 +7,7 @@ import (
 	"regexp"
 
 	"github.com/nebari-dev/nebi/internal/client/api"
+	"github.com/nebari-dev/nebi/internal/client/apiconv"
 )
 
 // Error is an error a handler returns with its status and code set, for
@@ -21,25 +22,9 @@ type Error struct {
 
 func (e *Error) Error() string { return e.Message }
 
-// errorMapping maps one typed error, matched with errors.Is, to an HTTP
-// status and a code.
-type errorMapping struct {
-	// Err is the error to match, usually an SDK sentinel such as
-	// local.ErrNameTaken. Required.
-	Err error
-	// Status is the HTTP status, 400 to 599. Required.
-	Status int
-	// Code is the stable code, in snake_case. Required.
-	Code string
-	// Details returns the details of a matched error, such as the job IDs
-	// of a *local.BusyError, found with errors.As. Optional.
-	Details func(err error) map[string]any
-	// Match, when set, decides whether err matches in place of
-	// errors.Is(err, Err), for an error matched by its type with errors.As,
-	// such as *sdkserver.ServerError. Err then only names the mapping.
-	// Optional.
-	Match func(err error) bool
-}
+// errorMapping maps one typed error to an HTTP status and a code (see
+// apiconv.ErrorMapping).
+type errorMapping = apiconv.ErrorMapping
 
 // errorMap maps the errors handlers return to statuses and codes. It is
 // built once, from errorTable, and only read after that, so it needs no
@@ -83,7 +68,7 @@ func (m errorMap) resolve(err error) (int, api.ErrorBody) {
 		return apiErr.Status, api.ErrorBody{Code: apiErr.Code, Message: apiErr.Message, Details: nonNil(apiErr.Details)}
 	}
 	for _, mp := range m.mappings {
-		if !mp.matches(err) {
+		if !mp.Matches(err) {
 			continue
 		}
 		var details map[string]any
@@ -93,14 +78,6 @@ func (m errorMap) resolve(err error) (int, api.ErrorBody) {
 		return mp.Status, api.ErrorBody{Code: mp.Code, Message: err.Error(), Details: nonNil(details)}
 	}
 	return http.StatusInternalServerError, api.ErrorBody{Code: api.CodeInternal, Message: "internal error", Details: map[string]any{}}
-}
-
-// matches reports whether err is mp's error.
-func (mp errorMapping) matches(err error) bool {
-	if mp.Match != nil {
-		return mp.Match(err)
-	}
-	return errors.Is(err, mp.Err)
 }
 
 // invalidParameter is the error for a query parameter or header value the

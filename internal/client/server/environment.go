@@ -5,7 +5,6 @@ import (
 	"errors"
 	"mime"
 	"net/http"
-	"slices"
 
 	"github.com/nebari-dev/nebi/internal/artifact"
 	"github.com/nebari-dev/nebi/internal/client/api"
@@ -133,14 +132,4 @@ func (s *server) versionArchive(w http.ResponseWriter, r *http.Request) error {
 		s.opts.Logger.Error("writing a version archive failed", "path", r.URL.Path, "error", err)
 	}
 	return nil
-}
-
-// lockVersionDetails are the details of unsupported_lock_version: the
-// format of the lock and the formats nebi reads.
-func lockVersionDetails(err error) map[string]any {
-	var lv *artifact.LockVersionError
-	if !errors.As(err, &lv) {
-		return nil
-	}
-	return map[string]any{"lock_version": lv.Version, "supported_lock_versions": slices.Clone(artifact.SupportedLockVersions)}
 }

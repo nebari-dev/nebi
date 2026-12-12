@@ -355,6 +355,9 @@ func runJobShow(ctx context.Context, s jobActions, id uuid.UUID, outputJSON bool
 	fmt.Fprintf(w, "Status:\t%s\n", j.Status)
 	fmt.Fprintf(w, "Stage:\t%s\n", orDash(j.Stage))
 	fmt.Fprintf(w, "Error:\t%s\n", orDash(j.Error))
+	if j.ErrorCode != "" {
+		fmt.Fprintf(w, "Error code:\t%s\n", j.ErrorCode)
+	}
 	fmt.Fprintf(w, "Version:\t%s\n", version)
 	fmt.Fprintf(w, "Created:\t%s\n", j.CreatedAt.Local().Format(time.DateTime))
 	fmt.Fprintf(w, "Started:\t%s\n", timeText(j.StartedAt))

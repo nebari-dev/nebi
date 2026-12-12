@@ -1,22 +1,11 @@
 package server
 
 import (
-	"errors"
 	"net/http"
 
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 )
-
-// modifiedDetails names the files a *local.WorkingCopyModifiedError says
-// hold changes that are in no version.
-func modifiedDetails(err error) map[string]any {
-	var modified *local.WorkingCopyModifiedError
-	if !errors.As(err, &modified) {
-		return nil
-	}
-	return map[string]any{"files": modified.Files}
-}
 
 // projectInstall godoc
 //

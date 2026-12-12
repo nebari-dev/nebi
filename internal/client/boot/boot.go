@@ -64,6 +64,7 @@ import (
 	"time"
 
 	"github.com/nebari-dev/nebi/internal/client/api"
+	"github.com/nebari-dev/nebi/internal/client/apiconv"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/exec"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
@@ -318,7 +319,7 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 	// is refused as on the server, so the user is not asked to unpublish a
 	// version that then cannot be deleted (unpublishing cannot be undone).
 	// TestDeleteChecksServerFirst tests the order.
-	inst.runner = jobs.NewMemory(jobs.Options{})
+	inst.runner = jobs.NewMemory(jobs.Options{ErrorCode: apiconv.JobError})
 	pixi, err := newPixiRunner(ctx, opts.PixiPath)
 	if err != nil {
 		return nil, err

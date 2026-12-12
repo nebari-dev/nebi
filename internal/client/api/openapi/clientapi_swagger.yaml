@@ -272,6 +272,20 @@ definitions:
         description: Error is why a failed job failed.
         example: ""
         type: string
+      error_code:
+        description: |-
+          ErrorCode is the code of a failed job's error, the one a request that
+          failed the same way answers, such as not_latest. Absent when the job
+          did not fail or its error has no code.
+        example: not_latest
+        type: string
+      error_details:
+        additionalProperties: {}
+        description: |-
+          ErrorDetails are the details that go with ErrorCode, the same as in an
+          error response: for not_latest the missing versions. Absent when
+          there are none.
+        type: object
       finished_at:
         description: FinishedAt is absent until the job finishes.
         example: "2026-11-30T10:02:30Z"
@@ -289,6 +303,14 @@ definitions:
         description: ProjectName is the project's name, when the project still exists.
         example: data-science
         type: string
+      result:
+        description: |-
+          Result is what the job reported it did, once it has: for a rebase, a
+          list of RebasedVersion, each moved version's old and new ID, oldest
+          first. Absent for other job types.
+        items:
+          type: object
+        type: array
       stage:
         description: Stage is the last step the job reported, such as "lock" or "install".
         example: install
@@ -523,6 +545,21 @@ definitions:
         - not_installed
         example: installed
         type: string
+      sync_state:
+        description: |-
+          SyncState is where the project is relative to the connected server,
+          read from this machine's copy of the server's line: no server call
+          is made.
+        enum:
+        - not_linked
+        - in_sync
+        - ahead
+        - behind
+        - diverged
+        - gone
+        - denied
+        example: not_linked
+        type: string
       version_count:
         example: 4
         type: integer
@@ -628,6 +665,21 @@ definitions:
         - installed
         - not_installed
         example: installed
+        type: string
+      sync_state:
+        description: |-
+          SyncState is where the project is relative to the connected server,
+          read from this machine's copy of the server's line: no server call
+          is made.
+        enum:
+        - not_linked
+        - in_sync
+        - ahead
+        - behind
+        - diverged
+        - gone
+        - denied
+        example: not_linked
         type: string
     type: object
   api.ProjectTag:
@@ -1054,6 +1106,31 @@ definitions:
         example: https://nebi.example.com
         type: string
     type: object
+  api.ServerPublication:
+    properties:
+      digest:
+        example: sha256:0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9
+        type: string
+      host:
+        example: ghcr.io
+        type: string
+      reported_at:
+        example: "2026-12-11T10:00:00Z"
+        type: string
+      reported_by:
+        description: ReportedBy is the username of the user who sent the record.
+        example: alice
+        type: string
+      repository:
+        example: acme/data-science
+        type: string
+      tag:
+        example: v1
+        type: string
+      version_id:
+        example: 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
+        type: string
+    type: object
   api.ServerStatus:
     properties:
       connection:
@@ -1231,6 +1308,10 @@ definitions:
           project directory.
         example: false
         type: boolean
+      newest_on_server:
+        description: NewestOnServer marks the server's latest version.
+        example: false
+        type: boolean
       origin:
         description: Origin is how the version entered this machine's history.
         enum:
@@ -1243,6 +1324,46 @@ definitions:
       project_id:
         example: 1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50
         format: uuid
+        type: string
+      pushed_at:
+        example: "2026-12-11T10:00:00Z"
+        type: string
+      pushed_by:
+        description: |-
+          PushedBy is the username of the user who pushed the version to the
+          server, and PushedAt the server's clock then. Absent for a version
+          that is not on the server.
+        example: alice
+        type: string
+      server_publications:
+        description: |-
+          ServerPublications are the publication records the server has for
+          the version, as last read.
+        items:
+          $ref: '#/definitions/api.ServerPublication'
+        type: array
+      server_tags:
+        description: ServerTags are the server's tags on the version, as last read.
+        example:
+        - stable
+        items:
+          type: string
+        type: array
+      sync_state:
+        description: |-
+          SyncState is where the version is relative to the connected server:
+          on_server (here and on the server), ready_to_push (here only, and it
+          builds on the server's latest), needs_rebase (here only, and it does
+          not) or server_only (on the server only: origin is empty, tags and
+          installed say nothing, and it is pulled with POST
+          /projects/{id}/pull). Absent on a project with no link on the
+          connected server.
+        enum:
+        - on_server
+        - ready_to_push
+        - needs_rebase
+        - server_only
+        example: on_server
         type: string
       tags:
         description: |-
@@ -1261,7 +1382,11 @@ definitions:
         description: |-
           Versions are the project's versions in the order of the chain,
           newest first: the latest version, then the version it is recorded
-          on, and so on back to the first version.
+          on, and so on back to the first version. On a linked project the
+          versions on the server only are rows of their own: the unpushed
+          versions come first, then the versions on the server only, then the
+          versions both sides have, each newest first. Every row carries its
+          base, so a client can show where the two chains part.
         items:
           $ref: '#/definitions/api.Version'
         type: array

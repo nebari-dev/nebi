@@ -1,7 +1,6 @@
 package server
 
 import (
-	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -14,20 +13,6 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/apiconv"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 )
-
-// busyDetails returns the project and the jobs a *local.BusyError names,
-// so a client can offer to cancel those jobs.
-func busyDetails(err error) map[string]any {
-	var busy *local.BusyError
-	if !errors.As(err, &busy) {
-		return nil
-	}
-	ids := make([]string, len(busy.JobIDs))
-	for i, id := range busy.JobIDs {
-		ids[i] = id.String()
-	}
-	return map[string]any{"project_id": busy.ProjectID.String(), "job_ids": ids}
-}
 
 // projectID returns the project ID in the path. An ID that is not a UUID
 // names no project.

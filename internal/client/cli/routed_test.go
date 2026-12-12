@@ -22,6 +22,7 @@ import (
 
 	"github.com/nebari-dev/nebi/internal/artifact"
 	"github.com/nebari-dev/nebi/internal/client/api"
+	"github.com/nebari-dev/nebi/internal/client/apiconv"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
@@ -207,7 +208,7 @@ func runOwnerHelper() error {
 		return err
 	}
 
-	runner := jobs.NewMemory(jobs.Options{})
+	runner := jobs.NewMemory(jobs.Options{ErrorCode: apiconv.JobError})
 	defer runner.Close()
 
 	svc, err := local.New(local.Options{DB: db, Jobs: runner, Pixi: helperPixi(), DataDir: dataDir, ProjectsDir: setup.ProjectsDir(),

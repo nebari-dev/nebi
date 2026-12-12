@@ -59,13 +59,37 @@ type Version struct {
 	// project directory.
 	Installed bool      `json:"installed" example:"false"`
 	CreatedAt time.Time `json:"created_at" example:"2026-11-30T10:00:00Z"`
+	// SyncState is where the version is relative to the connected server:
+	// on_server (here and on the server), ready_to_push (here only, and it
+	// builds on the server's latest), needs_rebase (here only, and it does
+	// not) or server_only (on the server only: origin is empty, tags and
+	// installed say nothing, and it is pulled with POST
+	// /projects/{id}/pull). Absent on a project with no link on the
+	// connected server.
+	SyncState string `json:"sync_state,omitempty" enums:"on_server,ready_to_push,needs_rebase,server_only" example:"on_server"`
+	// NewestOnServer marks the server's latest version.
+	NewestOnServer bool `json:"newest_on_server" example:"false"`
+	// ServerTags are the server's tags on the version, as last read.
+	ServerTags []string `json:"server_tags" example:"stable"`
+	// ServerPublications are the publication records the server has for
+	// the version, as last read.
+	ServerPublications []ServerPublication `json:"server_publications"`
+	// PushedBy is the username of the user who pushed the version to the
+	// server, and PushedAt the server's clock then. Absent for a version
+	// that is not on the server.
+	PushedBy string     `json:"pushed_by,omitempty" example:"alice"`
+	PushedAt *time.Time `json:"pushed_at,omitempty" example:"2026-12-11T10:00:00Z"`
 }
 
 // VersionList is the body of GET /projects/{id}/versions.
 type VersionList struct {
 	// Versions are the project's versions in the order of the chain,
 	// newest first: the latest version, then the version it is recorded
-	// on, and so on back to the first version.
+	// on, and so on back to the first version. On a linked project the
+	// versions on the server only are rows of their own: the unpushed
+	// versions come first, then the versions on the server only, then the
+	// versions both sides have, each newest first. Every row carries its
+	// base, so a client can show where the two chains part.
 	Versions []Version `json:"versions"`
 }
 

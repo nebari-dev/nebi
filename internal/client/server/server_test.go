@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/nebari-dev/nebi/internal/artifact"
 	"github.com/nebari-dev/nebi/internal/client/api"
+	"github.com/nebari-dev/nebi/internal/client/apiconv"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
@@ -93,6 +94,10 @@ func testOptionsDB(t *testing.T, runnerOpts jobs.Options, pixi local.PixiRunner,
 	}
 	if err := sdkserver.Migrate(db); err != nil {
 		t.Fatal(err)
+	}
+	// The runner classifies a failed job's error as the app's does.
+	if runnerOpts.ErrorCode == nil {
+		runnerOpts.ErrorCode = apiconv.JobError
 	}
 	runner := jobs.NewMemory(runnerOpts)
 	t.Cleanup(runner.Close)

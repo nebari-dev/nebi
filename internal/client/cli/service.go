@@ -111,7 +111,7 @@ func newService(ctx context.Context, owner *jobs.Owner) (_ *service, err error) 
 		return nil, fmt.Errorf("migrating %s: %w", dbPath, err)
 	}
 
-	s.runner = jobs.NewMemory(jobs.Options{})
+	s.runner = jobs.NewMemory(jobs.Options{ErrorCode: apiconv.JobError})
 	pixi, err := newPixiRunner(ctx, pixiPath)
 	if err != nil {
 		return nil, err

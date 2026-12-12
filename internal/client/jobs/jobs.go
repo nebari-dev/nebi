@@ -132,6 +132,14 @@ type Options struct {
 	// LogLimit is how many bytes of output are kept per job; older output
 	// is dropped. Values below 1 mean DefaultLogLimit.
 	LogLimit int
+	// ErrorCode classifies the error a failed job's body returned: the
+	// client API code of the typed error, and the details that go with it
+	// as a JSON object, as a request that failed the same way answers them
+	// (assumption 55 of https://github.com/nebari-dev/nebi/issues/734). It
+	// returns "" and nil for an error that has no code. The composition
+	// roots pass the client API's mapping (apiconv.JobError); nil sets no
+	// code.
+	ErrorCode func(err error) (code string, details json.RawMessage)
 }
 
 // Job is a snapshot of a background job.
@@ -145,6 +153,14 @@ type Job struct {
 	Stage string `json:"stage,omitempty"`
 	// Error is why a failed job failed. Empty for other statuses.
 	Error string `json:"error,omitempty"`
+	// ErrorCode is the client API code of the typed error a failed job
+	// returned, set by Options.ErrorCode. Empty when the job did not fail
+	// or the error has no code.
+	ErrorCode string `json:"error_code,omitempty"`
+	// ErrorDetails is a JSON object: the details the client API returns
+	// with ErrorCode. Nil when there are none. It is replaced, never
+	// changed in place, so snapshots share it safely.
+	ErrorDetails json.RawMessage `json:"error_details,omitempty"`
 	// VersionID is the version the job recorded, reported with
 	// ReportVersion. Versions do not point at jobs; the job carries it.
 	VersionID *string `json:"version_id,omitempty"`
@@ -290,6 +306,7 @@ type Memory struct {
 	maxRunning   int
 	keepFinished int
 	logLimit     int
+	errorCode    func(error) (string, json.RawMessage)
 
 	mu     sync.Mutex
 	jobs   map[uuid.UUID]*entry
@@ -345,6 +362,7 @@ func NewMemory(opts Options) *Memory {
 		maxRunning:   opts.MaxRunning,
 		keepFinished: opts.KeepFinished,
 		logLimit:     opts.LogLimit,
+		errorCode:    opts.ErrorCode,
 		jobs:         make(map[uuid.UUID]*entry),
 		byProj:       make(map[uuid.UUID][]*entry),
 		busy:         make(map[uuid.UUID]bool),
@@ -459,6 +477,15 @@ func (m *Memory) start(e *entry) {
 		// tells it apart from a cancel that caused the error.
 		interrupted := ctx.Err() != nil
 		cancel()
+		// The error is classified before the lock is taken: the mapping
+		// only reads the error.
+		var (
+			code    string
+			details json.RawMessage
+		)
+		if err != nil && m.errorCode != nil {
+			code, details = m.errorCode(err)
+		}
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		m.running--
@@ -469,6 +496,7 @@ func (m *Memory) start(e *entry) {
 		case e.cancelled && interrupted:
 			m.finish(e, StatusCancelled, "")
 		default:
+			e.job.ErrorCode, e.job.ErrorDetails = code, details
 			m.finish(e, StatusFailed, err.Error())
 		}
 		m.schedule()

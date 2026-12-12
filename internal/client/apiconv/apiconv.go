@@ -8,12 +8,15 @@
 package apiconv
 
 import (
+	"encoding/json"
+
 	"github.com/google/uuid"
 
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
+	sdkserver "github.com/nebari-dev/nebi/internal/client/sdk/server"
 )
 
 // Job returns j as the API's job, with the name of its project.
@@ -25,6 +28,16 @@ func Job(j jobs.Job, projectName string) api.Job {
 	}
 	if j.VersionID != nil {
 		out.VersionID = *j.VersionID
+	}
+	if j.Status == jobs.StatusFailed {
+		out.ErrorCode = j.ErrorCode
+		if len(j.ErrorDetails) > 0 {
+			// Details the runner encoded from a map decode into one.
+			_ = json.Unmarshal(j.ErrorDetails, &out.ErrorDetails)
+		}
+	}
+	if len(j.Result) > 0 {
+		out.Result = j.Result
 	}
 	return out
 }
@@ -60,6 +73,7 @@ func ProjectSummary(p local.ProjectSummary) api.ProjectSummary {
 		SizeBytes:              p.SizeBytes,
 		Remotes:                remotes,
 		CreatedAt:              p.CreatedAt,
+		SyncState:              string(sdkserver.StateNotLinked),
 	}
 }
 
@@ -165,6 +179,9 @@ func Version(v *local.ProjectVersionSummary) api.Version {
 		Tags:          tags,
 		Installed:     v.Installed,
 		CreatedAt:     v.CreatedAt,
+
+		ServerTags:         []string{},
+		ServerPublications: []api.ServerPublication{},
 	}
 }
 

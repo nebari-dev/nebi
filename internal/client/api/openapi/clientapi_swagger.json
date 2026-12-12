@@ -3926,6 +3926,16 @@
                     "type": "string",
                     "example": ""
                 },
+                "error_code": {
+                    "description": "ErrorCode is the code of a failed job's error, the one a request that\nfailed the same way answers, such as not_latest. Absent when the job\ndid not fail or its error has no code.",
+                    "type": "string",
+                    "example": "not_latest"
+                },
+                "error_details": {
+                    "description": "ErrorDetails are the details that go with ErrorCode, the same as in an\nerror response: for not_latest the missing versions. Absent when\nthere are none.",
+                    "type": "object",
+                    "additionalProperties": {}
+                },
                 "finished_at": {
                     "description": "FinishedAt is absent until the job finishes.",
                     "type": "string",
@@ -3946,6 +3956,13 @@
                     "description": "ProjectName is the project's name, when the project still exists.",
                     "type": "string",
                     "example": "data-science"
+                },
+                "result": {
+                    "description": "Result is what the job reported it did, once it has: for a rebase, a\nlist of RebasedVersion, each moved version's old and new ID, oldest\nfirst. Absent for other job types.",
+                    "type": "array",
+                    "items": {
+                        "type": "object"
+                    }
                 },
                 "stage": {
                     "description": "Stage is the last step the job reported, such as \"lock\" or \"install\".",
@@ -4217,6 +4234,20 @@
                     ],
                     "example": "installed"
                 },
+                "sync_state": {
+                    "description": "SyncState is where the project is relative to the connected server,\nread from this machine's copy of the server's line: no server call\nis made.",
+                    "type": "string",
+                    "enum": [
+                        "not_linked",
+                        "in_sync",
+                        "ahead",
+                        "behind",
+                        "diverged",
+                        "gone",
+                        "denied"
+                    ],
+                    "example": "not_linked"
+                },
                 "version_count": {
                     "type": "integer",
                     "example": 4
@@ -4348,6 +4379,20 @@
                         "not_installed"
                     ],
                     "example": "installed"
+                },
+                "sync_state": {
+                    "description": "SyncState is where the project is relative to the connected server,\nread from this machine's copy of the server's line: no server call\nis made.",
+                    "type": "string",
+                    "enum": [
+                        "not_linked",
+                        "in_sync",
+                        "ahead",
+                        "behind",
+                        "diverged",
+                        "gone",
+                        "denied"
+                    ],
+                    "example": "not_linked"
                 }
             }
         },
@@ -4822,6 +4867,40 @@
                 }
             }
         },
+        "api.ServerPublication": {
+            "type": "object",
+            "properties": {
+                "digest": {
+                    "type": "string",
+                    "example": "sha256:0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9"
+                },
+                "host": {
+                    "type": "string",
+                    "example": "ghcr.io"
+                },
+                "reported_at": {
+                    "type": "string",
+                    "example": "2026-12-11T10:00:00Z"
+                },
+                "reported_by": {
+                    "description": "ReportedBy is the username of the user who sent the record.",
+                    "type": "string",
+                    "example": "alice"
+                },
+                "repository": {
+                    "type": "string",
+                    "example": "acme/data-science"
+                },
+                "tag": {
+                    "type": "string",
+                    "example": "v1"
+                },
+                "version_id": {
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+                }
+            }
+        },
         "api.ServerStatus": {
             "type": "object",
             "properties": {
@@ -5027,6 +5106,11 @@
                     "type": "boolean",
                     "example": false
                 },
+                "newest_on_server": {
+                    "description": "NewestOnServer marks the server's latest version.",
+                    "type": "boolean",
+                    "example": false
+                },
                 "origin": {
                     "description": "Origin is how the version entered this machine's history.",
                     "type": "string",
@@ -5042,6 +5126,43 @@
                     "type": "string",
                     "format": "uuid",
                     "example": "1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50"
+                },
+                "pushed_at": {
+                    "type": "string",
+                    "example": "2026-12-11T10:00:00Z"
+                },
+                "pushed_by": {
+                    "description": "PushedBy is the username of the user who pushed the version to the\nserver, and PushedAt the server's clock then. Absent for a version\nthat is not on the server.",
+                    "type": "string",
+                    "example": "alice"
+                },
+                "server_publications": {
+                    "description": "ServerPublications are the publication records the server has for\nthe version, as last read.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.ServerPublication"
+                    }
+                },
+                "server_tags": {
+                    "description": "ServerTags are the server's tags on the version, as last read.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "stable"
+                    ]
+                },
+                "sync_state": {
+                    "description": "SyncState is where the version is relative to the connected server:\non_server (here and on the server), ready_to_push (here only, and it\nbuilds on the server's latest), needs_rebase (here only, and it does\nnot) or server_only (on the server only: origin is empty, tags and\ninstalled say nothing, and it is pulled with POST\n/projects/{id}/pull). Absent on a project with no link on the\nconnected server.",
+                    "type": "string",
+                    "enum": [
+                        "on_server",
+                        "ready_to_push",
+                        "needs_rebase",
+                        "server_only"
+                    ],
+                    "example": "on_server"
                 },
                 "tags": {
                     "description": "Tags are the version's tags, with latest first on the newest version\nand the others by name.",
@@ -5060,7 +5181,7 @@
             "type": "object",
             "properties": {
                 "versions": {
-                    "description": "Versions are the project's versions in the order of the chain,\nnewest first: the latest version, then the version it is recorded\non, and so on back to the first version.",
+                    "description": "Versions are the project's versions in the order of the chain,\nnewest first: the latest version, then the version it is recorded\non, and so on back to the first version. On a linked project the\nversions on the server only are rows of their own: the unpushed\nversions come first, then the versions on the server only, then the\nversions both sides have, each newest first. Every row carries its\nbase, so a client can show where the two chains part.",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/api.Version"

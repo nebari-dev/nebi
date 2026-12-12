@@ -22,35 +22,12 @@ import (
 // response holds a token: apiconv.ServerConnection copies the fields of a
 // connection one by one.
 
-// errServerAnswered names the mapping of an *sdkserver.ServerError in
-// errorTable. The SDK never returns it: the mapping matches the type.
-var errServerAnswered = errors.New("the server answered with an error")
-
 // errAppStopping: the request's context ended while the handler held it,
 // which, with the client still there, means the app is stopping: at
 // shutdown the app cancels the requests in flight. A client that went away
 // gets the answer too, and does not read it; the router does not log it,
 // since it wraps the context's error.
 var errAppStopping = errors.New("the nebi app is stopping, and the sign-in ends with it")
-
-// isServerError reports whether err is an answer of the server that no
-// typed error of the SDK names.
-func isServerError(err error) bool {
-	var se *sdkserver.ServerError
-	return errors.As(err, &se)
-}
-
-// serverErrorDetails are the details of CodeServerError: the server's
-// normalized host, the status it answered and its error code. The
-// server's own details are not passed on: they are the server's words, and
-// nothing says they hold nothing secret.
-func serverErrorDetails(err error) map[string]any {
-	var se *sdkserver.ServerError
-	if !errors.As(err, &se) {
-		return nil
-	}
-	return map[string]any{"host": se.Host, "status": se.Status, "server_code": se.Code}
-}
 
 // signInID returns the sign-in ID in the path. An ID that is not a UUID
 // names no sign-in.

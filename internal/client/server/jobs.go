@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -13,16 +12,6 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/apiconv"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 )
-
-// notCancellableDetails names the job a *jobs.NotCancellableError refused
-// to cancel.
-func notCancellableDetails(err error) map[string]any {
-	var nc *jobs.NotCancellableError
-	if !errors.As(err, &nc) {
-		return nil
-	}
-	return map[string]any{"job_id": nc.JobID.String(), "type": string(nc.Type)}
-}
 
 // withNames returns the jobs with the names of their projects. The name is
 // only shown, so when it cannot be read the jobs go out without it rather

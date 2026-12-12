@@ -160,6 +160,10 @@ type ProjectSummary struct {
 	SizeBytes *int64      `json:"size_bytes" example:"734003200"`
 	Remotes   []RemoteRef `json:"remotes"`
 	CreatedAt time.Time   `json:"created_at" example:"2026-11-30T10:00:00Z"`
+	// SyncState is where the project is relative to the connected server,
+	// read from this machine's copy of the server's line: no server call
+	// is made.
+	SyncState string `json:"sync_state" enums:"not_linked,in_sync,ahead,behind,diverged,gone,denied" example:"not_linked"`
 }
 
 // ProjectDetail is one project with everything the list shows and more.

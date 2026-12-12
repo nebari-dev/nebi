@@ -621,8 +621,11 @@ func checkStory(t *testing.T, r map[string]commandResult) {
 	want("bob pulls", 0, "Pulled 1 version of project demo")
 	want("bob nothing to pull", 0, "Nothing to pull")
 	want("status tags", 0, "Tags not in sync:", "stable", "changed here and on the server", "Tags were changed here since")
-	want("tag conflict", 1, "tags were changed here and on the server: stable (here <version>, on the server <version>)", "'nebi pull demo --reset-tags'")
-	want("tag conflict no", 1, "Tag stable was changed here and on the server", "nothing was pushed: tag stable stays as the server has it")
+	want("tag conflict", 1, "tags were changed here and on the server: stable (here <version>, on the server <version>)",
+		"'nebi pull demo --reset-tags', which puts every tag changed here where the server has it")
+	want("tag conflict no", 1, "Tag stable was changed here and on the server",
+		"nothing was pushed: tag stable stays as it is here and on the server; 'nebi project version tag <version> demo --add stable --move' puts it here where the server has it",
+		"'nebi pull demo --reset-tags' does that for every tag changed here")
 	want("tag conflict yes", 0, "Put tag stable on version <version> on the server")
 	if n := strings.Count(r["tag conflict yes"].stderr, "Put tag stable"); n != 1 {
 		t.Errorf("tag conflict yes: %d lines say the tag was put, want 1", n)

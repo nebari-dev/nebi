@@ -513,8 +513,8 @@ func askTagConflicts(c *syncSession, name string, conflicts []api.TagSync) error
 		}
 
 		if !c.ask.ask(q) {
-			return fmt.Errorf("nothing was pushed: tag %s stays as the server has it; run 'nebi pull %s --reset-tags' to take the server's tags",
-				terminalSafe(t.Name), shellWord(name))
+			return fmt.Errorf("nothing was pushed: tag %s stays as it is here and on the server; %s, and 'nebi pull %s --reset-tags' does that for every tag changed here",
+				terminalSafe(t.Name), takeServerTag(t, shellWord(name)), shellWord(name))
 		}
 	}
 

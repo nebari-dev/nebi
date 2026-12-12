@@ -147,8 +147,20 @@ func explainSync(err error, name string) error {
 // tagConflictError names each tag that was changed here and on the server.
 func tagConflictError(err error, tags []api.TagSync, project string) error {
 	return &syncError{err: err, msg: fmt.Sprintf("tags were changed here and on the server: %s; "+
-		"push again from a terminal to be asked about each, or run 'nebi pull %s --reset-tags' to take the server's",
+		"push again from a terminal to be asked about each, or run 'nebi pull %s --reset-tags', which puts every tag changed here where the server has it",
 		tagStates(tags), project)}
+}
+
+// takeServerTag says how to put one tag here where the server has it,
+// leaving the other tags changed here as they are.
+func takeServerTag(t api.TagSync, project string) string {
+	if t.ServerVersionID == "" {
+		return fmt.Sprintf("'nebi project version tag %s %s --remove %s' removes it here as the server did",
+			local.ShortID(t.VersionID), project, shellWord(t.Name))
+	}
+
+	return fmt.Sprintf("'nebi project version tag %s %s --add %s --move' puts it here where the server has it (pull that version first if it is not here)",
+		local.ShortID(t.ServerVersionID), project, shellWord(t.Name))
 }
 
 // tagStates lists tags with where each is here and on the server.

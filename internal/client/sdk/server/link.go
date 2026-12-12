@@ -560,9 +560,14 @@ func markLink(tx *gorm.DB, linkID uuid.UUID, status string, now time.Time) error
 }
 
 // storeFiles stores the pixi.toml and pixi.lock of a version of the copy,
-// in tx. The caller has checked them against the version's ID.
+// in tx, unless the version is on this machine: its files are in its
+// version row then, and the copy keeps none (a pull or a rebase may have
+// recorded it since the caller looked). The caller has checked them
+// against the version's ID.
 func storeFiles(tx *gorm.DB, linkID uuid.UUID, versionID, manifest, lock string) error {
 	err := tx.Model(&ServerVersion{}).Where("link_id = ? AND id = ?", linkID, versionID).
+		Where("id NOT IN (?)", tx.Model(&local.ProjectVersion{}).Select("id").
+			Where("project_id = (?)", tx.Model(&ProjectLink{}).Select("project_id").Where("id = ?", linkID))).
 		Updates(map[string]any{"manifest": manifest, "lock": lock}).Error
 	if err != nil {
 		return fmt.Errorf("storing the files of server version %s: %w", local.ShortID(versionID), err)

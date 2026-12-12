@@ -1,10 +1,12 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -383,5 +385,37 @@ func TestRefreshProxyErrorsDoNotMarkTheLink(t *testing.T) {
 				t.Fatalf("after a proxy's %d: %+v", status, ps)
 			}
 		})
+	}
+}
+
+// TestRefreshStoresNoFilesOfAVersionHere: a version that a pull records
+// while the refresh fetches its files gets no files in the copy: they are
+// in its version row.
+func TestRefreshStoresNoFilesOfAVersionHere(t *testing.T) {
+	t.Parallel()
+	h := newLinkHarness(t)
+	p, _, serverID := h.linkedProject("demo")
+	link := h.sync(p.ID).Link
+	v2 := h.fake.commit(serverID, testManifest("demo", "numpy >=2"), "")
+	var once sync.Once
+	h.ts.stub.GetVersionFunc = func(ctx context.Context, req apigen.GetVersionRequestObject) (apigen.GetVersionResponseObject, error) {
+		once.Do(func() {
+			pv := local.PulledVersion{
+				ID: v2.ID, BaseVersionID: v2.BaseVersionID,
+				EnvironmentSpecification: local.EnvironmentSpecification{Manifest: v2.manifest, Lock: v2.lock},
+				ContentHash:              v2.ContentHash, Author: v2.Author, CreatedAt: v2.CreatedAt,
+			}
+			if _, err := h.local.RecordPulledVersion(ctx, p.ID, pv, nil); err != nil {
+				t.Error(err)
+			}
+		})
+		return h.fake.getVersion(ctx, req)
+	}
+	h.refresh(p.ID)
+	if sv := h.copyRow(link.ID, v2.ID); sv.Manifest != "" || sv.Lock != "" {
+		t.Fatal("the copy holds the files of a version that is on this machine")
+	}
+	if got := states(h.rows(p.ID)); !equal(got, want(v2.ID, SyncOnServer, h.fake.line(serverID)[0], SyncOnServer)) {
+		t.Fatalf("rows: %v", got)
 	}
 }

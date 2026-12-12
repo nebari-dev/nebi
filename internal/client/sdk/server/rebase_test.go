@@ -445,7 +445,7 @@ func TestRebaseBusy(t *testing.T) {
 	if _, err := h.svc.Pull(ctx, PullRequest{ProjectID: d.p.ID}); !errors.Is(err, local.ErrProjectBusy) {
 		t.Fatalf("Pull while a rebase is pending = %v", err)
 	}
-	if _, err := h.svc.ResetToServer(ctx, d.p.ID, false); !errors.Is(err, local.ErrProjectBusy) {
+	if _, err := h.svc.ResetToServer(ctx, ResetToServerRequest{ProjectID: d.p.ID}); !errors.Is(err, local.ErrProjectBusy) {
 		t.Fatalf("ResetToServer while a rebase is pending = %v", err)
 	}
 	close(release)

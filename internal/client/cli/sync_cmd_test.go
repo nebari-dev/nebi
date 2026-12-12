@@ -114,6 +114,13 @@ func (k *syncKit) syncClock() {
 func (k *syncKit) run(m *kitMachine, terminal bool, stdin string, args ...string) commandResult {
 	k.t.Helper()
 
+	return k.runReader(m, terminal, strings.NewReader(stdin), args...)
+}
+
+// runReader is run with stdin read from r.
+func (k *syncKit) runReader(m *kitMachine, terminal bool, r io.Reader, args ...string) commandResult {
+	k.t.Helper()
+
 	k.use(m)
 	k.syncClock()
 
@@ -122,14 +129,14 @@ func (k *syncKit) run(m *kitMachine, terminal bool, stdin string, args ...string
 
 	defer func() { stdinIsTerminal = orig }()
 
-	stdout, stderr, _, err := runCLIFull(k.t, k.t.Context(), strings.NewReader(stdin), args...)
+	stdout, stderr, _, err := runCLIFull(k.t, k.t.Context(), r, args...)
 
-	r := commandResult{stdout: k.normalize(stdout), stderr: k.normalize(stderr), exit: exitCode(err)}
+	res := commandResult{stdout: k.normalize(stdout), stderr: k.normalize(stderr), exit: exitCode(err)}
 	if err != nil {
-		r.err = k.normalize(err.Error())
+		res.err = k.normalize(err.Error())
 	}
 
-	return r
+	return res
 }
 
 // normalize replaces what differs between two runs of the same story: the

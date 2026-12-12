@@ -234,6 +234,13 @@ type PullRequest struct {
 
 // ResetToServerRequest is the body of POST /projects/{id}/reset-to-server.
 type ResetToServerRequest struct {
+	// UnpushedVersionIDs are the full IDs of the unpushed versions the
+	// user agreed to discard, in any order: the ones the client showed.
+	// The job deletes exactly these. When the project's unpushed versions
+	// are not exactly these when it deletes (one was recorded while the
+	// user was asked, for example), it fails with concurrent_change and
+	// deletes nothing. Empty when the client showed none.
+	UnpushedVersionIDs []string `json:"unpushed_version_ids" example:"4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4"`
 	// ForgetPublications confirms deleting unpushed versions that are
 	// published: their publication records go, and the registry keeps
 	// what was published. Without it such a reset fails with

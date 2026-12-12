@@ -1547,7 +1547,7 @@
                         "SessionToken": []
                     }
                 ],
-                "description": "Starts a reset_to_server job (\"take theirs\"): it refreshes the copy of the server's line, deletes every unpushed version, newest first, in one transaction, and pulls the server's versions. Tags on the deleted versions go with them. Nothing is installed and no file is written. It is the only sync operation that loses work, so a client confirms first. The job fails, changing nothing, with error_code version_installed while an unpushed version is installed (uninstall first); version_published, with the publications in error_details, while an unpushed version is published and forget_publications is false; version_on_server; and only_version when the project shares no version with the server.",
+                "description": "Starts a reset_to_server job (\"take theirs\"): it refreshes the copy of the server's line, deletes the unpushed versions named in unpushed_version_ids, newest first, in one transaction, and pulls the server's versions. Tags on the deleted versions go with them. Nothing is installed and no file is written. It is the only sync operation that loses work, so a client shows the unpushed versions, confirms, and sends the ones it showed. The job fails, changing nothing, with error_code concurrent_change when the project's unpushed versions are not exactly those when it deletes; version_installed while an unpushed version is installed (uninstall first); version_on_server; only_version when the project shares no version with the server; and version_published, with the publications in error_details, while an unpushed version is published and forget_publications is false, which comes only when nothing else refuses the delete, so a client can ask about unpublishing then. A job that completes has a result: {\"deleted\": [the deleted IDs, newest first], \"pulled\": the number of versions pulled}.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1568,7 +1568,7 @@
                         "required": true
                     },
                     {
-                        "description": "{} unless published versions may be deleted",
+                        "description": "The unpushed versions the user agreed to discard",
                         "name": "body",
                         "in": "body",
                         "required": true,
@@ -6031,6 +6031,16 @@
                     "description": "ForgetPublications confirms deleting unpushed versions that are\npublished: their publication records go, and the registry keeps\nwhat was published. Without it such a reset fails with\nversion_published.",
                     "type": "boolean",
                     "example": false
+                },
+                "unpushed_version_ids": {
+                    "description": "UnpushedVersionIDs are the full IDs of the unpushed versions the\nuser agreed to discard, in any order: the ones the client showed.\nThe job deletes exactly these. When the project's unpushed versions\nare not exactly these when it deletes (one was recorded while the\nuser was asked, for example), it fails with concurrent_change and\ndeletes nothing. Empty when the client showed none.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4"
+                    ]
                 }
             }
         },

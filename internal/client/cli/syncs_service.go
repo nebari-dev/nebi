@@ -110,7 +110,9 @@ func (s *service) ResetToServer(ctx context.Context, projectID uuid.UUID, req ap
 		return api.Job{}, err
 	}
 
-	j, err := conn.ResetToServer(ctx, projectID, req.ForgetPublications)
+	j, err := conn.ResetToServer(ctx, sdkserver.ResetToServerRequest{
+		ProjectID: projectID, UnpushedVersionIDs: req.UnpushedVersionIDs, ForgetPublications: req.ForgetPublications,
+	})
 	if err != nil {
 		return api.Job{}, err
 	}

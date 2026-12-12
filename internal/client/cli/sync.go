@@ -816,7 +816,14 @@ func runDiscard(c *syncSession, p api.ProjectSummary, id uuid.UUID, ps api.Proje
 		}
 	}
 
-	job, err := c.s.ResetToServer(c.ctx, id, api.ResetToServerRequest{ForgetPublications: forget})
+	// The reset deletes the versions listed here and no other: one recorded
+	// while the user was asked fails it with concurrent_change.
+	agreed := make([]string, len(unpushed))
+	for i, v := range unpushed {
+		agreed[i] = v.ID
+	}
+
+	job, err := c.s.ResetToServer(c.ctx, id, api.ResetToServerRequest{UnpushedVersionIDs: agreed, ForgetPublications: forget})
 	if err != nil {
 		return explainSync(err, p.Name)
 	}
@@ -837,8 +844,17 @@ func runDiscard(c *syncSession, p api.ProjectSummary, id uuid.UUID, ps api.Proje
 		return err
 	}
 
+	// The job's result says what it did.
+	var did struct {
+		Deleted []string `json:"deleted"`
+		Pulled  int      `json:"pulled"`
+	}
+	if err := json.Unmarshal(final.Result, &did); err != nil {
+		return fmt.Errorf("reading the result of reset job %s: %w", final.ID, err)
+	}
+
 	fmt.Fprintf(os.Stderr, "Discarded %s and pulled %s of project %s; the latest version is %s\n",
-		countVersions(len(unpushed)), countVersions(len(ps.Missing)), terminalSafe(p.Name), versionText(after.LatestVersionID))
+		countVersions(len(did.Deleted)), countVersions(did.Pulled), terminalSafe(p.Name), versionText(after.LatestVersionID))
 
 	return nil
 }

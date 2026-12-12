@@ -253,13 +253,13 @@ func (s *server) rebase(w http.ResponseWriter, r *http.Request) error {
 // resetToServer godoc
 //
 //	@Summary		Discard the unpushed versions and pull the server's
-//	@Description	Starts a reset_to_server job ("take theirs"): it refreshes the copy of the server's line, deletes every unpushed version, newest first, in one transaction, and pulls the server's versions. Tags on the deleted versions go with them. Nothing is installed and no file is written. It is the only sync operation that loses work, so a client confirms first. The job fails, changing nothing, with error_code version_installed while an unpushed version is installed (uninstall first); version_published, with the publications in error_details, while an unpushed version is published and forget_publications is false; version_on_server; and only_version when the project shares no version with the server.
+//	@Description	Starts a reset_to_server job ("take theirs"): it refreshes the copy of the server's line, deletes the unpushed versions named in unpushed_version_ids, newest first, in one transaction, and pulls the server's versions. Tags on the deleted versions go with them. Nothing is installed and no file is written. It is the only sync operation that loses work, so a client shows the unpushed versions, confirms, and sends the ones it showed. The job fails, changing nothing, with error_code concurrent_change when the project's unpushed versions are not exactly those when it deletes; version_installed while an unpushed version is installed (uninstall first); version_on_server; only_version when the project shares no version with the server; and version_published, with the publications in error_details, while an unpushed version is published and forget_publications is false, which comes only when nothing else refuses the delete, so a client can ask about unpublishing then. A job that completes has a result: {"deleted": [the deleted IDs, newest first], "pulled": the number of versions pulled}.
 //	@Tags			sync
 //	@Accept			json
 //	@Produce		json
 //	@Security		SessionToken
 //	@Param			id		path		string						true	"Project ID"	format(uuid)
-//	@Param			body	body		api.ResetToServerRequest	true	"{} unless published versions may be deleted"
+//	@Param			body	body		api.ResetToServerRequest	true	"The unpushed versions the user agreed to discard"
 //	@Success		202		{object}	api.JobResponse				"The reset_to_server job"
 //	@Failure		400		{object}	api.ErrorResponse			"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse
@@ -278,7 +278,9 @@ func (s *server) resetToServer(w http.ResponseWriter, r *http.Request) error {
 	if err := decodeBody(w, r, &req); err != nil {
 		return err
 	}
-	j, err := s.opts.Server.ResetToServer(r.Context(), id, req.ForgetPublications)
+	j, err := s.opts.Server.ResetToServer(r.Context(), sdkserver.ResetToServerRequest{
+		ProjectID: id, UnpushedVersionIDs: req.UnpushedVersionIDs, ForgetPublications: req.ForgetPublications,
+	})
 	if err != nil {
 		return err
 	}

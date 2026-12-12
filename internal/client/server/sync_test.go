@@ -534,13 +534,24 @@ func TestSyncRoutesRealServer(t *testing.T) {
 		// installed version, then the published one, then discards it.
 		b4 := bob.createVersion(bid, "demo", "polars >=1")
 		bob.jobOK("bob pushes again", http.MethodPost, "/projects/"+bid.String()+"/push", "{}")
-		alice.jobFails("reset installed", http.MethodPost, p+"/reset-to-server", "{}", api.CodeVersionInstalled)
+		agreed := fmt.Sprintf(`{"unpushed_version_ids":[%q]}`, a3)
+		alice.jobFails("reset installed", http.MethodPost, p+"/reset-to-server", agreed, api.CodeVersionInstalled)
 		alice.jobOK("uninstall", http.MethodPost, p+"/uninstall", "")
-		j = alice.jobFails("reset published", http.MethodPost, p+"/reset-to-server", "{}", api.CodeVersionPublished)
+		// A reset deletes only the unpushed versions the client sent.
+		alice.jobFails("reset none agreed", http.MethodPost, p+"/reset-to-server", "{}", api.CodeConcurrentChange)
+		alice.jobFails("reset another agreed", http.MethodPost, p+"/reset-to-server", fmt.Sprintf(`{"unpushed_version_ids":[%q]}`, a2), api.CodeConcurrentChange)
+		j = alice.jobFails("reset published", http.MethodPost, p+"/reset-to-server", agreed, api.CodeVersionPublished)
 		if j.ErrorDetails["version_id"] != a3 {
 			t.Fatalf("reset published details %v", j.ErrorDetails)
 		}
-		alice.jobOK("reset", http.MethodPost, p+"/reset-to-server", `{"forget_publications":true}`)
+		j = alice.jobOK("reset", http.MethodPost, p+"/reset-to-server", fmt.Sprintf(`{"unpushed_version_ids":[%q],"forget_publications":true}`, a3))
+		var result struct {
+			Deleted []string `json:"deleted"`
+			Pulled  int      `json:"pulled"`
+		}
+		if err := json.Unmarshal(j.Result, &result); err != nil || !slices.Equal(result.Deleted, []string{a3}) || result.Pulled != 1 {
+			t.Fatalf("reset result %s: %v", j.Result, err)
+		}
 		if got := alice.latest(id); got != b4 {
 			t.Fatalf("after the reset, latest %s, want bob's %s", got, b4)
 		}

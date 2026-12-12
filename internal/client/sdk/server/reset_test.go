@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"reflect"
@@ -21,9 +22,33 @@ import (
 // https://github.com/nebari-dev/nebi/issues/733 against the fake server.
 // The real server's are in rebase_realserver_test.go.
 
+// unpushedIDs returns the IDs of the project's unpushed versions as
+// ListVersions reports them now: what a caller would show the user.
+func (h *linkHarness) unpushedIDs(projectID uuid.UUID) []string {
+	h.t.Helper()
+	rows, err := h.svc.ListVersions(ctxT(h.t), projectID)
+	if err != nil {
+		h.t.Fatalf("ListVersions: %v", err)
+	}
+	var ids []string
+	for _, r := range rows {
+		if r.State == SyncReadyToPush || r.State == SyncNeedsRebase {
+			ids = append(ids, r.Version.ID)
+		}
+	}
+	return ids
+}
+
 // resetNow runs a reset to the server as its job does, in the test's
-// goroutine, and returns the job's error as it is.
+// goroutine, agreeing to the unpushed versions there are now, and returns
+// the job's error as it is.
 func (h *linkHarness) resetNow(projectID uuid.UUID, forget bool, log io.Writer) error {
+	h.t.Helper()
+	return h.resetAgreed(projectID, h.unpushedIDs(projectID), forget, log)
+}
+
+// resetAgreed is resetNow agreeing to delete the versions agreed.
+func (h *linkHarness) resetAgreed(projectID uuid.UUID, agreed []string, forget bool, log io.Writer) error {
 	h.t.Helper()
 	ctx := ctxT(h.t)
 	url, err := h.svc.prepareSyncJob(ctx, projectID)
@@ -33,14 +58,19 @@ func (h *linkHarness) resetNow(projectID uuid.UUID, forget bool, log io.Writer) 
 	if log == nil {
 		log = io.Discard
 	}
-	return h.svc.runReset(ctx, log, projectID, url, forget)
+	set := map[string]bool{}
+	for _, id := range agreed {
+		set[id] = true
+	}
+	return h.svc.runReset(ctx, log, projectID, url, set, forget)
 }
 
-// resetJob resets through ResetToServer and its job, waits for the job and
-// returns it whatever its status.
+// resetJob resets through ResetToServer and its job, agreeing to the
+// unpushed versions there are now, waits for the job and returns it
+// whatever its status.
 func (h *linkHarness) resetJob(projectID uuid.UUID, forget bool) jobs.Job {
 	h.t.Helper()
-	job, err := h.svc.ResetToServer(ctxT(h.t), projectID, forget)
+	job, err := h.svc.ResetToServer(ctxT(h.t), ResetToServerRequest{ProjectID: projectID, UnpushedVersionIDs: h.unpushedIDs(projectID), ForgetPublications: forget})
 	if err != nil {
 		h.t.Fatalf("ResetToServer: %v", err)
 	}
@@ -251,7 +281,7 @@ func TestResetRefusals(t *testing.T) {
 		if err := h.svc.Disconnect(ctxT(t)); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := h.svc.ResetToServer(ctxT(t), d.p.ID, false); !errors.Is(err, ErrNotConnected) {
+		if _, err := h.svc.ResetToServer(ctxT(t), ResetToServerRequest{ProjectID: d.p.ID}); !errors.Is(err, ErrNotConnected) {
 			t.Fatalf("ResetToServer = %v", err)
 		}
 	})
@@ -260,10 +290,10 @@ func TestResetRefusals(t *testing.T) {
 		t.Parallel()
 		h := newPushHarness(t)
 		p, _ := h.createProject("demo", "python >=3.12")
-		if _, err := h.svc.ResetToServer(ctxT(t), p.ID, false); !errors.Is(err, ErrNotLinked) {
+		if _, err := h.svc.ResetToServer(ctxT(t), ResetToServerRequest{ProjectID: p.ID}); !errors.Is(err, ErrNotLinked) {
 			t.Fatalf("ResetToServer = %v, want ErrNotLinked", err)
 		}
-		if _, err := h.svc.ResetToServer(ctxT(t), uuid.New(), false); !errors.Is(err, local.ErrNotFound) {
+		if _, err := h.svc.ResetToServer(ctxT(t), ResetToServerRequest{ProjectID: uuid.New()}); !errors.Is(err, local.ErrNotFound) {
 			t.Fatalf("ResetToServer of an unknown project = %v, want ErrNotFound", err)
 		}
 	})
@@ -311,12 +341,12 @@ func TestResetBusy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reset, err := h.svc.ResetToServer(ctx, d.p.ID, false)
+	reset, err := h.svc.ResetToServer(ctx, ResetToServerRequest{ProjectID: d.p.ID, UnpushedVersionIDs: h.unpushedIDs(d.p.ID)})
 	if err != nil || reset.Status != jobs.StatusPending {
 		t.Fatalf("ResetToServer behind a running install = %+v, %v", reset, err)
 	}
 	var busy *local.BusyError
-	if _, err := h.svc.ResetToServer(ctx, d.p.ID, false); !errors.As(err, &busy) || len(busy.JobIDs) != 1 || busy.JobIDs[0] != reset.ID {
+	if _, err := h.svc.ResetToServer(ctx, ResetToServerRequest{ProjectID: d.p.ID}); !errors.As(err, &busy) || len(busy.JobIDs) != 1 || busy.JobIDs[0] != reset.ID {
 		t.Fatalf("a second ResetToServer = %v, want a BusyError naming %s", err, reset.ID)
 	}
 	for name, call := range map[string]func() error{
@@ -425,8 +455,8 @@ func TestResetWhatItReadChanges(t *testing.T) {
 		h.beforeStepOnce("delete_versions", func(context.Context) {
 			u3 = h.createVersion(d.p, "python >=3.12", "numpy >=2", "pandas >=2", "scipy >=1")
 		})
-		if err := h.resetNow(d.p.ID, false, nil); !errors.Is(err, local.ErrVersionNotHead) || !strings.Contains(err.Error(), "reset again") {
-			t.Fatalf("reset = %v, want ErrVersionNotHead saying to reset again", err)
+		if err := h.resetNow(d.p.ID, false, nil); !errors.Is(err, ErrConcurrentChange) || !strings.Contains(err.Error(), "reset again") {
+			t.Fatalf("reset = %v, want ErrConcurrentChange saying to reset again", err)
 		}
 		if got := h.chainIDs(d.p.ID); !reflect.DeepEqual(got, []string{u3.ID, d.u2.ID, d.u1.ID, d.v1.ID}) {
 			t.Fatalf("versions %v", got)
@@ -599,5 +629,82 @@ func TestResetForgetsAnAgreementItCannotPutBack(t *testing.T) {
 	}
 	if got := h.serverTags(serverID); !reflect.DeepEqual(got, []string{"stable " + local.ShortID(s2.ID)}) {
 		t.Fatalf("the server's tags %v, want stable on s2", got)
+	}
+}
+
+// A reset deletes exactly the unpushed versions its caller agreed to: when
+// the project's unpushed versions are not those, it fails with
+// ErrConcurrentChange and deletes nothing, whether one more was recorded
+// after the caller listed them, one of them is left out, or none was
+// agreed to.
+func TestResetDeletesOnlyTheAgreedVersions(t *testing.T) {
+	t.Parallel()
+	cases := map[string]func(d divergedProject, h *linkHarness) []string{
+		"one more recorded after the list": func(d divergedProject, h *linkHarness) []string {
+			agreed := h.unpushedIDs(d.p.ID)
+			h.createVersion(d.p, "python >=3.12", "numpy >=2", "pandas >=2", "scipy >=1")
+			return agreed
+		},
+		"one left out":    func(d divergedProject, _ *linkHarness) []string { return []string{d.u2.ID} },
+		"none agreed to":  func(divergedProject, *linkHarness) []string { return nil },
+		"one not of them": func(d divergedProject, _ *linkHarness) []string { return []string{d.u2.ID, d.u1.ID, d.v1.ID} },
+	}
+	for name, agreed := range cases {
+		t.Run(strings.ReplaceAll(name, " ", "_"), func(t *testing.T) {
+			t.Parallel()
+			h := newPushHarness(t)
+			d := h.divergedProject()
+			ids := agreed(d, h)
+			before := h.chainIDs(d.p.ID)
+			err := h.resetAgreed(d.p.ID, ids, false, nil)
+			if !errors.Is(err, ErrConcurrentChange) {
+				t.Fatalf("reset = %v, want ErrConcurrentChange", err)
+			}
+			if got := h.chainIDs(d.p.ID); !reflect.DeepEqual(got, before) {
+				t.Fatalf("versions %v, want %v", got, before)
+			}
+		})
+	}
+}
+
+// The check is made again in the delete's transaction: a version of the
+// project that is not in the copy of the server's line when the delete
+// runs (here, the server deleted its head version and a refresh between
+// the job's read and its delete dropped it from the copy) fails the reset
+// with ErrConcurrentChange, and nothing is deleted.
+func TestResetChecksTheUnpushedVersionsInItsDelete(t *testing.T) {
+	t.Parallel()
+	h := newPushHarness(t)
+	d := h.divergedProject()
+	before := h.chainIDs(d.p.ID)
+	h.beforeStepOnce("delete_versions", func(context.Context) {
+		h.withDB(func(tx *gorm.DB) error {
+			return tx.Where("link_id = ? AND id = ?", h.linkOf(d.p.ID).ID, d.v1.ID).Delete(&ServerVersion{}).Error
+		})
+	})
+	if err := h.resetNow(d.p.ID, false, nil); !errors.Is(err, ErrConcurrentChange) {
+		t.Fatalf("reset = %v, want ErrConcurrentChange", err)
+	}
+	if got := h.chainIDs(d.p.ID); !reflect.DeepEqual(got, before) {
+		t.Fatalf("versions %v, want %v", got, before)
+	}
+}
+
+// A reset that completes reports the versions it deleted, newest first,
+// and how many it pulled.
+func TestResetReportsWhatItDid(t *testing.T) {
+	t.Parallel()
+	h := newPushHarness(t)
+	d := h.divergedProject()
+	done := h.resetJob(d.p.ID, false)
+	if done.Status != jobs.StatusCompleted {
+		t.Fatalf("reset ended %s: %s", done.Status, done.Error)
+	}
+	var got ResetResult
+	if err := json.Unmarshal(done.Result, &got); err != nil {
+		t.Fatalf("result %s: %v", done.Result, err)
+	}
+	if want := (ResetResult{Deleted: []string{d.u2.ID, d.u1.ID}, Pulled: 2}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("result %+v, want %+v", got, want)
 	}
 }

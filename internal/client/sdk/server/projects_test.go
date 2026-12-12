@@ -8,7 +8,6 @@ import (
 	"reflect"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -425,55 +424,50 @@ func TestServerProjectListReplacedConnection(t *testing.T) {
 	}
 }
 
-// A refresh that started before the stored one changes nothing, and one
-// whose connection was replaced while it read stores nothing.
+// A refresh in another process whose copy another refresh replaced while
+// it read reads the list again instead of storing what it read over the
+// newer copy, and one whose connection was replaced while it read stores
+// nothing.
 func TestServerProjectListStaleRefresh(t *testing.T) {
 	t.Parallel()
 	h := newListHarness(t, apigen.AuthTypeNone)
-	h.serverProject("old", 1)
+	old := h.serverProject("old", 1)
+	other := h.newService()
 
-	// The first list request of the slow refresh waits.
-	hold := func() (started <-chan struct{}, release func()) {
-		ch, gate := make(chan struct{}, 1), make(chan struct{})
-		var n atomic.Int32
-		h.net.onRequest(func(r *http.Request) {
-			if strings.HasSuffix(r.URL.Path, "/projects") && n.Add(1) == 1 {
-				ch <- struct{}{}
-				<-gate
-			}
-		})
-		return ch, func() { close(gate) }
-	}
-
-	started, release := hold()
+	// The slow refresh, in another process, reads a list with "old" only.
+	read, release := h.stallAnswer("listProjects")
 	slow := make(chan error, 1)
 	go func() {
-		_, err := h.svc.RefreshServerProjects(ctxT(t))
+		_, err := other.RefreshServerProjects(ctxT(t))
 		slow <- err
 	}()
-	wait(t, started, "the slow refresh")
+	<-read
 	h.clock.Advance(time.Second)
 	h.serverProject("new", 1)
 	if got := names(h.mustRefresh()); !reflect.DeepEqual(got, []string{"new", "old"}) {
 		t.Fatalf("names %v", got)
 	}
-	newer := h.copyState()
+	h.fake.deleteProject(old)
+	reads := h.fake.count("listProjects")
 	release()
 	if err := wait(t, slow, "the slow refresh to end"); err != nil {
 		t.Fatalf("the slow refresh: %v", err)
 	}
-	if after := h.copyState(); after != newer {
-		t.Fatalf("the slow refresh overwrote the newer copy:\n%s\nwant\n%s", after, newer)
+	// It found the copy changed, and read the list again.
+	if got := h.fake.count("listProjects") - reads; got != 1 {
+		t.Fatalf("the slow refresh read %d pages after it was released, want 1", got)
+	}
+	if got := names(h.listed("")); !reflect.DeepEqual(got, []string{"new"}) {
+		t.Fatalf("names after the slow refresh %v", got)
 	}
 
 	// The connection is replaced while a refresh reads.
-	started, release = hold()
+	started, release := h.holdListRequest()
 	go func() {
-		_, err := h.svc.RefreshServerProjects(ctxT(t))
+		_, err := other.RefreshServerProjects(ctxT(t))
 		slow <- err
 	}()
 	wait(t, started, "the slow refresh")
-	h.clock.Advance(-time.Hour) // the slow refresh would win on time
 	h.serverProject("third", 1)
 	if _, err := h.svc.Connect(ctxT(t), ConnectRequest{URL: h.ts.URL()}); err != nil {
 		t.Fatal(err)
@@ -485,6 +479,112 @@ func TestServerProjectListStaleRefresh(t *testing.T) {
 		t.Fatalf("a refresh of the replaced connection wrote the copy:\n%s\nwant\n%s", after, replaced)
 	}
 	h.net.onRequest(nil)
+}
+
+// The order of the writes to the copy does not depend on the clock: after
+// the clock is set back, a refresh still stores what it read, and the
+// last-synced time is the new clock's.
+func TestServerProjectListClockSetBack(t *testing.T) {
+	t.Parallel()
+	h := newListHarness(t, apigen.AuthTypeNone)
+	h.serverProject("first", 1)
+	h.mustRefresh()
+	h.clock.Advance(-time.Hour)
+	h.serverProject("second", 1)
+	l := h.mustRefresh()
+	if got := names(l); !reflect.DeepEqual(got, []string{"first", "second"}) {
+		t.Fatalf("names after the clock was set back %v", got)
+	}
+	if l.SyncedAt == nil || !l.SyncedAt.Equal(h.clock.Now()) {
+		t.Fatalf("synced at %v, want %v", l.SyncedAt, h.clock.Now())
+	}
+	// GetServerProject writes its row too.
+	h.clock.Advance(-time.Hour)
+	third := h.serverProject("third", 1)
+	if _, err := h.svc.GetServerProject(ctxT(t), third); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(h.listed("")); !reflect.DeepEqual(got, []string{"first", "second", "third"}) {
+		t.Fatalf("names after GetServerProject %v", got)
+	}
+}
+
+// A GetServerProject that read a project before a refresh that began
+// earlier stored a list without it (the project was deleted in between)
+// does not bring the project back: it reads the server again, finds the
+// project gone and leaves it out of the copy.
+func TestGetServerProjectAfterNewerRefresh(t *testing.T) {
+	t.Parallel()
+	h := newListHarness(t, apigen.AuthTypeNone)
+	h.serverProject("kept", 1)
+	id := h.serverProject("deleted", 1)
+	h.mustRefresh()
+
+	// The refresh begins, and its request waits before the server reads
+	// the list.
+	listHeld, releaseList := h.holdListRequest()
+	refreshed := make(chan error, 1)
+	go func() {
+		_, err := h.svc.RefreshServerProjects(ctxT(t))
+		refreshed <- err
+	}()
+	wait(t, listHeld, "the refresh's request")
+	h.net.onRequest(nil)
+
+	// GetServerProject begins after it, and reads the project.
+	h.clock.Advance(time.Second)
+	read, releaseGet := h.stallAnswer("getProject")
+	got := make(chan error, 1)
+	go func() {
+		_, err := h.svc.GetServerProject(ctxT(t), id)
+		got <- err
+	}()
+	<-read
+
+	// The project is deleted, and the refresh reads and stores the list.
+	h.fake.deleteProject(id)
+	releaseList()
+	if err := wait(t, refreshed, "the refresh"); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(h.listed("")); !reflect.DeepEqual(got, []string{"kept"}) {
+		t.Fatalf("names after the refresh %v", got)
+	}
+	releaseGet()
+	mustErr(t, wait(t, got, "GetServerProject"), ErrServerProjectNotFound)
+	if got := names(h.listed("")); !reflect.DeepEqual(got, []string{"kept"}) {
+		t.Fatalf("GetServerProject brought a deleted project back: %v", got)
+	}
+}
+
+// A GetServerProject whose copy other writes keep changing reads the
+// server at most maxRefreshAttempts times, then returns its last answer
+// and leaves the copy as those writes made it.
+func TestGetServerProjectGivesUp(t *testing.T) {
+	t.Parallel()
+	h := newListHarness(t, apigen.AuthTypeNone)
+	id := h.serverProject("demo", 1)
+	h.mustRefresh()
+	h.list.setEdit(func(p *apigen.Project) {
+		// Another write to the copy for every read of the project.
+		if err := h.db.Model(&Connection{}).Where("1 = 1").
+			UpdateColumn("projects_revision", gorm.Expr("projects_revision + 1")).Error; err != nil {
+			t.Error(err)
+		}
+		p.LatestVersion.Description = "read by GetServerProject"
+	})
+	before := h.fake.count("getProject")
+	p, err := h.svc.GetServerProject(ctxT(t), id)
+	h.list.setEdit(nil)
+	if err != nil || p.LatestDescription != "read by GetServerProject" {
+		t.Fatalf("GetServerProject = %+v, %v", p, err)
+	}
+	if n := h.fake.count("getProject") - before; n != maxRefreshAttempts {
+		t.Fatalf("%d reads, want %d", n, maxRefreshAttempts)
+	}
+	if l := h.listed(""); l.Projects[0].LatestDescription == "read by GetServerProject" {
+		t.Fatal("the copy was written after another write changed it")
+	}
 }
 
 // Refreshes that run at the same time all succeed and leave one copy.

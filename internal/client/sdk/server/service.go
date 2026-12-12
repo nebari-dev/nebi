@@ -85,11 +85,19 @@ type Connection struct {
 	// UnreachableSince is set by a call that could not reach the server
 	// and cleared by the next call the server answers.
 	UnreachableSince *time.Time `json:"unreachable_since,omitempty"`
-	// ProjectsSyncedAt is the last time the whole server project list was
-	// read with success. Nil until the first refresh.
+	// ProjectsSyncedAt is when the read of the stored server project list
+	// began, by this machine's clock. Nil until the first refresh. It is
+	// shown as "last synced" and nothing else: a clock that is set back
+	// would put a later read before an earlier one, so the order of the
+	// writes to the copy is ProjectsRevision's.
 	ProjectsSyncedAt *time.Time `json:"projects_synced_at,omitempty"`
-	ConnectedAt      time.Time  `json:"connected_at"`
-	VerifiedAt       time.Time  `json:"verified_at"`
+	// ProjectsRevision counts the writes to the copy of the server project
+	// list under this connection: each refresh that stores the list and
+	// each GetServerProject that writes a row adds one, in the transaction
+	// that writes (see "Writing the copy of the list" in projects.go).
+	ProjectsRevision int64     `gorm:"not null;default:0" json:"-"`
+	ConnectedAt      time.Time `json:"connected_at"`
+	VerifiedAt       time.Time `json:"verified_at"`
 }
 
 // TableName keeps the client table apart from the server's tables.
@@ -219,6 +227,12 @@ type Service struct {
 	// listBounds caps one read of a list: maxListPages and
 	// maxListEntries. Tests lower them.
 	listBounds struct{ pages, entries int }
+	// projectsMu makes the refreshes of the server project list in this
+	// process wait for each other, so they do not make each other read
+	// the server again (see "Writing the copy of the list" in
+	// projects.go); across processes, the claim of ProjectsRevision keeps
+	// them right.
+	projectsMu ctxMutex
 
 	// connMu serializes the operations that write the connection row and
 	// its tokens: connecting, a sign-in that stores its connection, and
@@ -319,6 +333,7 @@ func New(opts Options) (*Service, error) {
 		maxResponseBytes: defaultMaxResponseBytes,
 		connMu:           newCtxMutex(),
 		credMu:           newCtxMutex(),
+		projectsMu:       newCtxMutex(),
 		retired:          map[uuid.UUID]bool{},
 		orphans:          map[uuid.UUID]bool{},
 		wake:             make(chan struct{}, 1),

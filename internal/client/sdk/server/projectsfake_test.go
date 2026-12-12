@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/nebari-dev/nebi/internal/server/api/apigen"
@@ -253,4 +255,54 @@ func (h *listHarness) copyState() string {
 		synced = conn[0].ProjectsSyncedAt.UTC().String()
 	}
 	return s + "synced " + synced
+}
+
+// stallAnswer makes the first answer of op, listProjects or getProject,
+// wait after the server computed it, until release is called. reached is
+// closed when that answer is ready. The later answers are not held.
+func (h *listHarness) stallAnswer(op string) (reached <-chan struct{}, release func()) {
+	ready, gate := make(chan struct{}), make(chan struct{})
+	var first atomic.Bool
+	var once sync.Once
+	hold := func() {
+		if first.CompareAndSwap(false, true) {
+			close(ready)
+			<-gate
+		}
+	}
+	switch op {
+	case "listProjects":
+		h.ts.stub.ListProjectsFunc = func(ctx context.Context, req apigen.ListProjectsRequestObject) (apigen.ListProjectsResponseObject, error) {
+			out, err := h.list.listProjects(ctx, req)
+			hold()
+			return out, err
+		}
+	case "getProject":
+		h.ts.stub.GetProjectFunc = func(ctx context.Context, req apigen.GetProjectRequestObject) (apigen.GetProjectResponseObject, error) {
+			out, err := h.list.getProject(ctx, req)
+			hold()
+			return out, err
+		}
+	default:
+		h.t.Fatalf("stallAnswer: unknown operation %s", op)
+	}
+	h.t.Cleanup(func() { once.Do(func() { close(gate) }) })
+	return ready, func() { once.Do(func() { close(gate) }) }
+}
+
+// holdListRequest makes the first request for the project list wait
+// before it is sent, so the server computes the page only once release is
+// called. started receives a value when that request is held.
+func (h *listHarness) holdListRequest() (started <-chan struct{}, release func()) {
+	ch, gate := make(chan struct{}, 1), make(chan struct{})
+	var n atomic.Int32
+	var once sync.Once
+	h.net.onRequest(func(r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/projects") && n.Add(1) == 1 {
+			ch <- struct{}{}
+			<-gate
+		}
+	})
+	h.t.Cleanup(func() { once.Do(func() { close(gate) }) })
+	return ch, func() { once.Do(func() { close(gate) }) }
 }

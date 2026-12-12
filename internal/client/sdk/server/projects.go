@@ -192,6 +192,27 @@ func summaries(rows []ServerProject, linked map[string][]LocalProjectRef) []Serv
 	return out
 }
 
+// Writing the copy of the list
+//
+// The copy is written by refreshes of the whole list and by
+// GetServerProject, in this process or in another one over the same
+// database, and none of them holds a lock across its requests to the
+// server. Each reads the connection's ProjectsRevision before its first
+// request to the server, and claims it (claimProjects) first in the
+// transaction that writes the copy: the claim adds one, and fails with
+// errProjectsChanged when another write moved it since. A write whose
+// claim fails reads the server again, at most maxRefreshAttempts times.
+// So an answer is never stored over one that another write stored after
+// it was read: not a slow refresh over a newer one, and not a project
+// that GetServerProject read before a refresh found it deleted. The order
+// does not depend on the clock: ProjectsSyncedAt is only shown.
+// Refreshes in one process wait for each other (Service.projectsMu), so
+// only another process or a GetServerProject makes a refresh read again.
+
+// errProjectsChanged: another write changed the copy of the server project
+// list between the read of the server and the transaction that writes it.
+var errProjectsChanged = errors.New("the copy of the server project list changed during the read")
+
 // RefreshServerProjects reads the whole server project list from the
 // server, replaces this machine's copy with it and returns the copy, as
 // ListServerProjects returns it with no search.
@@ -199,16 +220,18 @@ func summaries(rows []ServerProject, linked map[string][]LocalProjectRef) []Serv
 // It first verifies the connection (Verify), which updates who the user
 // is. Then it reads every page of the list, and replaces the copy and sets
 // the connection's ProjectsSyncedAt in one transaction. ProjectsSyncedAt is
-// the time the read started: the copy holds at least what the server had
-// then. A refresh that started earlier than the one whose copy is stored
-// changes nothing, so a slow refresh cannot overwrite a newer one, in this
-// process or another. If the verification or any page fails, or the server
-// answers something that is not the spec's list, the copy and
-// ProjectsSyncedAt stay as they were and the call returns the error:
-// ErrNotConnected, ErrAuthExpired, ErrUnreachable or ErrUnsupportedServer
-// (which wraps the *ServerError of a refusal), or the secret store's
-// errors. A connection that was replaced or removed while the list was read
-// is ErrNotConnected, and its list is not stored.
+// the time the read started, by this machine's clock, and is only shown.
+// When another write stored the copy while the list was read, the list is
+// read again (see "Writing the copy of the list"), so a slow refresh cannot
+// overwrite a newer one, in this process or another; after
+// maxRefreshAttempts reads the call fails with that error. Refreshes in
+// one process run one after the other. If the verification or any page
+// fails, or the server answers something that is not the spec's list, the
+// copy and ProjectsSyncedAt stay as they were and the call returns the
+// error: ErrNotConnected, ErrAuthExpired, ErrUnreachable or
+// ErrUnsupportedServer (which wraps the *ServerError of a refusal), or the
+// secret store's errors. A connection that was replaced or removed while
+// the list was read is ErrNotConnected, and its list is not stored.
 //
 // The same transaction writes each server project's name to the links on
 // this server whose project the list holds (ProjectLink.ServerProjectName).
@@ -230,19 +253,78 @@ func (s *Service) RefreshServerProjects(ctx context.Context) (*ServerProjectList
 	if err != nil {
 		return nil, err
 	}
-	started := s.now().UTC().Truncate(time.Microsecond)
-	rows, err := s.readProjects(ctx, c)
+	rows, err := s.readAndStoreProjects(ctx, c)
 	if err != nil {
 		return nil, err
 	}
-	stored, err := s.storeProjects(ctx, c, started, rows)
-	if err != nil {
-		return nil, err
-	}
-	if stored {
-		s.refreshLinks(ctx, c, rows)
-	}
+	s.refreshLinks(ctx, c, rows)
 	return s.ListServerProjects(ctx, ListServerProjectsOptions{})
+}
+
+// readAndStoreProjects reads the list and stores it, reading again when
+// another write stored the copy meanwhile, at most maxRefreshAttempts
+// times. It holds s.projectsMu, and returns the rows it stored.
+func (s *Service) readAndStoreProjects(ctx context.Context, c *apiClient) ([]ServerProject, error) {
+	if err := s.projectsMu.lock(ctx); err != nil {
+		return nil, err
+	}
+	defer s.projectsMu.unlock()
+	// Read after the lock: a refresh that waited here would otherwise
+	// claim the revision from before the one it waited for.
+	revision, err := s.projectsRevision(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	for attempt := 1; ; attempt++ {
+		started := s.now().UTC().Truncate(time.Microsecond)
+		rows, err := s.readProjects(ctx, c)
+		if err != nil {
+			return nil, err
+		}
+		err = s.storeProjects(ctx, c, revision, started, rows)
+		if err == nil {
+			return rows, nil
+		}
+		if !errors.Is(err, errProjectsChanged) {
+			return nil, err
+		}
+		if attempt == maxRefreshAttempts {
+			return nil, fmt.Errorf("%w (%d reads of the server in a row); refresh again", err, attempt)
+		}
+		if revision, err = s.projectsRevision(ctx, c); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// projectsRevision reads the ProjectsRevision of the connection c is for,
+// before a read of the server that will be stored. A connection that was
+// replaced or removed is ErrNotConnected.
+func (s *Service) projectsRevision(ctx context.Context, c *apiClient) (int64, error) {
+	conn, err := readConnection(s.db.WithContext(ctx))
+	if errors.Is(err, ErrNotConnected) || (err == nil && conn.ID != c.conn.ID) {
+		return 0, errConnectionGone(c.host)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return conn.ProjectsRevision, nil
+}
+
+// claimProjects adds one to the ProjectsRevision of connection connID in
+// tx when it is still revision, and returns errProjectsChanged when it is
+// not. Call it first in the transaction that writes the copy, after
+// copyFor.
+func claimProjects(tx *gorm.DB, connID uuid.UUID, revision int64) error {
+	res := tx.Model(&Connection{}).Where("id = ? AND projects_revision = ?", connID, revision).
+		UpdateColumn("projects_revision", gorm.Expr("projects_revision + 1"))
+	if res.Error != nil {
+		return fmt.Errorf("claiming the copy of the server project list: %w", res.Error)
+	}
+	if res.RowsAffected != 1 {
+		return errProjectsChanged
+	}
+	return nil
 }
 
 // readProjects reads every page of the server project list, checking each
@@ -358,19 +440,18 @@ func copyFor(tx *gorm.DB, c *apiClient) (*Connection, error) {
 }
 
 // storeProjects replaces the copy with rows and sets ProjectsSyncedAt to
-// started, in one transaction, unless the stored copy is from a refresh
-// that started later: then it changes nothing and returns false. The same
+// started, in one transaction, when the connection's ProjectsRevision is
+// still revision; errProjectsChanged when another write moved it. The same
 // transaction writes the projects' names to the links on the connection's
 // server.
-func (s *Service) storeProjects(ctx context.Context, c *apiClient, started time.Time, rows []ServerProject) (bool, error) {
-	stored := false
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+func (s *Service) storeProjects(ctx context.Context, c *apiClient, revision int64, started time.Time, rows []ServerProject) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		conn, err := copyFor(tx, c)
 		if err != nil {
 			return err
 		}
-		if conn.ProjectsSyncedAt != nil && conn.ProjectsSyncedAt.After(started) {
-			return nil
+		if err := claimProjects(tx, conn.ID, revision); err != nil {
+			return err
 		}
 		if err := deleteProjectCopy(tx); err != nil {
 			return err
@@ -383,16 +464,8 @@ func (s *Service) storeProjects(ctx context.Context, c *apiClient, started time.
 		if err := tx.Model(&Connection{}).Where("id = ?", conn.ID).Update("projects_synced_at", started).Error; err != nil {
 			return fmt.Errorf("recording when the server project list was read: %w", err)
 		}
-		if err := nameLinks(tx, conn.URL, rows); err != nil {
-			return err
-		}
-		stored = true
-		return nil
+		return nameLinks(tx, conn.URL, rows)
 	})
-	if err != nil {
-		return false, err
-	}
-	return stored, nil
 }
 
 // nameLinks writes, in tx, the name of each server project in rows to the
@@ -458,10 +531,13 @@ func (s *Service) refreshLinks(ctx context.Context, c *apiClient, rows []ServerP
 // the user cannot view it, and ErrUnsupportedServer when the answer is not
 // a project in the spec's shape or is another project. Another refusal of
 // the server is a *ServerError. When the server answers that the project
-// does not exist or cannot be viewed, its row is removed from the copy. The
-// copy is not written when a refresh of the whole list that started later
-// is stored, or the connection changed during the call. Links are not
-// changed: a refresh of the list or of the project does that.
+// does not exist or cannot be viewed, its row is removed from the copy.
+// When another write stored the copy while the project was read, it is
+// read again (see "Writing the copy of the list"); after
+// maxRefreshAttempts reads the last answer is returned and the copy is
+// left as the other writes made it. The copy is not written when the
+// connection changed during the call. Links are not changed: a refresh of
+// the list or of the project does that.
 func (s *Service) GetServerProject(ctx context.Context, serverProjectID string) (*ServerProjectSummary, error) {
 	c, err := s.connected(ctx)
 	if err != nil {
@@ -478,18 +554,35 @@ func (s *Service) getServerProject(ctx context.Context, c *apiClient, serverProj
 		return nil, fmt.Errorf("%w: %.64q is not a server project ID", ErrServerProjectNotFound, serverProjectID)
 	}
 	serverProjectID = parsed.String()
-	started := s.now().UTC().Truncate(time.Microsecond)
-	resp, err := c.api.GetProjectWithResponse(ctx, serverProjectID)
+	revision := c.conn.ProjectsRevision
+	for attempt := 1; ; attempt++ {
+		out, err := s.readServerProject(ctx, c, serverProjectID, revision, attempt == maxRefreshAttempts)
+		if !errors.Is(err, errProjectsChanged) {
+			return out, err
+		}
+		if revision, err = s.projectsRevision(ctx, c); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// readServerProject is one read of GetServerProject: it reads the project
+// and writes its answer to the copy when the connection's
+// ProjectsRevision is still revision. When it is not, it returns
+// errProjectsChanged, unless last is set: then it writes nothing and
+// returns the answer.
+func (s *Service) readServerProject(ctx context.Context, c *apiClient, id string, revision int64, last bool) (*ServerProjectSummary, error) {
+	resp, err := c.api.GetProjectWithResponse(ctx, id)
 	p, err := decoded(c, resp, err, func() *serverapi.Project { return resp.JSON200 })
 	if err != nil {
-		return nil, s.getProjectError(ctx, c, started, serverProjectID, err)
+		return nil, s.getProjectError(ctx, c, revision, last, id, err)
 	}
 	row, err := serverProjectOf(c.host, *p)
 	if err != nil {
 		return nil, err
 	}
-	if row.ID != serverProjectID {
-		return nil, fmt.Errorf("%w: %s answered project %s for %s", ErrUnsupportedServer, c.host, row.ID, serverProjectID)
+	if row.ID != id {
+		return nil, fmt.Errorf("%w: %s answered project %s for %s", ErrUnsupportedServer, c.host, row.ID, id)
 	}
 	var out *ServerProjectSummary
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -497,10 +590,13 @@ func (s *Service) getServerProject(ctx context.Context, c *apiClient, serverProj
 		if err != nil {
 			return err
 		}
-		if conn.ProjectsSyncedAt == nil || !conn.ProjectsSyncedAt.After(started) {
+		switch err := claimProjects(tx, conn.ID, revision); {
+		case err == nil:
 			if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error; err != nil {
 				return fmt.Errorf("storing server project %s in the copy of the list: %w", row.ID, err)
 			}
+		case !errors.Is(err, errProjectsChanged) || !last:
+			return err
 		}
 		linked, err := linkedLocalProjects(tx, conn.URL, []string{row.ID})
 		if err != nil {
@@ -517,12 +613,15 @@ func (s *Service) getServerProject(ctx context.Context, c *apiClient, serverProj
 
 // getProjectError maps the server's refusal of GET /projects/{id}, and
 // removes the project's row from the copy when the server says it does not
-// exist or cannot be viewed. The removal is bookkeeping, as a link's
-// status is: it is written when the caller's context has ended. As for a
-// link (linkError), only an answer in the server's error shape counts: a
-// 404 or a 403 from a proxy in front of the server says nothing about the
-// project, and is returned as the *ServerError it is.
-func (s *Service) getProjectError(ctx context.Context, c *apiClient, started time.Time, id string, err error) error {
+// exist or cannot be viewed and the connection's ProjectsRevision is
+// still revision. When it is not, it returns errProjectsChanged, so the
+// project is read again, unless last is set: then the copy is left alone.
+// The removal is bookkeeping, as a link's status is: it is written when
+// the caller's context has ended. As for a link (linkError), only an
+// answer in the server's error shape counts: a 404 or a 403 from a proxy
+// in front of the server says nothing about the project, and is returned
+// as the *ServerError it is.
+func (s *Service) getProjectError(ctx context.Context, c *apiClient, revision int64, last bool, id string, err error) error {
 	var se *ServerError
 	if !errors.As(err, &se) || !se.fromBody {
 		return err
@@ -539,15 +638,25 @@ func (s *Service) getProjectError(ctx context.Context, c *apiClient, started tim
 	}
 	derr := s.db.WithContext(context.WithoutCancel(ctx)).Transaction(func(tx *gorm.DB) error {
 		conn, err := copyFor(tx, c)
-		if err != nil || (conn.ProjectsSyncedAt != nil && conn.ProjectsSyncedAt.After(started)) {
+		if err != nil {
 			return nil
+		}
+		if err := claimProjects(tx, conn.ID, revision); err != nil {
+			return err
 		}
 		return tx.Where("id = ?", id).Delete(&ServerProject{}).Error
 	})
-	if derr != nil {
+	switch {
+	case derr == nil:
+		return err
+	case errors.Is(derr, errProjectsChanged):
+		if last {
+			return err
+		}
+		return derr
+	default:
 		return errors.Join(err, fmt.Errorf("removing server project %s from the copy of the list: %w", id, derr))
 	}
-	return err
 }
 
 // deleteProjectCopy empties the copy of the server project list in tx.

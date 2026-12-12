@@ -216,6 +216,13 @@ func claimCopy(tx *gorm.DB, linkID uuid.UUID, projectID uuid.UUID, revision int6
 	if current != nil {
 		return fmt.Errorf("%w: another write changed it after the server was read", errCopyChanged)
 	}
+	return linkRemoved(tx, projectID)
+}
+
+// linkRemoved is the error for a link that no longer exists during a
+// refresh: local.ErrNotFound when its project was deleted, ErrNotLinked
+// when only the link was removed.
+func linkRemoved(tx *gorm.DB, projectID uuid.UUID) error {
 	var projects int64
 	if err := tx.Model(&local.Project{}).Where("id = ?", projectID).Count(&projects).Error; err != nil {
 		return fmt.Errorf("checking project %s: %w", projectID, err)

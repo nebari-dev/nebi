@@ -32,9 +32,10 @@ const pageLimit = 500
 // it does not; every list is read to its last page. What the spec rules
 // out (a tag named "latest", a tag or a record on a version that is not
 // in the line, a malformed ID) fails the refresh with
-// ErrUnsupportedServer and changes nothing (see readServer). Then the copy is updated in one transaction: the line, where
-// the server has each tag (with the tags both sides have on the same
-// version recorded as agreed), and the publication records. A refresh that
+// ErrUnsupportedServer and changes nothing (see readServer). Then the
+// copy is updated in one transaction: the line, where the server has each
+// tag (with the tags both sides have on the same version recorded as
+// agreed), and the publication records. A refresh that
 // fails before that transaction changes nothing in the copy. The
 // transaction commits only while nothing else (another refresh, here or in
 // another process, or a push or a pull) wrote the copy since it was read
@@ -147,7 +148,7 @@ func (s *Service) refreshOnce(ctx context.Context, c *apiClient, link *ProjectLi
 			return err
 		}
 		if current == nil {
-			return fmt.Errorf("%w: the link was removed", ErrNotLinked)
+			return linkRemoved(tx, link.ProjectID)
 		}
 		*link = *current
 		line, err = copyLine(tx, link.ID)

@@ -284,3 +284,44 @@ func TestRefreshRacingProjectDelete(t *testing.T) {
 		t.Fatalf("copy left: %v", got)
 	}
 }
+
+// TestRefreshWaitingForAnotherOfAProjectDeleted: a refresh that waits for
+// another refresh of the link while the project is deleted fails with
+// local.ErrNotFound, and one whose link alone was removed with
+// ErrNotLinked; neither writes a row.
+func TestRefreshWaitingForAnotherOfAProjectDeleted(t *testing.T) {
+	t.Parallel()
+	for _, projectToo := range []bool{true, false} {
+		h := newLinkHarness(t)
+		ctx := ctxT(t)
+		p, _, _ := h.linkedProject("demo")
+		link := h.sync(p.ID).Link
+		unlock, err := h.svc.lockLink(ctx, link.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The refresh finds the link and waits for its lock, most of the
+		// time before the delete below; when the delete comes first, its
+		// own check of the project and link answers with the same errors.
+		errA := refreshAsync(h.svc, ctx, p.ID)
+		if projectToo {
+			if _, err := h.local.DeleteProject(ctx, p.ID, local.DeleteProjectOptions{}); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := h.db.Transaction(func(tx *gorm.DB) error { return deleteLink(tx, link.ID) }); err != nil {
+			t.Fatal(err)
+		}
+		unlock()
+		err = wait(t, errA, "the refresh")
+		if projectToo {
+			mustErr(t, err, local.ErrNotFound)
+		} else {
+			mustErr(t, err, ErrNotLinked)
+		}
+		var n int64
+		h.db.Model(&ServerVersion{}).Count(&n)
+		if n != 0 {
+			t.Errorf("%d copied versions left", n)
+		}
+	}
+}

@@ -73,14 +73,8 @@ RUN apt-get update \
     && apt-get install -y ca-certificates git \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy RBAC configuration
-COPY --from=backend-base /app/internal/rbac/model.conf /app/internal/rbac/model.conf
-
 # Expose port
 EXPOSE 8460
-
-# Environment variables
-ENV GIN_MODE=release
 
 # Server image
 FROM runtime-base AS nebi-server

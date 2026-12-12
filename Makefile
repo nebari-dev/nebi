@@ -1,4 +1,4 @@
-.PHONY: help build build-frontend prepare-frontend-embed build-cli build-server build-web build-backend run swagger migrate test clean install-tools dev build-docker-pixi build-docker test-pixi build-all build-platforms build-desktop
+.PHONY: help build build-frontend prepare-frontend-embed build-cli build-server build-web build-backend run swagger test clean install-tools dev dev-server build-docker-pixi build-docker test-pixi build-all build-platforms build-desktop
 
 # Variables
 include .github/tool-versions.env
@@ -7,20 +7,6 @@ CLI_BINARY=nebi
 SERVER_BINARY=nebi-server
 WEB_BINARY=nebi-web
 FRONTEND_DIR=frontend
-FRONTEND_APP?=server
-# Each frontend needs the backend entry point with the same runtime mode.
-ifeq ($(FRONTEND_APP),server)
-DEV_BACKEND=nebi-server
-DEV_BACKEND_URL=http://localhost:8460
-DEV_API_DOCS=http://localhost:8460/docs
-else ifeq ($(FRONTEND_APP),client)
-DEV_BACKEND=nebi-web
-# nebi-web listens on 127.0.0.1 only; the Vite proxy adds its session token.
-DEV_BACKEND_URL=http://127.0.0.1:8460
-DEV_API_DOCS=
-else
-$(error FRONTEND_APP must be server or client)
-endif
 BUILD_DIR=bin
 VERSION=$(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
 COMMIT=$(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
@@ -67,7 +53,7 @@ build-cli: ## Build CLI client binary
 	@go build $(BUILDFLAGS) $(LDFLAGS) -o $(BUILD_DIR)/$(CLI_BINARY) ./cmd/nebi-cli
 	@echo "Build complete: $(BUILD_DIR)/$(CLI_BINARY)"
 
-build-server: build-frontend swagger ## Build team server binary
+build-server: swagger ## Build team server binary (it serves no UI)
 	@echo "Building $(SERVER_BINARY)..."
 	@mkdir -p $(BUILD_DIR)
 	@go build $(BUILDFLAGS) $(LDFLAGS) -o $(BUILD_DIR)/$(SERVER_BINARY) ./cmd/nebi-server
@@ -97,7 +83,10 @@ prepare-frontend-embed: ## Prepare empty frontend assets for dev and Go analysis
 	@mkdir -p internal/frontend/dist/client internal/frontend/dist/server
 	@touch internal/frontend/dist/client/index.html internal/frontend/dist/server/index.html
 
-dev: prepare-frontend-embed swagger ## Run with hot reload (frontend + backend)
+# make dev runs the client: its UI from Vite and nebi-web, which listens on
+# 127.0.0.1 only; the Vite proxy adds its session token. The team server
+# serves no UI until the server UI issue lands, so it has make dev-server.
+dev: prepare-frontend-embed swagger ## Run the client UI and nebi-web with hot reload
 	@echo "Starting nebi in development mode with hot reload..."
 	@if [ ! -d "frontend/node_modules" ]; then \
 		echo "Frontend dependencies not found. Installing..."; \
@@ -111,19 +100,22 @@ dev: prepare-frontend-embed swagger ## Run with hot reload (frontend + backend)
 	fi
 	@echo "🚀 Starting services..."
 	@echo "  Frontend: http://localhost:8461"
-	@echo "  Backend:  $(DEV_BACKEND_URL)"
-	@if [ -n "$(DEV_API_DOCS)" ]; then echo "  API Docs: $(DEV_API_DOCS)"; fi
+	@echo "  Backend:  http://127.0.0.1:8460"
 	@echo ""
 	@echo "Press Ctrl+C to stop all services"
 	@echo ""
 	@command -v air >/dev/null 2>&1 || { echo "air not found, installing..."; go install github.com/air-verse/air@$(AIR_VERSION); }
-# .air.toml always builds and runs nebi-server. Override both settings so the
-# client frontend uses nebi-web, while preserving Swagger generation on rebuild.
-	@bash -c 'export PATH="$$PATH:$$(go env GOPATH)/bin"; set -a; [ -f .env ] && source .env; set +a; trap "kill 0" EXIT; (cd frontend && npm run dev:$(FRONTEND_APP)) & air --build.cmd "make swagger && go build -o ./tmp/$(DEV_BACKEND) ./cmd/$(DEV_BACKEND)" --build.bin "./tmp/$(DEV_BACKEND)"'
+# .air.toml builds and runs nebi-server. Override both settings so this
+# runs nebi-web, while keeping the code generation on rebuild.
+	@bash -c 'export PATH="$$PATH:$$(go env GOPATH)/bin"; set -a; [ -f .env ] && source .env; set +a; trap "kill 0" EXIT; (cd frontend && npm run dev:client) & air --build.cmd "make swagger && go build -o ./tmp/nebi-web ./cmd/nebi-web" --build.bin "./tmp/nebi-web"'
 
-migrate: ## Run database migrations
-	@echo "Running migrations..."
-	@go run ./cmd/nebi-server
+# The team server's API, with no UI, from config.yaml (auth.type none).
+dev-server: swagger ## Run the team server's API with hot reload
+	@echo "Starting nebi-server with hot reload..."
+	@echo "  API: http://localhost:8460/api/v1 (spec at /api/v1/openapi.yaml)"
+	@echo ""
+	@command -v air >/dev/null 2>&1 || { echo "air not found, installing..."; go install github.com/air-verse/air@$(AIR_VERSION); }
+	@bash -c 'export PATH="$$PATH:$$(go env GOPATH)/bin"; set -a; [ -f .env ] && source .env; set +a; air'
 
 test: ## Run tests (unit + e2e)
 	@echo "Running tests..."

@@ -245,6 +245,11 @@ func TestCreateVersionValidation(t *testing.T) {
 		{"sha tag", CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec(), Tags: []string{"sha-abc"}}, ErrInvalidTag},
 		{"bad tag", CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec(), Tags: []string{"a b"}}, ErrInvalidTag},
 		{"tag on another version", CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec(), Tags: []string{"taken"}}, ErrTagExists},
+		// No server would store the version.
+		{"description over the bound, copy", CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID,
+			Description: strings.Repeat("é", artifact.MaxDescriptionLen+1)}, ErrInvalidRequest},
+		{"description over the bound, solve", CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec(),
+			Description: strings.Repeat("é", artifact.MaxDescriptionLen+1)}, ErrInvalidRequest},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

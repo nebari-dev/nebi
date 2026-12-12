@@ -152,6 +152,10 @@ func TestRecordPulledVersionRefusals(t *testing.T) {
 	noLock := pulledOn(&v2.ID, "no-lock", "alice", at)
 	noLock.Lock = ""
 	noLock.ID = artifact.VersionID(artifact.VersionInputs{Base: &v2.ID, Manifest: noLock.Manifest, Author: "alice", CreatedAt: at})
+	// No server stores an author or a description over the bounds.
+	longAuthor := pulledOn(&v2.ID, "long-author", strings.Repeat("é", artifact.MaxAuthorLen+1), at)
+	longDescription := pulledOn(&v2.ID, "long-description", "alice", at)
+	longDescription.Description = strings.Repeat("é", artifact.MaxDescriptionLen+1)
 
 	for _, c := range []struct {
 		name string
@@ -167,6 +171,8 @@ func TestRecordPulledVersionRefusals(t *testing.T) {
 		{"a base that is not the latest", pulledOn(&v1.ID, "old-base", "alice", at), ErrBaseNotLatest},
 		{"no base on a project with versions", pulledOn(nil, "no-base", "alice", at), ErrBaseNotLatest},
 		{"no pixi.lock", noLock, ErrInvalidRequest},
+		{"an author over the bound", longAuthor, ErrInvalidRequest},
+		{"a description over the bound", longDescription, ErrInvalidRequest},
 	} {
 		called := false
 		_, err := h.svc.RecordPulledVersion(ctx, p.ID, c.pv, func(*gorm.DB, *ProjectVersion) error { called = true; return nil })

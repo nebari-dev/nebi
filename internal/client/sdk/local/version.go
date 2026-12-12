@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/nebari-dev/nebi/internal/artifact"
@@ -242,6 +243,9 @@ func (s *Service) recordVersion(tx *gorm.DB, req recordVersionRequest) (*Project
 	if err := checkComplete(req.EnvironmentSpecification); err != nil {
 		return nil, err
 	}
+	if err := checkVersionText(req.Author, req.Description); err != nil {
+		return nil, err
+	}
 	switch req.Origin {
 	case OriginCreated, OriginResolved, OriginPulled, OriginRegistry:
 	default:
@@ -313,6 +317,21 @@ func checkComplete(spec EnvironmentSpecification) error {
 	}
 	if strings.TrimSpace(spec.Lock) == "" {
 		return fmt.Errorf("%w: a version needs a pixi.lock", ErrInvalidRequest)
+	}
+	return nil
+}
+
+// checkVersionText refuses, with ErrInvalidRequest, an author or a
+// description longer than a server stores (artifact.MaxAuthorLen and
+// artifact.MaxDescriptionLen, in characters), so no version is recorded
+// that a push could never send. recordVersion and checkPulled, which every
+// version write goes through, call it.
+func checkVersionText(author, description string) error {
+	if n := utf8.RuneCountInString(author); n > artifact.MaxAuthorLen {
+		return fmt.Errorf("%w: the author has %d characters, and a version's author has at most %d", ErrInvalidRequest, n, artifact.MaxAuthorLen)
+	}
+	if n := utf8.RuneCountInString(description); n > artifact.MaxDescriptionLen {
+		return fmt.Errorf("%w: the description has %d characters, and a version's description has at most %d", ErrInvalidRequest, n, artifact.MaxDescriptionLen)
 	}
 	return nil
 }

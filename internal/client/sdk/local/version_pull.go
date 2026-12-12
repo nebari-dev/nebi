@@ -146,6 +146,9 @@ func checkPulled(pv PulledVersion) error {
 	if err := checkComplete(pv.EnvironmentSpecification); err != nil {
 		return fmt.Errorf("version %s: %w", ShortID(pv.ID), err)
 	}
+	if err := checkVersionText(pv.Author, pv.Description); err != nil {
+		return fmt.Errorf("version %s: %w", ShortID(pv.ID), err)
+	}
 	want := artifact.VersionID(artifact.VersionInputs{
 		Base:      pv.BaseVersionID,
 		Manifest:  pv.Manifest,

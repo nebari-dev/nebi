@@ -136,6 +136,10 @@ func (s *Service) CreateVersion(ctx context.Context, req CreateVersionRequest) (
 	if req.FromVersionID == "" {
 		return nil, fmt.Errorf("%w: the version to create from is required", ErrInvalidRequest)
 	}
+	// Before a solve, which would record nothing in the end.
+	if err := checkVersionText(s.author, req.Description); err != nil {
+		return nil, err
+	}
 	db := s.db.WithContext(ctx)
 	from, err := versionByID(db, p.ID, req.FromVersionID)
 	if err != nil {

@@ -265,6 +265,9 @@ func TestRealServerViewerPush(t *testing.T) {
 		}
 
 		h.createVersion(p, "python >=3.12", "numpy >=2")
+		// The push's refresh succeeds for a viewer and records when it read
+		// the line: refresh first, so the copy is compared as of now.
+		h.realRefresh(t, p.ID)
 		before := h.snapshot(link.ID)
 		if err := h.realPush(t, PushRequest{ProjectID: p.ID}); !errors.Is(err, ErrForbidden) {
 			t.Fatalf("push as a viewer = %v, want ErrForbidden", err)

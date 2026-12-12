@@ -179,7 +179,7 @@ func (s *Service) runReset(ctx context.Context, log io.Writer, projectID uuid.UU
 		return s.diverged(ctx, c, v)
 	}
 	pulled := len(v.serverOnly())
-	if err := s.pullOnto(ctx, c, log, link, v, "", func(string) bool { return false }); err != nil {
+	if err := s.pullOnto(ctx, c, log, link, v, "", func(TagSync) bool { return false }); err != nil {
 		return err
 	}
 	return jobs.ReportResult(ctx, ResetResult{Deleted: append([]string{}, ids...), Pulled: pulled})

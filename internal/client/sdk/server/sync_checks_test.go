@@ -105,7 +105,7 @@ func TestPullWritesRequireTheLink(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		changes, _ := planTags(v, func(string) bool { return true })
+		changes, _ := planTags(v, func(TagSync) bool { return true })
 		if len(changes) != 1 || changes[0].name != "extra" || changes[0].to != "" {
 			t.Fatalf("changes %+v", changes)
 		}

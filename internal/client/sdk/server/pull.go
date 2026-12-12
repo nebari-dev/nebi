@@ -30,6 +30,12 @@ type PullRequest struct {
 	// ResetTags puts tags that were changed here back where the server
 	// has them. Only a pull the user starts carries it.
 	ResetTags bool
+	// ResetTagsSeen, when ResetTags is false, puts back where the server
+	// has them only these tags, each while it is still where the caller
+	// saw it, here and on the server: the ones the user agreed to reset.
+	// A tag changed here that is not among them, or no longer as it was
+	// seen, is left as it is, and the job's log says so.
+	ResetTagsSeen []TagSeen
 }
 
 // pullJob is what Pull hands its job.
@@ -37,8 +43,10 @@ type pullJob struct {
 	projectID uuid.UUID
 	// ref names the version asked for (PullRequest.VersionID), "" for the
 	// server's latest. The job resolves it after its refresh.
-	ref       string
-	resetTags bool
+	ref string
+	// reset says of a tag changed here whether to put it where the
+	// server has it.
+	reset func(TagSync) bool
 	// url is the connection's URL when the pull was asked for. The job
 	// pulls from nowhere else.
 	url string
@@ -78,8 +86,8 @@ var errLineChanged error = concurrentError("the copy of the server's line change
 // Then it brings the server's tag changes down: a tag that changed on the
 // server only is set, moved or removed here, when the version the server
 // has it on is on this machine. A tag changed here, or on both sides, is
-// left as it is, unless ResetTags is set: it is then put where the server
-// has it, or removed here when the server has no such tag and it is not on
+// left as it is, unless ResetTags is set, or ResetTagsSeen names it as it
+// still is: it is then put where the server has it, or removed here when the server has no such tag and it is not on
 // an unpushed version. Each tag change is recorded as agreed in the
 // transaction that makes it.
 //
@@ -135,7 +143,7 @@ func (s *Service) preparePull(ctx context.Context, c *apiClient, req PullRequest
 	if _, err := s.activeLink(ctx, c, req.ProjectID); err != nil {
 		return nil, err
 	}
-	job := &pullJob{projectID: req.ProjectID, resetTags: req.ResetTags, url: c.conn.URL}
+	job := &pullJob{projectID: req.ProjectID, reset: tagChoice(req.ResetTags, req.ResetTagsSeen), url: c.conn.URL}
 	if req.VersionID == local.LatestTag {
 		return job, nil
 	}
@@ -229,7 +237,7 @@ func (s *Service) runPull(ctx context.Context, log io.Writer, job *pullJob) erro
 			return err
 		}
 	}
-	return s.pullOnto(ctx, c, log, link, v, target, func(string) bool { return job.resetTags })
+	return s.pullOnto(ctx, c, log, link, v, target, job.reset)
 }
 
 // pullOnto is steps 4 and 5 of a pull of target ("" for the server's
@@ -237,7 +245,7 @@ func (s *Service) runPull(ctx context.Context, log io.Writer, job *pullJob) erro
 // the versions from the copy, oldest first, and then brings the tags down,
 // with reset saying of each tag name whether to put it back where the
 // server has it when it was changed here (see pullTags).
-func (s *Service) pullOnto(ctx context.Context, c *apiClient, log io.Writer, link *ProjectLink, v *syncView, target string, reset func(name string) bool) error {
+func (s *Service) pullOnto(ctx context.Context, c *apiClient, log io.Writer, link *ProjectLink, v *syncView, target string, reset func(TagSync) bool) error {
 	chain, err := pullChain(v, target)
 	if err != nil {
 		return err
@@ -380,7 +388,7 @@ type tagChange struct {
 // checking that the copy's row of the tag is still the one the change was
 // computed from. A tag that changed here or in the copy meanwhile makes the
 // changes be computed again, at most pullTagRounds times.
-func (s *Service) pullTags(ctx context.Context, log io.Writer, link *ProjectLink, reset func(name string) bool) error {
+func (s *Service) pullTags(ctx context.Context, log io.Writer, link *ProjectLink, reset func(TagSync) bool) error {
 	for range pullTagRounds {
 		v, err := s.loadView(ctx, link.ProjectID)
 		if err != nil {
@@ -453,10 +461,10 @@ func (s *Service) changeTag(ctx context.Context, link *ProjectLink, ch tagChange
 
 // planTags returns the tag changes step 5 of a pull makes on the view, and
 // a note for each tag it leaves out of sync: one changed here (unless
-// reset holds true for its name), one the server has on a version that is
+// reset holds true for it, as the view has it), one the server has on a version that is
 // not on this machine, and one that reset keeps because it is on an
 // unpushed version.
-func planTags(v *syncView, reset func(name string) bool) ([]tagChange, []string) {
+func planTags(v *syncView, reset func(TagSync) bool) ([]tagChange, []string) {
 	rows := make(map[string]ServerTag, len(v.tags))
 	for _, t := range v.tags {
 		rows[t.Name] = t
@@ -468,7 +476,7 @@ func planTags(v *syncView, reset func(name string) bool) ([]tagChange, []string)
 		case TagInSync:
 			continue
 		case TagChangedHere, TagConflict:
-			if !reset(t.Name) {
+			if !reset(t) {
 				notes = append(notes, fmt.Sprintf("tag %s was changed here (%s); left as it is: pull with the tags reset to take the server's", t.Name, t.State))
 				continue
 			}

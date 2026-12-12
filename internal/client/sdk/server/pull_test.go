@@ -867,7 +867,7 @@ func TestPullWritesCheckTheirInputs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	changes, _ := planTags(v, func(string) bool { return false })
+	changes, _ := planTags(v, func(TagSync) bool { return false })
 	if len(changes) != 1 || changes[0].to != s2.ID {
 		t.Fatalf("changes %+v", changes)
 	}
@@ -921,5 +921,48 @@ func TestPullVersionRecordedHereDuringThePull(t *testing.T) {
 	}
 	if got := h.chainIDs(p.ID); !reflect.DeepEqual(got, []string{mine.ID, s2.ID, v1.ID}) {
 		t.Fatalf("versions %v", got)
+	}
+}
+
+// A pull that carries the tags the user agreed to reset (ResetTagsSeen)
+// resets those only, while each is still where it was seen here and on
+// the server; another tag changed here, or one moved here after the user
+// saw it, is left as it is, and the log says so.
+func TestPullResetsOnlyTheTagsSeen(t *testing.T) {
+	t.Parallel()
+	h := newPullHarness(t)
+	p, v1, _ := h.linkedProject("demo", "python >=3.12")
+	v2 := h.createVersion(p, "python >=3.12", "numpy >=2")
+	for _, name := range []string{"seen", "unseen", "moved"} {
+		h.setTag(p, name, v1.ID)
+	}
+	h.mustPush(PushRequest{ProjectID: p.ID})
+	for _, name := range []string{"seen", "unseen", "moved"} {
+		h.setTag(p, name, v2.ID)
+	}
+	ps := h.refresh(p.ID)
+	var seen []TagSeen
+	for _, tg := range ps.Tags {
+		if tg.Name != "unseen" {
+			seen = append(seen, TagSeen{Name: tg.Name, VersionID: tg.VersionID, ServerVersionID: tg.ServerVersionID})
+		}
+	}
+	if len(seen) != 2 {
+		t.Fatalf("tags %v", tagsOf(ps))
+	}
+	// moved moves here after the user saw it.
+	h.deleteTag(p, "moved")
+
+	log := &bytes.Buffer{}
+	if err := h.pullNow(PullRequest{ProjectID: p.ID, ResetTagsSeen: seen}, log); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := h.tagsHere(p.ID), map[string]string{"seen": v1.ID, "unseen": v2.ID}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("tags here %v, want %v", got, want)
+	}
+	for _, line := range []string{"tag unseen was changed here", "tag moved was changed here"} {
+		if !strings.Contains(log.String(), line) {
+			t.Fatalf("log %q lacks %q", log.String(), line)
+		}
 	}
 }

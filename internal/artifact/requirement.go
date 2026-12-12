@@ -115,11 +115,11 @@ func (r Requirement) key() requirementKey {
 // readChannels returns the workspace channels. A channel list or an entry
 // it cannot read (not a list, or an entry that is neither a string nor a
 // table with a string channel) adds "<table>.channels" to unread; pixi
-// refuses such a manifest, but ParseManifest leaves that to pixi. So does
-// a channel table that sets anything Channel does not hold: exclude-newer
-// (which pixi 0.82.1 and 0.86.0 take next to channel and priority), a
-// priority that is not an integer, or a key a later pixi adds. The channel
-// is still listed by name.
+// refuses such a manifest, but ParseManifest leaves that to pixi. A
+// channel table that sets anything Channel does not hold adds it too:
+// exclude-newer (which pixi 0.82.1 and 0.86.0 take next to channel and
+// priority), a priority that is not an integer, or a key a later pixi
+// adds. That channel is still listed by name.
 func readChannels(table map[string]any, tableKey string, unread pathSet) []Channel {
 	channels := []Channel{}
 	raw, present := table["channels"]

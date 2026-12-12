@@ -44,7 +44,8 @@ var ErrInvalid = errors.New("invalid pixi.toml")
 // of this package parse: a larger one is invalid (ErrInvalid) before it is
 // read. Real manifests are a few KiB. The bound is there because the
 // server parses pushed manifests, and the TOML decoder's time grows with
-// the square of the number of keys in one table.
+// the square of the number of keys (in one table, or table headers): the
+// slowest manifest found just under the bound takes about 2 s.
 const MaxManifestSize = 256 << 10
 
 // maxManifestNesting is the deepest nesting of arrays and inline tables a
@@ -103,8 +104,8 @@ func tomlNesting(content string) int {
 
 // stringEnd returns the index of the last byte of the TOML string that
 // starts at content[start], a quote: a basic or literal string, or a
-// multi-line one (three quotes). An unterminated string
-// runs to the end of the line, or of the document when it is multi-line.
+// multi-line one (three quotes). An unterminated string runs to the end
+// of the line, or of the document when it is multi-line.
 func stringEnd(content string, start int) int {
 	q := content[start]
 	if strings.HasPrefix(content[start:], strings.Repeat(string(q), 3)) {

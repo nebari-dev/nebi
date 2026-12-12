@@ -341,8 +341,41 @@ func (f failingArchive) WriteVersionArchive(_ context.Context, _ uuid.UUID, _ st
 	return versionArchive{}, errCutShort
 }
 
-// A download that fails partway leaves no file, at -o or anywhere in its
-// directory. On both paths.
+// interruptedArchive is a handle whose archive write ends ctx (cancel)
+// once the first bytes are in the temporary file, as a Ctrl-C during a
+// download does. The write itself goes on: in this process nothing stops
+// it, and the owner's answer may already be read.
+type interruptedArchive struct {
+	handle
+	cancel context.CancelFunc
+	// parts are the files in the download's directory when ctx ended.
+	dir   string
+	parts []string
+}
+
+func (a *interruptedArchive) WriteVersionArchive(ctx context.Context, id uuid.UUID, ref string, w io.Writer) (versionArchive, error) {
+	return a.handle.WriteVersionArchive(ctx, id, ref, writerFunc(func(p []byte) (int, error) {
+		n, err := w.Write(p)
+		if a.parts == nil && n > 0 {
+			entries, _ := os.ReadDir(a.dir)
+			for _, e := range entries {
+				a.parts = append(a.parts, e.Name())
+			}
+
+			a.cancel()
+		}
+
+		return n, err
+	}))
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// A download that fails partway, or is interrupted after it wrote a part
+// of the archive, leaves no file, at -o or anywhere in its directory. On
+// both paths.
 func TestVersionDownloadLeavesNoPartialFile(t *testing.T) {
 	for _, routed := range []bool{false, true} {
 		t.Run(map[bool]string{false: "in process", true: "routed"}[routed], func(t *testing.T) {
@@ -358,12 +391,14 @@ func TestVersionDownloadLeavesNoPartialFile(t *testing.T) {
 				t.Fatal(err)
 			}
 
+			defer func() {
+				if cerr := s.close(); cerr != nil {
+					t.Fatal(cerr)
+				}
+			}()
+
 			dir := t.TempDir()
 			err = runProjectVersionDownload(t.Context(), failingArchive{s}, "latest", []string{"demo"}, filepath.Join(dir, "out.zip"))
-
-			if cerr := s.close(); cerr != nil {
-				t.Fatal(cerr)
-			}
 
 			if !errors.Is(err, errCutShort) {
 				t.Fatalf("error %v, want the archive's", err)
@@ -371,14 +406,19 @@ func TestVersionDownloadLeavesNoPartialFile(t *testing.T) {
 
 			wantNoPartialFiles(t, dir)
 
-			// The same, interrupted: the context ends while the owner
-			// answers.
+			// The same, interrupted once a part of the archive is written.
 			ctx, cancel := context.WithCancel(t.Context())
-			cancel()
+			defer cancel()
 
-			_, _, _, err = runCLIFull(t, ctx, strings.NewReader(""), "project", "version", "download", "latest", "demo", "-o", filepath.Join(dir, "out.zip"))
-			if err == nil {
-				t.Error("a download with its context ended succeeded")
+			interrupted := &interruptedArchive{handle: s, cancel: cancel, dir: dir}
+			err = runProjectVersionDownload(ctx, interrupted, "latest", []string{"demo"}, filepath.Join(dir, "out.zip"))
+
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("an interrupted download: error %v, want context.Canceled", err)
+			}
+
+			if len(interrupted.parts) != 1 || !strings.HasSuffix(interrupted.parts[0], ".zip.part") {
+				t.Fatalf("when the download was interrupted, %s held %v, want its temporary file", dir, interrupted.parts)
 			}
 
 			wantNoPartialFiles(t, dir)

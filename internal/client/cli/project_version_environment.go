@@ -78,7 +78,9 @@ var errFileExists = errors.New("file already exists")
 // runProjectVersionDownload writes the archive to a temporary file next to
 // its destination and moves it there once it is whole, without replacing a
 // file that is there by then. The temporary file is removed on every
-// failure, an interrupt (ctx ending) included.
+// failure, an interrupt (ctx ending) included: ctx is checked once more
+// before the move, since a write in this process does not stop when ctx
+// ends.
 func runProjectVersionDownload(ctx context.Context, s handle, ref string, args []string, output string) (err error) {
 	p, id, err := projectArg(ctx, s, args)
 	if err != nil {
@@ -124,6 +126,10 @@ func runProjectVersionDownload(ctx context.Context, s handle, ref string, args [
 
 	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
 		return fmt.Errorf("unable to write %s: %w", tmp.Name(), err)
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 
 	dest := output

@@ -4,7 +4,9 @@ import (
 	"errors"
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/server/api/apigen"
@@ -115,7 +117,12 @@ func TestFirstPushVersionRejected(t *testing.T) {
 			if !errors.Is(err, r.want) {
 				t.Fatalf("push = %v, want %v", err, r.want)
 			}
-			if want := r.message(h.row().URL[len("http://"):], local.ShortID(v1.ID)); err.Error() != want {
+			want := r.message(h.row().URL[len("http://"):], local.ShortID(v1.ID))
+			if r.code == apigen.ErrorCodeInvalidCreationTime {
+				want = "a version was rejected: " + h.row().URL[len("http://"):] + " refused version " + local.ShortID(v1.ID) +
+					", the project's first: it is dated more than five minutes after the server's clock (2026-12-11T09:00:00Z); push again once the server's clock is within five minutes of it, and correct this machine's clock for the versions to come"
+			}
+			if err.Error() != want {
 				t.Fatalf("message\n%q\nwant\n%q", err.Error(), want)
 			}
 			if n := h.linkCount(p.ID); n != 0 {
@@ -139,4 +146,53 @@ func TestFirstPushVersionRejected(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A first push whose first version the server refuses for its creation
+// time makes no link, so a rebase cannot date the version again, and a
+// version recorded after it is based on it and refused with it: the push
+// is taken once the server's clock is within five minutes of it. When a
+// later version is the one refused, the first version made the link, and
+// a rebase dates the refused one again.
+func TestFirstPushCreationTime(t *testing.T) {
+	t.Parallel()
+	t.Run("the first version", func(t *testing.T) {
+		t.Parallel()
+		h := newPushHarness(t)
+		h.fake.mu.Lock()
+		h.fake.now = func() time.Time { return time.Now().Add(-time.Hour) }
+		h.fake.mu.Unlock()
+		p, v1 := h.createProject("demo", "python >=3.12")
+		var vr *VersionRejectedError
+		if err := h.pushNow(PushRequest{ProjectID: p.ID}, nil); !errors.As(err, &vr) || vr.VersionID != v1.ID || vr.Reason != RejectedCreationTime ||
+			strings.Contains(err.Error(), "rebase") || !strings.Contains(err.Error(), "push again once the server's clock") {
+			t.Fatalf("first push = %v", err)
+		}
+		if _, err := h.svc.Rebase(ctxT(t), p.ID); !errors.Is(err, ErrNotLinked) {
+			t.Fatalf("rebase = %v, want ErrNotLinked", err)
+		}
+		h.createVersion(p, "python >=3.12", "pandas >=2")
+		if err := h.pushNow(PushRequest{ProjectID: p.ID}, nil); !errors.As(err, &vr) || vr.VersionID != v1.ID {
+			t.Fatalf("push after a new version = %v, want the first version refused", err)
+		}
+		h.fake.mu.Lock()
+		h.fake.now = time.Now
+		h.fake.mu.Unlock()
+		h.mustPush(PushRequest{ProjectID: p.ID})
+	})
+	t.Run("a later version", func(t *testing.T) {
+		t.Parallel()
+		h := newPushHarness(t)
+		p, _ := h.createProject("demo", "python >=3.12")
+		v2 := h.recordAt(p, testManifest("demo", "python >=3.12", "numpy >=2"), time.Now().Add(time.Hour))
+		var vr *VersionRejectedError
+		if err := h.pushNow(PushRequest{ProjectID: p.ID}, nil); !errors.As(err, &vr) || vr.VersionID != v2.ID || !strings.HasSuffix(err.Error(), "correct this machine's clock and rebase") {
+			t.Fatalf("first push = %v", err)
+		}
+		if n := h.linkCount(p.ID); n != 1 {
+			t.Fatalf("%d links", n)
+		}
+		h.mustRebase(p.ID)
+		h.mustPush(PushRequest{ProjectID: p.ID})
+	})
 }

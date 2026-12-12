@@ -955,9 +955,36 @@ func createError(err error, name, id string) error {
 		return fmt.Errorf("%w: %s refused the name %s", local.ErrInvalidName, se.Host, name)
 	}
 	if rejected := versionRejected(err, id); rejected != nil {
+		var vr *VersionRejectedError
+		if errors.As(rejected, &vr) && vr.Reason == RejectedCreationTime {
+			// The first version is the base of every other and there is
+			// no link to rebase on: only the server's clock reaching it
+			// helps.
+			return firstVersionTooNew(vr)
+		}
 		return rejected
 	}
 	return err
+}
+
+// firstVersionTooNew is the *VersionRejectedError of a first push whose
+// first version the server refused for its creation time. A rebase needs a
+// link, which a refused first push does not make, and a version recorded
+// after it is based on it, so the message says to push again once the
+// server's clock is within five minutes of the version's.
+func firstVersionTooNew(vr *VersionRejectedError) error {
+	return rejected(vr.VersionID, RejectedCreationTime, vr.Host, vr.ServerTime,
+		"%s refused version %s, the project's first: it is dated more than five minutes after %s; push again once the server's clock is within five minutes of it, and correct this machine's clock for the versions to come",
+		vr.Host, local.ShortID(vr.VersionID), serverClock(vr.ServerTime))
+}
+
+// serverClock names the server's clock in a message, with its time when
+// the server sent one.
+func serverClock(at string) string {
+	if at == "" {
+		return "the server's clock"
+	}
+	return "the server's clock (" + at + ")"
 }
 
 // versionRejected is ErrVersionRejected for the server's refusal of a
@@ -982,12 +1009,8 @@ func versionRejected(err error, id string) error {
 				at = t.UTC().Format(time.RFC3339)
 			}
 		}
-		clock := "the server's clock"
-		if at != "" {
-			clock += " (" + at + ")"
-		}
 		return rejected(id, RejectedCreationTime, se.Host, at, "%s refused version %s: it is dated more than five minutes after %s; correct this machine's clock and rebase",
-			se.Host, short, clock)
+			se.Host, short, serverClock(at))
 	}
 	return nil
 }

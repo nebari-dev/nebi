@@ -424,3 +424,76 @@ func TestImportServerProjectJobRefusals(t *testing.T) {
 		})
 	}
 }
+
+// The server project list is refreshed once an import has succeeded
+// (assumption 36 of https://github.com/nebari-dev/nebi/issues/734): once,
+// after the project and its link exist. An import that fails refreshes
+// nothing, and a refresh that fails does not fail the import.
+func TestImportRefreshesTheListOnceItEnds(t *testing.T) {
+	t.Parallel()
+
+	t.Run("after the import", func(t *testing.T) {
+		t.Parallel()
+		h := newImportHarness(t, apigen.AuthTypeNone, fakePixi{})
+		serverID, _ := h.demoProject()
+		var refreshes atomic.Int32
+		var linked atomic.Bool
+		var p *local.Project
+		ready := make(chan struct{})
+		h.svc.refreshProjects = func(ctx context.Context) error {
+			<-ready
+			refreshes.Add(1)
+			var n int64
+			if err := h.db.Model(&ProjectLink{}).Where("project_id = ?", p.ID).Count(&n).Error; err == nil && n == 1 {
+				linked.Store(true)
+			}
+			return h.svc.refreshProjectsAfterConnect(ctx)
+		}
+		p, job := h.startImport(ImportServerProjectRequest{ServerProjectID: serverID, Name: "mine"})
+		close(ready)
+		if done, err := h.finish(job); err != nil || done.Status != jobs.StatusCompleted {
+			t.Fatalf("import job %s: %v", done.Status, err)
+		}
+		if refreshes.Load() != 1 || !linked.Load() {
+			t.Fatalf("the list was refreshed %d times, linked %v; want once, after the link exists", refreshes.Load(), linked.Load())
+		}
+	})
+
+	t.Run("a failed import", func(t *testing.T) {
+		t.Parallel()
+		h := newImportHarness(t, apigen.AuthTypeNone, fakePixi{})
+		serverID, line := h.demoProject()
+		base := line[2].ID
+		if r := h.fake.accept(serverID, newFakeVersion(&base, testManifest("demo", "pandas >=2"), "version: 6\n# stale\n", "bob", "", h.clock.Now())); r != nil {
+			t.Fatalf("accept: %+v", *r)
+		}
+		var refreshes atomic.Int32
+		h.svc.refreshProjects = func(context.Context) error { refreshes.Add(1); return nil }
+		p, err := h.importNow(ImportServerProjectRequest{ServerProjectID: serverID, Name: "mine"})
+		if !errors.Is(err, local.ErrLockStale) {
+			t.Fatalf("import = %v, want ErrLockStale", err)
+		}
+		if refreshes.Load() != 0 {
+			t.Fatalf("a failed import refreshed the list %d times", refreshes.Load())
+		}
+		h.assertNothingLeft(p)
+	})
+
+	t.Run("a refresh that fails", func(t *testing.T) {
+		t.Parallel()
+		h := newImportHarness(t, apigen.AuthTypeNone, fakePixi{})
+		serverID, _ := h.demoProject()
+		h.svc.refreshProjects = func(context.Context) error { return errors.New("the list is down") }
+		p, job := h.startImport(ImportServerProjectRequest{ServerProjectID: serverID, Name: "mine"})
+		if done, err := h.finish(job); err != nil || done.Status != jobs.StatusCompleted {
+			t.Fatalf("import job %s: %v", done.Status, err)
+		}
+		if ps := h.sync(p.ID); ps.State != StateInSync {
+			t.Fatalf("after the import: %+v", ps)
+		}
+		logs, _ := h.runner.Logs(job.ID)
+		if !strings.Contains(string(logs), "the server project list was not refreshed: the list is down") {
+			t.Fatalf("the job log lacks the failed refresh:\n%s", logs)
+		}
+	})
+}

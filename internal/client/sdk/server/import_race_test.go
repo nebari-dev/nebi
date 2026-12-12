@@ -197,9 +197,13 @@ func TestImportServerProjectLineGrowsBetweenPages(t *testing.T) {
 // records: the import records the line it read, a prefix of the server's,
 // and reads as in sync until the next refresh, which finds the project
 // behind; a pull then brings the version and the tag that moved with it.
+// The refresh of the server project list after the import, which would
+// refresh the new link too, is left out, so the test sees what the import
+// recorded.
 func TestImportServerProjectLineGrowsAfterTheRead(t *testing.T) {
 	t.Parallel()
 	h := newImportHarness(t, apigen.AuthTypeNone, fakePixi{})
+	h.svc.refreshProjects = func(context.Context) error { return nil }
 	serverID, line := h.demoProject()
 	var grown atomic.Bool
 	var v4 fakeVersion

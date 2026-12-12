@@ -92,9 +92,10 @@ type ImportServerProjectRequest struct {
 // ErrUnsupportedServer for an answer the spec rules out (a line that is not
 // one chain among them), and ErrVersionRejected.
 //
-// The import sends nothing to the server. After the line is recorded, the
-// job refreshes the server project list (assumption 36); a failure of that
-// refresh is written to the job's log and does not fail the import.
+// The import sends nothing to the server. Once step 5 has committed, and
+// before the install of step 6, the job refreshes the server project list
+// (assumption 36); a failure of that refresh is written to the job's log
+// and does not fail the import. An import that fails does not refresh it.
 func (s *Service) ImportServerProject(ctx context.Context, req ImportServerProjectRequest) (*local.Project, *jobs.Job, error) {
 	if s.local == nil {
 		return nil, nil, errNoLocal
@@ -115,6 +116,7 @@ func (s *Service) ImportServerProject(ctx context.Context, req ImportServerProje
 		Install:   req.Install,
 		FetchLine: imp.fetchLine,
 		Completed: imp.complete,
+		Ended:     imp.ended,
 	})
 }
 
@@ -193,14 +195,19 @@ func (imp *serverImport) fetchLine(ctx context.Context, log io.Writer, record fu
 		fmt.Fprintf(log, "pulled version %s (%d of %d)\n", local.ShortID(sv.ID), i+1, len(read.versions))
 	}
 	imp.read = read
-
-	// The server project list is refreshed after an import (assumption 36
-	// of https://github.com/nebari-dev/nebi/issues/734). The import does
-	// not depend on it.
-	if err := s.refreshProjects(ctx); err != nil {
-		fmt.Fprintf(log, "the server project list was not refreshed: %v\n", err)
-	}
 	return checkout, nil
+}
+
+// ended is the import's local.ImportRequest.Ended: once the import has
+// ended, it refreshes the server project list (assumption 36 of
+// https://github.com/nebari-dev/nebi/issues/734), which then lists the new
+// local project. The import does not depend on it: sdk/local writes its
+// error to the job's log.
+func (imp *serverImport) ended(ctx context.Context, _ uuid.UUID, _ io.Writer) error {
+	if err := imp.s.refreshProjects(ctx); err != nil {
+		return fmt.Errorf("the server project list was not refreshed: %w", err)
+	}
+	return nil
 }
 
 // complete is the import's local.ImportRequest.Completed: step 5 of

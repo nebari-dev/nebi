@@ -3,13 +3,18 @@ package core_test
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/nebari-dev/nebi/internal/artifact"
+	"github.com/nebari-dev/nebi/internal/contenthash"
 	"github.com/nebari-dev/nebi/internal/server/core"
 	"github.com/nebari-dev/nebi/internal/server/core/coretest"
 )
@@ -123,6 +128,223 @@ func TestAuditLogCursorTimeOutOfRange(t *testing.T) {
 			_, err := svc.AuditLog(context.Background(), root, core.PageRequest{Cursor: cursor})
 			if p, ok := errors.AsType[*core.InvalidParameterError](err); !ok || p.Name != "cursor" {
 				t.Errorf("a cursor at %s: got %v, want an invalid cursor", at, err)
+			}
+		}
+	})
+}
+
+// bad are strings Postgres refuses in text and SQLite would store: a NUL
+// character and a byte that is not UTF-8.
+var bad = []string{"a\x00b", "\xff"}
+
+// refused says whether err is one of the refusals a value a client sent
+// can get, and not an error of the database.
+func refused(err error) bool {
+	for _, target := range []error{core.ErrInvalidField, core.ErrInvalidParameter, core.ErrInvalidVersion, core.ErrInvalidName} {
+		if errors.Is(err, target) {
+			return true
+		}
+	}
+	return false
+}
+
+// rehash gives v the IDs its fields hash to, so that a test that changes
+// a field is refused for that field and not for the IDs.
+func rehash(v *core.PushedVersion) {
+	v.ID = artifact.VersionID(artifact.VersionInputs{Base: v.BaseVersionID, Manifest: v.Manifest, Lock: v.Lock, Author: v.Author, CreatedAt: v.CreatedAt})
+	v.ContentHash = contenthash.Hash(v.Manifest, v.Lock)
+}
+
+// TestUnstorableStringsAreRefused checks that every string of every
+// request a client sends, set to text both drivers cannot store as it is,
+// is refused as what the client sent, and never reaches the database: on
+// Postgres it would be a 500, and SQLite would store it. The strings are
+// found by walking the request types, so a field added later is covered.
+func TestUnstorableStringsAreRefused(t *testing.T) {
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		t.Parallel()
+		f := newLine(t, d, 2)
+		ctx := context.Background()
+		latest := f.latest()
+		pub := core.ReportedPublication{PublicationRef: core.PublicationRef{Host: "ghcr.io", Repository: "acme/demo", Tag: "v1"}, Digest: "sha256:1"}
+		if _, err := f.svc.SetTag(ctx, f.editor, f.project.ID, core.SetTagRequest{Name: "v1", VersionID: latest}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.svc.SetPublication(ctx, f.editor, f.project.ID, core.SetPublicationRequest{VersionID: latest, PublicationRef: pub.PublicationRef, Digest: pub.Digest}); err != nil {
+			t.Fatal(err)
+		}
+		page, err := f.svc.ListVersions(ctx, f.viewer, f.project.ID, core.ListVersionsRequest{Page: core.PageRequest{Limit: coretest.IntPtr(1)}})
+		if err != nil || page.NextCursor == "" {
+			t.Fatalf("a cursor: %v", err)
+		}
+		cursor := page.NextCursor
+		before := map[string]int64{}
+		tables := map[string]any{"versions": &core.ProjectVersion{}, "projects": &core.Project{}, "tags": &core.ProjectTag{},
+			"publications": &core.ProjectPublication{}, "entries": &core.AuditEntry{}}
+		for name, model := range tables {
+			before[name] = count(t, f.db, model)
+		}
+
+		for _, c := range []struct {
+			name string
+			// valid makes a valid request.
+			valid func() any
+			call  func(req any) error
+		}{
+			{"first push", func() any {
+				v := coretest.NewVersion(nil, coretest.Manifest("other", 1), coretest.Lock(1), "ada", coretest.VersionTime(1))
+				v.Publications = []core.ReportedPublication{pub}
+				return &core.CreateProjectRequest{Name: "other", Version: v}
+			}, func(req any) error {
+				r := req.(*core.CreateProjectRequest)
+				_, err := f.svc.CreateProject(ctx, f.editor, *r)
+				return err
+			}},
+			{"push", func() any {
+				v := f.next(1)
+				v.Publications = []core.ReportedPublication{pub}
+				return &v
+			}, func(req any) error {
+				_, err := f.svc.PushVersion(ctx, f.editor, f.project.ID, *req.(*core.PushedVersion))
+				return err
+			}},
+			{"set a tag", func() any {
+				return &core.SetTagRequest{Name: "v2", VersionID: latest, ExpectedVersionID: coretest.Ptr(latest)}
+			}, func(req any) error {
+				_, err := f.svc.SetTag(ctx, f.editor, f.project.ID, *req.(*core.SetTagRequest))
+				return err
+			}},
+			{"remove a tag", func() any {
+				return &core.RemoveTagRequest{Name: "v1", ExpectedVersionID: coretest.Ptr(latest)}
+			}, func(req any) error {
+				_, err := f.svc.RemoveTag(ctx, f.editor, f.project.ID, *req.(*core.RemoveTagRequest))
+				return err
+			}},
+			{"set a publication record", func() any {
+				return &core.SetPublicationRequest{VersionID: latest, PublicationRef: core.PublicationRef{Host: "quay.io", Repository: "acme/demo", Tag: "v2"}, Digest: "sha256:2"}
+			}, func(req any) error {
+				_, err := f.svc.SetPublication(ctx, f.editor, f.project.ID, *req.(*core.SetPublicationRequest))
+				return err
+			}},
+			{"remove a publication record", func() any {
+				ref := pub.PublicationRef
+				return &ref
+			}, func(req any) error {
+				_, err := f.svc.RemovePublication(ctx, f.editor, f.project.ID, *req.(*core.PublicationRef))
+				return err
+			}},
+			{"list versions", func() any {
+				return &core.ListVersionsRequest{After: f.line[0].ID, Page: core.PageRequest{Cursor: cursor}}
+			}, func(req any) error {
+				_, err := f.svc.ListVersions(ctx, f.viewer, f.project.ID, *req.(*core.ListVersionsRequest))
+				return err
+			}},
+			{"read a version", func() any { return &latest }, func(req any) error {
+				_, err := f.svc.GetVersion(ctx, f.viewer, f.project.ID, *req.(*string))
+				return err
+			}},
+			{"list tags", func() any { return &core.PageRequest{Cursor: "x"} }, func(req any) error {
+				_, err := f.svc.ListTags(ctx, f.viewer, f.project.ID, *req.(*core.PageRequest))
+				return err
+			}},
+			{"list publication records", func() any { return &core.PageRequest{Cursor: "x"} }, func(req any) error {
+				_, err := f.svc.ListPublications(ctx, f.viewer, f.project.ID, *req.(*core.PageRequest))
+				return err
+			}},
+			{"list projects", func() any { return &core.PageRequest{Cursor: "x"} }, func(req any) error {
+				_, err := f.svc.ListProjects(ctx, f.viewer, *req.(*core.PageRequest))
+				return err
+			}},
+			{"read the audit log", func() any { return &core.PageRequest{Cursor: "x"} }, func(req any) error {
+				_, err := f.svc.AuditLog(ctx, f.admin, *req.(*core.PageRequest))
+				return err
+			}},
+		} {
+			n := 0
+			core.StringLeaves(reflect.ValueOf(c.valid()), c.name, func(path string, _ func(string)) { n++ })
+			for i := range n {
+				for _, b := range bad {
+					req := c.valid()
+					var leaf string
+					j := 0
+					core.StringLeaves(reflect.ValueOf(req), c.name, func(path string, set func(string)) {
+						if j == i {
+							leaf = path
+							set(b)
+						}
+						j++
+					})
+					if v, ok := req.(*core.PushedVersion); ok && !strings.HasSuffix(leaf, ".ID") && !strings.HasSuffix(leaf, ".ContentHash") {
+						rehash(v)
+					}
+					if r, ok := req.(*core.CreateProjectRequest); ok && !strings.HasSuffix(leaf, ".ID") && !strings.HasSuffix(leaf, ".ContentHash") {
+						rehash(&r.Version)
+					}
+					if err := c.call(req); !refused(err) {
+						t.Errorf("%s with %q: got %v, want a refusal of what was sent", leaf, b, err)
+					}
+				}
+			}
+		}
+		for name, model := range tables {
+			if n := count(t, f.db, model); n != before[name] {
+				t.Errorf("the refusals changed the %s: %d, then %d", name, before[name], n)
+			}
+		}
+	})
+}
+
+// TestCursorWithUnstorableKey checks that a cursor whose key a client
+// changed to hold text both drivers cannot compare is refused as a cursor
+// by every list, and never reaches the database.
+func TestCursorWithUnstorableKey(t *testing.T) {
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		t.Parallel()
+		f := newLine(t, d, 2)
+		ctx := context.Background()
+		cursor := func(list string, key ...string) string {
+			b, err := json.Marshal(map[string]any{"l": list, "k": key})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return base64.RawURLEncoding.EncodeToString(b)
+		}
+		id := f.project.ID.String()
+		// Only a NUL: encoding/json reads a byte that is not UTF-8 as
+		// U+FFFD, so a key never holds one.
+		for _, b := range []string{"a\x00b"} {
+			for _, c := range []struct {
+				name string
+				list func(core.PageRequest) error
+				key  []string
+			}{
+				{"projects", func(p core.PageRequest) error {
+					_, err := f.svc.ListProjects(ctx, f.viewer, p)
+					return err
+				}, []string{cursor("projects", b, id)}},
+				{"versions", func(p core.PageRequest) error {
+					_, err := f.svc.ListVersions(ctx, f.viewer, f.project.ID, core.ListVersionsRequest{Page: p})
+					return err
+				}, []string{cursor("versions/"+id+"/", b)}},
+				{"tags", func(p core.PageRequest) error {
+					_, err := f.svc.ListTags(ctx, f.viewer, f.project.ID, p)
+					return err
+				}, []string{cursor("tags/"+id, b)}},
+				{"publications", func(p core.PageRequest) error {
+					_, err := f.svc.ListPublications(ctx, f.viewer, f.project.ID, p)
+					return err
+				}, []string{cursor("publications/"+id, b, "r", "t"), cursor("publications/"+id, "h", "r", b)}},
+				{"audit log", func(p core.PageRequest) error {
+					_, err := f.svc.AuditLog(ctx, f.admin, p)
+					return err
+				}, []string{cursor("audit_log", "2030-01-01T00:00:00Z", b)}},
+			} {
+				for _, k := range c.key {
+					err := c.list(core.PageRequest{Cursor: k})
+					if p, ok := errors.AsType[*core.InvalidParameterError](err); !ok || p.Name != "cursor" {
+						t.Errorf("%s, a key with %q: got %v, want an invalid cursor", c.name, b, err)
+					}
+				}
 			}
 		}
 	})

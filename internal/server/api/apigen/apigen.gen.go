@@ -286,8 +286,9 @@ type ErrorBody struct {
 	//   more than five minutes after the server's clock. `details` is an
 	//   InvalidCreationTimeDetails.
 	// - `invalid_version` (422): a pushed version's pixi.toml does not
-	//   parse, its pixi.lock is empty, or the first version of a project
-	//   has a base.
+	//   parse, its pixi.lock is empty, one of them is not text (UTF-8
+	//   with no NUL character), or the first version of a project has a
+	//   base.
 	// - `invalid_name` (422): a project name does not follow the project
 	//   name rule.
 	Code ErrorCode `json:"code"`
@@ -338,8 +339,9 @@ type ErrorBody struct {
 //     more than five minutes after the server's clock. `details` is an
 //     InvalidCreationTimeDetails.
 //   - `invalid_version` (422): a pushed version's pixi.toml does not
-//     parse, its pixi.lock is empty, or the first version of a project
-//     has a base.
+//     parse, its pixi.lock is empty, one of them is not text (UTF-8
+//     with no NUL character), or the first version of a project has a
+//     base.
 //   - `invalid_name` (422): a project name does not follow the project
 //     name rule.
 type ErrorCode string

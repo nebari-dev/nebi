@@ -58,3 +58,6 @@ func AuthorizeInTransaction(s *Service, caller Caller, projectID uuid.UUID, need
 	})
 	return p, role, err
 }
+
+// StringLeaves exposes stringLeaves.
+var StringLeaves = stringLeaves

@@ -70,6 +70,9 @@ func parsePage(list string, keyLen int, req PageRequest) (pageQuery, error) {
 	if req.Cursor == "" {
 		return q, nil
 	}
+	if err := checkInputs(req.inputs()); err != nil {
+		return pageQuery{}, err
+	}
 	raw, err := base64.RawURLEncoding.DecodeString(req.Cursor)
 	if err != nil {
 		return pageQuery{}, q.invalidCursor()
@@ -77,6 +80,13 @@ func parsePage(list string, keyLen int, req PageRequest) (pageQuery, error) {
 	var body cursorBody
 	if err := json.Unmarshal(raw, &body); err != nil || body.List != list || len(body.Key) != keyLen {
 		return pageQuery{}, q.invalidCursor()
+	}
+	// The key goes into a query: a value both drivers cannot compare as
+	// text was not issued by the server.
+	for _, k := range body.Key {
+		if !storable(k) {
+			return pageQuery{}, q.invalidCursor()
+		}
 	}
 	q.after = body.Key
 	return q, nil

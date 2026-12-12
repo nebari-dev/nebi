@@ -1,0 +1,331 @@
+package api_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/getkin/kin-openapi/openapi3"
+
+	"github.com/nebari-dev/nebi/internal/artifact"
+	"github.com/nebari-dev/nebi/internal/contenthash"
+	"github.com/nebari-dev/nebi/internal/server/api"
+	"github.com/nebari-dev/nebi/internal/server/api/apigen"
+	"github.com/nebari-dev/nebi/internal/server/core"
+	"github.com/nebari-dev/nebi/internal/server/core/coretest"
+)
+
+// specInput is a string a request of an operation carries, as the spec
+// has it: a field of the body, named as details.field names it, or a
+// parameter.
+type specInput struct {
+	// name is the field's path, such as version.publications[0].host, or
+	// the parameter's name.
+	name string
+	// in is "body", "query" or "path".
+	in     string
+	schema *openapi3.Schema
+}
+
+// specOperation is an operation of the spec with the strings its
+// requests carry.
+type specOperation struct {
+	id, method, path string
+	inputs           []specInput
+}
+
+// specStringInputs walks the spec for the string parameters and the
+// string fields of the request body of every operation. An array's items
+// are named with [0].
+func specStringInputs(t *testing.T) []specOperation {
+	t.Helper()
+	doc, err := openapi3.NewLoader().LoadFromData(api.OpenAPISpec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []specOperation
+	for path, item := range doc.Paths.Map() {
+		for method, op := range item.Operations() {
+			so := specOperation{id: op.OperationID, method: method, path: path}
+			params := slices.Concat(item.Parameters, op.Parameters)
+			for _, p := range params {
+				if p.Value.Schema.Value.Type.Is(openapi3.TypeString) {
+					so.inputs = append(so.inputs, specInput{name: p.Value.Name, in: p.Value.In, schema: p.Value.Schema.Value})
+				}
+			}
+			if op.RequestBody != nil {
+				media := op.RequestBody.Value.Content.Get("application/json")
+				if media == nil {
+					t.Fatalf("%s takes a body that is not JSON", op.OperationID)
+				}
+				walkBody(media.Schema, "", func(name string, s *openapi3.Schema) {
+					so.inputs = append(so.inputs, specInput{name: name, in: "body", schema: s})
+				})
+			}
+			slices.SortFunc(so.inputs, func(a, b specInput) int { return strings.Compare(a.in+a.name, b.in+b.name) })
+			out = append(out, so)
+		}
+	}
+	slices.SortFunc(out, func(a, b specOperation) int { return strings.Compare(a.id, b.id) })
+	return out
+}
+
+// walkBody calls leaf for every string field of a body schema.
+func walkBody(ref *openapi3.SchemaRef, prefix string, leaf func(string, *openapi3.Schema)) {
+	s := ref.Value
+	for _, r := range s.AllOf {
+		walkBody(r, prefix, leaf)
+	}
+	switch {
+	case s.Type.Is(openapi3.TypeString):
+		leaf(prefix, s)
+	case s.Type.Is(openapi3.TypeArray):
+		walkBody(s.Items, prefix+"[0]", leaf)
+	default:
+		for name, p := range s.Properties {
+			if prefix != "" {
+				name = prefix + "." + name
+			}
+			walkBody(p, name, leaf)
+		}
+	}
+}
+
+// specRequest is a request of an operation that the server accepts, or
+// refuses only for what the line or the tags hold: a test changes one of
+// its strings and checks the refusal.
+type specRequest struct {
+	path  map[string]string
+	query url.Values
+	body  map[string]any
+}
+
+// asJSONMap is v as the map its JSON decodes to.
+func asJSONMap(t *testing.T, v any) map[string]any {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// specRequests are a request of each operation that carries strings,
+// against f's project.
+func specRequests(t *testing.T, f *lineServer) map[string]specRequest {
+	t.Helper()
+	latest := f.latest()
+	pub := core.ReportedPublication{PublicationRef: core.PublicationRef{Host: "ghcr.io", Repository: "acme/demo", Tag: "v1"}, Digest: "sha256:1"}
+	push := f.next(1)
+	push.Publications = []core.ReportedPublication{pub}
+	first := coretest.NewVersion(nil, coretest.Manifest("other", 1), coretest.Lock(1), "ada", coretest.VersionTime(1))
+	first.Publications = []core.ReportedPublication{pub}
+	project := map[string]string{"id": f.project.ID}
+	cursor := url.Values{"cursor": {"x"}}
+	return map[string]specRequest{
+		"createProject": {body: asJSONMap(t, apigen.CreateProjectRequest{Name: "other", Version: pushRequest(first)})},
+		"pushVersion":   {path: project, body: asJSONMap(t, pushRequest(push))},
+		"listVersions":  {path: project, query: url.Values{"after": {f.line[0].ID}, "cursor": {"x"}}},
+		"getVersion":    {path: map[string]string{"id": f.project.ID, "version": latest}},
+		"getProject":    {path: project},
+		"deleteProject": {path: project},
+		"listTags":      {path: project, query: cursor},
+		"setTag": {path: map[string]string{"id": f.project.ID, "tag": "v2"},
+			body: asJSONMap(t, apigen.SetTagRequest{VersionID: latest, ExpectedVersionID: &latest})},
+		"deleteTag":        {path: map[string]string{"id": f.project.ID, "tag": "v2"}, query: url.Values{"expected_version_id": {latest}}},
+		"listPublications": {path: project, query: cursor},
+		"setPublication": {path: project, body: asJSONMap(t, apigen.SetPublicationRequest{
+			VersionID: latest, Host: "quay.io", Repository: "acme/demo", Tag: "v2", Digest: "sha256:2"})},
+		"deletePublication": {path: project, query: url.Values{"host": {"ghcr.io"}, "repository": {"acme/demo"}, "tag": {"v1"}}},
+		"listProjects":      {query: cursor},
+		"listAuditEntries":  {query: cursor},
+	}
+}
+
+// setField sets the field at path, such as version.publications[0].host,
+// in a decoded JSON body.
+func setField(t *testing.T, body map[string]any, path string, v any) {
+	t.Helper()
+	var cur any = body
+	parts := strings.Split(path, ".")
+	for i, part := range parts {
+		name, index := part, -1
+		if open := strings.IndexByte(part, '['); open >= 0 {
+			name = part[:open]
+			n, err := strconv.Atoi(strings.TrimSuffix(part[open+1:], "]"))
+			if err != nil {
+				t.Fatalf("path %s", path)
+			}
+			index = n
+		}
+		m, ok := cur.(map[string]any)
+		if !ok {
+			t.Fatalf("path %s: %s is not an object", path, name)
+		}
+		last := i == len(parts)-1
+		if index < 0 {
+			if last {
+				m[name] = v
+				return
+			}
+			cur = m[name]
+			continue
+		}
+		list, ok := m[name].([]any)
+		if !ok || len(list) <= index {
+			t.Fatalf("path %s: %s has no item %d", path, name, index)
+		}
+		if last {
+			list[index] = v
+			return
+		}
+		cur = list[index]
+	}
+}
+
+// rehashBody gives the version in body (at prefix: "" or "version.") the
+// IDs its fields hash to, so a test that changes a field is refused for
+// that field and not for the IDs.
+func rehashBody(t *testing.T, body map[string]any, prefix string) {
+	t.Helper()
+	m := body
+	if prefix != "" {
+		m = body[strings.TrimSuffix(prefix, ".")].(map[string]any)
+	}
+	var v apigen.PushVersionRequest
+	b, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &v); err != nil {
+		t.Fatal(err)
+	}
+	m["id"] = artifact.VersionID(artifact.VersionInputs{Base: v.BaseVersionID, Manifest: v.Manifest, Lock: v.Lock, Author: v.Author, CreatedAt: v.CreatedAt})
+	m["content_hash"] = contenthash.Hash(v.Manifest, v.Lock)
+}
+
+// send sends the request of the operation with one string changed to
+// value.
+func (r specRequest) send(t *testing.T, f *lineServer, op specOperation, in specInput, value string) result {
+	t.Helper()
+	path := op.path
+	for name, v := range r.path {
+		if in.in == "path" && in.name == name {
+			v = value
+		}
+		path = strings.ReplaceAll(path, "{"+name+"}", url.PathEscape(v))
+	}
+	query := url.Values{}
+	for k, v := range r.query {
+		query[k] = slices.Clone(v)
+	}
+	if in.in == "query" {
+		query.Set(in.name, value)
+	}
+	if len(query) > 0 {
+		path += "?" + query.Encode()
+	}
+	if r.body == nil {
+		return call(t, f.srv, strings.ToUpper(op.method), path, f.admin)
+	}
+	var body map[string]any
+	b, err := json.Marshal(r.body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &body); err != nil {
+		t.Fatal(err)
+	}
+	if in.in == "body" {
+		setField(t, body, in.name, value)
+		prefix, field := "", in.name
+		if op.id == "createProject" {
+			prefix, field = "version.", strings.TrimPrefix(in.name, "version.")
+		}
+		if (op.id == "pushVersion" || op.id == "createProject") && field != "id" && field != "content_hash" && in.name != "name" && in.schema.Format != "date-time" {
+			rehashBody(t, body, prefix)
+		}
+	}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sendJSON(t, f.srv, f.admin, strings.ToUpper(op.method), path, bytes.NewReader(raw))
+}
+
+// TestUnstorableStringsEndpoint walks every string the spec lets a client
+// send, in a body, a query or a path, sets it to a NUL character (and, in
+// a query or a path, to a byte that is not UTF-8), and checks the answer
+// is the refusal of that string: a 400 invalid_body naming the field, a
+// 422 invalid_parameter naming the parameter, or the refusal the
+// operation's own rule gives it (invalid_name for a project name,
+// invalid_version for a file). On Postgres such a string would be a 500,
+// and SQLite would store it. An operation added to the spec with a string
+// fails the test until it has a request here.
+func TestUnstorableStringsEndpoint(t *testing.T) {
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		t.Parallel()
+		f := newLineServer(t, d, 2)
+		reqs := specRequests(t, f)
+		before := map[string]int64{}
+		tables := map[string]any{"versions": &core.ProjectVersion{}, "projects": &core.Project{}, "tags": &core.ProjectTag{},
+			"publications": &core.ProjectPublication{}, "entries": &core.AuditEntry{}}
+		for name, model := range tables {
+			before[name] = countRowsOf(t, f.srv, model)
+		}
+		for _, op := range specStringInputs(t) {
+			if len(op.inputs) == 0 {
+				continue
+			}
+			r, ok := reqs[op.id]
+			if !ok {
+				t.Errorf("%s takes strings and has no request in specRequests", op.id)
+				continue
+			}
+			for _, in := range op.inputs {
+				values := []string{"a\x00b", "\xff"}
+				if in.in == "body" {
+					// encoding/json reads a byte that is not UTF-8 as
+					// U+FFFD, so a body never holds one.
+					values = values[:1]
+				}
+				for _, value := range values {
+					what := fmt.Sprintf("%s, %s %s = %q", op.id, in.in, in.name, value)
+					res := r.send(t, f, op, in, value)
+					switch {
+					case in.name == "name" && op.id == "createProject":
+						wantError(t, what, res, http.StatusUnprocessableEntity, apigen.ErrorCodeInvalidName)
+					case in.schema.Format == "date-time":
+						// Not a time: the body does not decode.
+						wantError(t, what, res, http.StatusBadRequest, apigen.ErrorCodeInvalidBody)
+					case in.in == "body" && (strings.HasSuffix(in.name, "manifest") || strings.HasSuffix(in.name, "lock")):
+						wantError(t, what, res, http.StatusUnprocessableEntity, apigen.ErrorCodeInvalidVersion)
+					case in.in == "body":
+						if e := wantError(t, what, res, http.StatusBadRequest, apigen.ErrorCodeInvalidBody); e.Details["field"] != in.name {
+							t.Errorf("%s: details %v", what, e.Details)
+						}
+					default:
+						if e := wantError(t, what, res, http.StatusUnprocessableEntity, apigen.ErrorCodeInvalidParameter); e.Details["parameter"] != in.name {
+							t.Errorf("%s: details %v", what, e.Details)
+						}
+					}
+				}
+			}
+		}
+		for name, model := range tables {
+			if n := countRowsOf(t, f.srv, model); n != before[name] {
+				t.Errorf("the refusals changed the %s: %d, then %d", name, before[name], n)
+			}
+		}
+	})
+}

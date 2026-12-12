@@ -109,6 +109,9 @@ func (s *Service) SetTag(ctx context.Context, caller Caller, projectID uuid.UUID
 		if err != nil {
 			return err
 		}
+		if err := checkInputs(req.inputs()); err != nil {
+			return err
+		}
 		if err := checkTagName(req.Name); err != nil {
 			return err
 		}
@@ -196,6 +199,9 @@ func (s *Service) RemoveTag(ctx context.Context, caller Caller, projectID uuid.U
 		removed = false
 		p, _, err := authorize(t.DB, caller, projectID, RoleEdit)
 		if err != nil {
+			return err
+		}
+		if err := checkInputs(req.inputs()); err != nil {
 			return err
 		}
 		if err := checkTagName(req.Name); err != nil {

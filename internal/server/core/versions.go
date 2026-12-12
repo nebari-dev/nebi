@@ -153,11 +153,17 @@ func (s *Service) CreateProject(ctx context.Context, caller Caller, req CreatePr
 	if err := artifact.CheckProjectName(req.Name); err != nil {
 		return nil, invalidNameError{err}
 	}
+	if err := checkInputs(req.inputs()); err != nil {
+		return nil, err
+	}
 	v := normalizePushed(req.Version)
+	if err := checkPushedFields(v, "version."); err != nil {
+		return nil, err
+	}
 	if v.BaseVersionID != nil {
 		return nil, fmt.Errorf("%w: the first version of a project has no base, and this one is based on %s", ErrInvalidVersion, *v.BaseVersionID)
 	}
-	if err := s.checkPushed(v, "version."); err != nil {
+	if err := s.checkPushed(v); err != nil {
 		return nil, err
 	}
 	var out *CreatedProject
@@ -298,10 +304,12 @@ func repeatedFirstPush(db *gorm.DB, caller Caller, name, firstID string) (*Creat
 //  5. the line rule: its base is the project's latest version (a
 //     *NotLatestError).
 //
-// A creation time the server cannot store and give back unchanged (see
-// checkCreationTime) is an *InvalidFieldError for "created_at", checked
-// before 2. A publication record without a reference or a digest is an
-// *InvalidFieldError, checked after 4.
+// The fields are checked after 1 and before 2, each refusal an
+// *InvalidFieldError that names the field: every string is text both
+// drivers store as it is (checkInputs; a pixi.toml or a pixi.lock that is
+// not is ErrInvalidVersion), the creation time can be stored and given
+// back (checkCreationTime), and each publication record names a reference
+// and a digest.
 //
 // The line rule is one conditional write, the move of the project's
 // LatestVersionID from the base to the version, in the transaction that
@@ -318,8 +326,14 @@ func (s *Service) PushVersion(ctx context.Context, caller Caller, projectID uuid
 	if _, _, err := s.Authorize(ctx, caller, projectID, RoleEdit); err != nil {
 		return nil, err
 	}
+	if err := checkInputs(pushed.inputs("")); err != nil {
+		return nil, err
+	}
 	v := normalizePushed(pushed)
-	if err := s.checkPushed(v, ""); err != nil {
+	if err := checkPushedFields(v, ""); err != nil {
+		return nil, err
+	}
+	if err := s.checkPushed(v); err != nil {
 		return nil, err
 	}
 	var out *PushResult
@@ -443,15 +457,28 @@ func normalizePushed(v PushedVersion) PushedVersion {
 	return v
 }
 
-// checkPushed runs checks 2 to 4 of PushVersion on v, and checks its
-// publication records. field starts the names of v's fields in the
-// request, such as "version." in a first push. Nothing in an error quotes
-// the files beyond what the pixi.toml parser reports to the caller who
-// sent them.
-func (s *Service) checkPushed(v PushedVersion, field string) error {
-	if err := checkCreationTime(v.CreatedAt, field+"created_at"); err != nil {
+// checkPushedFields checks the fields of v, normalized, that its other
+// checks do not read: the creation time can be stored and given back
+// (checkCreationTime), and each publication record names a reference and
+// a digest. prefix starts the names of v's fields in the request, such as
+// "version." in a first push. The strings of v are checked before it
+// (checkInputs).
+func checkPushedFields(v PushedVersion, prefix string) error {
+	if err := checkCreationTime(v.CreatedAt, prefix+"created_at"); err != nil {
 		return err
 	}
+	for i, rp := range v.Publications {
+		if part := rp.emptyPart(); part != "" {
+			return invalidField(fmt.Sprintf("%spublications[%d].%s", prefix, i, part), recordNeeds)
+		}
+	}
+	return nil
+}
+
+// checkPushed runs checks 2 to 4 of PushVersion on v, whose fields have
+// been checked (checkPushedFields). Nothing in an error quotes the files
+// beyond what the pixi.toml parser reports to the caller who sent them.
+func (s *Service) checkPushed(v PushedVersion) error {
 	if _, err := artifact.ParseManifest(v.Manifest); err != nil {
 		return fmt.Errorf("%w: pixi.toml: %w", ErrInvalidVersion, err)
 	}
@@ -473,11 +500,6 @@ func (s *Service) checkPushed(v PushedVersion, field string) error {
 	}
 	if now := s.now(); v.CreatedAt.After(now.Add(MaxCreationTimeAhead)) {
 		return &CreationTimeError{CreatedAt: v.CreatedAt, ServerTime: now}
-	}
-	for i, rp := range v.Publications {
-		if part := rp.emptyPart(); part != "" {
-			return invalidField(fmt.Sprintf("%spublications[%d].%s", field, i, part), recordNeeds)
-		}
 	}
 	return nil
 }
@@ -546,6 +568,9 @@ func (s *Service) ListVersions(ctx context.Context, caller Caller, projectID uui
 	if _, _, err := authorize(db, caller, projectID, RoleView); err != nil {
 		return Page[VersionSummary]{}, err
 	}
+	if err := checkInputs(req.inputs()); err != nil {
+		return Page[VersionSummary]{}, err
+	}
 	q, err := parsePage(versionsListName(projectID, req.After), 1, req.Page)
 	if err != nil {
 		return Page[VersionSummary]{}, err
@@ -584,6 +609,9 @@ func (s *Service) ListVersions(ctx context.Context, caller Caller, projectID uui
 func (s *Service) GetVersion(ctx context.Context, caller Caller, projectID uuid.UUID, versionID string) (*Version, error) {
 	db := s.db.WithContext(ctx)
 	if _, _, err := authorize(db, caller, projectID, RoleView); err != nil {
+		return nil, err
+	}
+	if err := checkInputs([]input{{name: "version", value: versionID, kind: inParameter}}); err != nil {
 		return nil, err
 	}
 	var row versionRow

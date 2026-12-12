@@ -37,6 +37,12 @@ info:
 
     A list is read in pages: it takes `limit` and `cursor` and returns
     `next_cursor`, which is empty on the last page.
+
+    Every string a client sends is text: valid UTF-8 with no NUL
+    character. One that is not is refused before it is stored: a field
+    of a body as a 400 `invalid_body` that names the field, a query or
+    path parameter as a 422 `invalid_parameter`, and a pixi.toml or a
+    pixi.lock as a 422 `invalid_version`.
   license:
     name: Apache-2.0
 
@@ -1213,8 +1219,9 @@ components:
           more than five minutes after the server's clock. `details` is an
           InvalidCreationTimeDetails.
         - `invalid_version` (422): a pushed version's pixi.toml does not
-          parse, its pixi.lock is empty, or the first version of a project
-          has a base.
+          parse, its pixi.lock is empty, one of them is not text (UTF-8
+          with no NUL character), or the first version of a project has a
+          base.
         - `invalid_name` (422): a project name does not follow the project
           name rule.
       enum:

@@ -129,6 +129,9 @@ func (s *Service) SetPublication(ctx context.Context, caller Caller, projectID u
 		if err != nil {
 			return err
 		}
+		if err := checkInputs(req.inputs()); err != nil {
+			return err
+		}
 		if req.VersionID == "" {
 			return invalidField("version_id", "a publication record needs a version")
 		}
@@ -166,6 +169,9 @@ func (s *Service) RemovePublication(ctx context.Context, caller Caller, projectI
 		removed = false
 		p, _, err := authorize(t.DB, caller, projectID, RoleEdit)
 		if err != nil {
+			return err
+		}
+		if err := checkInputs(ref.inputs()); err != nil {
 			return err
 		}
 		if part := ref.emptyPart(); part != "" {

@@ -1,6 +1,9 @@
 package core
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 // The checks on the values a client sends that the database or the JSON
 // of a response could not hold as they are. Each one refuses the value
@@ -38,4 +41,137 @@ func checkCreationTime(at time.Time, field string) error {
 			" to "+maxCreationTime.Format(time.RFC3339Nano)+" in UTC")
 	}
 	return nil
+}
+
+// inputKind says how a string a client sent is refused when it is not
+// valid.
+type inputKind int
+
+const (
+	// inField is a field of a request body: an *InvalidFieldError, a 400
+	// invalid_body with the field's name.
+	inField inputKind = iota
+	// inParameter is a query or path parameter: an
+	// *InvalidParameterError, a 422 invalid_parameter.
+	inParameter
+	// inFile is pixi.toml or pixi.lock: ErrInvalidVersion, a 422
+	// invalid_version. Both are text: TOML and YAML hold no NUL and are
+	// UTF-8.
+	inFile
+)
+
+// input is one string a client sent, named as the API spells it.
+type input struct {
+	name  string
+	value string
+	kind  inputKind
+}
+
+// checkInputs refuses the first of ins that is not text both drivers
+// store as it is (storable): Postgres refuses a NUL byte or invalid UTF-8
+// in text, which would be a 500, and SQLite would keep it. Every function
+// of core that takes a string from a client runs it on what its request
+// type's inputs method lists, before the string reaches a query, so a
+// field added to a request type is checked once it is listed there; a
+// test fails while it is not (TestInputsListEveryString).
+func checkInputs(ins []input) error {
+	for _, in := range ins {
+		if storable(in.value) {
+			continue
+		}
+		const problem = "is not valid UTF-8 text, or holds a NUL character"
+		switch in.kind {
+		case inParameter:
+			return invalidParameter(in.name, in.value, problem)
+		case inFile:
+			return fmt.Errorf("%w: %s %s", ErrInvalidVersion, in.name, problem)
+		default:
+			return invalidField(in.name, problem)
+		}
+	}
+	return nil
+}
+
+// optional is the value of an optional string, "" when it is nil.
+func optional(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+// inputs are the strings of a pushed version, its fields named with
+// prefix, such as "version." in a first push.
+func (v PushedVersion) inputs(prefix string) []input {
+	ins := []input{
+		{name: prefix + "id", value: v.ID},
+		{name: prefix + "base_version_id", value: optional(v.BaseVersionID)},
+		{name: prefix + "content_hash", value: v.ContentHash},
+		{name: prefix + "author", value: v.Author},
+		{name: prefix + "description", value: v.Description},
+		{name: "pixi.toml", value: v.Manifest, kind: inFile},
+		{name: "pixi.lock", value: v.Lock, kind: inFile},
+	}
+	for i, rp := range v.Publications {
+		ins = append(ins, rp.inputs(fmt.Sprintf("%spublications[%d].", prefix, i))...)
+	}
+	return ins
+}
+
+// inputs are the strings of a first push.
+func (r CreateProjectRequest) inputs() []input {
+	return append([]input{{name: "name", value: r.Name}}, r.Version.inputs("version.")...)
+}
+
+// inputs are the strings of a publication record in a body, its fields
+// named with prefix.
+func (r ReportedPublication) inputs(prefix string) []input {
+	return []input{
+		{name: prefix + "host", value: r.Host},
+		{name: prefix + "repository", value: r.Repository},
+		{name: prefix + "tag", value: r.Tag},
+		{name: prefix + "digest", value: r.Digest},
+	}
+}
+
+// inputs are the strings of a publication record write.
+func (r SetPublicationRequest) inputs() []input {
+	rp := ReportedPublication{PublicationRef: r.PublicationRef, Digest: r.Digest}
+	return append([]input{{name: "version_id", value: r.VersionID}}, rp.inputs("")...)
+}
+
+// inputs are the strings of a reference in the query of a delete.
+func (r PublicationRef) inputs() []input {
+	return []input{
+		{name: "host", value: r.Host, kind: inParameter},
+		{name: "repository", value: r.Repository, kind: inParameter},
+		{name: "tag", value: r.Tag, kind: inParameter},
+	}
+}
+
+// inputs are the strings of a tag write: the tag's name is in the path.
+func (r SetTagRequest) inputs() []input {
+	return []input{
+		{name: "tag", value: r.Name, kind: inParameter},
+		{name: "version_id", value: r.VersionID},
+		{name: "expected_version_id", value: optional(r.ExpectedVersionID)},
+	}
+}
+
+// inputs are the strings of a tag delete: all in the path and the query.
+func (r RemoveTagRequest) inputs() []input {
+	return []input{
+		{name: "tag", value: r.Name, kind: inParameter},
+		{name: "expected_version_id", value: optional(r.ExpectedVersionID), kind: inParameter},
+	}
+}
+
+// inputs are the strings of a page request.
+func (r PageRequest) inputs() []input {
+	return []input{{name: "cursor", value: r.Cursor, kind: inParameter}}
+}
+
+// inputs are the strings of a version list request.
+func (r ListVersionsRequest) inputs() []input {
+	return append([]input{{name: "after", value: r.After, kind: inParameter}}, r.Page.inputs()...)
 }

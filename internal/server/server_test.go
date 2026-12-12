@@ -453,12 +453,11 @@ func TestRunRefusesTheOldServersDatabase(t *testing.T) {
 				}
 				before := tables(t, db)
 
-				logs := &syncBuffer{}
-				err := server.Run(context.Background(), server.Config{
+				err := refuse(t, server.Config{
 					ConfigFile: configFile(t, d, "auth:\n  type: none\n"),
 					LookupEnv:  lookupIn(nil),
 					Listener:   mustListen(t),
-					LogOutput:  logs,
+					LogOutput:  io.Discard,
 				})
 				if !errors.Is(err, core.ErrOldServerDatabase) || !strings.Contains(err.Error(), "use a new, empty database") {
 					t.Fatalf("Run on the old server's database: %v", err)
@@ -662,22 +661,14 @@ func TestRunRefusesAnInvalidConfiguration(t *testing.T) {
 			d := sqliteDatabase(t)
 			path := configFile(t, d, c.yaml)
 			ln := mustListen(t)
-			done := make(chan error, 1)
-			go func() {
-				done <- server.Run(context.Background(), server.Config{
-					ConfigFile: path,
-					LookupEnv:  lookupIn(c.env),
-					Listener:   ln,
-					LogOutput:  io.Discard,
-				})
-			}()
-			select {
-			case err := <-done:
-				if err == nil || !strings.Contains(err.Error(), c.want) {
-					t.Errorf("Run: %v; want an error with %q", err, c.want)
-				}
-			case <-time.After(10 * time.Second):
-				t.Fatal("Run started with an invalid configuration")
+			err := refuse(t, server.Config{
+				ConfigFile: path,
+				LookupEnv:  lookupIn(c.env),
+				Listener:   ln,
+				LogOutput:  io.Discard,
+			})
+			if !strings.Contains(err.Error(), c.want) {
+				t.Errorf("Run: %v; want an error with %q", err, c.want)
 			}
 			// The listener given to Run is closed.
 			if _, err := net.Dial("tcp", ln.Addr().String()); err == nil {
@@ -688,12 +679,12 @@ func TestRunRefusesAnInvalidConfiguration(t *testing.T) {
 
 	t.Run("missing configuration file", func(t *testing.T) {
 		t.Parallel()
-		err := server.Run(context.Background(), server.Config{
+		err := refuse(t, server.Config{
 			ConfigFile: filepath.Join(t.TempDir(), "missing.yaml"),
 			LookupEnv:  lookupIn(nil),
 			LogOutput:  io.Discard,
 		})
-		if err == nil || !strings.Contains(err.Error(), "missing.yaml") {
+		if !strings.Contains(err.Error(), "missing.yaml") {
 			t.Errorf("Run: %v", err)
 		}
 	})
@@ -702,14 +693,14 @@ func TestRunRefusesAnInvalidConfiguration(t *testing.T) {
 		t.Parallel()
 		ln := mustListen(t)
 		d := sqliteDatabase(t)
-		err := server.Run(context.Background(), server.Config{
+		err := refuse(t, server.Config{
 			Host:       "127.0.0.1",
 			Port:       ln.Addr().(*net.TCPAddr).Port,
 			ConfigFile: configFile(t, d, "auth:\n  type: none\n"),
 			LookupEnv:  lookupIn(nil),
 			LogOutput:  io.Discard,
 		})
-		if err == nil || !strings.Contains(err.Error(), "listening on 127.0.0.1:") {
+		if !strings.Contains(err.Error(), "listening on 127.0.0.1:") {
 			t.Errorf("Run: %v", err)
 		}
 	})
@@ -723,16 +714,33 @@ func TestRunRefusesAnInvalidConfiguration(t *testing.T) {
 			Driver: core.DriverPostgres,
 			DSN:    "postgres://nebi:nebi@" + addr + "/nebi?sslmode=disable&connect_timeout=5",
 		}}
-		err := server.Run(context.Background(), server.Config{
+		err := refuse(t, server.Config{
 			ConfigFile: configFile(t, d, "auth:\n  type: none\n"),
 			LookupEnv:  lookupIn(nil),
 			Listener:   mustListen(t),
 			LogOutput:  io.Discard,
 		})
-		if err == nil || !strings.Contains(err.Error(), "opening the database (database.driver postgres)") {
+		if !strings.Contains(err.Error(), "opening the database (database.driver postgres)") {
 			t.Errorf("Run: %v", err)
 		}
 	})
+}
+
+// refuse runs a server that must refuse to start, and returns its error.
+// It fails the test when Run returns no error, or has not returned within
+// 30 seconds: Run is then serving, and is stopped.
+func refuse(t *testing.T, cfg server.Config) error {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	err := server.Run(ctx, cfg)
+	if ctx.Err() != nil {
+		t.Fatalf("Run did not refuse to start within 30s (it returned %v)", err)
+	}
+	if err == nil {
+		t.Fatal("Run returned no error")
+	}
+	return err
 }
 
 func sqliteDatabase(t *testing.T) coretest.Database {

@@ -167,8 +167,8 @@ func planRebase(v *syncView, now time.Time) (*rebasePlan, error) {
 		case len(p.unpushed) == 0:
 			return nil, fmt.Errorf("%w: no version here is unpushed", ErrNothingToRebase)
 		}
-		return nil, fmt.Errorf("%w: the %s build on the server's latest version and none is dated more than %s after this machine's clock; push them (if the server refused a creation time, correct this machine's clock first)",
-			ErrNothingToRebase, unpushedNoun(len(p.unpushed)), maxClockAhead)
+		return nil, fmt.Errorf("%w: %s on the server's latest version, dated at most %s after this machine's clock; push (if the server refused a creation time, correct this machine's clock first)",
+			ErrNothingToRebase, unpushedBuild(len(p.unpushed)), maxClockAhead)
 	}
 	if needs {
 		p.server = v.serverOnly()
@@ -182,12 +182,12 @@ func planRebase(v *syncView, now time.Time) (*rebasePlan, error) {
 	return p, nil
 }
 
-// unpushedNoun is "unpushed version" or "n unpushed versions".
-func unpushedNoun(n int) string {
+// unpushedBuild says that the n unpushed versions build on something.
+func unpushedBuild(n int) string {
 	if n == 1 {
-		return "unpushed version"
+		return "the unpushed version builds"
 	}
-	return fmt.Sprintf("%d unpushed versions", n)
+	return fmt.Sprintf("the %d unpushed versions build", n)
 }
 
 // runRebase is the body of a rebase job.

@@ -202,7 +202,7 @@ func TestRebaseNothingToRebase(t *testing.T) {
 		{"in sync", func(*linkHarness, *local.Project, string) {}, "no version here is unpushed"},
 		{"ahead", func(h *linkHarness, p *local.Project, _ string) {
 			h.createVersion(p, "python >=3.12", "numpy >=2")
-		}, "build on the server's latest version"},
+		}, "the unpushed version builds on the server's latest version"},
 		{"behind", func(h *linkHarness, _ *local.Project, serverID string) {
 			h.fake.commit(serverID, testManifest("demo", "numpy >=2"), "")
 		}, "pull to get the server's versions"},

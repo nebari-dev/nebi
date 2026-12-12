@@ -193,9 +193,12 @@ func showVersionSpec(ctx context.Context, s handle, p api.ProjectSummary, id uui
 		return writeJSON(spec)
 	}
 
+	// Every value below but the version ID and the counts comes from the
+	// version's pixi.toml, which a teammate may have written: each is
+	// printed through terminalSafe.
 	channels := make([]string, len(spec.Channels))
 	for i, c := range spec.Channels {
-		channels[i] = c.Name
+		channels[i] = terminalSafe(c.Name)
 		if c.Priority != nil {
 			channels[i] += fmt.Sprintf(" (priority %d)", *c.Priority)
 		}
@@ -203,9 +206,9 @@ func showVersionSpec(ctx context.Context, s handle, p api.ProjectSummary, id uui
 
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintf(w, "Version:\t%s\n", spec.VersionID)
-	fmt.Fprintf(w, "Name:\t%s\n", orDash(spec.Name))
-	fmt.Fprintf(w, "Description:\t%s\n", orDash(oneLine(spec.Description)))
-	fmt.Fprintf(w, "Platforms:\t%s\n", orDash(strings.Join(spec.Platforms, ", ")))
+	fmt.Fprintf(w, "Name:\t%s\n", orDash(terminalSafe(spec.Name)))
+	fmt.Fprintf(w, "Description:\t%s\n", orDash(terminalSafe(oneLine(spec.Description))))
+	fmt.Fprintf(w, "Platforms:\t%s\n", orDash(safeJoin(spec.Platforms)))
 	fmt.Fprintf(w, "Channels:\t%s\n", orDash(strings.Join(channels, ", ")))
 
 	if len(spec.Dependencies) == 0 {
@@ -223,7 +226,7 @@ func showVersionSpec(ctx context.Context, s handle, p api.ProjectSummary, id uui
 		fmt.Fprintln(w, "PACKAGE\tKIND\tSPEC")
 
 		for _, d := range spec.Dependencies {
-			fmt.Fprintf(w, "%s\t%s\t%s\n", d.Name, d.Kind, orAny(d.Spec))
+			fmt.Fprintf(w, "%s\t%s\t%s\n", terminalSafe(d.Name), terminalSafe(string(d.Kind)), orAny(terminalSafe(d.Spec)))
 		}
 
 		if err := w.Flush(); err != nil {
@@ -232,7 +235,7 @@ func showVersionSpec(ctx context.Context, s handle, p api.ProjectSummary, id uui
 	}
 
 	if len(spec.UnreadTables) > 0 {
-		fmt.Fprintf(os.Stdout, "\nNot shown: %s\n", strings.Join(spec.UnreadTables, ", "))
+		fmt.Fprintf(os.Stdout, "\nNot shown: %s\n", safeJoin(spec.UnreadTables))
 	}
 
 	return nil
@@ -254,18 +257,21 @@ func showVersionPackages(ctx context.Context, s handle, p api.ProjectSummary, id
 		return writeJSON(pkgs)
 	}
 
+	// Every value below but the version ID, the lock format, the counts
+	// and the sizes comes from the version's pixi.lock, which a teammate
+	// may have written: each is printed through terminalSafe.
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintf(w, "Version:\t%s\n", pkgs.VersionID)
 	fmt.Fprintf(w, "Lock format:\t%d\n", pkgs.LockVersion)
-	fmt.Fprintf(w, "Environments:\t%s\n", orDash(strings.Join(pkgs.Environments, ", ")))
-	fmt.Fprintf(w, "Platforms:\t%s\n", orDash(strings.Join(pkgs.Platforms, ", ")))
+	fmt.Fprintf(w, "Environments:\t%s\n", orDash(safeJoin(pkgs.Environments)))
+	fmt.Fprintf(w, "Platforms:\t%s\n", orDash(safeJoin(pkgs.Platforms)))
 
 	if err := w.Flush(); err != nil {
 		return fmt.Errorf("unable to write the packages: %w", err)
 	}
 
 	for _, pp := range pkgs.Packages {
-		fmt.Fprintf(os.Stdout, "\n%s on %s: %s\n", pp.Environment, pp.Platform, packagesSummary(pp))
+		fmt.Fprintf(os.Stdout, "\n%s on %s: %s\n", terminalSafe(pp.Environment), terminalSafe(pp.Platform), packagesSummary(pp))
 
 		if len(pp.Packages) == 0 {
 			continue
@@ -280,7 +286,8 @@ func showVersionPackages(ctx context.Context, s handle, p api.ProjectSummary, id
 				size = byteSize(*rp.Size)
 			}
 
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", rp.Name, orDash(rp.Version), orDash(rp.Build), rp.Kind, orDash(packageOrigin(rp)), size)
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", terminalSafe(rp.Name), orDash(terminalSafe(rp.Version)), orDash(terminalSafe(rp.Build)),
+				terminalSafe(string(rp.Kind)), orDash(terminalSafe(packageOrigin(rp))), size)
 		}
 
 		if err := w.Flush(); err != nil {
@@ -289,6 +296,16 @@ func showVersionPackages(ctx context.Context, s handle, p api.ProjectSummary, id
 	}
 
 	return nil
+}
+
+// safeJoin is the values, each through terminalSafe, joined by ", ".
+func safeJoin(values []string) string {
+	out := make([]string, len(values))
+	for i, v := range values {
+		out[i] = terminalSafe(v)
+	}
+
+	return strings.Join(out, ", ")
 }
 
 // packagesSummary is the line above the packages of one environment and

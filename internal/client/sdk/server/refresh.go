@@ -292,6 +292,7 @@ func checkRead(c *apiClient, read *serverRead, copied []ServerVersion) error {
 // or whole when after is nil, every page of it.
 func (s *Service) readVersions(ctx context.Context, c *apiClient, serverProjectID string, after *string) ([]ServerVersion, error) {
 	var out []ServerVersion
+	seen := make(map[string]bool)
 	err := s.pages(c, func(cursor *string) (int, string, error) {
 		limit := pageLimit
 		resp, err := c.api.ListVersionsWithResponse(ctx, serverProjectID, &serverapi.ListVersionsParams{After: after, Limit: &limit, Cursor: cursor})
@@ -300,6 +301,10 @@ func (s *Service) readVersions(ctx context.Context, c *apiClient, serverProjectI
 			return 0, "", err
 		}
 		for _, v := range list.Versions {
+			if seen[v.ID] {
+				return 0, "", fmt.Errorf("%w: %s listed version %s twice", ErrUnsupportedServer, c.host, local.ShortID(v.ID))
+			}
+			seen[v.ID] = true
 			out = append(out, serverVersionOf(v))
 		}
 		return len(list.Versions), list.NextCursor, nil
@@ -325,6 +330,9 @@ func (s *Service) readTags(ctx context.Context, c *apiClient, serverProjectID st
 			return 0, "", err
 		}
 		for _, t := range list.Tags {
+			if _, dup := out[t.Name]; dup {
+				return 0, "", fmt.Errorf("%w: %s listed tag %q twice", ErrUnsupportedServer, c.host, t.Name)
+			}
 			out[t.Name] = t.VersionID
 		}
 		return len(list.Tags), list.NextCursor, nil
@@ -336,6 +344,7 @@ func (s *Service) readTags(ctx context.Context, c *apiClient, serverProjectID st
 // page.
 func (s *Service) readPublications(ctx context.Context, c *apiClient, serverProjectID string) ([]ServerPublication, error) {
 	var out []ServerPublication
+	seen := make(map[publicationKey]bool)
 	err := s.pages(c, func(cursor *string) (int, string, error) {
 		limit := pageLimit
 		resp, err := c.api.ListPublicationsWithResponse(ctx, serverProjectID, &serverapi.ListPublicationsParams{Limit: &limit, Cursor: cursor})
@@ -344,6 +353,11 @@ func (s *Service) readPublications(ctx context.Context, c *apiClient, serverProj
 			return 0, "", err
 		}
 		for _, p := range list.Publications {
+			key := publicationKey{p.Host, p.Repository, p.Tag}
+			if seen[key] {
+				return 0, "", fmt.Errorf("%w: %s listed the publication record of %s/%s:%s twice", ErrUnsupportedServer, c.host, p.Host, p.Repository, p.Tag)
+			}
+			seen[key] = true
 			out = append(out, serverPublicationOf(p))
 		}
 		return len(list.Publications), list.NextCursor, nil

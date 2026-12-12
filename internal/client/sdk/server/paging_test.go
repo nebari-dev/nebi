@@ -65,3 +65,56 @@ func TestListBounds(t *testing.T) {
 		t.Fatalf("bounds: %+v", h.svc.listBounds)
 	}
 }
+
+// TestRefreshDuplicatesAcrossPages: a server that lists one version, tag
+// or publication record on two pages fails the refresh with
+// ErrUnsupportedServer, not a database error, and the copy is unchanged.
+func TestRefreshDuplicatesAcrossPages(t *testing.T) {
+	t.Parallel()
+	for _, op := range []string{"listVersions", "listTags", "listPublications"} {
+		t.Run(op, func(t *testing.T) {
+			t.Parallel()
+			h := newLinkHarness(t)
+			p, v1, serverID := h.linkedProject("demo")
+			link := h.sync(p.ID).Link
+			v2 := h.fake.commit(serverID, testManifest("demo", "numpy >=2"), "")
+			h.fake.setTag(serverID, "stable", v1.ID)
+			ref := apigen.PublicationReference{Host: "ghcr.io", Repository: "acme/demo", Tag: "1", Digest: "sha256:1"}
+			h.fake.setPublication(serverID, ref, v1.ID)
+			before := h.snapshot(link.ID)
+			// Each list is one page that names a next page, which repeats it.
+			switch op {
+			case "listVersions":
+				h.ts.stub.ListVersionsFunc = func(_ context.Context, req apigen.ListVersionsRequestObject) (apigen.ListVersionsResponseObject, error) {
+					next := "again"
+					if req.Params.Cursor != nil {
+						next = ""
+					}
+					return apigen.ListVersions200JSONResponse{Versions: []apigen.Version{v2.Version}, NextCursor: next}, nil
+				}
+			case "listTags":
+				h.ts.stub.ListTagsFunc = func(_ context.Context, req apigen.ListTagsRequestObject) (apigen.ListTagsResponseObject, error) {
+					next := "again"
+					if req.Params.Cursor != nil {
+						next = ""
+					}
+					return apigen.ListTags200JSONResponse{Tags: []apigen.Tag{{Name: "stable", VersionID: v1.ID}}, NextCursor: next}, nil
+				}
+			case "listPublications":
+				h.ts.stub.ListPublicationsFunc = func(_ context.Context, req apigen.ListPublicationsRequestObject) (apigen.ListPublicationsResponseObject, error) {
+					next := "again"
+					if req.Params.Cursor != nil {
+						next = ""
+					}
+					pub := apigen.Publication{Host: ref.Host, Repository: ref.Repository, Tag: ref.Tag, Digest: ref.Digest, VersionID: v1.ID}
+					return apigen.ListPublications200JSONResponse{Publications: []apigen.Publication{pub}, NextCursor: next}, nil
+				}
+			}
+			_, err := h.svc.Refresh(ctxT(t), p.ID)
+			mustErr(t, err, ErrUnsupportedServer)
+			if after := h.snapshot(link.ID); after != before {
+				t.Fatalf("the copy changed:\n%s\nwas\n%s", after, before)
+			}
+		})
+	}
+}

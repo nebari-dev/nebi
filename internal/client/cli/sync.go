@@ -313,6 +313,31 @@ func resolveHere(ctx context.Context, s installs, p api.ProjectSummary, projectI
 
 // finishJob waits for a job a sync command started, prints it as JSON
 // with outputJSON, and returns it.
+// jsonRule is the --json paragraph of the help of push, pull and rebase.
+func jsonRule(what string) string {
+	return fmt.Sprintf(`With --json, stdout carries exactly one JSON value when the command succeeds:
+the finished job, or {"nothing_to_do": %q} when there was nothing to %s. It
+carries nothing when the command fails; the error goes to stderr.`, what, what)
+}
+
+// nothingToDoJSON is the JSON value of a sync command that had nothing to
+// do (see jsonRule).
+type nothingToDoJSON struct {
+	NothingToDo string `json:"nothing_to_do"`
+}
+
+// nothingToDo ends a sync command that had nothing to do: it prints
+// message to stderr and, with --json, the one JSON value that says so.
+func nothingToDo(outputJSON bool, what, message string) error {
+	fmt.Fprintln(os.Stderr, message)
+
+	if outputJSON {
+		return writeJSON(nothingToDoJSON{NothingToDo: what})
+	}
+
+	return nil
+}
+
 func finishJob(c *syncSession, job api.Job, outputJSON bool) (jobs.Job, error) {
 	// Wait before the handle is closed: on the in-process path the job
 	// runs in this process's runner.
@@ -321,7 +346,9 @@ func finishJob(c *syncSession, job api.Job, outputJSON bool) (jobs.Job, error) {
 		return jobs.Job{}, err
 	}
 
-	if outputJSON {
+	// Only a job that completed is printed: a command that fails prints
+	// nothing on stdout (see jsonRule).
+	if outputJSON && final.Status == jobs.StatusCompleted {
 		j, err := c.s.GetJob(c.ctx, final.ID)
 		if err != nil {
 			return jobs.Job{}, err
@@ -365,6 +392,8 @@ A tag that was changed here and on the server is a conflict: on a terminal
 the command asks about each, and a yes puts the server's tag where this
 machine has it. Without a terminal it fails and names the tags.
 
+`+jsonRule("push")+`
+
 Usage:
   nebi push [project] [--version <version>] [--name <server name>] [--json]
 
@@ -385,7 +414,7 @@ Examples:
 	f := cmd.Flags()
 	f.StringVar(&opts.version, "version", "", "Version to push, with the versions before it: latest, a tag, a full version ID or a unique prefix of one (default: the newest)")
 	f.StringVar(&opts.name, "name", "", "Name of the server project the first push creates (default: the project's name)")
-	f.BoolVar(&opts.json, "json", false, "Output the push job as JSON")
+	f.BoolVar(&opts.json, "json", false, "Output the finished push job, or that there was nothing to push, as JSON")
 
 	return cmd
 }
@@ -417,9 +446,7 @@ func runPush(c *syncSession, args []string, opts pushOptions) error {
 	}
 
 	if !check.CreatesProject && len(check.Versions) == 0 && len(check.TagChanges) == 0 && len(check.TagConflicts) == 0 && check.PublicationChanges == 0 {
-		fmt.Fprintf(os.Stderr, "Nothing to push: the server has every version, tag and publication record of project %s\n", terminalSafe(p.Name))
-
-		return nil
+		return nothingToDo(opts.json, "push", fmt.Sprintf("Nothing to push: the server has every version, tag and publication record of project %s", terminalSafe(p.Name)))
 	}
 
 	if len(check.TagConflicts) > 0 {
@@ -450,7 +477,13 @@ func runPush(c *syncSession, args []string, opts pushOptions) error {
 	}
 
 	if final.Status != jobs.StatusCompleted {
-		return explainSync(jobFailure("push", final), p.Name)
+		err := jobFailure("push", final)
+		if errors.Is(err, sdkserver.ErrNothingToPush) {
+			// Another push sent it all after the check.
+			return nothingToDo(opts.json, "push", fmt.Sprintf("Nothing to push: the server has every version, tag and publication record of project %s", terminalSafe(p.Name)))
+		}
+
+		return explainSync(err, p.Name)
 	}
 
 	ps, err := c.s.GetSync(c.ctx, id)
@@ -568,6 +601,8 @@ those versions is published, it asks whether to unpublish it first; without a
 terminal it refuses unless --forget-publications is given, which forgets the
 publications and leaves what was published in the registries.
 
+`+jsonRule("pull")+`
+
 Usage:
   nebi pull [project] [--version <version>] [--reset-tags] [--json]
   nebi pull [project] --discard-unpushed [--force] [--forget-publications] [--json]
@@ -601,7 +636,7 @@ Examples:
 	f.BoolVar(&opts.discard, "discard-unpushed", false, "Delete the versions that are not on the server and pull the server's")
 	f.BoolVar(&opts.force, "force", false, "With --discard-unpushed, do not ask for confirmation")
 	f.BoolVar(&opts.forgetPublications, "forget-publications", false, "With --discard-unpushed, delete published versions too, forgetting their publications")
-	f.BoolVar(&opts.json, "json", false, "Output the pull job as JSON")
+	f.BoolVar(&opts.json, "json", false, "Output the finished pull or reset job, or that there was nothing to pull, as JSON")
 
 	return cmd
 }
@@ -655,10 +690,10 @@ func runPull(c *syncSession, args []string, opts pullOptions) error {
 
 	if len(before.Missing) == 0 && !slices.ContainsFunc(before.Tags, func(t api.TagSync) bool { return t.State == api.TagChangedOnServer }) &&
 		(!reset || len(diverged) == 0) {
-		fmt.Fprintf(os.Stderr, "Nothing to pull: project %s has every version and tag change of the server project\n", terminalSafe(p.Name))
+		err := nothingToDo(opts.json, "pull", fmt.Sprintf("Nothing to pull: project %s has every version and tag change of the server project", terminalSafe(p.Name)))
 		printLeftTags(p.Name, diverged)
 
-		return nil
+		return err
 	}
 
 	job, err := c.s.Pull(c.ctx, id, req)
@@ -944,6 +979,8 @@ project, the project whose directory holds the current directory is used.
 
 The command prints each version's old and new ID.
 
+`+jsonRule("rebase")+`
+
 Usage:
   nebi rebase [project] [--json]
 
@@ -960,7 +997,7 @@ Examples:
 		},
 	}
 
-	cmd.Flags().BoolVar(&outputJSON, "json", false, "Output the rebase job as JSON")
+	cmd.Flags().BoolVar(&outputJSON, "json", false, "Output the finished rebase job, or that there was nothing to rebase, as JSON")
 
 	return cmd
 }
@@ -986,9 +1023,7 @@ func runRebase(c *syncSession, args []string, outputJSON bool) error {
 	if final.Status != jobs.StatusCompleted {
 		err := jobFailure("rebase", final)
 		if errors.Is(err, sdkserver.ErrNothingToRebase) {
-			fmt.Fprintf(os.Stderr, "Nothing to rebase: every unpushed version of project %s is based on the server's latest version\n", terminalSafe(p.Name))
-
-			return nil
+			return nothingToDo(outputJSON, "rebase", fmt.Sprintf("Nothing to rebase: every unpushed version of project %s is based on the server's latest version", terminalSafe(p.Name)))
 		}
 
 		return explainSync(err, p.Name)

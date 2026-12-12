@@ -477,8 +477,8 @@ func TestPushRefusedByTheJob(t *testing.T) {
 			[]string{"project", "version", "tag", "latest", "demo", "--add", "stable", "--move"},
 		)
 
-		r := k.runReader(a, true, &duringQuestion{r: strings.NewReader("y\n"), hook: func() { k.pushAs("demo", "bob", "bob", "bob's version") }}, "push", "demo")
-		if r.exit != 1 || !strings.Contains(r.stderr, "Pushing project demo") ||
+		r := k.runReader(a, true, &duringQuestion{r: strings.NewReader("y\n"), hook: func() { k.pushAs("demo", "bob", "bob", "bob's version") }}, "push", "demo", "--json")
+		if r.exit != 1 || r.stdout != "" || !strings.Contains(r.stderr, "Pushing project demo") ||
 			!strings.Contains(r.stderr, "The server has versions this machine does not have:") || !strings.Contains(r.stderr, "pushed by bob on <time>: bob's version") ||
 			!strings.Contains(r.err, "push failed: the server has 1 version this machine does not have") {
 			t.Fatalf("push: %+v", r)
@@ -669,5 +669,60 @@ func TestBrokenCopyBreaksOnlyItsProject(t *testing.T) {
 		if r := k.run(a, false, "", "status", "demo"); r.exit != 1 || r.err == "" {
 			t.Fatalf("status: %+v", r)
 		}
+	})
+}
+
+// TestSyncJSON: with --json, push, pull and rebase print exactly one JSON
+// value on stdout when they succeed, the finished job or that there was
+// nothing to do, and nothing when they fail, on both paths.
+func TestSyncJSON(t *testing.T) {
+	eachPath(t, func(t *testing.T, k *syncKit) {
+		a := k.machine("a", "alice")
+		k.mustRunOn(a, []string{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"})
+
+		job := func(what string, args ...string) {
+			t.Helper()
+
+			r := k.run(a, false, "", append(args, "--json")...)
+
+			var j map[string]any
+			dec := json.NewDecoder(strings.NewReader(r.stdout))
+			if r.exit != 0 || dec.Decode(&j) != nil || dec.More() || j["status"] != "completed" {
+				t.Fatalf("%s: %+v", what, r)
+			}
+		}
+		nothing := func(what string, args ...string) {
+			t.Helper()
+
+			r := k.run(a, false, "", append(args, "--json")...)
+			if r.exit != 0 || strings.TrimSpace(r.stdout) != `{
+  "nothing_to_do": "`+what+`"
+}` {
+				t.Fatalf("nothing to %s: %+v", what, r)
+			}
+		}
+		failed := func(what string, args ...string) {
+			t.Helper()
+
+			r := k.run(a, false, "", append(args, "--json")...)
+			if r.exit != 1 || r.stdout != "" {
+				t.Fatalf("%s: %+v", what, r)
+			}
+		}
+
+		job("first push", "push", "demo", "--name", "demo")
+		nothing("push", "push", "demo")
+		nothing("pull", "pull", "demo")
+		nothing("rebase", "rebase", "demo")
+
+		coretest.AddUser(t, k.srv.DB, "bob")
+		k.share("demo", "bob", core.RoleEdit)
+		k.pushAs("demo", "bob", "bob", "theirs")
+		k.mustRunOn(a, []string{"project", "version", "create", "demo", "--from", "latest", "--manifest", k.manifest("numpy", "python >=3.12", "numpy >=2"), "-m", "mine"})
+
+		failed("refused push", "push", "demo")
+		failed("diverged pull", "pull", "demo")
+		job("rebase", "rebase", "demo")
+		job("push", "push", "demo")
 	})
 }

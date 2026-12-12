@@ -3,35 +3,28 @@ package local
 import (
 	"context"
 	"fmt"
-	"regexp"
 
 	"github.com/google/uuid"
+
+	"github.com/nebari-dev/nebi/internal/artifact"
 )
 
-// projectNamePattern is the OCI distribution spec's rule for a repository
-// path component: lowercase letters and digits, in runs separated by one
-// '.', one '_', two '_' or any number of '-'. So a name starts and ends
-// with a letter or digit, and separators never meet ("a..b", "a._b" and
-// "a___b" are refused).
-//
-// The name is also the default directory name, [workspace].name, the
-// server project name on first push and the last component of the default
-// repository a version is published to (<namespace>/<name>, or <name> for a
-// registry with no namespace; see sdk/registry's PublishDefaults), so it has
-// to be a valid repository component.
-var projectNamePattern = regexp.MustCompile(`^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*$`)
-
-// maxProjectNameLen caps names at 63 characters on top of the OCI rule,
-// which sets no per-component limit.
-const maxProjectNameLen = 63
-
-// CheckNameFormat applies the name rule without looking at the database.
+// CheckNameFormat applies the project name rule of artifact.CheckProjectName
+// without looking at the database. The error wraps both ErrInvalidName and
+// artifact.ErrInvalidProjectName, and its message is the rule's.
 func CheckNameFormat(name string) error {
-	if len(name) > maxProjectNameLen || !projectNamePattern.MatchString(name) {
-		return fmt.Errorf("%w: %q: use up to 63 lowercase letters and digits, separated by '.', '_', '__' or '-', starting and ending with a letter or digit", ErrInvalidName, name)
+	if err := artifact.CheckProjectName(name); err != nil {
+		return invalidNameError{err}
 	}
 	return nil
 }
+
+// invalidNameError adds ErrInvalidName to an error of the project name rule
+// without changing its message.
+type invalidNameError struct{ err error }
+
+func (e invalidNameError) Error() string   { return e.err.Error() }
+func (e invalidNameError) Unwrap() []error { return []error{ErrInvalidName, e.err} }
 
 // ValidateProjectName checks name against the project name rule and returns
 // ErrNameTaken when another project already uses it, ignoring case. Pass

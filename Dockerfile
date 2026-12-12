@@ -14,18 +14,20 @@ RUN npm run build
 # Stage 2: Prepare Go source and generated assets
 # Pinned by exact version + digest; keep in sync with the toolchain directive
 # in go.mod (scripts/check-go-toolchain.sh gates supported lines in CI).
-FROM golang:1.26.11-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS backend-base
+FROM golang:1.26.12-alpine@sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78bb55e70631c65813e4a4e685dd AS backend-base
 WORKDIR /app
 
 # Copy go mod files and download dependencies (cached layer)
 COPY go.mod go.sum ./
 RUN go mod download
 
-# Install build tools for API docs generation
+# Install build tools for API docs generation. Installing oapi-codegen here
+# caches the pinned version, which `make swagger` runs with `go run`.
 COPY .github/tool-versions.env .github/tool-versions.env
 RUN apk add --no-cache make && \
     . .github/tool-versions.env && \
-    go install github.com/swaggo/swag/cmd/swag@${SWAG_VERSION}
+    go install github.com/swaggo/swag/cmd/swag@${SWAG_VERSION} && \
+    go install github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@${OAPI_CODEGEN_VERSION}
 
 # Copy source code
 COPY . .
@@ -71,14 +73,8 @@ RUN apt-get update \
     && apt-get install -y ca-certificates git \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy RBAC configuration
-COPY --from=backend-base /app/internal/rbac/model.conf /app/internal/rbac/model.conf
-
 # Expose port
 EXPOSE 8460
-
-# Environment variables
-ENV GIN_MODE=release
 
 # Server image
 FROM runtime-base AS nebi-server

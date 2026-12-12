@@ -10,7 +10,7 @@
 //
 // The Service keeps the list of saved registries (RegistryRecord) and
 // their credentials (issue #717). Credentials stay on this machine: a
-// registry's password or token is kept in a SecretStore, never in the
+// registry's password or token is kept in a secrets.Store, never in the
 // database, and no read returns it. It also publishes versions of local
 // projects to those registries and unpublishes them, in jobs, and keeps a
 // Publication row for each (issue #718). The Service owns its tables in the

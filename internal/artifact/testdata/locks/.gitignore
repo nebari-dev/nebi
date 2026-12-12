@@ -1,0 +1,2 @@
+# The repository ignores pixi.lock; these are test fixtures.
+!pixi.lock

@@ -8,11 +8,12 @@ import (
 const (
 	// CodeInvalidName: the project name fails the name rule.
 	CodeInvalidName = "invalid_name"
-	// CodeNoPlatform: the spec or manifest of a new project names no
-	// platform.
+	// CodeNoPlatform: the spec or manifest of a new project or version
+	// names no platform.
 	CodeNoPlatform = "no_platform"
-	// CodeInvalidManifest: the pixi.toml of a new project does not parse or
-	// validate, or the request sets both or neither of spec and manifest.
+	// CodeInvalidManifest: the pixi.toml of a new project or version does
+	// not parse or validate, or the request sets both spec and manifest (or,
+	// for a project, neither).
 	CodeInvalidManifest = "invalid_manifest"
 	// CodeInvalidTag: a tag fails the tag rule or is reserved.
 	CodeInvalidTag = "invalid_tag"
@@ -30,7 +31,8 @@ const (
 	// pixi.toml.
 	CodePathNotEmpty = "path_not_empty"
 	// CodeProtectedPath: the project directory is a filesystem root, or is
-	// or contains the home directory or the projects directory. A create
+	// or contains the home directory, the projects directory or the nebi
+	// data directory. A create
 	// returns it, and so does a delete with delete_files, which can be sent
 	// again without delete_files to delete the records and leave the files.
 	// The message names the directory and why it is protected.
@@ -38,6 +40,20 @@ const (
 	// CodeProjectBusy: the project has a pending or running job. Details
 	// carry project_id and job_ids, the jobs to cancel first.
 	CodeProjectBusy = "project_busy"
+	// CodeNoVersions: an install named no version, and the project has none
+	// to install.
+	CodeNoVersions = "no_versions"
+	// CodeWorkingCopyModified: pixi.toml or pixi.lock in the project
+	// directory hold changes that are in no version, and an install without
+	// force, or a new version solved in the directory, would overwrite
+	// them. Details carry files, the files that hold the changes, when the
+	// check named them.
+	CodeWorkingCopyModified = "working_copy_modified"
+	// CodeWorkingCopyMissing: the project directory is gone, or is not a
+	// directory, or it has no pixi.toml where one is needed.
+	CodeWorkingCopyMissing = "working_copy_missing"
+	// CodeNotInstalled: an uninstall found nothing to remove.
+	CodeNotInstalled = "not_installed"
 )
 
 // PackageSpec is one dependency of a ProjectSpec.
@@ -67,8 +83,8 @@ type CreateProjectRequest struct {
 	// the default path, which GET /projects/default-path returns. It may be
 	// an existing directory with no pixi.toml; a delete with delete_files
 	// then removes that directory with everything in it. A filesystem root,
-	// or a directory that is or contains the home directory or the projects
-	// directory, is refused with protected_path.
+	// or a directory that is or contains the home directory, the projects
+	// directory or the nebi data directory, is refused with protected_path.
 	Path string       `json:"path,omitempty" example:"/home/me/nebi-projects/data-science"`
 	Spec *ProjectSpec `json:"spec,omitempty"`
 	// Manifest is a raw pixi.toml.
@@ -79,6 +95,17 @@ type CreateProjectRequest struct {
 	// Install also installs the environment once the first version is
 	// recorded.
 	Install bool `json:"install,omitempty"`
+}
+
+// InstallRequest is the body of POST /projects/{id}/install.
+type InstallRequest struct {
+	// VersionID is the full ID of the version to install. Empty installs
+	// the version installed last; when none was, the version whose install
+	// did not finish, or else the latest version.
+	VersionID string `json:"version_id,omitempty" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
+	// Force installs even when pixi.toml or pixi.lock in the project
+	// directory hold changes that are in no version, and overwrites them.
+	Force bool `json:"force,omitempty" example:"false"`
 }
 
 // RenameProjectRequest is the body of PATCH /projects/{id}.
@@ -102,12 +129,6 @@ type Project struct {
 	CreatedAt              time.Time `json:"created_at" example:"2026-11-30T10:00:00Z"`
 }
 
-// RemoteRef links a local project to a project on a nebi server.
-type RemoteRef struct {
-	ServerURL       string `json:"server_url" example:"https://nebi.example.com"`
-	RemoteProjectID string `json:"remote_project_id"`
-}
-
 // ProjectSummary is one project in the projects list.
 type ProjectSummary struct {
 	ID   string `json:"id" swaggertype:"string" format:"uuid" example:"1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50"`
@@ -126,12 +147,22 @@ type ProjectSummary struct {
 	// installed with success, kept by an uninstall and a failed install.
 	// Null when none was.
 	LastInstalledVersionID *string `json:"last_installed_version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
-	// LatestVersionID is the ID of the newest version; null with no versions.
+	// LatestVersionID is the ID of the latest version, the one no other
+	// version of the project is based on; null with no versions.
 	LatestVersionID *string `json:"latest_version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
 	// SizeBytes is the cached size on disk; null until it is computed.
-	SizeBytes *int64      `json:"size_bytes" example:"734003200"`
-	Remotes   []RemoteRef `json:"remotes"`
-	CreatedAt time.Time   `json:"created_at" example:"2026-11-30T10:00:00Z"`
+	SizeBytes *int64 `json:"size_bytes" example:"734003200"`
+	// ServerLinks are the project's links to projects on nebi servers,
+	// ordered by server URL; empty, never null, when it has none. GET
+	// /projects/{id}/server-links has the details of each.
+	ServerLinks []ProjectServerLink `json:"server_links"`
+	CreatedAt   time.Time           `json:"created_at" example:"2026-11-30T10:00:00Z"`
+	// SyncState is where the project is relative to the connected server,
+	// read from this machine's copy of the server's line: no server call
+	// is made. It is unknown when the state could not be read, such as
+	// for a broken copy: the list and the project are still answered, and
+	// GET /projects/{id}/sync answers with the error.
+	SyncState string `json:"sync_state" enums:"not_linked,in_sync,ahead,behind,diverged,gone,denied,unknown" example:"not_linked"`
 }
 
 // ProjectDetail is one project with everything the list shows and more.

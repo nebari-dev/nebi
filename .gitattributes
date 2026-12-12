@@ -1,0 +1,3 @@
+# Generated from internal/server/api/openapi.yaml by `make swagger`.
+internal/server/api/apigen/*.gen.go linguist-generated=true
+internal/client/sdk/server/serverapi/*.gen.go linguist-generated=true

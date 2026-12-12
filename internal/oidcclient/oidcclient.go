@@ -28,14 +28,31 @@ var (
 	ErrExpired = errors.New("device code expired, please try again")
 	// ErrAccessDenied means the user declined the authorization request.
 	ErrAccessDenied = errors.New("access denied, the authorization request was declined")
+	// ErrRefreshRefused means the identity provider refused a refresh
+	// token: it answered the refresh with an OAuth error (status 400 or
+	// 401), for example because the token expired or was revoked. The user
+	// has to sign in again. A provider that cannot be reached, or answers
+	// with a server error, is not a refusal.
+	ErrRefreshRefused = errors.New("the identity provider refused the refresh token")
 )
 
 var httpClient = &http.Client{Timeout: 30 * time.Second}
 
 // withHTTPClient makes go-oidc and oauth2 use the bounded httpClient instead
-// of http.DefaultClient, which has no timeout.
+// of http.DefaultClient, which has no timeout. A client the caller put in
+// ctx with WithHTTPClient is kept.
 func withHTTPClient(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(oauth2.HTTPClient).(*http.Client); ok {
+		return ctx
+	}
 	return oidc.ClientContext(ctx, httpClient)
+}
+
+// WithHTTPClient returns a context that makes every call of this package
+// made with it use client, in place of the package's own client with a
+// timeout. The caller should give client a timeout.
+func WithHTTPClient(ctx context.Context, client *http.Client) context.Context {
+	return oidc.ClientContext(ctx, client)
 }
 
 // Discover reads the provider's OpenID configuration and returns the
@@ -110,6 +127,31 @@ func WaitForDeviceToken(ctx context.Context, cfg *oauth2.Config, da *DeviceAutho
 		return nil, ErrExpired
 	}
 	return nil, err
+}
+
+// Refresh trades refreshToken for a new token at the token endpoint of cfg,
+// once and at once, whatever the expiry of the access token it replaces.
+// The returned token carries the refresh token to keep: the rotated one
+// when the provider rotated it, refreshToken otherwise. A refusal is
+// ErrRefreshRefused, and its message holds the OAuth error code only, never
+// a token.
+//
+// Unlike TokenSource it leaves the decision when to refresh, and sharing
+// one refresh between callers, to the caller.
+func Refresh(ctx context.Context, cfg *oauth2.Config, refreshToken string) (*oauth2.Token, error) {
+	tok, err := cfg.TokenSource(withHTTPClient(ctx), &oauth2.Token{RefreshToken: refreshToken}).Token()
+	if err == nil {
+		return tok, nil
+	}
+	var re *oauth2.RetrieveError
+	if errors.As(err, &re) && re.Response != nil &&
+		(re.Response.StatusCode == http.StatusBadRequest || re.Response.StatusCode == http.StatusUnauthorized) {
+		if re.ErrorCode != "" {
+			return nil, fmt.Errorf("%w: %s", ErrRefreshRefused, re.ErrorCode)
+		}
+		return nil, ErrRefreshRefused
+	}
+	return nil, fmt.Errorf("refreshing the token: %w", err)
 }
 
 // TokenSource returns a source that serves tok until it is about to expire

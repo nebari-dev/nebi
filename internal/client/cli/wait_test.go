@@ -24,6 +24,8 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
+	sdkserver "github.com/nebari-dev/nebi/internal/client/sdk/server"
+	"github.com/nebari-dev/nebi/internal/client/secrets"
 	"github.com/nebari-dev/nebi/internal/client/server"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -67,22 +69,32 @@ func newOwner(t *testing.T) owner {
 	if err := registry.Migrate(db); err != nil {
 		t.Fatal(err)
 	}
+	if err := sdkserver.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
 	runner := jobs.NewMemory(jobs.Options{})
 	t.Cleanup(runner.Close)
-	svc, err := local.New(local.Options{DB: db, Jobs: runner, Pixi: fakePixi{}, ProjectsDir: t.TempDir()})
+	svc, err := local.New(local.Options{DB: db, Jobs: runner, Pixi: fakePixi{}, DataDir: t.TempDir(), ProjectsDir: t.TempDir(),
+		DeleteHooks:         []local.DeleteHook{registry.DeletePublications, sdkserver.DeleteLinks},
+		VersionDeleteChecks: []local.VersionDeleteCheck{sdkserver.CheckVersionDelete, registry.CheckVersionDelete},
+		VersionHooks:        []local.VersionHook{registry.MovePublications, sdkserver.VersionChanged}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(svc.Close)
-	secrets, err := registry.OpenSecretStore(t.TempDir(), "")
+	secretStore, err := secrets.Open(t.TempDir(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	regs, err := registry.New(registry.Options{DB: db, Local: svc, Secrets: secrets})
+	regs, err := registry.New(registry.Options{DB: db, Local: svc, Secrets: secretStore})
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := server.New(server.Options{Service: svc, Jobs: runner, Registries: regs,
+	conn, err := sdkserver.New(sdkserver.Options{DB: db, Local: svc, Secrets: secretStore})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := server.New(server.Options{Service: svc, Jobs: runner, Registries: regs, Server: conn,
 		Version: server.VersionInfo{NebiVersion: "test"}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		t.Fatal(err)
@@ -703,6 +715,9 @@ func TestAPIErrorMatchesRunnerError(t *testing.T) {
 	}
 	if errors.Is(unknown, jobs.ErrNotCancellable) {
 		t.Error("unknown_job matches jobs.ErrNotCancellable")
+	}
+	if !errors.Is(&APIError{Status: http.StatusConflict, Code: api.CodeNotCancellable}, jobs.ErrNotCancellable) {
+		t.Error("not_cancellable does not match jobs.ErrNotCancellable")
 	}
 	if errors.Is(&APIError{Status: http.StatusUnauthorized, Code: api.CodeUnauthorized}, jobs.ErrUnknownJob) {
 		t.Error("a code with no runner error matches one")

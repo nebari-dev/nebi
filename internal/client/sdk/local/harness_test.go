@@ -26,7 +26,7 @@ import (
 func openTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "nebi.db")
-	db, err := gorm.Open(sqlite.Open(path+"?_pragma=busy_timeout(10000)&_pragma=foreign_keys(ON)"), &gorm.Config{
+	db, err := gorm.Open(sqlite.Open(path+"?_pragma=busy_timeout(10000)&_pragma=foreign_keys(ON)&_txlock=immediate"), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
 	})
 	if err != nil {
@@ -141,17 +141,47 @@ func (p *versionProbe) inserts() []bool {
 	return append([]bool(nil), p.recordInTx...)
 }
 
-// versionsOf returns the project's versions, whole, oldest first.
+// versionsOf returns the project's versions, whole, oldest first: in the
+// order of the chain of bases, from the first version to the latest. It
+// fails the test unless the versions are one chain: one version with no
+// base, no two versions with the same base, and every version reached by
+// following the bases from the latest.
 func (p *versionProbe) versionsOf(t *testing.T, projectID uuid.UUID) []ProjectVersion {
 	t.Helper()
-	var list []ProjectVersion
-	if err := p.db.Where("project_id = ?", projectID).Order("created_at, id").Find(&list).Error; err != nil {
+	var all []ProjectVersion
+	if err := p.db.Where("project_id = ?", projectID).Find(&all).Error; err != nil {
 		t.Fatal(err)
 	}
-	return list
+	return oneChain(t, all)
 }
 
-// nth returns the project's n-th version in creation order, counting from 1.
+// oneChain orders the versions of one project oldest first by their bases
+// and fails the test unless they form one chain.
+func oneChain(t *testing.T, all []ProjectVersion) []ProjectVersion {
+	t.Helper()
+	onBase := make(map[string]ProjectVersion, len(all)) // "" for no base
+	for _, v := range all {
+		base := ""
+		if v.BaseVersionID != nil {
+			base = *v.BaseVersionID
+		}
+		if other, ok := onBase[base]; ok {
+			t.Fatalf("versions %s and %s have the same base %q: the chain forks", ShortID(other.ID), ShortID(v.ID), ShortID(base))
+		}
+		onBase[base] = v
+	}
+	out := make([]ProjectVersion, 0, len(all))
+	for v, ok := onBase[""]; ok; v, ok = onBase[v.ID] {
+		out = append(out, v)
+	}
+	if len(out) != len(all) {
+		t.Fatalf("only %d of %d versions are on the chain from the first version", len(out), len(all))
+	}
+	return out
+}
+
+// nth returns the project's n-th version in the order of the chain,
+// counting from 1.
 func (p *versionProbe) nth(t *testing.T, projectID uuid.UUID, n int) ProjectVersion {
 	t.Helper()
 	list := p.versionsOf(t, projectID)
@@ -359,6 +389,7 @@ type harness struct {
 	pixi        *fakePixi
 	versions    *versionProbe
 	projectsDir string // as configured (may contain symlinks on macOS)
+	dataDir     string // as configured (may contain symlinks on macOS)
 }
 
 func newHarness(t *testing.T, mods ...func(*Options)) *harness {
@@ -380,11 +411,13 @@ func newHarnessWithRunner(t *testing.T, ro jobs.Options, mods ...func(*Options))
 		pixi:        &fakePixi{},
 		versions:    newVersionProbe(t, db),
 		projectsDir: filepath.Join(t.TempDir(), "projects"),
+		dataDir:     filepath.Join(t.TempDir(), "data"),
 	}
 	opts := Options{
 		DB:          db,
 		Jobs:        h.runner,
 		Pixi:        h.pixi,
+		DataDir:     h.dataDir,
 		ProjectsDir: h.projectsDir,
 		Author:      "tester",
 	}

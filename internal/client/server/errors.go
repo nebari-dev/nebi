@@ -7,6 +7,7 @@ import (
 	"regexp"
 
 	"github.com/nebari-dev/nebi/internal/client/api"
+	"github.com/nebari-dev/nebi/internal/client/apiconv"
 )
 
 // Error is an error a handler returns with its status and code set, for
@@ -21,20 +22,9 @@ type Error struct {
 
 func (e *Error) Error() string { return e.Message }
 
-// errorMapping maps one typed error, matched with errors.Is, to an HTTP
-// status and a code.
-type errorMapping struct {
-	// Err is the error to match, usually an SDK sentinel such as
-	// local.ErrNameTaken. Required.
-	Err error
-	// Status is the HTTP status, 400 to 599. Required.
-	Status int
-	// Code is the stable code, in snake_case. Required.
-	Code string
-	// Details returns the details of a matched error, such as the job IDs
-	// of a *local.BusyError, found with errors.As. Optional.
-	Details func(err error) map[string]any
-}
+// errorMapping maps one typed error to an HTTP status and a code (see
+// apiconv.ErrorMapping).
+type errorMapping = apiconv.ErrorMapping
 
 // errorMap maps the errors handlers return to statuses and codes. It is
 // built once, from errorTable, and only read after that, so it needs no
@@ -68,17 +58,17 @@ func newErrorMap(mappings []errorMapping) errorMap {
 }
 
 // resolve returns the status and body for err. An *Error is used as it is;
-// otherwise the first registered mapping that matches err with errors.Is
-// gives the status and code, and the message is err's text. Any other
-// error is a 500 with a generic message, so internal detail does not leak;
-// the caller logs it.
+// otherwise the first registered mapping that matches err, with errors.Is
+// or its Match, gives the status and code, and the message is err's text.
+// Any other error is a 500 with a generic message, so internal detail does
+// not leak; the caller logs it.
 func (m errorMap) resolve(err error) (int, api.ErrorBody) {
 	var apiErr *Error
 	if errors.As(err, &apiErr) {
 		return apiErr.Status, api.ErrorBody{Code: apiErr.Code, Message: apiErr.Message, Details: nonNil(apiErr.Details)}
 	}
 	for _, mp := range m.mappings {
-		if !errors.Is(err, mp.Err) {
+		if !mp.Matches(err) {
 			continue
 		}
 		var details map[string]any

@@ -42,9 +42,10 @@ func digest(content string) string {
 }
 
 // beginInPlace records a pendingRestore for the working copy, which must
-// be a recorded version, and then writes the new pixi.toml and the base's
-// pixi.lock into the project directory. It returns the working copy it
-// replaced and the digest of the pixi.toml it wrote.
+// be a recorded version, and then writes the new pixi.toml and the
+// pixi.lock of the version it starts from into the project directory. It
+// returns the working copy it replaced and the digest of the pixi.toml it
+// wrote.
 func (s *Service) beginInPlace(ctx context.Context, j versionJob) (workingCopy, string, error) {
 	orig, err := readWorkingCopy(j.dir)
 	if err != nil {
@@ -62,7 +63,7 @@ func (s *Service) beginInPlace(ctx context.Context, j versionJob) (workingCopy, 
 	if err := s.db.WithContext(ctx).Create(&r).Error; err != nil {
 		return workingCopy{}, "", fmt.Errorf("recording the in-place solve: %w", err)
 	}
-	if err := writeVersionFiles(j.dir, j.manifest, j.base.Lock); err != nil {
+	if err := writeVersionFiles(j.dir, j.manifest, j.from.Lock); err != nil {
 		return workingCopy{}, "", errors.Join(err, s.finishInPlace(ctx, j.projectID, j.dir, written, orig))
 	}
 	return orig, written, nil

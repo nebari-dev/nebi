@@ -26,21 +26,19 @@ The [desktop app](/ui/) is another tool for managing Pixi workspaces on your loc
 
 Nebi can publish **project bundles** to any [OCI-compliant registry](/registry-setup/) such as GitHub Container Registry, Quay.io, or self-hosted registries. A bundle always contains `pixi.toml` and `pixi.lock`, and may also include other project files (READMEs, source code, data).
 
-- Publishing can be done from the CLI (`nebi publish`) or triggered from the desktop app or server
-- The desktop app and server UI include a registry browser for discovering and pulling published bundles
+- Publishing is done from a client: the CLI (`nebi publish`) or the desktop app. The server publishes nothing and holds no registry credentials
+- The desktop app includes a registry browser for discovering and importing published bundles
 
 Bundles are packed into an OCI Image Manifest with custom media types for the spec and for each asset layer. Each push creates a content-addressed tag (`sha-<hash>`) plus a `latest` tag and any user-specified tags.
 
 ## Nebi Server
 
-`nebi-server` is the team deployment of Nebi. It serves the REST API, bundled React frontend, and worker stack with full multi-user support.
+`nebi-server` is the team deployment of Nebi: the server clients push project versions to and pull them from. It is being reworked, and currently serves its HTTP API only, with no web UI.
 
 - **Authentication**: standard OIDC. Users sign in with your identity provider (for example Keycloak) and Nebi only validates the access tokens it issues; authentication can also be turned off entirely for trusted networks
-- **Role-based AC**: Apache Casbin-based access control with per-project permissions (read, write, admin) for users
-- **API**: Git-based HTTP server serving the REST API and the bundled React frontend
-- **Central database**: SQLite (default) or PostgreSQL for project tracking
-- **Background worker**: Background processor for async operations like project creation and package installation
-- **Job queue**: In-memory queue with an in-process worker that handles project creation and updates concurrently, keeping the API responsive.
+- **Roles**: each project has owners, and users and groups can be given Owner, Can edit or Can view on it; admins, from identity-provider groups, can do everything on every project
+- **API**: a REST API under `/api/v1`, described by the OpenAPI spec at `/api/v1/openapi.yaml`
+- **Central database**: SQLite (default) or PostgreSQL. The server stores files and compares IDs: it solves, installs and runs nothing, runs no background jobs and never sees a registry credential
 
 Learn more: [Nebi server setup](/server-setup/).
 

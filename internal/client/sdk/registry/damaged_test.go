@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/nebari-dev/nebi/internal/client/secrets"
 )
 
 // damagedSetup is a service over the encrypted file with three registries
@@ -17,7 +19,7 @@ import (
 type damagedSetup struct {
 	dir                   string
 	svc                   *Service
-	store                 SecretStore
+	store                 secrets.Store
 	damaged, moved, sound *RegistrySummary
 }
 
@@ -38,11 +40,11 @@ func newDamagedSetup(t *testing.T) *damagedSetup {
 
 // open returns a service and its store over the same database and the
 // encrypted file, opened with key.
-func (s *damagedSetup) open(t *testing.T, key string) (*Service, SecretStore) {
+func (s *damagedSetup) open(t *testing.T, key string) (*Service, secrets.Store) {
 	t.Helper()
-	store, err := OpenSecretStore(s.dir, key)
+	store, err := secrets.Open(s.dir, key)
 	if err != nil {
-		t.Fatalf("OpenSecretStore: %v", err)
+		t.Fatalf("secrets.Open: %v", err)
 	}
 	withStore := func(o *Options) { o.Secrets, o.NewRegistry = store, nil }
 	if s.svc != nil {
@@ -68,7 +70,7 @@ func (s *damagedSetup) damage(t *testing.T) {
 	file.Secrets[s.moved.ID.String()] = file.Secrets[s.sound.ID.String()]
 	writeSecretsFile(t, s.dir, file)
 	for _, r := range []*RegistrySummary{s.damaged, s.moved} {
-		if got, err := s.store.Get(r.ID); !errors.Is(err, ErrSecretStore) || got != "" {
+		if got, err := s.store.Get(secrets.RegistryKey(r.ID)); !errors.Is(err, secrets.ErrSecretStore) || got != "" {
 			t.Fatalf("the entry of %q is not damaged: %q, %v", r.Name, got, err)
 		}
 	}
@@ -99,7 +101,7 @@ func TestRemoveRegistryWithADamagedSecret(t *testing.T) {
 	if _, ok := file.Secrets[s.sound.ID.String()]; !ok || len(file.Secrets) != 1 {
 		t.Fatalf("the file holds %d entries, want only the sound registry's", len(file.Secrets))
 	}
-	if got, err := s.store.Get(s.sound.ID); err != nil || got != "secret-of-sound" {
+	if got, err := s.store.Get(secrets.RegistryKey(s.sound.ID)); err != nil || got != "secret-of-sound" {
 		t.Fatalf("the sound registry's secret: %q, %v", got, err)
 	}
 }
@@ -118,14 +120,14 @@ func TestUpdateRegistryOverADamagedSecret(t *testing.T) {
 			if !got.HasSecret || got.Name != r.Name+"-fixed" {
 				t.Fatalf("UpdateRegistry of %q returned %+v", r.Name, got)
 			}
-			if secret, err := s.store.Get(r.ID); err != nil || secret != "new-secret" {
+			if secret, err := s.store.Get(secrets.RegistryKey(r.ID)); err != nil || secret != "new-secret" {
 				t.Fatalf("the secret of %q after the update: %q, %v", r.Name, secret, err)
 			}
 			if read, err := s.svc.GetRegistry(ctx, r.ID); err != nil || !read.HasSecret || read.Name != r.Name+"-fixed" {
 				t.Fatalf("GetRegistry of %q after the update: %+v, %v", r.Name, read, err)
 			}
 		}
-		if got, err := s.store.Get(s.sound.ID); err != nil || got != "secret-of-sound" {
+		if got, err := s.store.Get(secrets.RegistryKey(s.sound.ID)); err != nil || got != "secret-of-sound" {
 			t.Fatalf("the sound registry's secret: %q, %v", got, err)
 		}
 	})
@@ -140,8 +142,8 @@ func TestUpdateRegistryOverADamagedSecret(t *testing.T) {
 			"clearing the secret": {ID: s.damaged.ID, Name: ptr("renamed"), Secret: ptr("")},
 			"nothing":             {ID: s.moved.ID},
 		} {
-			if _, err := s.svc.UpdateRegistry(ctx, req); !errors.Is(err, ErrSecretStore) {
-				t.Errorf("%s: UpdateRegistry: got %v, want ErrSecretStore", name, err)
+			if _, err := s.svc.UpdateRegistry(ctx, req); !errors.Is(err, secrets.ErrSecretStore) {
+				t.Errorf("%s: UpdateRegistry: got %v, want secrets.ErrSecretStore", name, err)
 			}
 		}
 		if !bytes.Equal(before, s.fileBytes(t)) {
@@ -179,8 +181,8 @@ func TestReadsWithADamagedSecret(t *testing.T) {
 		if err != nil || got.HasSecret {
 			t.Errorf("GetRegistry of %q: %+v, %v; want it shown without a secret", r.Name, got, err)
 		}
-		if err := s.svc.CheckRegistry(ctx, r.ID); !errors.Is(err, ErrSecretStore) {
-			t.Errorf("CheckRegistry of %q: got %v, want ErrSecretStore", r.Name, err)
+		if err := s.svc.CheckRegistry(ctx, r.ID); !errors.Is(err, secrets.ErrSecretStore) {
+			t.Errorf("CheckRegistry of %q: got %v, want secrets.ErrSecretStore", r.Name, err)
 		}
 	}
 }
@@ -198,21 +200,21 @@ func TestAWrongKeyStillBlocksRemoveAndUpdate(t *testing.T) {
 		ctx := context.Background()
 
 		for _, r := range []*RegistrySummary{s.damaged, s.moved, s.sound} {
-			if err := wrong.RemoveRegistry(ctx, r.ID); !errors.Is(err, ErrSecretKey) {
-				t.Errorf("damaged %v: RemoveRegistry of %q: got %v, want ErrSecretKey", alsoDamaged, r.Name, err)
+			if err := wrong.RemoveRegistry(ctx, r.ID); !errors.Is(err, secrets.ErrSecretKey) {
+				t.Errorf("damaged %v: RemoveRegistry of %q: got %v, want secrets.ErrSecretKey", alsoDamaged, r.Name, err)
 			}
-			if _, err := wrong.UpdateRegistry(ctx, UpdateRegistryRequest{ID: r.ID, Secret: ptr("new-secret")}); !errors.Is(err, ErrSecretKey) {
-				t.Errorf("damaged %v: UpdateRegistry of %q with a new secret: got %v, want ErrSecretKey", alsoDamaged, r.Name, err)
+			if _, err := wrong.UpdateRegistry(ctx, UpdateRegistryRequest{ID: r.ID, Secret: ptr("new-secret")}); !errors.Is(err, secrets.ErrSecretKey) {
+				t.Errorf("damaged %v: UpdateRegistry of %q with a new secret: got %v, want secrets.ErrSecretKey", alsoDamaged, r.Name, err)
 			}
-			if _, err := wrong.UpdateRegistry(ctx, UpdateRegistryRequest{ID: r.ID, Name: ptr("renamed")}); !errors.Is(err, ErrSecretKey) {
-				t.Errorf("damaged %v: UpdateRegistry of %q: got %v, want ErrSecretKey", alsoDamaged, r.Name, err)
+			if _, err := wrong.UpdateRegistry(ctx, UpdateRegistryRequest{ID: r.ID, Name: ptr("renamed")}); !errors.Is(err, secrets.ErrSecretKey) {
+				t.Errorf("damaged %v: UpdateRegistry of %q: got %v, want secrets.ErrSecretKey", alsoDamaged, r.Name, err)
 			}
-			if _, err := wrong.GetRegistry(ctx, r.ID); !errors.Is(err, ErrSecretKey) {
-				t.Errorf("damaged %v: GetRegistry of %q: got %v, want ErrSecretKey", alsoDamaged, r.Name, err)
+			if _, err := wrong.GetRegistry(ctx, r.ID); !errors.Is(err, secrets.ErrSecretKey) {
+				t.Errorf("damaged %v: GetRegistry of %q: got %v, want secrets.ErrSecretKey", alsoDamaged, r.Name, err)
 			}
 		}
-		if _, err := wrong.ListRegistries(ctx); !errors.Is(err, ErrSecretKey) {
-			t.Errorf("damaged %v: ListRegistries: got %v, want ErrSecretKey", alsoDamaged, err)
+		if _, err := wrong.ListRegistries(ctx); !errors.Is(err, secrets.ErrSecretKey) {
+			t.Errorf("damaged %v: ListRegistries: got %v, want secrets.ErrSecretKey", alsoDamaged, err)
 		}
 		if !bytes.Equal(before, s.fileBytes(t)) {
 			t.Fatalf("damaged %v: a service with another key changed the secrets file", alsoDamaged)
@@ -230,33 +232,33 @@ func TestADamagedFileStillBlocksRemoveAndUpdate(t *testing.T) {
 	s := newDamagedSetup(t)
 	writeRawSecretsFile(t, s.dir, []byte("not a secrets file"))
 	ctx := context.Background()
-	if err := s.svc.RemoveRegistry(ctx, s.sound.ID); !errors.Is(err, ErrSecretStore) {
-		t.Errorf("RemoveRegistry: got %v, want ErrSecretStore", err)
+	if err := s.svc.RemoveRegistry(ctx, s.sound.ID); !errors.Is(err, secrets.ErrSecretStore) {
+		t.Errorf("RemoveRegistry: got %v, want secrets.ErrSecretStore", err)
 	}
-	if _, err := s.svc.UpdateRegistry(ctx, UpdateRegistryRequest{ID: s.sound.ID, Secret: ptr("new-secret")}); !errors.Is(err, ErrSecretStore) {
-		t.Errorf("UpdateRegistry with a new secret: got %v, want ErrSecretStore", err)
+	if _, err := s.svc.UpdateRegistry(ctx, UpdateRegistryRequest{ID: s.sound.ID, Secret: ptr("new-secret")}); !errors.Is(err, secrets.ErrSecretStore) {
+		t.Errorf("UpdateRegistry with a new secret: got %v, want secrets.ErrSecretStore", err)
 	}
-	if _, err := s.svc.ListRegistries(ctx); !errors.Is(err, ErrSecretStore) {
-		t.Errorf("ListRegistries: got %v, want ErrSecretStore", err)
+	if _, err := s.svc.ListRegistries(ctx); !errors.Is(err, secrets.ErrSecretStore) {
+		t.Errorf("ListRegistries: got %v, want secrets.ErrSecretStore", err)
 	}
 	if got := s.fileBytes(t); string(got) != "not a secrets file" {
 		t.Fatal("the damaged file was written over")
 	}
 
 	// A store that fails for another reason, here one that is broken.
-	svc, secrets, _ := newTestService(t)
+	svc, secretStore, _ := newTestService(t)
 	r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: "ghcr.io", Secret: "old"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	secrets.getErr = fmt.Errorf("%w: detail", ErrSecretStore)
-	if err := svc.RemoveRegistry(ctx, r.ID); !errors.Is(err, ErrSecretStore) {
-		t.Errorf("RemoveRegistry with a failing store: got %v, want ErrSecretStore", err)
+	secretStore.FailGet(fmt.Errorf("%w: detail", secrets.ErrSecretStore))
+	if err := svc.RemoveRegistry(ctx, r.ID); !errors.Is(err, secrets.ErrSecretStore) {
+		t.Errorf("RemoveRegistry with a failing store: got %v, want secrets.ErrSecretStore", err)
 	}
-	if _, err := svc.UpdateRegistry(ctx, UpdateRegistryRequest{ID: r.ID, Secret: ptr("new")}); !errors.Is(err, ErrSecretStore) {
-		t.Errorf("UpdateRegistry with a failing store: got %v, want ErrSecretStore", err)
+	if _, err := svc.UpdateRegistry(ctx, UpdateRegistryRequest{ID: r.ID, Secret: ptr("new")}); !errors.Is(err, secrets.ErrSecretStore) {
+		t.Errorf("UpdateRegistry with a failing store: got %v, want secrets.ErrSecretStore", err)
 	}
-	if got, _ := secrets.stored(r.ID); got != "old" {
+	if got, _ := secretStore.Stored(secrets.RegistryKey(r.ID)); got != "old" {
 		t.Fatalf("a failing store's secret was replaced: %q", got)
 	}
 }
@@ -264,18 +266,18 @@ func TestADamagedFileStillBlocksRemoveAndUpdate(t *testing.T) {
 // When the row cannot be written after a new secret replaced a damaged
 // one, the new secret is not kept: the damaged one cannot be put back.
 func TestFailedUpdateOverADamagedSecretKeepsNoSecret(t *testing.T) {
-	svc, secrets, pool := newCommitFailingService(t)
+	svc, secretStore, pool := newCommitFailingService(t)
 	ctx := context.Background()
 	r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: "ghcr.io", Secret: "old"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	secrets.getErr = fmt.Errorf("%w: damaged (%w)", ErrSecretStore, errSecretUnreadable)
+	secretStore.FailGet(fmt.Errorf("%w: damaged (%w)", secrets.ErrSecretStore, secrets.ErrSecretUnreadable))
 	pool.fail.Store(true)
 	if _, err := svc.UpdateRegistry(ctx, UpdateRegistryRequest{ID: r.ID, Secret: ptr("new")}); !errors.Is(err, errCommit) {
 		t.Fatalf("UpdateRegistry: got %v, want the commit error", err)
 	}
-	if got, ok := secrets.stored(r.ID); ok {
+	if got, ok := secretStore.Stored(secrets.RegistryKey(r.ID)); ok {
 		t.Fatalf("a failed update left the secret %q", got)
 	}
 	if err := svc.RemoveRegistry(ctx, uuid.New()); !errors.Is(err, ErrNotFound) {

@@ -39,34 +39,31 @@ func checkForbidden(t *testing.T, what string, deps, forbidden []string) {
 
 // serviceFiles are the files of this package that are not part of an
 // implementation, and may reach the database, sdk/local and the job runner:
-// the service (#717, #718, #719) keeps its database models in this package. Its secret stores do not use the
-// database, but name registries by uuid.UUID, a package that depends on
-// database/sql/driver.
+// the service (#717, #718, #719) keeps its database models in this package.
+// Its secrets are kept by internal/client/secrets.
 var serviceFiles = map[string]bool{
-	"browse.go":               true,
-	"errors.go":               true,
-	"import.go":               true,
-	"publication.go":          true,
-	"publish.go":              true,
-	"record.go":               true,
-	"secrets.go":              true,
-	"secrets_file.go":         true,
-	"secrets_lazy.go":         true,
-	"secrets_lock_unix.go":    true,
-	"secrets_lock_windows.go": true,
-	"service.go":              true,
-	"unpublish.go":            true,
+	"browse.go":      true,
+	"errors.go":      true,
+	"import.go":      true,
+	"publication.go": true,
+	"publish.go":     true,
+	"record.go":      true,
+	"service.go":     true,
+	"unpublish.go":   true,
 }
 
 // TestImports checks the package boundary from #724: sdk/registry does not
 // use the old stack's packages, and neither implementation reaches the
 // database, sdk/local or the job runner. An implementation holds no policy
-// and no state.
+// and no state. It does not import sdk/server either: the two SDKs share
+// the secret store through internal/client/secrets
+// (https://github.com/nebari-dev/nebi/issues/734).
 func TestImports(t *testing.T) {
 	checkForbidden(t, "sdk/registry", goListDeps(t, "github.com/nebari-dev/nebi/internal/client/sdk/registry"), []string{
 		"github.com/nebari-dev/nebi/internal/oci",
 		"github.com/nebari-dev/nebi/internal/store",
 		"github.com/nebari-dev/nebi/internal/models",
+		"github.com/nebari-dev/nebi/internal/client/sdk/server",
 	})
 
 	// Every file but the tests and serviceFiles, so a new implementation,

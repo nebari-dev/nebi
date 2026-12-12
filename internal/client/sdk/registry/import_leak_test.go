@@ -38,7 +38,7 @@ func TestImportSecretNeverLeaks(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(prevSlog) })
 
 	dbPath := filepath.Join(t.TempDir(), "nebi.db")
-	db, err := gorm.Open(sqlite.Open(dbPath+"?_pragma=busy_timeout(10000)&_pragma=foreign_keys(ON)"), &gorm.Config{
+	db, err := gorm.Open(sqlite.Open(dbPath+"?_pragma=busy_timeout(10000)&_pragma=foreign_keys(ON)&_txlock=immediate"), &gorm.Config{
 		Logger: logger.New(log.New(&logs, "", 0), logger.Config{LogLevel: logger.Info}),
 	})
 	if err != nil {

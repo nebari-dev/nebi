@@ -148,6 +148,19 @@ func (s *Server) DenyDevice(userCode string) error {
 	return nil
 }
 
+// ExpireDevice makes the pending device authorization for userCode
+// expire: the next poll for it gets expired_token, as when its code
+// outlives expires_in.
+func (s *Server) ExpireDevice(userCode string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.devices[userCode]; !ok {
+		return fmt.Errorf("unknown user code %q", userCode)
+	}
+	delete(s.devices, userCode)
+	return nil
+}
+
 func (s *Server) serveDiscovery(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"issuer":                                s.URL,
@@ -195,8 +208,14 @@ func (s *Server) serveToken(w http.ResponseWriter, r *http.Request) {
 		if len(userCode) > len("device-") {
 			userCode = userCode[len("device-"):]
 		}
+		// The grant is copied under the lock: ApproveDevice and DenyDevice
+		// write to it while a client polls.
 		s.mu.Lock()
-		g, ok := s.devices[userCode]
+		var g deviceGrant
+		p, ok := s.devices[userCode]
+		if ok {
+			g = *p
+		}
 		s.mu.Unlock()
 		switch {
 		case !ok:

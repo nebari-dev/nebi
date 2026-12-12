@@ -1,4 +1,4 @@
-.PHONY: help build build-frontend prepare-frontend-embed build-cli build-server build-web build-backend run swagger migrate test clean install-tools dev build-docker-pixi build-docker test-pixi build-all build-platforms build-desktop
+.PHONY: help build build-frontend prepare-frontend-embed build-cli build-server build-web build-backend run swagger test clean install-tools dev dev-server build-docker-pixi build-docker test-pixi build-all build-platforms build-desktop
 
 # Variables
 include .github/tool-versions.env
@@ -7,25 +7,14 @@ CLI_BINARY=nebi
 SERVER_BINARY=nebi-server
 WEB_BINARY=nebi-web
 FRONTEND_DIR=frontend
-FRONTEND_APP?=server
-# Each frontend needs the backend entry point with the same runtime mode.
-ifeq ($(FRONTEND_APP),server)
-DEV_BACKEND=nebi-server
-DEV_BACKEND_URL=http://localhost:8460
-DEV_API_DOCS=http://localhost:8460/docs
-else ifeq ($(FRONTEND_APP),client)
-DEV_BACKEND=nebi-web
-# nebi-web listens on 127.0.0.1 only; the Vite proxy adds its session token.
-DEV_BACKEND_URL=http://127.0.0.1:8460
-DEV_API_DOCS=
-else
-$(error FRONTEND_APP must be server or client)
-endif
 BUILD_DIR=bin
 VERSION=$(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
 COMMIT=$(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 LDFLAGS=-ldflags "-s -w -X main.Version=$(VERSION) -X main.Commit=$(COMMIT)"
 BUILDFLAGS=-trimpath
+# Runs the pinned oapi-codegen whatever is on PATH: the version is written
+# into the generated files, so another version would make them stale.
+OAPI_CODEGEN=go run github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@$(OAPI_CODEGEN_VERSION)
 
 help: ## Show this help message
 	@echo 'Usage: make [target]'
@@ -33,22 +22,25 @@ help: ## Show this help message
 	@echo 'Available targets:'
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}'
 
-install-tools: ## Install development tools (swag, air, golangci-lint)
+install-tools: ## Install development tools (swag, oapi-codegen, air, golangci-lint)
 	@echo "Installing swag..."
 	@go install github.com/swaggo/swag/cmd/swag@$(SWAG_VERSION)
+	@echo "Installing oapi-codegen..."
+	@go install github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@$(OAPI_CODEGEN_VERSION)
 	@echo "Installing air..."
 	@go install github.com/air-verse/air@$(AIR_VERSION)
 	@echo "Installing golangci-lint $(GOLANGCI_LINT_VERSION)..."
 	@curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b "$$(go env GOPATH)/bin" $(GOLANGCI_LINT_VERSION)
 	@echo "Tools installed successfully"
 
-swagger: ## Generate Swagger documentation (team server API and client API)
-	@echo "Generating Swagger docs..."
+swagger: ## Generate the client API's OpenAPI spec and the code generated from the server API spec
+	@echo "Generating the client API spec..."
 	@PATH="$$PATH:$$(go env GOPATH)/bin"; command -v swag >/dev/null 2>&1 || { echo "swag not found, installing..."; go install github.com/swaggo/swag/cmd/swag@$(SWAG_VERSION); }
-	@PATH="$$PATH:$$(go env GOPATH)/bin" swag init -g main.go -d cmd/nebi-server,internal/api,internal/service,internal/models,internal/limits,internal/metrics,internal/auth -o internal/swagger --packageName swagger --exclude output,cross-platform-example
-	@echo "Swagger docs generated at /internal/swagger"
 	@PATH="$$PATH:$$(go env GOPATH)/bin" swag init -g api.go -d internal/client/api,internal/client/server -o internal/client/api/openapi --packageName openapi --instanceName clientapi --exclude internal/client/api/openapi
 	@echo "Client API OpenAPI spec generated at /internal/client/api/openapi"
+	@$(OAPI_CODEGEN) -config internal/server/api/apigen/oapi-codegen.yaml internal/server/api/openapi.yaml
+	@$(OAPI_CODEGEN) -config internal/client/sdk/server/serverapi/oapi-codegen.yaml internal/server/api/openapi.yaml
+	@echo "Server API code generated at /internal/server/api/apigen and /internal/client/sdk/server/serverapi"
 
 build-frontend: ## Build frontend and copy to internal/frontend/dist
 	@echo "Building frontend..."
@@ -61,7 +53,7 @@ build-cli: ## Build CLI client binary
 	@go build $(BUILDFLAGS) $(LDFLAGS) -o $(BUILD_DIR)/$(CLI_BINARY) ./cmd/nebi-cli
 	@echo "Build complete: $(BUILD_DIR)/$(CLI_BINARY)"
 
-build-server: build-frontend swagger ## Build team server binary
+build-server: swagger ## Build team server binary (it serves no UI)
 	@echo "Building $(SERVER_BINARY)..."
 	@mkdir -p $(BUILD_DIR)
 	@go build $(BUILDFLAGS) $(LDFLAGS) -o $(BUILD_DIR)/$(SERVER_BINARY) ./cmd/nebi-server
@@ -91,7 +83,10 @@ prepare-frontend-embed: ## Prepare empty frontend assets for dev and Go analysis
 	@mkdir -p internal/frontend/dist/client internal/frontend/dist/server
 	@touch internal/frontend/dist/client/index.html internal/frontend/dist/server/index.html
 
-dev: prepare-frontend-embed swagger ## Run with hot reload (frontend + backend)
+# make dev runs the client: its UI from Vite and nebi-web, which listens on
+# 127.0.0.1 only; the Vite proxy adds its session token. The team server
+# serves no UI until the server UI issue lands, so it has make dev-server.
+dev: prepare-frontend-embed swagger ## Run the client UI and nebi-web with hot reload
 	@echo "Starting nebi in development mode with hot reload..."
 	@if [ ! -d "frontend/node_modules" ]; then \
 		echo "Frontend dependencies not found. Installing..."; \
@@ -105,19 +100,22 @@ dev: prepare-frontend-embed swagger ## Run with hot reload (frontend + backend)
 	fi
 	@echo "🚀 Starting services..."
 	@echo "  Frontend: http://localhost:8461"
-	@echo "  Backend:  $(DEV_BACKEND_URL)"
-	@if [ -n "$(DEV_API_DOCS)" ]; then echo "  API Docs: $(DEV_API_DOCS)"; fi
+	@echo "  Backend:  http://127.0.0.1:8460"
 	@echo ""
 	@echo "Press Ctrl+C to stop all services"
 	@echo ""
 	@command -v air >/dev/null 2>&1 || { echo "air not found, installing..."; go install github.com/air-verse/air@$(AIR_VERSION); }
-# .air.toml always builds and runs nebi-server. Override both settings so the
-# client frontend uses nebi-web, while preserving Swagger generation on rebuild.
-	@bash -c 'export PATH="$$PATH:$$(go env GOPATH)/bin"; set -a; [ -f .env ] && source .env; set +a; trap "kill 0" EXIT; (cd frontend && npm run dev:$(FRONTEND_APP)) & air --build.cmd "make swagger && go build -o ./tmp/$(DEV_BACKEND) ./cmd/$(DEV_BACKEND)" --build.bin "./tmp/$(DEV_BACKEND)"'
+# .air.toml builds and runs nebi-server. Override both settings so this
+# runs nebi-web, while keeping the code generation on rebuild.
+	@bash -c 'export PATH="$$PATH:$$(go env GOPATH)/bin"; set -a; [ -f .env ] && source .env; set +a; trap "kill 0" EXIT; (cd frontend && npm run dev:client) & air --build.cmd "make swagger && go build -o ./tmp/nebi-web ./cmd/nebi-web" --build.bin "./tmp/nebi-web"'
 
-migrate: ## Run database migrations
-	@echo "Running migrations..."
-	@go run ./cmd/nebi-server
+# The team server's API, with no UI, from config.yaml (auth.type none).
+dev-server: swagger ## Run the team server's API with hot reload
+	@echo "Starting nebi-server with hot reload..."
+	@echo "  API: http://localhost:8460/api/v1 (spec at /api/v1/openapi.yaml)"
+	@echo ""
+	@command -v air >/dev/null 2>&1 || { echo "air not found, installing..."; go install github.com/air-verse/air@$(AIR_VERSION); }
+	@bash -c 'export PATH="$$PATH:$$(go env GOPATH)/bin"; set -a; [ -f .env ] && source .env; set +a; air'
 
 test: ## Run tests (unit + e2e)
 	@echo "Running tests..."
@@ -126,7 +124,6 @@ test: ## Run tests (unit + e2e)
 clean: ## Clean build artifacts
 	@echo "Cleaning..."
 	@rm -rf bin/
-	@rm -rf internal/swagger/
 	@rm -rf internal/frontend/dist
 	@rm -rf $(FRONTEND_DIR)/dist
 	@rm -f nebi.db

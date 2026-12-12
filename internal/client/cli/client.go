@@ -1,7 +1,8 @@
-// Package cli holds the client CLI: the nebi command and its project and
-// registry commands, Wait, which follows a job to its end in this process's runner
-// or behind an owner's client API (issue #681), and Client, the small
-// client of the job, project and registry endpoints the commands need.
+// Package cli holds the client CLI: the nebi command and its project,
+// registry and server commands, Wait, which follows a job to its end in
+// this process's runner or behind an owner's client API (issue #681), and
+// Client, the small client of the job, project, registry and server
+// endpoints the commands need.
 //
 // The package reads the client API's contract from internal/client/api. It
 // must not import the API's server (internal/client/server), the
@@ -25,10 +26,13 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/nebari-dev/nebi/internal/artifact"
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
+	sdkserver "github.com/nebari-dev/nebi/internal/client/sdk/server"
+	"github.com/nebari-dev/nebi/internal/client/secrets"
 )
 
 // Client calls the job endpoints of an owner's client API.
@@ -64,18 +68,20 @@ type APIError struct {
 
 func (e *APIError) Error() string { return e.Message }
 
-// codeErrors maps the codes of the job, project and registry errors to the
-// runner and SDK errors the server's error table maps to them. A code that
-// several SDKs share, such as not_found, matches each of their errors: the
-// command that got it knows which resource it asked for. It holds the
-// codes of the routes Client calls: a route added to Client adds its codes
-// here.
+// codeErrors maps the codes of the job, project, registry and server
+// connection errors to the runner and SDK errors the server's error table
+// maps to them. A code that several SDKs share, such as not_found, matches
+// each of their errors: the command that got it knows which resource it
+// asked for. It holds the codes of the routes Client calls: a route added
+// to Client adds its codes here. server_error names no typed error:
+// APIError.As gives its *sdkserver.ServerError.
 var codeErrors = map[string][]error{
 	api.CodeUnknownJob:               {jobs.ErrUnknownJob},
-	api.CodeNotFound:                 {local.ErrNotFound, registry.ErrNotFound},
+	api.CodeNotCancellable:           {jobs.ErrNotCancellable},
+	api.CodeNotFound:                 {local.ErrNotFound, registry.ErrNotFound, sdkserver.ErrLinkNotFound},
 	api.CodeInvalidName:              {local.ErrInvalidName},
 	api.CodeNoPlatform:               {local.ErrNoPlatform},
-	api.CodeInvalidManifest:          {local.ErrInvalidManifest},
+	api.CodeInvalidManifest:          {local.ErrInvalidManifest, artifact.ErrInvalid},
 	api.CodeInvalidTag:               {local.ErrInvalidTag},
 	api.CodeInvalidPath:              {local.ErrInvalidPath},
 	api.CodeNameTaken:                {local.ErrNameTaken, registry.ErrNameTaken},
@@ -83,10 +89,21 @@ var codeErrors = map[string][]error{
 	api.CodePathNotEmpty:             {local.ErrPathNotEmpty},
 	api.CodeProtectedPath:            {local.ErrProtectedPath},
 	api.CodeProjectBusy:              {local.ErrProjectBusy},
+	api.CodeNoVersions:               {local.ErrNoVersions},
+	api.CodeWorkingCopyModified:      {local.ErrWorkingCopyModified},
+	api.CodeWorkingCopyMissing:       {local.ErrWorkingCopyMissing},
+	api.CodeNotInstalled:             {local.ErrNotInstalled},
+	api.CodeOlderBase:                {local.ErrOlderBase},
+	api.CodeTagExists:                {local.ErrTagExists},
+	api.CodeLockStale:                {local.ErrLockStale},
+	api.CodeLockCheckFailed:          {local.ErrLockCheckFailed},
+	api.CodeWorkingCopyChanged:       {local.ErrWorkingCopyChanged},
+	api.CodeProjectRetired:           {jobs.ErrProjectRetired},
+	api.CodeRunnerClosed:             {jobs.ErrClosed},
 	api.CodeInvalidRegistry:          {registry.ErrInvalidRegistry},
-	api.CodeSecretStoreUnavailable:   {registry.ErrSecretStore},
-	api.CodeSecretStoreNotConfigured: {registry.ErrNoSecretStore},
-	api.CodeSecretKeyInvalid:         {registry.ErrSecretKey},
+	api.CodeSecretStoreUnavailable:   {secrets.ErrSecretStore},
+	api.CodeSecretStoreNotConfigured: {secrets.ErrNoSecretStore},
+	api.CodeSecretKeyInvalid:         {secrets.ErrSecretKey},
 	api.CodeRegistryAuthFailed:       {registry.ErrAuthFailed},
 	api.CodeRegistryUnreachable:      {registry.ErrUnreachable},
 	api.CodeInvalidReference:         {registry.ErrInvalidReference},
@@ -98,6 +115,9 @@ var codeErrors = map[string][]error{
 	api.CodeNotPublished:             {registry.ErrNotPublished},
 	api.CodeRegistryRemoved:          {registry.ErrRegistryRemoved},
 	api.CodeUnpublishUnsupported:     {registry.ErrUnpublishUnsupported},
+	api.CodeInvalidLock:              {artifact.ErrInvalidLock},
+	api.CodeUnsupportedLockVersion:   {artifact.ErrUnsupportedLockVersion},
+	api.CodeFilesNotFetched:          {sdkserver.ErrFilesNotFetched},
 
 	api.CodeAmbiguousRegistry: {registry.ErrAmbiguousRegistry},
 	api.CodeReferenceNotFound: {registry.ErrReferenceNotFound},
@@ -106,11 +126,69 @@ var codeErrors = map[string][]error{
 	api.CodeBundleTooLarge:    {registry.ErrBundleTooLarge},
 	api.CodeBundleCorrupt:     {registry.ErrBundleCorrupt},
 	api.CodeBrowseUnsupported: {registry.ErrBrowseUnsupported},
+
+	api.CodeNotConnected:           {sdkserver.ErrNotConnected},
+	api.CodeInvalidServerURL:       {sdkserver.ErrInvalidURL},
+	api.CodeServerUnreachable:      {sdkserver.ErrUnreachable},
+	api.CodeUnsupportedServer:      {sdkserver.ErrUnsupportedServer},
+	api.CodeServerAuthRequired:     {sdkserver.ErrAuthRequired},
+	api.CodeServerAuthNotSupported: {sdkserver.ErrAuthNotSupported},
+	api.CodeServerAuthFailed:       {sdkserver.ErrAuthFailed},
+	api.CodeServerAuthExpired:      {sdkserver.ErrAuthExpired},
+	api.CodeSignInNotFound:         {sdkserver.ErrSignInNotFound},
+	api.CodeSignInDenied:           {sdkserver.ErrSignInDenied},
+	api.CodeSignInExpired:          {sdkserver.ErrSignInExpired},
+	api.CodeSignInApproved:         {sdkserver.ErrSignInApproved},
+
+	// Syncing a project with the server, and deleting a version: the
+	// routes of syncs_client.go, and the codes of their failed jobs.
+	api.CodeNotLinked:         {sdkserver.ErrNotLinked},
+	api.CodeNotLatest:         {sdkserver.ErrNotLatest},
+	api.CodeDiverged:          {sdkserver.ErrDiverged},
+	api.CodeTagConflict:       {sdkserver.ErrTagConflict},
+	api.CodeNothingToPush:     {sdkserver.ErrNothingToPush},
+	api.CodeNothingToRebase:   {sdkserver.ErrNothingToRebase},
+	api.CodeVersionInstalled:  {local.ErrVersionInstalled},
+	api.CodeVersionRejected:   {sdkserver.ErrVersionRejected, local.ErrVersionIDMismatch},
+	api.CodeServerNameTaken:   {sdkserver.ErrServerNameTaken},
+	api.CodeServerProjectGone: {sdkserver.ErrServerProjectGone},
+	api.CodeServerDenied:      {sdkserver.ErrForbidden},
+	api.CodeVersionServerOnly: {sdkserver.ErrVersionServerOnly},
+	api.CodeConcurrentChange:  {sdkserver.ErrConcurrentChange, local.ErrTagChanged, local.ErrBaseNotLatest, local.ErrRebaseMismatch},
+	api.CodeVersionOnServer:   {local.ErrVersionOnServer},
+	api.CodeVersionPublished:  {local.ErrVersionPublished},
+	api.CodeVersionNotHead:    {local.ErrVersionNotHead},
+	api.CodeOnlyVersion:       {local.ErrOnlyVersion},
+	// The server project list, the import from a server and the server
+	// links (https://github.com/nebari-dev/nebi/issues/734).
+	api.CodeServerProjectNotFound: {sdkserver.ErrServerProjectNotFound},
 }
 
 // Is reports whether target is a runner or SDK error for e's code.
 func (e *APIError) Is(target error) bool {
 	return slices.Contains(codeErrors[e.Code], target)
+}
+
+// As sets target, a **sdkserver.ServerError, to the server's answer that
+// the details of server_error and unsupported_server name, so a caller
+// finds it with errors.As on either path. It reports false for any other
+// target, and when the details name no answer.
+func (e *APIError) As(target any) bool {
+	t, ok := target.(**sdkserver.ServerError)
+	if !ok || (e.Code != api.CodeServerError && e.Code != api.CodeUnsupportedServer) {
+		return false
+	}
+
+	host, okHost := e.Details["host"].(string)
+	status, okStatus := e.Details["status"].(float64)
+	code, _ := e.Details["server_code"].(string)
+	if !okHost || !okStatus {
+		return false
+	}
+
+	*t = &sdkserver.ServerError{Host: host, Status: int(status), Code: code}
+
+	return true
 }
 
 func (c *Client) do(ctx context.Context, method, path string, header http.Header, body io.Reader) (*http.Response, error) {

@@ -30,7 +30,7 @@ func TestInPlaceSolveKeepsEditsMadeDuringTheLock(t *testing.T) {
 	h.pixi.lockGate, h.pixi.lockStarted = gate, started
 	h.pixi.mu.Unlock()
 
-	res, err := h.svc.CreateVersion(context.Background(), CreateVersionRequest{ProjectID: p.ID, BaseVersionID: h.versions.versionsOf(t, p.ID)[0].ID, Manifest: pathDepManifest})
+	res, err := h.svc.CreateVersion(context.Background(), CreateVersionRequest{ProjectID: p.ID, FromVersionID: h.versions.versionsOf(t, p.ID)[0].ID, Manifest: new(pathDepManifest)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,12 +91,12 @@ func TestFileWritesKeepSymlinksAndPermissions(t *testing.T) {
 	}
 
 	// An in-place solve puts the files back through the link.
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, BaseVersionID: v1.ID, Manifest: pathDepManifest})
+	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Manifest: new(pathDepManifest)})
 	check(v1.Manifest)
 
 	// An install writes through the link.
 	v2 := h.versions.versionsOf(t, p.ID)[1]
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, BaseVersionID: v2.ID, Install: true})
+	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v2.ID, Install: true})
 	check(v2.Manifest)
 }
 
@@ -106,7 +106,7 @@ func TestRecoverInPlaceSolvesAfterCrash(t *testing.T) {
 		t.Run(map[bool]string{false: "put back", true: "edited since"}[edited], func(t *testing.T) {
 			h := newHarness(t)
 			p, v1 := h.newProject("crashed", true)
-			j := versionJob{projectID: p.ID, dir: p.Path, base: &v1, manifest: pathDepManifest}
+			j := versionJob{projectID: p.ID, dir: p.Path, from: &v1, manifest: pathDepManifest}
 			if _, _, err := h.svc.beginInPlace(ctx, j); err != nil {
 				t.Fatal(err)
 			}
@@ -144,7 +144,7 @@ func TestDeleteProjectDropsInPlaceRecord(t *testing.T) {
 	ctx := context.Background()
 	h := newHarness(t)
 	p, v1 := h.newProject("crashed-then-deleted", true)
-	if _, _, err := h.svc.beginInPlace(ctx, versionJob{projectID: p.ID, dir: p.Path, base: &v1, manifest: pathDepManifest}); err != nil {
+	if _, _, err := h.svc.beginInPlace(ctx, versionJob{projectID: p.ID, dir: p.Path, from: &v1, manifest: pathDepManifest}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.svc.DeleteProject(ctx, p.ID, DeleteProjectOptions{}); err != nil {

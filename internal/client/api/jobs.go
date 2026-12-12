@@ -1,6 +1,9 @@
 package api
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // Codes of the job errors.
 const (
@@ -11,6 +14,13 @@ const (
 	// CodeNotCancellable: the job is a file removal, which cannot stop part
 	// way. Details carry job_id and type.
 	CodeNotCancellable = "not_cancellable"
+	// CodeProjectRetired: the route would start a job for a project that
+	// no longer accepts jobs, because it is being deleted.
+	CodeProjectRetired = "project_retired"
+	// CodeRunnerClosed: the route would start a job, and the serving
+	// process's job runner is closed, because the process is shutting
+	// down. A 503.
+	CodeRunnerClosed = "runner_closed"
 )
 
 // Job is a background job: the payload of every job route, and of the
@@ -22,17 +32,31 @@ type Job struct {
 	// ProjectName is the project's name, when the project still exists.
 	ProjectName string `json:"project_name,omitempty" example:"data-science"`
 	// Type is what the job does.
-	Type string `json:"type" enums:"create,create_version,install,uninstall,delete_files,publish,unpublish,registry_import" example:"install"`
+	Type string `json:"type" enums:"create,create_version,install,uninstall,delete_files,publish,unpublish,registry_import,server_import,push,pull,rebase,reset_to_server" example:"install"`
 	// Status is where the job is in its life cycle.
 	Status string `json:"status" enums:"pending,running,completed,failed,cancelled" example:"running"`
 	// Stage is the last step the job reported, such as "lock" or "install".
 	Stage string `json:"stage,omitempty" example:"install"`
 	// Error is why a failed job failed.
 	Error string `json:"error,omitempty" example:""`
+	// ErrorCode is the code of a failed job's error, the one a request that
+	// failed the same way answers, such as not_latest. Absent when the job
+	// did not fail or its error has no code.
+	ErrorCode string `json:"error_code,omitempty" example:"not_latest"`
+	// ErrorDetails are the details that go with ErrorCode, the same as in an
+	// error response: for not_latest the missing versions. Absent when
+	// there are none.
+	ErrorDetails map[string]any `json:"error_details,omitempty"`
 	// VersionID is the ID of the project version the job recorded, once it
 	// has: the version's hash, 64 lowercase hex characters.
-	VersionID string    `json:"version_id,omitempty" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
-	CreatedAt time.Time `json:"created_at" example:"2026-11-30T10:00:00Z"`
+	VersionID string `json:"version_id,omitempty" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
+	// Result is what the job reported it did, once it has: for a rebase, a
+	// list of RebasedVersion, each moved version's old and new ID, oldest
+	// first; for a push that completed, a PushResult; for a reset to the
+	// server that completed, {"deleted": [IDs], "pulled": n}. Absent for
+	// other job types.
+	Result    json.RawMessage `json:"result,omitempty" swaggertype:"array,object"`
+	CreatedAt time.Time       `json:"created_at" example:"2026-11-30T10:00:00Z"`
 	// StartedAt is absent until the job starts, and for a job cancelled
 	// while pending.
 	StartedAt *time.Time `json:"started_at,omitempty" example:"2026-11-30T10:00:01Z"`

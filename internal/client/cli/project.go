@@ -42,7 +42,11 @@ func newProjectCmd() *cobra.Command {
 	cmd.AddCommand(showCmd)
 	cmd.AddCommand(renameCmd)
 	cmd.AddCommand(deleteCmd)
+	cmd.AddCommand(newProjectInstallCmd())
+	cmd.AddCommand(newProjectUninstallCmd())
 	cmd.AddCommand(newProjectPublicationsCmd())
+	cmd.AddCommand(newProjectVersionCmd())
+	cmd.AddCommand(newProjectTagsCmd())
 
 	return cmd
 }
@@ -367,14 +371,19 @@ func runProjectList(ctx context.Context, s projects, outputJson bool) error {
 	}
 
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "NAME\tSTATE\tORIGIN\tORIGIN_ID\tID\tPATH")
+	fmt.Fprintln(w, "NAME\tSTATE\tSERVER\tSERVER_PROJECT\tID\tPATH")
 
 	for _, p := range projects {
-		// ORIGIN and ORIGIN_ID are always "-" for now. They come from the
-		// project's Remotes, which stay empty until sdk/remote lands.
-		// TODO: fill them from Remotes once sdk/remote lands.
+		// The project's server links: the servers, and the server
+		// projects on them, in the same order.
+		urls := make([]string, len(p.ServerLinks))
+		names := make([]string, len(p.ServerLinks))
+		for i, l := range p.ServerLinks {
+			urls[i], names[i] = l.ServerURL, l.ServerProjectName
+		}
+
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
-			p.Name, p.State, "-", "-", p.ID, p.Path)
+			p.Name, p.State, orDash(safeJoin(urls)), orDash(safeJoin(names)), p.ID, p.Path)
 	}
 
 	if err := w.Flush(); err != nil {
@@ -419,9 +428,7 @@ func runProjectShow(ctx context.Context, s projects, name string, outputJson boo
 	fmt.Fprintf(w, "Latest version:\t%s\n", versionText(p.LatestVersionID))
 	fmt.Fprintf(w, "Installed version:\t%s\n", versionText(p.InstalledVersionID))
 	fmt.Fprintf(w, "Last installed version:\t%s\n", versionText(p.LastInstalledVersionID))
-	// Origin is always "-" for now, as in list.
-	// TODO: fill it from Remotes once sdk/remote lands.
-	fmt.Fprintf(w, "Origin:\t%s\n", "-")
+	fmt.Fprintf(w, "Server links:\t%s\n", serverLinksText(p.ServerLinks))
 	fmt.Fprintf(w, "Created:\t%s\n", p.CreatedAt.Local().Format(time.DateTime))
 
 	if err := w.Flush(); err != nil {
@@ -693,7 +700,12 @@ func parseCreateProjectFlags(
 }
 
 func writeJSON(v any) error {
-	enc := json.NewEncoder(os.Stdout)
+	return writeJSONTo(os.Stdout, v)
+}
+
+// writeJSONTo writes v to w as indented JSON.
+func writeJSONTo(w io.Writer, v any) error {
+	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 
 	if err := enc.Encode(v); err != nil {
@@ -743,4 +755,22 @@ func versionText(id *string) string {
 	}
 
 	return local.ShortID(*id)
+}
+
+// serverLinksText names a project's server links: the server project and
+// its server, and whether it is gone or no longer shared. 'nebi server
+// link list' has the details.
+func serverLinksText(links []api.ProjectServerLink) string {
+	out := make([]string, len(links))
+	for i, l := range links {
+		out[i] = terminalSafe(l.ServerProjectName) + " on " + terminalSafe(l.ServerURL)
+		switch l.Status {
+		case api.ServerLinkGone:
+			out[i] += " (deleted on the server)"
+		case api.ServerLinkDenied:
+			out[i] += " (no longer shared)"
+		}
+	}
+
+	return orDash(strings.Join(out, ", "))
 }

@@ -103,7 +103,7 @@ func TestDeriveState(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, gotJob := deriveState(c.versions, c.jobs, c.recorded, false, c.onDisk)
+			got, gotJob := deriveState(c.versions, false, c.jobs, c.recorded, false, c.onDisk)
 			if got != c.want {
 				t.Fatalf("state = %s, want %s", got, c.want)
 			}
@@ -151,7 +151,7 @@ func TestDeriveStateUnfinishedInstall(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, gotJob := deriveState(1, c.jobs, false, true, c.onDisk)
+			got, gotJob := deriveState(1, false, c.jobs, false, true, c.onDisk)
 			if got != c.want {
 				t.Fatalf("state = %s, want %s", got, c.want)
 			}
@@ -655,11 +655,6 @@ func TestListProjects(t *testing.T) {
 	if b.ID != beta.ID || b.Path != beta.Path || b.State != StateNotInstalled ||
 		b.LatestVersion == nil || *b.LatestVersion != h.versions.versionsOf(t, beta.ID)[0].ID || b.InstalledVersion != nil {
 		t.Fatalf("beta: unexpected summary %+v", b)
-	}
-	for _, s := range list {
-		if s.Remotes == nil || len(s.Remotes) != 0 {
-			t.Fatalf("%s: Remotes must be an empty, non-nil list until sdk/remote lands, got %#v", s.Name, s.Remotes)
-		}
 	}
 
 	close(gate)

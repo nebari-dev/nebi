@@ -86,10 +86,10 @@ npm run dev:server
 ```
 
 Both commands use http://localhost:8461 and should be run separately.
-From the repository root, `make dev` starts the server UI and team backend;
-`make dev FRONTEND_APP=client`
-starts the client UI and local web backend. Both prepare empty embed files when
-needed; Vite serves the UI while Go hot reloads.
+From the repository root, `make dev` starts the client UI and the local web
+backend (`nebi-web`). It prepares empty embed files when needed; Vite serves the
+UI while Go hot reloads. `make dev-server` runs only the server's API: the
+server UI calls the old server API and is not served.
 
 On the UX rework branch, `nebi-web` serves the new client API (#680), which
 needs the session token and refuses requests for any host but its own

@@ -18,7 +18,11 @@ func (s *service) PublishDefaults(ctx context.Context, projectID uuid.UUID, ref 
 	if err != nil {
 		return api.PublishDefaults{}, err
 	}
-	defaults, err := regs.PublishDefaults(ctx, projectID, ref)
+	versionID, err := s.versionHere(ctx, projectID, ref)
+	if err != nil {
+		return api.PublishDefaults{}, err
+	}
+	defaults, err := regs.PublishDefaults(ctx, projectID, versionID)
 	if err != nil {
 		return api.PublishDefaults{}, err
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
+	"github.com/nebari-dev/nebi/internal/client/secrets"
 )
 
 // pubEnv serves the client API with a registry SDK whose registries are
@@ -30,7 +31,7 @@ type pubEnv struct {
 func newPubEnv(t *testing.T) *pubEnv {
 	t.Helper()
 	e := &pubEnv{mems: map[string]*registry.MemoryRegistry{}}
-	opts := testOptionsFull(t, jobs.Options{}, fakePixi{}, newMemSecrets(registry.SecretStoreKeyring),
+	opts := testOptionsFull(t, jobs.Options{}, fakePixi{}, secrets.NewMemoryStore(secrets.KindKeyring),
 		func(cfg registry.RegistryConfig) (registry.Registry, error) { return e.mem(cfg.Host), nil })
 	e.jobEnv = jobEnv{opts: opts, h: newHandler(t, opts)}
 	return e
@@ -395,8 +396,13 @@ func TestPublicationErrors(t *testing.T) {
 
 	t.Run("project busy", func(t *testing.T) {
 		h := newHold()
-		defer close(h.release)
 		j := e.submit(t, p.ID, jobs.TypeInstall, h.body)
+		// The job must be over before the next subtest, or its unpublish
+		// is refused as busy too.
+		defer func() {
+			close(h.release)
+			e.wait(t, j.ID)
+		}()
 		h.waitStarted(t)
 		for _, req := range []struct{ method, path, body string }{
 			{http.MethodPost, publish, publishBody(target(b, "team/demo", "one"))},

@@ -42,12 +42,13 @@ func (s *Service) resolvedProjectsDir() (string, error) {
 }
 
 // checkOwnable refuses a directory nebi must not own: a filesystem root,
-// or a directory that is or contains the home directory or the projects
-// directory. DeleteProject can remove a project directory with everything
-// in it, and removeProjectDir only guards the moved-aside path.
+// or a directory that is or contains the home directory, the projects
+// directory or the nebi data directory (Options.DataDir, which holds the
+// client database). DeleteProject can remove a project directory with
+// everything in it, and removeProjectDir only guards the moved-aside path.
 //
-// Without a known home directory only the root and projects directory
-// checks apply. The default projects directory needs the home directory,
+// Without a known home directory only the root, projects directory and
+// data directory checks apply. The default projects directory needs the home directory,
 // so then only a configured Options.ProjectsDir lets the check pass.
 func (s *Service) checkOwnable(dir string) error {
 	if filepath.Dir(dir) == dir {
@@ -57,9 +58,15 @@ func (s *Service) checkOwnable(dir string) error {
 	if err != nil {
 		return err
 	}
+	dataDir, err := normalizePath(s.dataDir)
+	if err != nil {
+		return err
+	}
 	type guard struct{ what, dir string }
-	// TODO(#703): also guard the nebi data directory once local.New gets it.
-	guarded := []guard{{what: "the projects directory", dir: projectsDir}}
+	guarded := []guard{
+		{what: "the projects directory", dir: projectsDir},
+		{what: "the nebi data directory", dir: dataDir},
+	}
 	if home, err := os.UserHomeDir(); err == nil {
 		if home, err = normalizePath(home); err != nil {
 			return err

@@ -114,17 +114,16 @@ services:
       context: .
       dockerfile: Dockerfile
       target: nebi-server
+    # nebi-server lets running requests finish for up to 30 seconds after
+    # SIGTERM.
     stop_grace_period: 45s
     environment:
+      # nebi keeps everything in this database and nothing on disk.
       NEBI_DATABASE_DRIVER: postgres
       NEBI_DATABASE_DSN: postgres://nebi:${NEBI_DB_PASSWORD}@postgres:5432/nebi?sslmode=disable
       NEBI_SERVER_PORT: 8460
-      NEBI_SERVER_MODE: production
-      NEBI_STORAGE_PROJECTS_DIR: /app/data/projects
       NEBI_LOG_LEVEL: ${NEBI_LOG_LEVEL:-info}
       NEBI_LOG_FORMAT: text
-      # Encrypts stored registry credentials.
-      NEBI_ENCRYPTION_KEY: ${NEBI_ENCRYPTION_KEY:?NEBI_ENCRYPTION_KEY is required (32+ chars)}
 
       # nebi accepts access tokens issued by Keycloak for the "nebi" client.
       # The issuer is the public URL (it must match the tokens' "iss"), while
@@ -137,8 +136,6 @@ services:
       NEBI_AUTH_OIDC_CLIENT_ID: nebi
       # Members of this Keycloak group are nebi admins.
       NEBI_AUTH_OIDC_ADMIN_GROUPS: nebi-admin
-    volumes:
-      - nebi-data:/app/data
     labels:
       - traefik.enable=true
       - traefik.http.routers.nebi.rule=Host(`${NEBI_DOMAIN}`)
@@ -154,4 +151,3 @@ services:
 volumes:
   letsencrypt-data:
   postgres-data:
-  nebi-data:

@@ -710,7 +710,7 @@ func (f failingDeletes) Submit(ctx context.Context, id uuid.UUID, typ jobs.Type,
 func (h *harness) restart() (*Service, *jobs.Memory) {
 	h.t.Helper()
 	runner := jobs.NewMemory(jobs.Options{})
-	svc, err := New(Options{DB: h.db, Jobs: runner, Pixi: h.pixi, ProjectsDir: h.projectsDir})
+	svc, err := New(Options{DB: h.db, Jobs: runner, Pixi: h.pixi, DataDir: h.dataDir, ProjectsDir: h.projectsDir})
 	if err != nil {
 		h.t.Fatal(err)
 	}

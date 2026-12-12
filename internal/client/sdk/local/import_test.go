@@ -225,19 +225,25 @@ func TestDeriveStateImport(t *testing.T) {
 	running := job(jobs.StatusRunning, StageFetch)
 	failedInstall := job(jobs.StatusFailed, StageInstall)
 	ok := job(jobs.StatusCompleted, StageCheck)
+	failed := job(jobs.StatusFailed, StageCheck)
 	for _, c := range []struct {
 		name     string
 		versions int
-		jobs     []jobs.Job
-		want     State
-		wantJob  *jobs.Job
+		// unfinished: the project still has its pendingImport record.
+		unfinished bool
+		jobs       []jobs.Job
+		want       State
+		wantJob    *jobs.Job
 	}{
-		{"pending", 0, []jobs.Job{pending}, StateCreating, &pending},
-		{"running", 0, []jobs.Job{running}, StateCreating, &running},
-		{"install failed", 1, []jobs.Job{failedInstall}, StateInstallFailed, &failedInstall},
-		{"imported", 1, []jobs.Job{ok}, StateNotInstalled, nil},
+		{"pending", 0, true, []jobs.Job{pending}, StateCreating, &pending},
+		{"running", 0, true, []jobs.Job{running}, StateCreating, &running},
+		{"running, with versions recorded", 2, true, []jobs.Job{running}, StateCreating, &running},
+		{"install failed", 1, false, []jobs.Job{failedInstall}, StateInstallFailed, &failedInstall},
+		{"imported", 1, false, []jobs.Job{ok}, StateNotInstalled, nil},
+		{"failed and not undone", 2, true, []jobs.Job{failed}, StateLockFailed, &failed},
+		{"not undone, after a restart", 2, true, nil, StateLockFailed, nil},
 	} {
-		got, gotJob := deriveState(c.versions, c.jobs, false, false, false)
+		got, gotJob := deriveState(c.versions, c.unfinished, c.jobs, false, false, false)
 		if got != c.want || (c.wantJob == nil) != (gotJob == nil) || (gotJob != nil && *gotJob != c.wantJob.ID) {
 			t.Errorf("%s: got %s %v, want %s", c.name, got, gotJob, c.want)
 		}

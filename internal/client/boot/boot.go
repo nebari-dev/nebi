@@ -18,12 +18,14 @@
 //     before the database is touched, and finds pixi (FindPixi) unless
 //     Options.PixiPath names it.
 //  5. It opens nebi-client.db in the data directory, creating it if
-//     missing, and runs local.Migrate and registry.Migrate.
+//     missing, and runs local.Migrate, registry.Migrate and the server
+//     SDK's Migrate.
 //  6. It builds the job runner, the PixiRunner, the local.Service, the
-//     registry secret store (setup.OpenSecretStore) and the
-//     registry.Service. A NEBI_SECRETS_KEY that cannot be used is logged
-//     and does not stop the start: the registry requests that need a
-//     secret report it.
+//     secret store (setup.OpenSecretStore), the registry.Service and the
+//     server SDK's Service, which share the secret store. A
+//     NEBI_SECRETS_KEY that cannot be used is logged and does not stop the
+//     start: the registry and server requests that need a secret report
+//     it.
 //  7. It runs RecoverDeletes, RecoverInPlaceSolves, RecoverImports and
 //     RecoverPublications. A CLI command that takes the owner lock runs
 //     them too (internal/client/cli), RecoverPublications only once it
@@ -32,11 +34,18 @@
 //  8. It publishes owner.json again, with the address and the session
 //     token.
 //  9. It serves the client API, behind the token, and the client UI.
+//  10. It starts the server SDK's background work (startSync): when a
+//     connection is stored, it refreshes the copy of the server project
+//     list (https://github.com/nebari-dev/nebi/issues/734, "When the list
+//     is refreshed"), and it runs the automatic pull (sdkserver.Service.Run,
+//     https://github.com/nebari-dev/nebi/issues/733). Only the owner does:
+//     a process that does not get the lock never gets here.
 //
-// Shutdown stops accepting requests, closes the job runner so running jobs
-// are cancelled and waited for, closes the service and the database, and
-// releases the lock, which removes owner.json. The wait is bounded; jobs
-// that outlast it keep the database and the lock until they end.
+// Shutdown stops accepting requests, stops the background work and closes
+// the job runner so running jobs are cancelled and waited for, closes the
+// service and the database, and releases the lock, which removes
+// owner.json. The wait is bounded; jobs that outlast it keep the database
+// and the lock until they end.
 package boot
 
 import (
@@ -55,10 +64,12 @@ import (
 	"time"
 
 	"github.com/nebari-dev/nebi/internal/client/api"
+	"github.com/nebari-dev/nebi/internal/client/apiconv"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/exec"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
+	sdkserver "github.com/nebari-dev/nebi/internal/client/sdk/server"
 	"github.com/nebari-dev/nebi/internal/client/server"
 	"github.com/nebari-dev/nebi/internal/client/setup"
 	"github.com/nebari-dev/nebi/internal/client/ui"
@@ -137,6 +148,7 @@ type Instance struct {
 	runner *jobs.Memory
 	svc    *local.Service
 	regs   *registry.Service
+	conn   *sdkserver.Service
 
 	listener  net.Listener
 	server    *http.Server
@@ -147,6 +159,11 @@ type Instance struct {
 	// when their client goes away. release calls it once the jobs have
 	// ended or the shutdown wait is over.
 	cancelRequests context.CancelFunc
+
+	// stopSync cancels the background work startSync started, and
+	// syncDone is closed once it has returned. Both are nil until then.
+	stopSync context.CancelFunc
+	syncDone chan struct{}
 
 	serveDone chan struct{}
 	serveErr  error
@@ -163,6 +180,38 @@ var newPixiRunner = func(ctx context.Context, path string) (local.PixiRunner, er
 
 // findPixi is FindPixi. Tests replace it.
 var findPixi = FindPixi
+
+// runSync is the owner's background work with the server, until ctx ends:
+// the refresh of the server project list at start, then the automatic
+// pull. Tests replace it.
+var runSync = func(ctx context.Context, conn *sdkserver.Service, logger *slog.Logger) {
+	refreshServerProjects(ctx, conn, logger)
+	if err := conn.Run(ctx); err != nil {
+		logger.Error("the automatic pull from the server did not start", "error", err)
+	}
+}
+
+// refreshServerProjects refreshes the copy of the server project list when
+// a connection is stored and its credentials have not expired: the list
+// is refreshed when nebi-web or the desktop app starts with a stored
+// connection (https://github.com/nebari-dev/nebi/issues/734). A failure is
+// logged; the copy stays as it was.
+func refreshServerProjects(ctx context.Context, conn *sdkserver.Service, logger *slog.Logger) {
+	stored, err := conn.GetConnection(ctx)
+	if errors.Is(err, sdkserver.ErrNotConnected) {
+		return
+	}
+	if err != nil {
+		logger.Warn("reading the server connection", "error", err)
+		return
+	}
+	if stored.AuthExpired {
+		return
+	}
+	if _, err := conn.RefreshServerProjects(ctx); err != nil && ctx.Err() == nil {
+		logger.Warn("refreshing the server project list", "error", err)
+	}
+}
 
 // testHook, when a test sets it, is called after each startup step with
 // the step's name. It is nil outside tests.
@@ -257,32 +306,55 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 	if err := registry.Migrate(inst.db); err != nil {
 		return nil, fmt.Errorf("migrating %s: %w", dbPath, err)
 	}
+	if err := sdkserver.Migrate(inst.db); err != nil {
+		return nil, fmt.Errorf("migrating %s: %w", dbPath, err)
+	}
 	step("database")
 
-	// 6. The runner, pixi and the SDKs. A project's publications go in
-	// the transaction that deletes the project.
-	inst.runner = jobs.NewMemory(jobs.Options{})
+	// 6. The runner, pixi and the SDKs. A project's publications and
+	// server links go in the transaction that deletes the project, and a
+	// version's publications in the one that deletes it, which a published
+	// version needs confirmed. A version on a server is not deleted, and
+	// that check runs first: a version that is on a server and published
+	// is refused as on the server, so the user is not asked to unpublish a
+	// version that then cannot be deleted (unpublishing cannot be undone).
+	// TestDeleteChecksServerFirst tests the order.
+	inst.runner = jobs.NewMemory(jobs.Options{ErrorCode: apiconv.JobError})
 	pixi, err := newPixiRunner(ctx, opts.PixiPath)
 	if err != nil {
 		return nil, err
 	}
 	if inst.svc, err = local.New(local.Options{
-		DB:          inst.db,
-		Jobs:        inst.runner,
-		Pixi:        pixi,
-		ProjectsDir: opts.ProjectsDir,
-		DeleteHooks: []local.DeleteHook{registry.DeletePublications},
+		DB:                  inst.db,
+		Jobs:                inst.runner,
+		Pixi:                pixi,
+		DataDir:             owner.Dir(),
+		ProjectsDir:         opts.ProjectsDir,
+		DeleteHooks:         []local.DeleteHook{registry.DeletePublications, sdkserver.DeleteLinks},
+		VersionDeleteChecks: []local.VersionDeleteCheck{sdkserver.CheckVersionDelete, registry.CheckVersionDelete},
+		VersionHooks:        []local.VersionHook{registry.MovePublications, sdkserver.VersionChanged},
 	}); err != nil {
 		return nil, err
 	}
-	secrets, keyErr := setup.OpenSecretStore(owner.Dir())
+	secretStore, keyErr := setup.OpenSecretStore(owner.Dir())
 	if keyErr != nil {
-		opts.Logger.Warn("registry passwords cannot be read or saved until "+setup.EnvSecretsKey+" is fixed", "error", keyErr)
+		opts.Logger.Warn("registry passwords and server tokens cannot be read or saved until "+setup.EnvSecretsKey+" is fixed", "error", keyErr)
 	}
 	if inst.regs, err = registry.New(registry.Options{
 		DB:      inst.db,
 		Local:   inst.svc,
-		Secrets: secrets,
+		Secrets: secretStore,
+	}); err != nil {
+		return nil, err
+	}
+	// The roots pass the SDKs no HTTP client: the server SDK's default
+	// has a timeout, and goes through the environment's proxy settings.
+	if inst.conn, err = sdkserver.New(sdkserver.Options{
+		DB:           inst.db,
+		Local:        inst.svc,
+		Secrets:      secretStore,
+		Publications: publishedRefs(inst.regs),
+		Logger:       opts.Logger,
 	}); err != nil {
 		return nil, err
 	}
@@ -296,6 +368,7 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 		Service:      inst.svc,
 		Jobs:         inst.runner,
 		Registries:   inst.regs,
+		Server:       inst.conn,
 		Logger:       opts.Logger,
 		Version:      opts.Version,
 		FolderPicker: opts.FolderPicker,
@@ -344,6 +417,8 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 			inst.serveErr = err
 		}
 	}()
+	// 10. The background work with the server.
+	inst.startSync()
 	opts.Logger.Info("nebi client started", "kind", opts.Kind, "address", inst.Addr(),
 		"data_dir", owner.Dir(), "pid", os.Getpid())
 	return inst, nil
@@ -368,6 +443,16 @@ func (i *Instance) recover(ctx context.Context) {
 	if err := i.regs.RecoverPublications(ctx); err != nil {
 		i.logger.Warn("repairing the records of interrupted publishes and unpublishes", "error", err)
 	}
+}
+
+// startSync starts runSync in the background, until Shutdown.
+func (i *Instance) startSync() {
+	ctx, cancel := context.WithCancel(context.Background())
+	i.stopSync, i.syncDone = cancel, make(chan struct{})
+	go func() {
+		defer close(i.syncDone)
+		runSync(ctx, i.conn, i.logger)
+	}()
 }
 
 // mount serves the API under /api/ and the UI everywhere else.
@@ -534,17 +619,23 @@ func (i *Instance) stopServing(ctx context.Context) <-chan struct{} {
 	return done
 }
 
-// closeRunner closes the job runner, which cancels the running jobs, and
-// returns a channel that is closed once they have returned.
+// closeRunner stops the background work with the server and closes the
+// job runner, which cancels the running jobs, and returns a channel that
+// is closed once both have returned: the background work uses the
+// database and submits jobs, so it counts as one.
 func (i *Instance) closeRunner() <-chan struct{} {
 	done := make(chan struct{})
-	if i.runner == nil {
-		close(done)
-		return done
+	if i.stopSync != nil {
+		i.stopSync()
 	}
 	go func() {
 		defer close(done)
-		i.runner.Close()
+		if i.runner != nil {
+			i.runner.Close()
+		}
+		if i.syncDone != nil {
+			<-i.syncDone
+		}
 	}()
 	return done
 }

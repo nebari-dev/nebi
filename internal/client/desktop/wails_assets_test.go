@@ -38,7 +38,7 @@ func TestWindowGetsUIHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server, err := wailsassets.NewAssetServerMainPage("", appOptions(uiHandler, newWindow(), func() {}), false, nil, wailsRuntimeAssets{})
+	server, err := wailsassets.NewAssetServerMainPage("", appOptions(uiHandler), false, nil, wailsRuntimeAssets{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,6 +65,31 @@ func TestWindowGetsUIHeaders(t *testing.T) {
 		// The length of the page Wails rewrote, not of the UI's.
 		if got := rec.Header().Get("Content-Length"); path == "/" && got != strconv.Itoa(len(body)) {
 			t.Fatalf("GET %s Content-Length = %s, body is %d bytes", path, got, len(body))
+		}
+	}
+}
+
+// Before the owner has started, the window gets the "Starting..." page
+// through Wails' asset server, with its CSP, and Wails adds its runtime
+// scripts, which the CSP allows as same-origin files.
+func TestWindowGetsStartingPage(t *testing.T) {
+	a := newApp(Options{}, nil, func() {})
+	server, err := wailsassets.NewAssetServerMainPage("", a.options(), false, nil, wailsRuntimeAssets{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.page.Write([]byte("Waiting for process 1234 (a nebi CLI command) to finish with /data...\n")); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	server.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "wails://wails/", nil))
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Content-Security-Policy"), "default-src 'self'") {
+		t.Fatalf("GET / = %d with headers %v, want the starting page's CSP", rec.Code, rec.Header())
+	}
+	for _, want := range []string{"Waiting for process 1234", `<script src="/wails/runtime.js">`, `<script src="/starting/starting.js" defer="">`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("GET / served %s, want %s", body, want)
 		}
 	}
 }

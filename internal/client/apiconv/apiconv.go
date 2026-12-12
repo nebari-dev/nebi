@@ -8,12 +8,15 @@
 package apiconv
 
 import (
+	"encoding/json"
+
 	"github.com/google/uuid"
 
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
+	sdkserver "github.com/nebari-dev/nebi/internal/client/sdk/server"
 )
 
 // Job returns j as the API's job, with the name of its project.
@@ -25,6 +28,16 @@ func Job(j jobs.Job, projectName string) api.Job {
 	}
 	if j.VersionID != nil {
 		out.VersionID = *j.VersionID
+	}
+	if j.Status == jobs.StatusFailed {
+		out.ErrorCode = j.ErrorCode
+		if len(j.ErrorDetails) > 0 {
+			// Details the runner encoded from a map decode into one.
+			_ = json.Unmarshal(j.ErrorDetails, &out.ErrorDetails)
+		}
+	}
+	if len(j.Result) > 0 {
+		out.Result = j.Result
 	}
 	return out
 }
@@ -41,13 +54,10 @@ func Project(p *local.Project) api.Project {
 	}
 }
 
-// ProjectSummary returns p as one project of the API's projects list.
+// ProjectSummary returns p as one project of the API's projects list, with
+// no server links: sdk/local does not know them. The caller sets
+// ServerLinks with ProjectServerLinks.
 func ProjectSummary(p local.ProjectSummary) api.ProjectSummary {
-	remotes := make([]api.RemoteRef, len(p.Remotes))
-	for i, r := range p.Remotes {
-		remotes[i] = api.RemoteRef{ServerURL: r.ServerURL, RemoteProjectID: r.RemoteProjectID}
-	}
-
 	return api.ProjectSummary{
 		ID:                     p.ID.String(),
 		Name:                   p.Name,
@@ -58,8 +68,9 @@ func ProjectSummary(p local.ProjectSummary) api.ProjectSummary {
 		LastInstalledVersionID: p.LastInstalledVersion,
 		LatestVersionID:        p.LatestVersion,
 		SizeBytes:              p.SizeBytes,
-		Remotes:                remotes,
+		ServerLinks:            []api.ProjectServerLink{},
 		CreatedAt:              p.CreatedAt,
+		SyncState:              string(sdkserver.StateNotLinked),
 	}
 }
 
@@ -144,6 +155,60 @@ func PublicationList(pubs []registry.Publication) api.PublicationList {
 	out := api.PublicationList{Publications: make([]api.Publication, len(pubs))}
 	for i, p := range pubs {
 		out.Publications[i] = Publication(p)
+	}
+	return out
+}
+
+// Version returns v as the body of GET /projects/{id}/versions/{version}.
+func Version(v *local.ProjectVersionSummary) api.Version {
+	tags := v.Tags
+	if tags == nil {
+		tags = []string{}
+	}
+	return api.Version{
+		ID:            v.ID,
+		ProjectID:     v.ProjectID.String(),
+		BaseVersionID: v.BaseVersionID,
+		ContentHash:   v.ContentHash,
+		Origin:        string(v.Origin),
+		Author:        v.Author,
+		Description:   v.Description,
+		Tags:          tags,
+		Installed:     v.Installed,
+		CreatedAt:     v.CreatedAt,
+
+		ServerTags:         []string{},
+		ServerPublications: []api.ServerPublication{},
+	}
+}
+
+// VersionList returns list as the body of GET /projects/{id}/versions.
+func VersionList(list []local.ProjectVersionSummary) api.VersionList {
+	out := api.VersionList{Versions: make([]api.Version, len(list))}
+	for i := range list {
+		out.Versions[i] = Version(&list[i])
+	}
+	return out
+}
+
+// CreatedVersion returns res, what CreateVersion or CreateResolvedVersion
+// returned, as the API's body. get reads a recorded version as GetVersion
+// does, with its tags, so the body shows the version as the list will;
+// when it fails, the version is shown without tags: it is recorded all
+// the same. job converts the result's job with its project name.
+func CreatedVersion(res *local.CreateVersionResult, get func(id string) (*local.ProjectVersionSummary, error), job func(jobs.Job) api.Job) api.CreatedVersion {
+	out := api.CreatedVersion{InstallError: res.InstallError}
+	if res.Version != nil {
+		sum, err := get(res.Version.ID)
+		if err != nil {
+			sum = &local.ProjectVersionSummary{ProjectVersion: *res.Version}
+		}
+		v := Version(sum)
+		out.Version = &v
+	}
+	if res.Job != nil {
+		j := job(*res.Job)
+		out.Job = &j
 	}
 	return out
 }

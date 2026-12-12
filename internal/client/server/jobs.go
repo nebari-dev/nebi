@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -13,16 +12,6 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/apiconv"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 )
-
-// notCancellableDetails names the job a *jobs.NotCancellableError refused
-// to cancel.
-func notCancellableDetails(err error) map[string]any {
-	var nc *jobs.NotCancellableError
-	if !errors.As(err, &nc) {
-		return nil
-	}
-	return map[string]any{"job_id": nc.JobID.String(), "type": string(nc.Type)}
-}
 
 // withNames returns the jobs with the names of their projects. The name is
 // only shown, so when it cannot be read the jobs go out without it rather
@@ -136,7 +125,7 @@ func splitList(v string) []string {
 //	@Produce		json
 //	@Security		SessionToken
 //	@Param			status		query		string	false	"Comma-separated statuses, and may be repeated: pending, running, completed, failed, cancelled"
-//	@Param			type		query		string	false	"Comma-separated types, and may be repeated: create, create_version, install, uninstall, delete_files, publish, unpublish, registry_import"
+//	@Param			type		query		string	false	"Comma-separated types, and may be repeated: create, create_version, install, uninstall, delete_files, publish, unpublish, registry_import, server_import, push, pull, rebase, reset_to_server"
 //	@Param			project_id	query		string	false	"Only the jobs of this project"	format(uuid)
 //	@Param			limit		query		int		false	"The most jobs returned"		minimum(1)
 //	@Success		200			{object}	api.JobList

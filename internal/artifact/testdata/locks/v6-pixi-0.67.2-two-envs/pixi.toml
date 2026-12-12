@@ -1,0 +1,18 @@
+[workspace]
+name = "lock-fixture"
+channels = ["conda-forge"]
+platforms = ["linux-64", "osx-arm64"]
+
+[dependencies]
+python = "3.12.*"
+
+[pypi-dependencies]
+six = ">=1.16"
+idna = { git = "https://github.com/kjd/idna.git", tag = "v3.10" }
+localpkg = { path = "./localpkg", editable = true }
+
+[feature.test.dependencies]
+pytest = "*"
+
+[environments]
+test = ["test"]

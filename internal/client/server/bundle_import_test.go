@@ -22,6 +22,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
+	"github.com/nebari-dev/nebi/internal/client/secrets"
 )
 
 // importEnv serves the client API with a registry SDK whose stores are
@@ -29,7 +30,7 @@ import (
 // access to the same host read the same bundles.
 type importEnv struct {
 	jobEnv
-	secrets *memSecrets
+	secrets *secrets.MemoryStore
 
 	mu     sync.Mutex
 	stores map[string]*registry.MemoryRegistry
@@ -37,7 +38,7 @@ type importEnv struct {
 
 func newImportEnv(t *testing.T) *importEnv {
 	t.Helper()
-	e := &importEnv{secrets: newMemSecrets(registry.SecretStoreKeyring), stores: map[string]*registry.MemoryRegistry{}}
+	e := &importEnv{secrets: secrets.NewMemoryStore(secrets.KindKeyring), stores: map[string]*registry.MemoryRegistry{}}
 	opts := testOptionsFull(t, jobs.Options{}, fakePixi{}, e.secrets, func(cfg registry.RegistryConfig) (registry.Registry, error) {
 		return e.store(cfg.Host), nil
 	})

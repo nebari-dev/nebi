@@ -16,6 +16,8 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/sdk/exec"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
+	sdkserver "github.com/nebari-dev/nebi/internal/client/sdk/server"
+	"github.com/nebari-dev/nebi/internal/client/secrets"
 	"github.com/nebari-dev/nebi/internal/client/setup"
 )
 
@@ -32,12 +34,18 @@ var newPixiRunner = func(ctx context.Context, path string) (local.PixiRunner, er
 // service runs a command's actions in this process, with the SDKs, while
 // this process holds the owner lock. It is the handle of a command that
 // took the lock (see openHandle). Its registry actions are in
-// registry_service.go.
+// registry_service.go, its server connection actions in
+// server_service.go.
 type service struct {
 	sdk *local.Service
 
 	// regs is the registry SDK, nil until registrySDK builds it.
 	regs *registry.Service
+	// conn is the server SDK, nil until serverSDK builds it.
+	conn *sdkserver.Service
+	// secrets is the secret store the two share, nil until secretStore
+	// opens it.
+	secrets secrets.Store
 
 	// What sdk needs, kept so close can shut it down in order.
 	owner  *jobs.Owner
@@ -59,9 +67,10 @@ type service struct {
 // imports_test.go).
 //
 // TODO: the order of the steps here and in close still mirrors boot.Start
-// and boot's closeRunner and closeStore by hand, and so does the registry
-// SDK: registry.Migrate, the DeleteHooks and the secret store from
-// setup.OpenSecretStore (registrySDK). If they drift apart, move the
+// and boot's closeRunner and closeStore by hand, and so do the registry and
+// server SDKs: their Migrate, the DeleteHooks, VersionDeleteChecks and
+// VersionHooks, and the secret store from setup.OpenSecretStore
+// (registrySDK, serverSDK, secretStore). If they drift apart, move the
 // runner and service setup into setup as well.
 func newService(ctx context.Context, owner *jobs.Owner) (_ *service, err error) {
 	s := &service{owner: owner}
@@ -98,7 +107,11 @@ func newService(ctx context.Context, owner *jobs.Owner) (_ *service, err error) 
 		return nil, fmt.Errorf("migrating %s: %w", dbPath, err)
 	}
 
-	s.runner = jobs.NewMemory(jobs.Options{})
+	if err := sdkserver.Migrate(s.db); err != nil {
+		return nil, fmt.Errorf("migrating %s: %w", dbPath, err)
+	}
+
+	s.runner = jobs.NewMemory(jobs.Options{ErrorCode: apiconv.JobError})
 	pixi, err := newPixiRunner(ctx, pixiPath)
 	if err != nil {
 		return nil, err
@@ -108,10 +121,19 @@ func newService(ctx context.Context, owner *jobs.Owner) (_ *service, err error) 
 		DB:          s.db,
 		Jobs:        s.runner,
 		Pixi:        pixi,
+		DataDir:     owner.Dir(),
 		ProjectsDir: setup.ProjectsDir(),
-		// A project's publications go in the transaction that deletes
-		// the project.
-		DeleteHooks: []local.DeleteHook{registry.DeletePublications},
+		// A project's publications and server links go in the
+		// transaction that deletes the project, and a version's
+		// publications in the one that deletes it, which a published
+		// version needs confirmed. A version on a server is not deleted, and
+		// that check runs first: a version that is on a server and published
+		// is refused as on the server, so the user is not asked to unpublish a
+		// version that then cannot be deleted (unpublishing cannot be undone).
+		// TestDeleteChecksServerFirst tests the order.
+		DeleteHooks:         []local.DeleteHook{registry.DeletePublications, sdkserver.DeleteLinks},
+		VersionDeleteChecks: []local.VersionDeleteCheck{sdkserver.CheckVersionDelete, registry.CheckVersionDelete},
+		VersionHooks:        []local.VersionHook{registry.MovePublications, sdkserver.VersionChanged},
 	})
 	if err != nil {
 		return nil, err
@@ -138,8 +160,23 @@ func (s *service) ListProjects(ctx context.Context) ([]api.ProjectSummary, error
 	}
 
 	out := make([]api.ProjectSummary, len(projects))
+	refs := make([]*api.ProjectSummary, len(projects))
 	for i, p := range projects {
 		out[i] = apiconv.ProjectSummary(p)
+		refs[i] = &out[i]
+		// A project deleted since the list was read keeps not_linked, as
+		// in the client API.
+		state, err := s.syncState(ctx, p.ID)
+		if err != nil && !errors.Is(err, local.ErrNotFound) {
+			return nil, err
+		}
+		if err == nil {
+			out[i].SyncState = state
+		}
+	}
+
+	if err := s.withServerLinks(ctx, refs...); err != nil {
+		return nil, err
 	}
 
 	return out, nil
@@ -151,7 +188,16 @@ func (s *service) GetProject(ctx context.Context, id uuid.UUID) (api.ProjectDeta
 		return api.ProjectDetail{}, err
 	}
 
-	return apiconv.ProjectDetail(p), nil
+	out := apiconv.ProjectDetail(p)
+	if out.SyncState, err = s.syncState(ctx, id); err != nil {
+		return api.ProjectDetail{}, err
+	}
+
+	if err := s.withServerLinks(ctx, &out.ProjectSummary); err != nil {
+		return api.ProjectDetail{}, err
+	}
+
+	return out, nil
 }
 
 func (s *service) RenameProject(ctx context.Context, id uuid.UUID, name string) (api.Project, error) {
@@ -172,6 +218,20 @@ func (s *service) DeleteProject(ctx context.Context, id uuid.UUID, opts local.De
 	out := apiconv.Job(*j, "")
 
 	return &out, nil
+}
+
+// secretStore returns the secret store of the data directory, opened the
+// first time an SDK needs it, as boot opens it once for both SDKs.
+//
+// A NEBI_SECRETS_KEY that cannot be used does not fail here. As in the app,
+// the actions that need a secret return its error (see
+// setup.OpenSecretStore), so a command fails the same way on either path.
+func (s *service) secretStore() secrets.Store {
+	if s.secrets == nil {
+		s.secrets, _ = setup.OpenSecretStore(s.owner.Dir())
+	}
+
+	return s.secrets
 }
 
 // jobSource is this process's runner: Ctrl-C cancels its jobs, which

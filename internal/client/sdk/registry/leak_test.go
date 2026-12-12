@@ -53,7 +53,7 @@ func TestSecretNeverLeaks(t *testing.T) {
 		t.Fatalf("Migrate: %v", err)
 	}
 	e := newTestEnvOn(t, db, realRegistries)
-	svc, secrets := e.svc, e.secrets
+	svc, secretStore := e.svc, e.secrets
 	ctx := context.Background()
 
 	var returned []any
@@ -89,12 +89,12 @@ func TestSecretNeverLeaks(t *testing.T) {
 	errs = append(errs, err)
 	_, err = svc.AddRegistry(ctx, AddRegistryRequest{Name: "in-path", URL: "https://ghcr.io/org?token=" + secret})
 	errs = append(errs, err)
-	secrets.setErr = fmt.Errorf("%w", errBroken)
+	secretStore.FailSet(fmt.Errorf("%w", errBroken))
 	_, err = svc.AddRegistry(ctx, AddRegistryRequest{Name: "failing", URL: "ghcr.io", Secret: secret})
 	errs = append(errs, err)
 	_, err = svc.UpdateRegistry(ctx, UpdateRegistryRequest{ID: added.ID, Secret: ptr(secret)})
 	errs = append(errs, err)
-	secrets.setErr = nil
+	secretStore.FailSet(nil)
 
 	for _, v := range returned {
 		js, err := json.Marshal(v)

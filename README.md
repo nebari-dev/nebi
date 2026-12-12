@@ -147,7 +147,7 @@ Origin:    myproject:v1.0 (pull)
 - [Server Setup](https://nebi.nebari.dev/docs/server-setup) - Configuration and environment variables
 - [Architecture](https://nebi.nebari.dev/docs/architecture) - How the CLI, server, and OCI registries fit together
 
-API documentation is available at `/docs` on any running Nebi server (e.g. `http://localhost:8460/docs`).
+The server's OpenAPI spec is available at `/api/v1/openapi.yaml` on any running Nebi server (e.g. `http://localhost:8460/api/v1/openapi.yaml`).
 
 ## Alternative Installation Methods
 

@@ -13,6 +13,8 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+
+	"github.com/nebari-dev/nebi/internal/client/secrets"
 )
 
 func TestNewRequiresItsDependencies(t *testing.T) {
@@ -129,7 +131,7 @@ func TestAddRegistryRejectsInvalidInput(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			svc, secrets, _ := newTestService(t)
+			svc, secretStore, _ := newTestService(t)
 			ctx := context.Background()
 			tc.req.Secret = "s3cret"
 			if _, err := svc.AddRegistry(ctx, tc.req); !errors.Is(err, ErrInvalidRegistry) {
@@ -139,15 +141,15 @@ func TestAddRegistryRejectsInvalidInput(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ListRegistries: %v", err)
 			}
-			if len(list) != 0 || secrets.count() != 0 {
-				t.Fatalf("a refused add left %d registries and %d secrets", len(list), secrets.count())
+			if len(list) != 0 || secretStore.Len() != 0 {
+				t.Fatalf("a refused add left %d registries and %d secrets", len(list), secretStore.Len())
 			}
 		})
 	}
 }
 
 func TestRegistryNamesAreUniqueButHostsAreNot(t *testing.T) {
-	svc, secrets, _ := newTestService(t)
+	svc, secretStore, _ := newTestService(t)
 	ctx := context.Background()
 	a, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "ghcr-a", URL: "ghcr.io/team-a"})
 	if err != nil {
@@ -158,7 +160,7 @@ func TestRegistryNamesAreUniqueButHostsAreNot(t *testing.T) {
 		t.Fatalf("a second registry on the same host: %v", err)
 	}
 	secretWrites := 0
-	secrets.during = func() { secretWrites++ }
+	secretStore.OnWrite(func() { secretWrites++ })
 	if _, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "ghcr-a", URL: "quay.io", Secret: "s3cret"}); !errors.Is(err, ErrNameTaken) {
 		t.Fatalf("duplicate name on add: got %v, want ErrNameTaken", err)
 	}
@@ -291,7 +293,7 @@ func TestUnknownRegistryIsNotFound(t *testing.T) {
 }
 
 func TestUpdateRegistryValidates(t *testing.T) {
-	svc, secrets, _ := newTestService(t)
+	svc, secretStore, _ := newTestService(t)
 	ctx := context.Background()
 	r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: "quay.io/nebari"})
 	if err != nil {
@@ -310,13 +312,13 @@ func TestUpdateRegistryValidates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetRegistry: %v", err)
 	}
-	if got.Name != "r" || got.Namespace != "nebari" || got.HasSecret || secrets.count() != 0 {
-		t.Fatalf("a refused update changed the registry: %+v, %d secrets", got, secrets.count())
+	if got.Name != "r" || got.Namespace != "nebari" || got.HasSecret || secretStore.Len() != 0 {
+		t.Fatalf("a refused update changed the registry: %+v, %d secrets", got, secretStore.Len())
 	}
 }
 
 func TestSecretIsKeptUnderTheRegistryID(t *testing.T) {
-	svc, secrets, _ := newTestService(t)
+	svc, secretStore, _ := newTestService(t)
 	ctx := context.Background()
 
 	r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "ghcr", URL: "ghcr.io", Username: "me", Secret: "tok-1"})
@@ -326,7 +328,7 @@ func TestSecretIsKeptUnderTheRegistryID(t *testing.T) {
 	if !r.HasSecret {
 		t.Fatal("add with a secret: HasSecret is false")
 	}
-	if s, ok := secrets.stored(r.ID); !ok || s != "tok-1" {
+	if s, ok := secretStore.Stored(secrets.RegistryKey(r.ID)); !ok || s != "tok-1" {
 		t.Fatalf("secret under the registry ID: got %q, %v", s, ok)
 	}
 
@@ -337,27 +339,27 @@ func TestSecretIsKeptUnderTheRegistryID(t *testing.T) {
 	if !renamed.HasSecret {
 		t.Fatal("rename lost the secret")
 	}
-	if s, ok := secrets.stored(r.ID); !ok || s != "tok-1" {
+	if s, ok := secretStore.Stored(secrets.RegistryKey(r.ID)); !ok || s != "tok-1" {
 		t.Fatalf("secret after rename: got %q, %v", s, ok)
 	}
 
 	if err := svc.RemoveRegistry(ctx, r.ID); err != nil {
 		t.Fatalf("RemoveRegistry: %v", err)
 	}
-	if _, ok := secrets.stored(r.ID); ok {
+	if _, ok := secretStore.Stored(secrets.RegistryKey(r.ID)); ok {
 		t.Fatal("remove left the secret behind")
 	}
 }
 
 func TestAddWithoutSecretStoresNone(t *testing.T) {
-	svc, secrets, _ := newTestService(t)
+	svc, secretStore, _ := newTestService(t)
 	ctx := context.Background()
 	r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "public", URL: "ghcr.io"})
 	if err != nil {
 		t.Fatalf("AddRegistry: %v", err)
 	}
-	if r.HasSecret || r.Username != "" || secrets.count() != 0 {
-		t.Fatalf("anonymous add: HasSecret %v, username %q, %d secrets", r.HasSecret, r.Username, secrets.count())
+	if r.HasSecret || r.Username != "" || secretStore.Len() != 0 {
+		t.Fatalf("anonymous add: HasSecret %v, username %q, %d secrets", r.HasSecret, r.Username, secretStore.Len())
 	}
 	// Removing a registry that has no secret works.
 	if err := svc.RemoveRegistry(ctx, r.ID); err != nil {
@@ -366,7 +368,7 @@ func TestAddWithoutSecretStoresNone(t *testing.T) {
 }
 
 func TestUpdateRegistrySecret(t *testing.T) {
-	svc, secrets, _ := newTestService(t)
+	svc, secretStore, _ := newTestService(t)
 	ctx := context.Background()
 	r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: "ghcr.io", Secret: "old"})
 	if err != nil {
@@ -378,7 +380,7 @@ func TestUpdateRegistrySecret(t *testing.T) {
 	if err != nil {
 		t.Fatalf("update without secret: %v", err)
 	}
-	if s, _ := secrets.stored(r.ID); !got.HasSecret || s != "old" {
+	if s, _ := secretStore.Stored(secrets.RegistryKey(r.ID)); !got.HasSecret || s != "old" {
 		t.Fatalf("nil secret: HasSecret %v, stored %q", got.HasSecret, s)
 	}
 
@@ -387,7 +389,7 @@ func TestUpdateRegistrySecret(t *testing.T) {
 	if err != nil {
 		t.Fatalf("update with secret: %v", err)
 	}
-	if s, _ := secrets.stored(r.ID); !got.HasSecret || s != "new" {
+	if s, _ := secretStore.Stored(secrets.RegistryKey(r.ID)); !got.HasSecret || s != "new" {
 		t.Fatalf("new secret: HasSecret %v, stored %q", got.HasSecret, s)
 	}
 
@@ -396,7 +398,7 @@ func TestUpdateRegistrySecret(t *testing.T) {
 	if err != nil {
 		t.Fatalf("update deleting secret: %v", err)
 	}
-	if _, ok := secrets.stored(r.ID); got.HasSecret || ok {
+	if _, ok := secretStore.Stored(secrets.RegistryKey(r.ID)); got.HasSecret || ok {
 		t.Fatalf("empty secret: HasSecret %v, still stored %v", got.HasSecret, ok)
 	}
 
@@ -407,12 +409,12 @@ func TestUpdateRegistrySecret(t *testing.T) {
 }
 
 func TestAddKeepsNoRowWhenTheSecretCannotBeStored(t *testing.T) {
-	svc, secrets, db := newTestService(t)
+	svc, secretStore, db := newTestService(t)
 	ctx := context.Background()
-	secrets.setErr = errBroken
+	secretStore.FailSet(errBroken)
 
-	if _, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: "ghcr.io", Secret: "s3cret"}); !errors.Is(err, ErrSecretStore) {
-		t.Fatalf("AddRegistry: got %v, want ErrSecretStore", err)
+	if _, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: "ghcr.io", Secret: "s3cret"}); !errors.Is(err, secrets.ErrSecretStore) {
+		t.Fatalf("AddRegistry: got %v, want secrets.ErrSecretStore", err)
 	}
 	var rows int64
 	if err := db.Model(&RegistryRecord{}).Count(&rows).Error; err != nil {
@@ -423,50 +425,50 @@ func TestAddKeepsNoRowWhenTheSecretCannotBeStored(t *testing.T) {
 	}
 
 	// The name is free again once the store works.
-	secrets.setErr = nil
+	secretStore.FailSet(nil)
 	if _, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: "ghcr.io", Secret: "s3cret"}); err != nil {
 		t.Fatalf("AddRegistry after the store recovered: %v", err)
 	}
 }
 
 func TestUpdateKeepsTheRowWhenTheSecretCannotBeWritten(t *testing.T) {
-	svc, secrets, _ := newTestService(t)
+	svc, secretStore, _ := newTestService(t)
 	ctx := context.Background()
 	r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: "ghcr.io", Secret: "old"})
 	if err != nil {
 		t.Fatalf("AddRegistry: %v", err)
 	}
 
-	secrets.setErr = errBroken
-	if _, err := svc.UpdateRegistry(ctx, UpdateRegistryRequest{ID: r.ID, Name: ptr("renamed"), Secret: ptr("new")}); !errors.Is(err, ErrSecretStore) {
-		t.Fatalf("update with a failing Set: got %v, want ErrSecretStore", err)
+	secretStore.FailSet(errBroken)
+	if _, err := svc.UpdateRegistry(ctx, UpdateRegistryRequest{ID: r.ID, Name: ptr("renamed"), Secret: ptr("new")}); !errors.Is(err, secrets.ErrSecretStore) {
+		t.Fatalf("update with a failing Set: got %v, want secrets.ErrSecretStore", err)
 	}
-	secrets.setErr = nil
-	secrets.deleteErr = errBroken
-	if _, err := svc.UpdateRegistry(ctx, UpdateRegistryRequest{ID: r.ID, Name: ptr("renamed"), Secret: ptr("")}); !errors.Is(err, ErrSecretStore) {
-		t.Fatalf("update with a failing Delete: got %v, want ErrSecretStore", err)
+	secretStore.FailSet(nil)
+	secretStore.FailDelete(errBroken)
+	if _, err := svc.UpdateRegistry(ctx, UpdateRegistryRequest{ID: r.ID, Name: ptr("renamed"), Secret: ptr("")}); !errors.Is(err, secrets.ErrSecretStore) {
+		t.Fatalf("update with a failing Delete: got %v, want secrets.ErrSecretStore", err)
 	}
-	secrets.deleteErr = nil
+	secretStore.FailDelete(nil)
 
 	got, err := svc.GetRegistry(ctx, r.ID)
 	if err != nil {
 		t.Fatalf("GetRegistry: %v", err)
 	}
-	if s, _ := secrets.stored(r.ID); got.Name != "r" || s != "old" {
+	if s, _ := secretStore.Stored(secrets.RegistryKey(r.ID)); got.Name != "r" || s != "old" {
 		t.Fatalf("a failed update changed the registry: name %q, secret %q", got.Name, s)
 	}
 }
 
 func TestRemoveKeepsTheRegistryWhenTheSecretCannotBeDeleted(t *testing.T) {
-	svc, secrets, _ := newTestService(t)
+	svc, secretStore, _ := newTestService(t)
 	ctx := context.Background()
 	r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: "ghcr.io", Secret: "s3cret"})
 	if err != nil {
 		t.Fatalf("AddRegistry: %v", err)
 	}
-	secrets.deleteErr = errBroken
-	if err := svc.RemoveRegistry(ctx, r.ID); !errors.Is(err, ErrSecretStore) {
-		t.Fatalf("RemoveRegistry: got %v, want ErrSecretStore", err)
+	secretStore.FailDelete(errBroken)
+	if err := svc.RemoveRegistry(ctx, r.ID); !errors.Is(err, secrets.ErrSecretStore) {
+		t.Fatalf("RemoveRegistry: got %v, want secrets.ErrSecretStore", err)
 	}
 	if _, err := svc.GetRegistry(ctx, r.ID); err != nil {
 		t.Fatalf("the registry is gone after a failed remove: %v", err)
@@ -474,24 +476,24 @@ func TestRemoveKeepsTheRegistryWhenTheSecretCannotBeDeleted(t *testing.T) {
 }
 
 func TestReadsReportSecretStoreErrors(t *testing.T) {
-	svc, secrets, _ := newTestService(t)
+	svc, secretStore, _ := newTestService(t)
 	ctx := context.Background()
 	r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: "ghcr.io", Secret: "s3cret"})
 	if err != nil {
 		t.Fatalf("AddRegistry: %v", err)
 	}
-	secrets.getErr = errBroken
-	if _, err := svc.GetRegistry(ctx, r.ID); !errors.Is(err, ErrSecretStore) {
-		t.Errorf("GetRegistry: got %v, want ErrSecretStore", err)
+	secretStore.FailGet(errBroken)
+	if _, err := svc.GetRegistry(ctx, r.ID); !errors.Is(err, secrets.ErrSecretStore) {
+		t.Errorf("GetRegistry: got %v, want secrets.ErrSecretStore", err)
 	}
-	if _, err := svc.ListRegistries(ctx); !errors.Is(err, ErrSecretStore) {
-		t.Errorf("ListRegistries: got %v, want ErrSecretStore", err)
+	if _, err := svc.ListRegistries(ctx); !errors.Is(err, secrets.ErrSecretStore) {
+		t.Errorf("ListRegistries: got %v, want secrets.ErrSecretStore", err)
 	}
-	if err := svc.CheckRegistry(ctx, r.ID); !errors.Is(err, ErrSecretStore) {
-		t.Errorf("CheckRegistry: got %v, want ErrSecretStore", err)
+	if err := svc.CheckRegistry(ctx, r.ID); !errors.Is(err, secrets.ErrSecretStore) {
+		t.Errorf("CheckRegistry: got %v, want secrets.ErrSecretStore", err)
 	}
-	if _, err := svc.UpdateRegistry(ctx, UpdateRegistryRequest{ID: r.ID, Name: ptr("renamed")}); !errors.Is(err, ErrSecretStore) {
-		t.Errorf("UpdateRegistry: got %v, want ErrSecretStore", err)
+	if _, err := svc.UpdateRegistry(ctx, UpdateRegistryRequest{ID: r.ID, Name: ptr("renamed")}); !errors.Is(err, secrets.ErrSecretStore) {
+		t.Errorf("UpdateRegistry: got %v, want secrets.ErrSecretStore", err)
 	}
 	// An unknown registry is reported as such, before the store is read.
 	if _, err := svc.UpdateRegistry(ctx, UpdateRegistryRequest{ID: uuid.New(), Name: ptr("x")}); !errors.Is(err, ErrNotFound) {
@@ -500,14 +502,14 @@ func TestReadsReportSecretStoreErrors(t *testing.T) {
 	if err := svc.RemoveRegistry(ctx, uuid.New()); !errors.Is(err, ErrNotFound) {
 		t.Errorf("RemoveRegistry of an unknown registry: got %v, want ErrNotFound", err)
 	}
-	secrets.getErr = nil
+	secretStore.FailGet(nil)
 	if got, err := svc.GetRegistry(ctx, r.ID); err != nil || got.Name != "r" {
 		t.Fatalf("a failed update changed the registry: %+v, %v", got, err)
 	}
 }
 
 func TestDatabaseIsNotLockedWhileTheSecretStoreRuns(t *testing.T) {
-	svc, secrets, db := newTestService(t)
+	svc, secretStore, db := newTestService(t)
 	ctx := context.Background()
 	var path string
 	if err := db.Raw("SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&path).Error; err != nil {
@@ -527,9 +529,9 @@ func TestDatabaseIsNotLockedWhileTheSecretStoreRuns(t *testing.T) {
 	}
 	t.Cleanup(func() { probeDB.Close() })
 	var probeErrs []error
-	secrets.during = func() {
+	secretStore.OnWrite(func() {
 		probeErrs = append(probeErrs, probe.Exec("INSERT INTO lock_probe VALUES (1)").Error)
-	}
+	})
 
 	r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: "ghcr.io", Secret: "a"})
 	if err != nil {
@@ -555,7 +557,7 @@ func TestDatabaseIsNotLockedWhileTheSecretStoreRuns(t *testing.T) {
 }
 
 func TestUpdateOfARegistryRemovedByAnotherProcess(t *testing.T) {
-	svc, secrets, db := newTestService(t)
+	svc, secretStore, db := newTestService(t)
 	ctx := context.Background()
 	r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: "ghcr.io", Secret: "old"})
 	if err != nil {
@@ -572,7 +574,9 @@ func TestUpdateOfARegistryRemovedByAnotherProcess(t *testing.T) {
 		if err := tx.Session(&gorm.Session{NewDB: true}).Exec("DELETE FROM client_registries WHERE id = ?", r.ID).Error; err != nil {
 			t.Errorf("racing delete: %v", err)
 		}
-		secrets.secrets = map[uuid.UUID]string{}
+		if err := secretStore.Delete(secrets.RegistryKey(r.ID)); err != nil {
+			t.Errorf("racing delete of the secret: %v", err)
+		}
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -582,13 +586,13 @@ func TestUpdateOfARegistryRemovedByAnotherProcess(t *testing.T) {
 	if _, err := svc.GetRegistry(ctx, r.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("the update brought the removed registry back: %v", err)
 	}
-	if s, ok := secrets.stored(r.ID); ok {
+	if s, ok := secretStore.Stored(secrets.RegistryKey(r.ID)); ok {
 		t.Fatalf("the update left secret %q for a removed registry", s)
 	}
 }
 
 func TestNameTakenByAnotherProcessIsErrNameTaken(t *testing.T) {
-	svc, secrets, db := newTestService(t)
+	svc, secretStore, db := newTestService(t)
 	ctx := context.Background()
 	// raceName, when set, is added by "another process" after the service
 	// checked the name and before it writes its row.
@@ -615,7 +619,7 @@ func TestNameTakenByAnotherProcessIsErrNameTaken(t *testing.T) {
 	if _, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "taken", URL: "ghcr.io", Secret: "s3cret"}); !errors.Is(err, ErrNameTaken) {
 		t.Fatalf("AddRegistry: got %v, want ErrNameTaken", err)
 	}
-	if secrets.count() != 0 {
+	if secretStore.Len() != 0 {
 		t.Fatal("a refused add left its secret behind")
 	}
 
@@ -633,7 +637,7 @@ func TestFailedCommitLeavesTheSecretAsItWas(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("add", func(t *testing.T) {
-		svc, secrets, pool := newCommitFailingService(t)
+		svc, secretStore, pool := newCommitFailingService(t)
 		pool.fail.Store(true)
 		if _, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: "ghcr.io", Secret: "s3cret"}); !errors.Is(err, errCommit) {
 			t.Fatalf("AddRegistry: got %v, want the commit error", err)
@@ -642,13 +646,13 @@ func TestFailedCommitLeavesTheSecretAsItWas(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ListRegistries: %v", err)
 		}
-		if len(list) != 0 || secrets.count() != 0 {
-			t.Fatalf("a failed commit left %d registries and %d secrets", len(list), secrets.count())
+		if len(list) != 0 || secretStore.Len() != 0 {
+			t.Fatalf("a failed commit left %d registries and %d secrets", len(list), secretStore.Len())
 		}
 	})
 
 	t.Run("update", func(t *testing.T) {
-		svc, secrets, pool := newCommitFailingService(t)
+		svc, secretStore, pool := newCommitFailingService(t)
 		r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: "ghcr.io", Secret: "old"})
 		if err != nil {
 			t.Fatalf("AddRegistry: %v", err)
@@ -658,14 +662,14 @@ func TestFailedCommitLeavesTheSecretAsItWas(t *testing.T) {
 			if _, err := svc.UpdateRegistry(ctx, UpdateRegistryRequest{ID: r.ID, Secret: ptr(secret)}); !errors.Is(err, errCommit) {
 				t.Fatalf("UpdateRegistry(secret %q): got %v, want the commit error", secret, err)
 			}
-			if s, ok := secrets.stored(r.ID); !ok || s != "old" {
+			if s, ok := secretStore.Stored(secrets.RegistryKey(r.ID)); !ok || s != "old" {
 				t.Fatalf("after a failed commit setting %q the secret is %q, %v; want the old one", secret, s, ok)
 			}
 		}
 	})
 
 	t.Run("update of a registry without a secret", func(t *testing.T) {
-		svc, secrets, pool := newCommitFailingService(t)
+		svc, secretStore, pool := newCommitFailingService(t)
 		r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: "ghcr.io"})
 		if err != nil {
 			t.Fatalf("AddRegistry: %v", err)
@@ -674,27 +678,27 @@ func TestFailedCommitLeavesTheSecretAsItWas(t *testing.T) {
 		if _, err := svc.UpdateRegistry(ctx, UpdateRegistryRequest{ID: r.ID, Secret: ptr("new")}); !errors.Is(err, errCommit) {
 			t.Fatalf("UpdateRegistry: got %v, want the commit error", err)
 		}
-		if _, ok := secrets.stored(r.ID); ok {
+		if _, ok := secretStore.Stored(secrets.RegistryKey(r.ID)); ok {
 			t.Fatal("a failed commit left the new secret stored")
 		}
 	})
 
 	t.Run("a failed restore is reported", func(t *testing.T) {
-		svc, secrets, pool := newCommitFailingService(t)
+		svc, secretStore, pool := newCommitFailingService(t)
 		r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: "ghcr.io", Secret: "old"})
 		if err != nil {
 			t.Fatalf("AddRegistry: %v", err)
 		}
 		pool.fail.Store(true)
-		secrets.setErr = errBroken // the delete works, putting "old" back does not
+		secretStore.FailSet(errBroken) // the delete works, putting "old" back does not
 		_, err = svc.UpdateRegistry(ctx, UpdateRegistryRequest{ID: r.ID, Secret: ptr("")})
-		if !errors.Is(err, errCommit) || !errors.Is(err, ErrSecretStore) {
-			t.Fatalf("UpdateRegistry: got %v, want the commit error joined with ErrSecretStore", err)
+		if !errors.Is(err, errCommit) || !errors.Is(err, secrets.ErrSecretStore) {
+			t.Fatalf("UpdateRegistry: got %v, want the commit error joined with secrets.ErrSecretStore", err)
 		}
 	})
 
 	t.Run("remove", func(t *testing.T) {
-		svc, secrets, pool := newCommitFailingService(t)
+		svc, secretStore, pool := newCommitFailingService(t)
 		r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: "ghcr.io", Secret: "old"})
 		if err != nil {
 			t.Fatalf("AddRegistry: %v", err)
@@ -708,27 +712,27 @@ func TestFailedCommitLeavesTheSecretAsItWas(t *testing.T) {
 		if err != nil {
 			t.Fatalf("GetRegistry: %v", err)
 		}
-		if s, _ := secrets.stored(r.ID); !got.HasSecret || s != "old" {
+		if s, _ := secretStore.Stored(secrets.RegistryKey(r.ID)); !got.HasSecret || s != "old" {
 			t.Fatalf("after a failed remove: HasSecret %v, secret %q", got.HasSecret, s)
 		}
 	})
 }
 
 // A store that has no place for a secret, or was opened with the wrong key,
-// reports that as its own error, not as ErrSecretStore, and no row is kept.
+// reports that as its own error, not as secrets.ErrSecretStore, and no row is kept.
 func TestStoreErrorsKeepTheirOwnKind(t *testing.T) {
-	for _, storeErr := range []error{ErrNoSecretStore, ErrSecretKey} {
-		svc, secrets, db := newTestService(t)
+	for _, storeErr := range []error{secrets.ErrNoSecretStore, secrets.ErrSecretKey} {
+		svc, secretStore, db := newTestService(t)
 		ctx := context.Background()
 		r, err := svc.AddRegistry(ctx, AddRegistryRequest{Name: "kept", URL: "ghcr.io"})
 		if err != nil {
 			t.Fatalf("AddRegistry without a secret: %v", err)
 		}
 
-		secrets.setErr = fmt.Errorf("%w: detail", storeErr)
+		secretStore.FailSet(fmt.Errorf("%w: detail", storeErr))
 		_, err = svc.AddRegistry(ctx, AddRegistryRequest{Name: "r", URL: "ghcr.io", Secret: "s3cret"})
-		if !errors.Is(err, storeErr) || errors.Is(err, ErrSecretStore) {
-			t.Fatalf("AddRegistry: got %v, want %v and not ErrSecretStore", err, storeErr)
+		if !errors.Is(err, storeErr) || errors.Is(err, secrets.ErrSecretStore) {
+			t.Fatalf("AddRegistry: got %v, want %v and not secrets.ErrSecretStore", err, storeErr)
 		}
 		var rows int64
 		if err := db.Model(&RegistryRecord{}).Count(&rows).Error; err != nil {
@@ -738,14 +742,14 @@ func TestStoreErrorsKeepTheirOwnKind(t *testing.T) {
 			t.Fatalf("a refused add left %d rows, want the 1 that was there", rows)
 		}
 		_, err = svc.UpdateRegistry(ctx, UpdateRegistryRequest{ID: r.ID, Secret: ptr("s3cret")})
-		if !errors.Is(err, storeErr) || errors.Is(err, ErrSecretStore) {
-			t.Fatalf("UpdateRegistry: got %v, want %v and not ErrSecretStore", err, storeErr)
+		if !errors.Is(err, storeErr) || errors.Is(err, secrets.ErrSecretStore) {
+			t.Fatalf("UpdateRegistry: got %v, want %v and not secrets.ErrSecretStore", err, storeErr)
 		}
 
-		secrets.getErr = fmt.Errorf("%w: detail", storeErr)
+		secretStore.FailGet(fmt.Errorf("%w: detail", storeErr))
 		_, err = svc.GetRegistry(ctx, r.ID)
-		if !errors.Is(err, storeErr) || errors.Is(err, ErrSecretStore) {
-			t.Fatalf("GetRegistry: got %v, want %v and not ErrSecretStore", err, storeErr)
+		if !errors.Is(err, storeErr) || errors.Is(err, secrets.ErrSecretStore) {
+			t.Fatalf("GetRegistry: got %v, want %v and not secrets.ErrSecretStore", err, storeErr)
 		}
 	}
 }

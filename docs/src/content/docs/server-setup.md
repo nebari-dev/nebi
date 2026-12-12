@@ -2,7 +2,11 @@
 title: "Nebi Server"
 ---
 
-The Nebi server is a hosted web interface to manage Nebi projects in a team. It has a similar interface as the local desktop, but with more features for teams and organizations.
+The Nebi server (`nebi-server`) is where a team keeps its Nebi projects: clients push versions to it and pull them from it, and it decides who can see and change each project.
+
+The server has been reworked. It serves its HTTP API only, under `/api/v1`, and no web UI; the endpoints that share a project with other users and groups are still being added. Its API is described by the OpenAPI spec at `/api/v1/openapi.yaml` on any running server.
+
+No released client works with this server yet: the `nebi` CLI of earlier releases, and the commands in [CLI Team Workflows](/cli-team/), only work with the earlier server. Connecting a client to this server, and pushing and pulling with it, are being built in [issue 733](https://github.com/nebari-dev/nebi/issues/733) and [issue 734](https://github.com/nebari-dev/nebi/issues/734).
 
 This page covers how to run and configure it.
 
@@ -14,9 +18,8 @@ This page covers how to run and configure it.
 
 Nebi does not manage users or passwords. A team server delegates authentication to an OpenID Connect (OIDC) identity provider such as Keycloak, and accepts the access tokens that provider issues:
 
-- The **web UI** signs in with the authorization code flow and PKCE, directly against the identity provider.
-- The **CLI** (`nebi login`) and the **desktop app** ("Connect to server") use the OAuth device authorization grant and refresh their tokens automatically.
-- The **server** only validates tokens (signature, issuer, audience and expiry). Users are created in Nebi the first time they sign in, and their groups and admin role follow the identity provider.
+- The **clients** (the CLI and the desktop app) use the OAuth device authorization grant and refresh their tokens automatically.
+- The **server** only validates tokens (signature, issuer, audience and expiry) and issues none itself: it has no login endpoint, session or cookie. Users are created in Nebi the first time they sign in, matched only by the token's issuer and subject, and their groups and admin role follow the identity provider.
 
 Configure the provider with these settings (config file keys under `auth:`, or the environment variables shown):
 
@@ -24,15 +27,17 @@ Configure the provider with these settings (config file keys under `auth:`, or t
 | --- | --- | --- |
 | `type` | `NEBI_AUTH_TYPE` | `oidc` (default) or `none` |
 | `oidc_issuer_url` | `NEBI_AUTH_OIDC_ISSUER_URL` | Issuer URL; must match the `iss` claim of access tokens |
-| `oidc_client_id` | `NEBI_AUTH_OIDC_CLIENT_ID` | Public client used by the web UI, CLI and desktop app; access tokens must list it in `aud` |
+| `oidc_client_id` | `NEBI_AUTH_OIDC_CLIENT_ID` | Public client the clients sign in with; access tokens must list it in `aud` |
 | `oidc_scopes` | `NEBI_AUTH_OIDC_SCOPES` | Comma-separated scopes clients request (default `openid,profile,email`). Add `groups` for providers that only put the `groups` claim in tokens when it is requested, such as Dex or Okta |
-| `oidc_admin_groups` | `NEBI_AUTH_OIDC_ADMIN_GROUPS` | Comma-separated identity-provider groups whose members are Nebi admins (default `admin`) |
+| `oidc_admin_groups` | `NEBI_AUTH_OIDC_ADMIN_GROUPS` | Comma-separated identity-provider groups whose members are Nebi admins (default `admin`). An admin can read, push to and delete every project on the server |
 | `oidc_discovery_url` | `NEBI_AUTH_OIDC_DISCOVERY_URL` | Optional: where Nebi fetches the provider configuration when the issuer URL is not reachable from the server (for example an in-cluster Keycloak service) |
+
+With `oidc`, the server does not start without an issuer URL and a client ID. It starts when the identity provider is down, and answers every request that needs a token with `503 identity_provider_unavailable` until it has reached the provider.
 
 The client in the identity provider must:
 
 - be a **public** client (no secret) with the authorization code flow, PKCE (`S256`) and the device authorization grant enabled
-- allow the redirect URI `https://<nebi-host>/auth/callback`, the post-logout redirect URI `https://<nebi-host>/login`, and the web origin `https://<nebi-host>` (the browser calls the provider's token endpoint directly)
+- for the server's web UI, once it is served again: allow the redirect URI `https://<nebi-host>/auth/callback`, the post-logout redirect URI `https://<nebi-host>/login`, and the web origin `https://<nebi-host>` (the browser calls the provider's token endpoint directly)
 - issue **JWT access tokens** that carry the client ID in `aud` and the user's groups in a `groups` claim (a list of group names). In Keycloak, add an *Audience* mapper for the client and a *Group Membership* mapper with *Add to access token* enabled.
 - allow the `offline_access` scope, so CLI and desktop logins get a refresh token that outlives the browser session
 
@@ -40,16 +45,13 @@ The [Docker Compose deployment](#docker-compose-deployment) below sets all of th
 
 ### Running without authentication
 
-Set `NEBI_AUTH_TYPE=none` to turn authentication off. Every request then runs as a single implicit admin user, so only do this on a trusted network, for example for development or evaluation.
+Set `NEBI_AUTH_TYPE=none` to turn authentication off. Every request then runs as the built-in admin user, `anonymous`, so only do this on a trusted network, for example for development or evaluation. The server logs a warning when it starts this way.
 
 ```bash
 export NEBI_AUTH_TYPE=none
-export NEBI_ENCRYPTION_KEY=replace-with-at-least-32-random-characters
 ```
 
 ## Running the Server
-
-In team mode the server also needs `encryption_key` (`NEBI_ENCRYPTION_KEY`), a secret of at least 32 characters. Stored registry credentials are encrypted with a key derived from it, so keep it stable across restarts and upgrades.
 
 Start the server:
 
@@ -71,7 +73,28 @@ To explicitly bind a host/interface, use `--host` (or `NEBI_SERVER_HOST`):
 nebi-server --host 127.0.0.1 --port 8460
 ```
 
-Once the server is running, authenticate from any client machine with [`nebi login`](/cli-team/#connect-to-a-server).
+On `SIGINT` or `SIGTERM` the server stops taking requests and lets the running ones finish, for up to 30 seconds.
+
+## Configuration
+
+The server reads `config.yaml` from its working directory, or else `/etc/nebi/config.yaml`. An environment variable overrides each key: `NEBI_` and the key in upper case with `.` as `_`, such as `NEBI_DATABASE_DSN` for `database.dsn`. The `--host` and `--port` flags override both. `config.yaml.example` in the repository lists every key.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `server.host` | every interface | Address to listen on |
+| `server.port` | `8460` | Port to listen on |
+| `server.base_path` | none | Prefix of every route, for a server behind a proxy: the API is then under `<base_path>/api/v1` |
+| `server.read_timeout_seconds` | derived | Time to read a whole request; derived from `limits.request_body_bytes` (at least 30 seconds) when not set, `0` turns it off |
+| `database.driver` | `sqlite` | `sqlite` or `postgres` |
+| `database.dsn` | `./nebi.db` | For SQLite the path of the database file, for Postgres a connection string |
+| `database.max_open_conns`, `database.max_idle_conns`, `database.conn_max_lifetime` | `100`, `10`, `60` | The Postgres connection pool (the lifetime is in minutes) |
+| `auth.*` | | See [Authentication](#authentication) |
+| `log.format`, `log.level` | `text`, `info` | `text` or `json`; `debug`, `info`, `warn` or `error` |
+| `limits.request_body_bytes` | `20971520` (20 MiB) | The largest request body; a larger one is refused with `413 body_too_large` |
+
+The server reads no other key, and a configuration file that still sets keys of earlier versions (such as `worker`, `storage`, `registries`, `server.mode`, `encryption_key` or other `limits`) starts as before. A value that is not valid stops the start with an error that names the key and its variable.
+
+The server needs a **new, empty database**. It creates its tables when it starts, and refuses to start, changing nothing, on a database that an earlier Nebi server used.
 
 ## Docker Compose Deployment
 
@@ -99,42 +122,9 @@ Then create users in the Keycloak admin console (`https://<KEYCLOAK_DOMAIN>/admi
 
 For a single-user browser UI on your own machine, use `nebi-web` instead. It runs the client UI on `127.0.0.1` only and prints a one-time sign-in URL to open.
 
-## Background Jobs
-
-Nebi processes background jobs concurrently using an in-memory queue and a worker in the same process. Live logs stream directly from that process; no external queue service or worker deployment is needed. Jobs are not replayed automatically; saved logs remain in the database. Run only one Nebi instance per database.
-
-Job concurrency defaults to half the available CPU cores (at least one parallel job). Set `worker.max_parallel_jobs` in the configuration or `NEBI_WORKER_MAX_PARALLEL_JOBS` to override it with a positive integer.
-
-On startup, pending and running jobs left by the previous process are marked failed, along with projects whose creation or deletion was interrupted. Saved logs remain available, and failed operations can be retried; jobs are not replayed automatically. Run only one Nebi instance per database, since startup recovery assumes the previous instance has stopped.
-
-The server and desktop app allow up to 40 seconds for HTTP shutdown and worker cleanup, including final job status and log writes. New job submissions are rejected during shutdown, and live log streams close once the worker finishes. The supplied Compose deployments allow 45 seconds before forcibly stopping the container.
-
 ## API Documentation
 
-The Swagger API docs are available at `http://localhost:8460/docs`.
-
-## Resource Limits
-
-Nebi applies request, admission, and job-runtime limits from the `limits:` config section. Each value can also be overridden with the matching `NEBI_LIMITS_*` environment variable, for example `NEBI_LIMITS_REQUEST_BODY_BYTES`, `NEBI_LIMITS_ACTIVE_JOBS_PER_USER`, or `NEBI_LIMITS_JOB_TIMEOUT_SECONDS`.
-
-Set a numeric limit to `0` to disable that specific guard. Delete jobs are exempt from active-job quotas so users can still remove a project even when pending or running jobs have saturated its quota.
-
-The main job limits are:
-
-- `request_body_bytes`: maximum HTTP request body size.
-- `manifest_bytes`, `lock_bytes`, `metadata_bytes`: maximum stored manifest, lockfile, and metadata sizes.
-- `package_string_bytes`: package-name size cap.
-- `active_jobs_per_user`, `active_jobs_per_project`, `active_jobs_global`: admission quotas for pending/running jobs.
-- `job_timeout_seconds`: wall-clock deadline for each job.
-- `job_cpu_seconds`: CPU-time budget enforced with `ulimit -t` on Unix.
-- `job_storage_bytes`: project storage budget checked during and after jobs.
-- `job_log_bytes`: persisted log cap per job.
-
-CPU/file-size setup is fail-closed: if a configured `ulimit` budget cannot be applied, the child command exits with code `125` and Nebi fails the job rather than running unbounded. Storage checks are also fail-closed if the project cannot be walked.
-
-Per-job memory and process-count limits are intentionally left to deployment isolation for now. In Kubernetes or Docker deployments, set Nebi pod/container memory and process limits until Nebi jobs run in isolated execution units.
-
-The HTTP server read timeout is configured separately as `server.read_timeout_seconds` or `NEBI_SERVER_READ_TIMEOUT_SECONDS`. If omitted, Nebi derives it from `limits.request_body_bytes`; set it to `0` to disable.
+The server's OpenAPI spec is at `/api/v1/openapi.yaml`, for example `http://localhost:8460/api/v1/openapi.yaml`. Errors have the body `{"error": {"code", "message", "details"}}`, where `code` is stable and `message` is for people.
 
 ## Groups
 
@@ -144,19 +134,20 @@ Groups come from the identity provider. Each access token's `groups` claim (a li
 - Memberships in groups that are no longer in the claim are removed.
 - The user is an admin exactly when one of their groups is listed in `oidc_admin_groups`.
 
-Groups with zero members are kept so existing project shares survive temporary churn. Admins can share projects with groups and grant groups access to registries; group membership itself is managed only in the identity provider.
+Groups with zero members are kept so existing project shares survive temporary churn. Group membership is managed only in the identity provider.
 
-## Upgrading from Password Login
+## Upgrading from an Earlier Server
 
-Earlier versions of Nebi had built-in users with passwords, admin-managed groups and an identity review queue. When upgrading:
+The reworked server keeps nothing of an earlier one:
 
-- Password users can no longer sign in. Their projects stay in place. Users signing in through the identity provider are matched only by the provider's issuer and subject, never by username or email, so a new account is created even if a password user with the same name exists.
-- Existing databases are not migrated yet. Password hashes, groups created in the Nebi admin UI and the identity review tables are left in place, and users cannot be created on first sign-in until the password hash column is removed. The upgrade migration is tracked in [#589](https://github.com/nebari-dev/nebi/issues/589).
-- `auth.jwt_secret` (`NEBI_AUTH_JWT_SECRET`) is now `encryption_key` (`NEBI_ENCRYPTION_KEY`). Set it to the old value, otherwise stored registry credentials cannot be decrypted.
-- `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `auth.type: basic`, `auth.oidc_client_secret`, `auth.oidc_redirect_url`, `auth.proxy_admin_groups` (now `auth.oidc_admin_groups`), `auth.proxy_default_role`, `auth.device_flow_client_id` (the web UI, CLI and desktop app all use `auth.oidc_client_id`) and `auth.authorization_stale_after_mins` are no longer supported.
-- Log in again with `nebi login` and in the desktop app. Tokens issued by earlier Nebi versions are not accepted.
+- It needs a new, empty database, and refuses one an earlier server used. Nothing is migrated: users sign in again and push their projects again.
+- The endpoints of earlier servers are gone, and so are the web UI and the Swagger UI at `/docs`. The `nebi` CLI of earlier versions cannot talk to it.
+- It runs no background jobs, holds no registry credentials and reads no registries from its configuration: registries are configured in each client.
+- It no longer reads `worker.*`, `storage.*`, `pixi_path`, `registries.*`, `server.mode`, `encryption_key` or any key under `limits` except `request_body_bytes`.
+- It sends no `Access-Control-Allow-Origin` header.
+- Users of earlier password-login versions sign in through the identity provider; `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `auth.type: basic`, `auth.oidc_client_secret`, `auth.oidc_redirect_url`, `auth.proxy_admin_groups` (now `auth.oidc_admin_groups`), `auth.proxy_default_role`, `auth.device_flow_client_id` and `auth.authorization_stale_after_mins` are not supported.
 
 ## What's Next
 
-- See the [CLI Team Workflows](/cli-team/) for push/pull examples
-- Check the [CLI Reference](/cli-reference/) for all available commands
+- Read the server's API in its OpenAPI spec, at `/api/v1/openapi.yaml` on the running server
+- Set up the registries your team publishes to in [Registry Setup](/registry-setup/)

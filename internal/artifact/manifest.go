@@ -1,12 +1,24 @@
-// Package artifact reads and writes pixi.toml manifests.
+// Package artifact holds what the client and the team server compute from
+// a version's files. It has no database and no network, and imports
+// nothing under internal/client, so the server can use it too.
 //
-// It holds the subset the local project SDK needs to create a project
-// (issue #660) and a new version of one (issue #661): a structured Spec and
-// its renderer, a manifest parser, a helper that sets [workspace].name and
+// It reads and writes pixi.toml manifests: the subset the local project
+// SDK needs to create a project (issue #660) and a new version of one
+// (issue #661), a structured Spec and its renderer, a manifest parser that
+// also returns a version's environment specification (channels, platforms
+// and requested packages), a helper that sets [workspace].name and
 // [workspace].description in a raw manifest, and a helper that applies a
 // Spec to an existing manifest. The editors leave the rest of the file as
 // the user wrote it. Full form round-trip and validation of pixi.toml is
 // tracked separately.
+//
+// It also computes the version hash, VersionID, which the client records
+// and the server checks (issue #733), reads the resolved packages of a
+// pixi.lock (ReadLock), compares the requested packages of two manifests
+// (DiffRequirements) and writes a version's download archive
+// (WriteArchive). The last three and the environment specification are
+// the rows of https://github.com/nebari-dev/nebi/issues/733 that need no
+// server.
 package artifact
 
 import (
@@ -28,6 +40,122 @@ const (
 // cannot be parsed, rendered or edited.
 var ErrInvalid = errors.New("invalid pixi.toml")
 
+// MaxManifestSize is the largest pixi.toml, in bytes, that the functions
+// of this package parse: a larger one is invalid (ErrInvalid) before it is
+// read. Real manifests are a few KiB. The bound is there because the
+// server parses pushed manifests, and the TOML decoder's time grows with
+// the square of the number of keys (in one table, or table headers): the
+// slowest manifest found just under the bound takes about 0.15 s (about
+// 2 s at 256 KiB).
+const MaxManifestSize = 64 << 10
+
+// MaxManifestNesting bounds how deep a pixi.toml nests, as pixi 0.82.1
+// and 0.86.0 do: arrays and inline tables nested more than 128 deep, and a
+// dotted key or table header of more than 128 parts (a.b.c is 3), make a
+// manifest invalid (ErrInvalid). pixi refuses each of these too (it allows
+// 128 nested arrays, 63 nested inline tables and 127 dots in a key), so no
+// manifest pixi reads is refused. The TOML decoder recurses once per level
+// and per key part, so the check runs on the bytes before the decoder sees
+// them: under MaxManifestSize, 131,000 nested arrays or a key of 131,000
+// parts used 128 MiB of goroutine stack, and 1,000,000 nested arrays
+// overflowed it.
+const MaxManifestNesting = 128
+
+// decodeManifest decodes a pixi.toml after checking it against
+// MaxManifestSize and MaxManifestNesting. Every function of the package
+// that parses a pixi.toml goes through it.
+func decodeManifest(content string) (map[string]any, error) {
+	if len(content) > MaxManifestSize {
+		return nil, fmt.Errorf("%w: it is %d bytes, more than the %d KiB (MaxManifestSize) nebi reads", ErrInvalid, len(content), MaxManifestSize>>10)
+	}
+	depth, parts := tomlNesting(content)
+	if depth > MaxManifestNesting {
+		return nil, fmt.Errorf("%w: arrays and inline tables are nested %d deep, more than the %d (MaxManifestNesting) nebi reads", ErrInvalid, depth, MaxManifestNesting)
+	}
+	if parts > MaxManifestNesting {
+		return nil, fmt.Errorf("%w: a key or table header has %d dotted parts, more than the %d (MaxManifestNesting) nebi reads", ErrInvalid, parts, MaxManifestNesting)
+	}
+	var doc map[string]any
+	if err := toml.Unmarshal([]byte(content), &doc); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	return doc, nil
+}
+
+// tomlNesting returns the deepest nesting of brackets and braces in a TOML
+// document, and the most parts of a dotted key or table header, outside
+// strings and comments. It stops counting past MaxManifestNesting. It
+// does not check the syntax. Parts are counted as the dots since the last
+// '=', ',', bracket, brace or line end, plus one: a value has at most one
+// dot (1.5, or a time's fraction of a second), so it never comes near the
+// bound.
+func tomlNesting(content string) (depth, parts int) {
+	level, dots := 0, 0
+	for i := 0; i < len(content) && depth <= MaxManifestNesting && parts <= MaxManifestNesting; i++ {
+		switch content[i] {
+		case '#':
+			for i+1 < len(content) && content[i+1] != '\n' {
+				i++
+			}
+		case '"', '\'':
+			i = stringEnd(content, i)
+		case '.':
+			dots++
+			parts = max(parts, dots+1)
+		case '[', '{':
+			level++
+			depth = max(depth, level)
+			dots = 0
+		case ']', '}':
+			if level > 0 {
+				level--
+			}
+			dots = 0
+		case '=', ',', '\n':
+			dots = 0
+		}
+	}
+	return depth, parts
+}
+
+// stringEnd returns the index of the last byte of the TOML string that
+// starts at content[start], a quote: a basic or literal string, or a
+// multi-line one (three quotes). An unterminated string runs to the end
+// of the line, or of the document when it is multi-line.
+func stringEnd(content string, start int) int {
+	q := content[start]
+	if strings.HasPrefix(content[start:], strings.Repeat(string(q), 3)) {
+		delim := content[start : start+3]
+		for i := start + 3; i < len(content); i++ {
+			if q == '"' && content[i] == '\\' {
+				i++
+				continue
+			}
+			if strings.HasPrefix(content[i:], delim) {
+				end := i + 2
+				// Up to two quotes right before the delimiter belong to
+				// the string: """a""""" is a"".
+				for n := 0; n < 2 && end+1 < len(content) && content[end+1] == q; n++ {
+					end++
+				}
+				return end
+			}
+		}
+		return len(content) - 1
+	}
+	for i := start + 1; i < len(content); i++ {
+		switch content[i] {
+		case '\\':
+			if q == '"' {
+				i++
+			}
+		case q, '\n':
+			return i
+		}
+	}
+	return len(content) - 1
+}
+
 // Package is one dependency of a Spec. Operator and Constraint together form
 // the version spec: Operator ">=" and Constraint "1.26" give ">=1.26". An
 // empty Operator uses Constraint as written (e.g. "1.2.*" or ">=1,<2"); both
@@ -47,12 +175,36 @@ type Spec struct {
 }
 
 // Manifest is what ParseManifest reads from a pixi.toml: the fields of the
-// [workspace] table (or the legacy [project] table) that nebi uses. Channels
-// are not read: nebi does not check them, and pixi lock reports a bad one.
+// [workspace] table (or the legacy [project] table) that nebi uses, and the
+// requested packages of the default feature. It is a version's environment
+// specification, and the client API serves it as it is. The lists are
+// never nil, so they encode as [] in JSON.
+//
+// Channels and dependencies are read but not checked: pixi lock reports a
+// bad one, and the server must accept every pixi.toml that pixi accepts.
+// What cannot be read is named in UnreadTables instead of making the
+// manifest invalid.
 type Manifest struct {
-	Name        string
-	Description string
-	Platforms   []string
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	// Platforms are the names of the workspace platforms, in the order
+	// written: a platform written as a string is that string, and one
+	// written as a table (a subdir with virtual packages, such as
+	// { subdir = "linux-64", cuda = "12" }) has the name pixi shows for it
+	// and pixi.lock records, linux-64-cuda-12 here. See readPlatforms.
+	Platforms []string `json:"platforms"`
+	// Channels are the workspace channels, in the order written.
+	Channels []Channel `json:"channels"`
+	// Dependencies are the requested packages of the default feature: the
+	// top-level [dependencies] (conda) and [pypi-dependencies] tables.
+	// Conda packages come first, then PyPI packages, each sorted by
+	// normalized name (lower case; for PyPI also with runs of '-', '_'
+	// and '.' as one '-').
+	Dependencies []Requirement `json:"dependencies"`
+	// UnreadTables names, as sorted dotted TOML paths, what ParseManifest
+	// did not read, so a screen can say what it does not show. See
+	// unreadTables for the exact rule.
+	UnreadTables []string `json:"unread_tables"`
 }
 
 // ValidatePlatforms checks that no platform is listed twice. It does not
@@ -107,47 +259,55 @@ func (p Package) VersionSpec() (string, error) {
 }
 
 // ParseManifest parses a pixi.toml and returns its [workspace] fields,
-// falling back to the legacy [project] table.
+// falling back to the legacy [project] table, and the requested packages
+// of the default feature.
+//
+// A manifest is invalid (ErrInvalid) when it is not TOML, has neither a
+// [workspace] nor a [project] table, its name or description is not a
+// string, or its platforms are not a list of strings and platform tables
+// (see readPlatforms). Nothing else makes it invalid: the server checks a
+// pushed pixi.toml with this function and must not refuse one that pixi
+// accepts.
 func ParseManifest(content string) (*Manifest, error) {
-	var doc map[string]any
-	if err := toml.Unmarshal([]byte(content), &doc); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
+	doc, err := decodeManifest(content)
+	if err != nil {
+		return nil, err
 	}
-	table, ok := workspaceTable(doc)
+	tableKey, table, ok := workspaceTableKey(doc)
 	if !ok {
 		return nil, fmt.Errorf("%w: missing [workspace] table", ErrInvalid)
 	}
-	m := &Manifest{}
-	var err error
+	m := &Manifest{Platforms: []string{}}
 	if m.Name, err = optionalString(table, "name"); err != nil {
 		return nil, err
 	}
 	if m.Description, err = optionalString(table, "description"); err != nil {
 		return nil, err
 	}
-	if raw, present := table["platforms"]; present {
-		list, ok := raw.([]any)
-		if !ok {
-			return nil, fmt.Errorf("%w: platforms must be a list of strings", ErrInvalid)
-		}
-		for _, item := range list {
-			s, ok := item.(string)
-			if !ok {
-				return nil, fmt.Errorf("%w: platforms must be a list of strings", ErrInvalid)
-			}
-			m.Platforms = append(m.Platforms, s)
-		}
+	if m.Platforms, err = readPlatforms(table["platforms"]); err != nil {
+		return nil, err
 	}
+	unread := newPathSet()
+	m.Channels = readChannels(table, tableKey, unread)
+	m.Dependencies = readDependencies(doc, unread)
+	m.UnreadTables = unreadTables(doc, tableKey, table, unread)
 	return m, nil
 }
 
 func workspaceTable(doc map[string]any) (map[string]any, bool) {
+	_, table, ok := workspaceTableKey(doc)
+	return table, ok
+}
+
+// workspaceTableKey returns the [workspace] table, or the legacy [project]
+// table when there is no [workspace] table, and its key.
+func workspaceTableKey(doc map[string]any) (string, map[string]any, bool) {
 	for _, key := range []string{"workspace", "project"} {
 		if t, ok := doc[key].(map[string]any); ok {
-			return t, true
+			return key, t, true
 		}
 	}
-	return nil, false
+	return "", nil, false
 }
 
 func optionalString(table map[string]any, key string) (string, error) {

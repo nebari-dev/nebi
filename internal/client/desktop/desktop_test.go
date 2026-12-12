@@ -3,8 +3,6 @@ package desktop
 import (
 	"context"
 	"errors"
-	"fmt"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -15,19 +13,25 @@ import (
 	"time"
 
 	"github.com/nebari-dev/nebi/internal/client/api"
-	"github.com/nebari-dev/nebi/internal/client/boot"
-	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/server"
 	"github.com/nebari-dev/nebi/internal/client/ui"
+	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
+// appOptions is the Wails configuration of an app whose window is served
+// by handler, as once the owner has started.
+func appOptions(handler http.Handler) *options.App {
+	a := newApp(Options{}, nil, func() {})
+	a.handler.swap(handler)
+	return a.options()
+}
+
 // The desktop app exposes no Go methods to TypeScript: its window talks
-// only to the client API, in-process.
+// only to the client API, in-process. The window starts hidden, and shows
+// once there is something to see.
 func TestNoWailsBindings(t *testing.T) {
-	handler := http.NotFoundHandler()
-	stopped := 0
-	opts := appOptions(handler, newWindow(), func() { stopped++ })
+	opts := appOptions(http.NotFoundHandler())
 	if len(opts.Bind) != 0 || len(opts.EnumBind) != 0 {
 		t.Fatalf("the desktop app binds %v and %v", opts.Bind, opts.EnumBind)
 	}
@@ -37,9 +41,11 @@ func TestNoWailsBindings(t *testing.T) {
 	if opts.SingleInstanceLock != nil {
 		t.Fatal("Wails' single-instance lock is set; the owner lock decides")
 	}
-	opts.OnShutdown(context.Background())
-	if stopped != 1 {
-		t.Fatalf("closing the window stopped the owner %d times, want 1", stopped)
+	if !opts.StartHidden {
+		t.Fatal("the window does not start hidden")
+	}
+	if opts.OnStartup == nil || opts.OnBeforeClose == nil || opts.OnShutdown == nil {
+		t.Fatal("the app does not start and stop the owner with the window")
 	}
 }
 
@@ -50,9 +56,12 @@ type wailsKey struct{}
 // and records "no window" for a call without the context Wails passed to
 // OnStartup, where the real runtime would end the process.
 type fakeWails struct {
-	mu    sync.Mutex
-	calls []string
-	quit  chan struct{}
+	mu      sync.Mutex
+	calls   []string
+	dialogs []runtime.MessageDialogOptions
+	// onDialog, when set, is called with each dialog before it is recorded.
+	onDialog func(runtime.MessageDialogOptions)
+	quit     chan struct{}
 }
 
 func installFakeWails(t *testing.T) (*fakeWails, context.Context) {
@@ -69,9 +78,23 @@ func installFakeWails(t *testing.T) (*fakeWails, context.Context) {
 	}
 	wailsRuntime.unminimise = func(ctx context.Context) { f.record(ctx, "unminimise") }
 	wailsRuntime.show = func(ctx context.Context) { f.record(ctx, "show") }
+	wailsRuntime.reloadApp = func(ctx context.Context) { f.record(ctx, "reload") }
 	wailsRuntime.openDirectory = func(ctx context.Context, _ runtime.OpenDialogOptions) (string, error) {
 		f.record(ctx, "folder dialog")
 		return "/home/me/picked", nil
+	}
+	wailsRuntime.messageDialog = func(ctx context.Context, opts runtime.MessageDialogOptions) (string, error) {
+		f.mu.Lock()
+		onDialog := f.onDialog
+		f.mu.Unlock()
+		if onDialog != nil {
+			onDialog(opts)
+		}
+		f.record(ctx, "dialog")
+		f.mu.Lock()
+		f.dialogs = append(f.dialogs, opts)
+		f.mu.Unlock()
+		return "Ok", nil
 	}
 	return f, context.WithValue(context.Background(), wailsKey{}, true)
 }
@@ -89,6 +112,12 @@ func (f *fakeWails) recorded() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.calls)
+}
+
+func (f *fakeWails) shownDialogs() []runtime.MessageDialogOptions {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.dialogs)
 }
 
 // While Wails runs the window, the folder picker and the window call the
@@ -130,10 +159,9 @@ func requireNotReady(t *testing.T, what string, call func() error) {
 	}
 }
 
-// boot.Start publishes the address before Wails opens the window, so a
-// second desktop app can ask to raise it before it exists: Show waits for
-// the window instead of failing, and gives up when its request ends or the
-// window closes without opening.
+// A request to raise the window that comes before Wails has opened it
+// waits for the window instead of failing, and gives up when the request
+// ends or the window closes without opening.
 func TestShowWaitsForWindow(t *testing.T) {
 	fe, wailsCtx := installFakeWails(t)
 	w := newWindow()
@@ -197,79 +225,6 @@ func TestQuitBeforeWindowStarts(t *testing.T) {
 	}
 }
 
-// fakeAlerts replaces the dialogs and records them.
-func fakeAlerts(t *testing.T) *[]string {
-	t.Helper()
-	var shown []string
-	orig := showAlert
-	t.Cleanup(func() { showAlert = orig })
-	showAlert = func(_ fs.FS, title, _ string) { shown = append(shown, title) }
-	return &shown
-}
-
-// A start that fails shows why, but only after it stops catching signals,
-// so that a signal still ends the process while the dialog waits.
-func TestStartFailedShowsDialog(t *testing.T) {
-	shown := fakeAlerts(t)
-	stopped := false
-	orig := showAlert
-	showAlert = func(assets fs.FS, title, message string) {
-		if !stopped {
-			t.Errorf("dialog %q shown while signals are still caught", title)
-		}
-		orig(assets, title, message)
-	}
-	startErr := errors.New("pixi is too old")
-	if err := startFailed(context.Background(), fstest.MapFS{}, startErr, func() { stopped = true }); !errors.Is(err, startErr) {
-		t.Fatalf("startFailed = %v, want the start error", err)
-	}
-	if !slices.Equal(*shown, []string{"Nebi cannot start"}) {
-		t.Fatalf("dialogs %v, want [Nebi cannot start]", *shown)
-	}
-}
-
-// A start that a signal stopped, such as while it waited for a CLI command
-// to release the lock, shows no dialog: the user asked it to stop.
-func TestStartStoppedBySignalShowsNothing(t *testing.T) {
-	shown := fakeAlerts(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	startErr := fmt.Errorf("waiting for the owner lock on /data: %w", ctx.Err())
-	if err := startFailed(ctx, fstest.MapFS{}, startErr, func() {}); err != nil {
-		t.Fatalf("startFailed = %v, want nil: the user asked it to stop", err)
-	}
-	if len(*shown) != 0 {
-		t.Fatalf("dialogs %v after a signal, want none", *shown)
-	}
-}
-
-// With nebi-web running, the desktop app shows its URL, after it stops
-// catching signals.
-func TestStartFailedShowsRunningWebURL(t *testing.T) {
-	shown := fakeAlerts(t)
-	stopped := false
-	orig := showAlert
-	showAlert = func(assets fs.FS, title, message string) {
-		if !stopped {
-			t.Errorf("dialog %q shown while signals are still caught", title)
-		}
-		if !strings.Contains(message, "http://127.0.0.1:8460/?token=tok") {
-			t.Errorf("dialog %q lacks the running nebi-web's URL: %s", title, message)
-		}
-		orig(assets, title, message)
-	}
-	running := &boot.RunningError{
-		Owner:   jobs.OwnerInfo{PID: 42, Kind: jobs.OwnerWeb, Address: "127.0.0.1:8460", Token: "tok"},
-		DataDir: "/data",
-	}
-	if err := startFailed(context.Background(), fstest.MapFS{}, running, func() { stopped = true }); err != nil {
-		t.Fatalf("startFailed with nebi-web running = %v", err)
-	}
-	if !slices.Equal(*shown, []string{"Nebi is already running"}) {
-		t.Fatalf("dialogs %v, want [Nebi is already running]", *shown)
-	}
-}
-
 // The window gets the UI only through the in-process handler, so every
 // file it loads carries the UI's headers. Wails serves Assets before the
 // Handler, and would serve index.html without the Content-Security-Policy.
@@ -282,7 +237,7 @@ func TestWindowHasNoAssets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := appOptions(uiHandler, newWindow(), func() {})
+	opts := appOptions(uiHandler)
 	if opts.AssetServer.Assets != nil {
 		t.Fatal("the window has Assets, which Wails serves without the UI's headers")
 	}

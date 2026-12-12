@@ -8,7 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/zalando/go-keyring"
 
-	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
+	"github.com/nebari-dev/nebi/internal/client/secrets"
 )
 
 func TestMain(m *testing.M) {
@@ -24,7 +24,7 @@ func TestOpenSecretStore(t *testing.T) {
 	t.Run("keyring", func(t *testing.T) {
 		t.Setenv(EnvSecretsKey, "")
 		store, err := OpenSecretStore(t.TempDir())
-		if err != nil || store.Kind() != registry.SecretStoreKeyring {
+		if err != nil || store.Kind() != secrets.KindKeyring {
 			t.Fatalf("OpenSecretStore with a keyring and no key = %v, %v, want the keyring", store, err)
 		}
 	})
@@ -34,10 +34,10 @@ func TestOpenSecretStore(t *testing.T) {
 		keyring.MockInitWithError(errors.New("no keyring here"))
 		t.Cleanup(keyring.MockInit)
 		store, err := OpenSecretStore(t.TempDir())
-		if err != nil || store.Kind() != registry.SecretStoreNone {
+		if err != nil || store.Kind() != secrets.KindNone {
 			t.Fatalf("OpenSecretStore with no keyring and no key = %v, %v, want none", store, err)
 		}
-		if err := store.Set(uuid.New(), "s3cret"); !errors.Is(err, registry.ErrNoSecretStore) {
+		if err := store.Set(secrets.RegistryKey(uuid.New()), "s3cret"); !errors.Is(err, secrets.ErrNoSecretStore) {
 			t.Errorf("Set = %v, want ErrNoSecretStore", err)
 		}
 	})
@@ -45,10 +45,10 @@ func TestOpenSecretStore(t *testing.T) {
 	t.Run("encrypted file", func(t *testing.T) {
 		t.Setenv(EnvSecretsKey, testSecretsKey)
 		store, err := OpenSecretStore(t.TempDir())
-		if err != nil || store.Kind() != registry.SecretStoreEncryptedFile {
+		if err != nil || store.Kind() != secrets.KindEncryptedFile {
 			t.Fatalf("OpenSecretStore with a key = %v, %v, want the encrypted file", store, err)
 		}
-		id := uuid.New()
+		id := secrets.RegistryKey(uuid.New())
 		if err := store.Set(id, "s3cret"); err != nil {
 			t.Fatal(err)
 		}
@@ -63,7 +63,7 @@ func TestOpenSecretStore(t *testing.T) {
 func TestOpenSecretStoreUnusableKey(t *testing.T) {
 	t.Setenv(EnvSecretsKey, "short-key")
 	store, err := OpenSecretStore(t.TempDir())
-	if !errors.Is(err, registry.ErrSecretKey) || store == nil || store.Kind() != registry.SecretStoreEncryptedFile {
+	if !errors.Is(err, secrets.ErrSecretKey) || store == nil || store.Kind() != secrets.KindEncryptedFile {
 		t.Fatalf("OpenSecretStore with a short key = %v, %v, want an encrypted-file store and ErrSecretKey", store, err)
 	}
 }

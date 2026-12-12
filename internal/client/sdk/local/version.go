@@ -7,9 +7,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
+	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/nebari-dev/nebi/internal/artifact"
@@ -23,7 +24,7 @@ type VersionOrigin string
 const (
 	OriginCreated  VersionOrigin = "created"  // CreateProject and CreateVersion, solved by nebi
 	OriginResolved VersionOrigin = "resolved" // CreateResolvedVersion, solved outside nebi
-	OriginPulled   VersionOrigin = "pulled"   // written by sdk/remote on pull
+	OriginPulled   VersionOrigin = "pulled"   // pulled from a server by sdk/server, see RecordPulledVersion
 	OriginRegistry VersionOrigin = "registry" // ImportProject from a registry, by sdk/registry
 )
 
@@ -46,22 +47,37 @@ func (e EnvironmentSpecification) Hash() string {
 // with its history. No column is updated after insert: every change to a
 // project's environment is a new version.
 //
+// The versions of a project are one chain, like the commits of a git
+// branch: every version but the first is based on the version that was
+// the latest when it was recorded, and no two versions have the same base.
+// The latest version is the one no other version is based on (see
+// latestVersion), and the version list follows the bases back from it.
+//
 // Every version is complete. Its specification never depends on another
 // version, so reading, installing, pushing or publishing a version reads
 // that one row.
 type ProjectVersion struct {
 	// ID is the version's identity on every machine: the hash of its
-	// specification, base, author and creation time (see newVersionID),
-	// computed once when the version is recorded. The key is (ID,
-	// ProjectID): the hash does not cover the project, so the same version
-	// can be in two local projects linked to one server project.
+	// specification, base, author and creation time (see
+	// artifact.VersionID), computed once by the machine that made the
+	// version, and computed again here when a pulled version is recorded. The
+	// key is (ID, ProjectID): the hash does not cover the project, so the
+	// same version can be in two local projects linked to one server
+	// project.
 	ID        string    `gorm:"type:text;primaryKey" json:"id"`
-	ProjectID uuid.UUID `gorm:"type:text;primaryKey;index:idx_client_version_created" json:"project_id"`
+	ProjectID uuid.UUID `gorm:"type:text;primaryKey;uniqueIndex:idx_client_version_base,priority:1" json:"project_id"`
 
-	// BaseVersionID is the version this one was created from. Lineage
-	// only: the specification is complete without it. Nil only for the
-	// first version of a project.
-	BaseVersionID *string `gorm:"type:text;index" json:"base_version_id,omitempty"`
+	// BaseVersionID is the version this one is recorded on: the project's
+	// latest version when it was recorded, whatever version its files
+	// started from. It orders the chain; the specification is complete
+	// without it. Nil only for the first version of a project.
+	//
+	// The unique index on the project and the base keeps the chain from
+	// forking. SQLite does not compare NULLs in a unique index, so it does
+	// not stop a second version with no base; recordVersion and
+	// recordPulled give a version no base only when the project has no
+	// version yet.
+	BaseVersionID *string `gorm:"type:text;uniqueIndex:idx_client_version_base,priority:2" json:"base_version_id,omitempty"`
 
 	// EnvironmentSpecification is the version's pixi.toml and pixi.lock,
 	// served by GetVersionFile. Its columns are manifest and lock.
@@ -76,11 +92,11 @@ type ProjectVersion struct {
 	Author      string        `gorm:"not null" json:"author"`
 	Description string        `gorm:"type:text" json:"description,omitempty"`
 
-	// CreatedAt orders the versions of a project: the newest is the
-	// latest. SQLite stores it as text, so the order holds only while every
-	// row is UTC. Write versions only through recordVersion, which stores
-	// UTC and keeps CreatedAt strictly increasing per project.
-	CreatedAt time.Time `gorm:"index:idx_client_version_created" json:"created_at"`
+	// CreatedAt is when the version was recorded, by the clock of the
+	// machine that recorded it, in UTC at microsecond precision. It is
+	// shown and is part of the version's ID, and it orders nothing: clocks
+	// of two machines can disagree, so the chain of bases gives the order.
+	CreatedAt time.Time `json:"created_at"`
 
 	// Project gives the table its foreign key to client_projects. It is
 	// never loaded or written.
@@ -91,9 +107,9 @@ type ProjectVersion struct {
 func (ProjectVersion) TableName() string { return "client_project_versions" }
 
 // ProjectTag is a movable name pointing at one version of a project.
-// "latest" is reserved and never stored: it resolves to the newest
-// version, so it cannot drift. Names starting with "sha-" are reserved for
-// content-hash tags created by push and publish.
+// "latest" is reserved and never stored: it resolves to the latest
+// version (see latestVersion), so it cannot drift. Names starting with
+// "sha-" are reserved for content-hash tags created by push and publish.
 type ProjectTag struct {
 	ProjectID uuid.UUID `gorm:"type:text;primaryKey" json:"project_id"`
 	Name      string    `gorm:"primaryKey" json:"name"`
@@ -109,14 +125,15 @@ type ProjectTag struct {
 // TableName keeps the client table apart from the server's tags table.
 func (ProjectTag) TableName() string { return "client_project_tags" }
 
-// LatestTag is the reserved tag that always names the newest version.
-const LatestTag = "latest"
+// LatestTag is the reserved tag that always names the latest version, the
+// one no other version of the project is based on (artifact.LatestTag).
+const LatestTag = artifact.LatestTag
 
 // ProjectVersionSummary is a version as the version list and GetVersion
 // return it. Manifest and Lock are not loaded; GetVersionFile serves them.
 type ProjectVersionSummary struct {
 	ProjectVersion
-	Tags      []string `json:"tags"` // includes "latest" on the newest version
+	Tags      []string `json:"tags"` // includes "latest" on the latest version
 	Installed bool     `json:"installed"`
 }
 
@@ -143,37 +160,33 @@ const (
 // but the file contents, which can be several MB per version.
 var summaryColumns = []string{"id", "project_id", "base_version_id", "content_hash", "origin", "author", "description", "created_at"}
 
-// tagPattern is the OCI distribution spec's tag grammar. Server publish
-// sends project tags as OCI tags, so a tag that is not a valid OCI tag
-// would break publish later.
-var tagPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
-
-// validateTagName checks a tag name against the OCI tag grammar and the
-// reserved names. "latest" and the "sha-" prefix are refused in any case,
-// so "Latest" cannot be mistaken for the reserved tag.
-func validateTagName(name string) error {
-	if !tagPattern.MatchString(name) {
-		return fmt.Errorf("%w: %q: use up to 128 letters, digits, '_', '.' and '-', not starting with '.' or '-'", ErrInvalidTag, name)
-	}
-	lower := strings.ToLower(name)
-	if lower == LatestTag {
-		return fmt.Errorf("%w: %q is reserved: it always names the newest version", ErrInvalidTag, name)
-	}
-	if strings.HasPrefix(lower, "sha-") {
-		return fmt.Errorf("%w: %q: the \"sha-\" prefix is reserved for content-hash tags", ErrInvalidTag, name)
-	}
-	if len(lower) == 64 && idPrefixPattern.MatchString(lower) {
-		return fmt.Errorf("%w: %q looks like a version ID", ErrInvalidTag, name)
+// ValidateTagName returns ErrInvalidTag when name cannot be put on a
+// version: it applies the tag name rule of artifact.CheckTagName, which
+// the server applies too. The error wraps both ErrInvalidTag and
+// artifact.ErrInvalidTagName, and its message is the rule's. SetTag,
+// CreateVersion and every other write that puts a tag on a version check
+// it; a caller that makes several changes checks every name with it first,
+// so none is made when one is refused.
+func ValidateTagName(name string) error {
+	if err := artifact.CheckTagName(name); err != nil {
+		return invalidTagError{err}
 	}
 	return nil
 }
+
+// invalidTagError adds ErrInvalidTag to an error of the tag name rule
+// without changing its message.
+type invalidTagError struct{ err error }
+
+func (e invalidTagError) Error() string   { return e.err.Error() }
+func (e invalidTagError) Unwrap() []error { return []error{ErrInvalidTag, e.err} }
 
 // checkTags trims tags, drops empty and repeated ones, and validates the
 // rest.
 func checkTags(tags []string) ([]string, error) {
 	tags = cleanTags(tags)
 	for _, t := range tags {
-		if err := validateTagName(t); err != nil {
+		if err := ValidateTagName(t); err != nil {
 			return nil, err
 		}
 	}
@@ -184,9 +197,6 @@ func checkTags(tags []string) ([]string, error) {
 // version.
 type recordVersionRequest struct {
 	ProjectID uuid.UUID
-	// BaseVersionID is the version this one was created from; nil only
-	// for the project's first version.
-	BaseVersionID *string
 	// EnvironmentSpecification is the complete pixi.toml and pixi.lock;
 	// both are required.
 	EnvironmentSpecification
@@ -198,20 +208,30 @@ type recordVersionRequest struct {
 }
 
 // versionTx runs fn in a transaction while holding the lock that
-// serializes every version write in this process. CreatedAt is set after
-// the newest CreatedAt read in the insert transaction, so two writers must
-// not interleave between that read and the commit; callers of
-// recordVersion go through here. Other processes write through the job
-// runner of the one process that owns the data directory (see jobs.Owner).
+// serializes every version write in this process. recordVersion and
+// recordPulled read the project's latest version and record the new one on
+// it, so two writers must not interleave between that read and the commit:
+// both would record on the same base, and the unique index on the base
+// would refuse the second. Callers of both go through here. Other processes
+// write through the job runner of the one process that owns the data
+// directory (see jobs.Owner).
 func (s *Service) versionTx(ctx context.Context, fn func(tx *gorm.DB) error) error {
 	s.versionMu.Lock()
 	defer s.versionMu.Unlock()
 	return s.db.WithContext(ctx).Transaction(fn)
 }
 
-// recordVersion validates the tags, sets CreatedAt, computes ContentHash
-// and the ID, and inserts the version and its tags in tx. It is the
-// only code that writes client_project_versions. Call it inside versionTx.
+// recordVersion validates the tags, records the new version on the
+// project's latest version (a project with no versions gets a first
+// version with no base), sets CreatedAt from the clock, computes
+// ContentHash and the ID, and inserts the version and its tags in tx. Call
+// it inside versionTx.
+//
+// It is one of exactly two functions that write client_project_versions,
+// both through insertVersion: recordVersion for a version made on this
+// machine, and recordPulled (RecordPulledVersion) for one that keeps the ID
+// and creation time it was given by a server. No other code inserts a
+// version row, and none updates one.
 //
 // Every call records a new version, even when another version of the
 // project has the same content.
@@ -220,56 +240,47 @@ func (s *Service) recordVersion(tx *gorm.DB, req recordVersionRequest) (*Project
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(req.Manifest) == "" {
-		return nil, fmt.Errorf("%w: a version needs a pixi.toml", ErrInvalidManifest)
+	if err := checkComplete(req.EnvironmentSpecification); err != nil {
+		return nil, err
 	}
-	// Every version is complete: without a lock it could not be installed
-	// as recorded.
-	if strings.TrimSpace(req.Lock) == "" {
-		return nil, fmt.Errorf("%w: a version needs a pixi.lock", ErrInvalidRequest)
+	if err := checkVersionText(req.Author, req.Description); err != nil {
+		return nil, err
 	}
 	switch req.Origin {
 	case OriginCreated, OriginResolved, OriginPulled, OriginRegistry:
 	default:
 		return nil, fmt.Errorf("unknown version origin %q", req.Origin)
 	}
-
-	var projects int64
-	if err := tx.Model(&Project{}).Where("id = ?", req.ProjectID).Count(&projects).Error; err != nil {
-		return nil, fmt.Errorf("checking project %s: %w", req.ProjectID, err)
+	if err := checkProjectExists(tx, req.ProjectID); err != nil {
+		return nil, err
 	}
-	if projects == 0 {
-		return nil, fmt.Errorf("%w: project %s", ErrNotFound, req.ProjectID)
+	// The base is read here, in the transaction that inserts the version,
+	// so it is the latest version at the moment of the write. Only a
+	// project with no versions gives a version no base, which is the check
+	// the unique index on the base cannot make (see BaseVersionID).
+	latest, err := latestVersion(tx, req.ProjectID, "id")
+	if err != nil {
+		return nil, err
 	}
-	if req.BaseVersionID == nil {
-		first, err := latestVersion(tx, req.ProjectID, "id")
-		if err != nil {
-			return nil, err
-		}
-		if first != nil {
-			return nil, fmt.Errorf("%w: only the first version of project %s can have no base", ErrInvalidRequest, req.ProjectID)
-		}
-	} else {
-		var bases int64
-		if err := tx.Model(&ProjectVersion{}).Where("id = ? AND project_id = ?", *req.BaseVersionID, req.ProjectID).Count(&bases).Error; err != nil {
-			return nil, fmt.Errorf("checking base version: %w", err)
-		}
-		if bases == 0 {
-			return nil, fmt.Errorf("%w: base version %s of project %s", ErrNotFound, ShortID(*req.BaseVersionID), req.ProjectID)
-		}
+	var base *string
+	if latest != nil {
+		base = &latest.ID
 	}
 	if err := tagsFree(tx, req.ProjectID, "", tags); err != nil {
 		return nil, err
 	}
 
-	createdAt, err := nextCreatedAt(tx, req.ProjectID, s.now())
-	if err != nil {
-		return nil, err
-	}
+	createdAt := s.now().UTC().Truncate(time.Microsecond)
 	v := &ProjectVersion{
-		ID:                       newVersionID(req.BaseVersionID, req.EnvironmentSpecification, req.Author, createdAt),
+		ID: artifact.VersionID(artifact.VersionInputs{
+			Base:      base,
+			Manifest:  req.Manifest,
+			Lock:      req.Lock,
+			Author:    req.Author,
+			CreatedAt: createdAt,
+		}),
 		ProjectID:                req.ProjectID,
-		BaseVersionID:            req.BaseVersionID,
+		BaseVersionID:            base,
 		EnvironmentSpecification: req.EnvironmentSpecification,
 		ContentHash:              req.Hash(),
 		Origin:                   req.Origin,
@@ -277,15 +288,64 @@ func (s *Service) recordVersion(tx *gorm.DB, req recordVersionRequest) (*Project
 		Description:              req.Description,
 		CreatedAt:                createdAt,
 	}
-	if err := tx.Create(v).Error; err != nil {
-		return nil, fmt.Errorf("inserting version %s: %w", ShortID(v.ID), err)
-	}
-	for _, name := range tags {
-		if err := tx.Create(&ProjectTag{ProjectID: req.ProjectID, Name: name, VersionID: v.ID}).Error; err != nil {
-			return nil, fmt.Errorf("tagging version %s %q: %w", ShortID(v.ID), name, err)
-		}
+	if err := insertVersion(tx, v, tags); err != nil {
+		return nil, err
 	}
 	return v, nil
+}
+
+// insertVersion inserts v and tags on it in tx. recordVersion and
+// recordPulled are its only callers; see recordVersion.
+func insertVersion(tx *gorm.DB, v *ProjectVersion, tags []string) error {
+	if err := tx.Create(v).Error; err != nil {
+		return fmt.Errorf("inserting version %s: %w", ShortID(v.ID), err)
+	}
+	for _, name := range tags {
+		if err := tx.Create(&ProjectTag{ProjectID: v.ProjectID, Name: name, VersionID: v.ID}).Error; err != nil {
+			return fmt.Errorf("tagging version %s %q: %w", ShortID(v.ID), name, err)
+		}
+	}
+	return nil
+}
+
+// checkComplete refuses a version without a pixi.toml or a pixi.lock.
+// Every version is complete: without a lock it could not be installed as
+// recorded.
+func checkComplete(spec EnvironmentSpecification) error {
+	if strings.TrimSpace(spec.Manifest) == "" {
+		return fmt.Errorf("%w: a version needs a pixi.toml", ErrInvalidManifest)
+	}
+	if strings.TrimSpace(spec.Lock) == "" {
+		return fmt.Errorf("%w: a version needs a pixi.lock", ErrInvalidRequest)
+	}
+	return nil
+}
+
+// checkVersionText refuses, with ErrInvalidRequest, an author or a
+// description longer than a server stores (artifact.MaxAuthorLen and
+// artifact.MaxDescriptionLen, in characters), so no version is recorded
+// that a push could never send. recordVersion and checkPulled, which every
+// version write goes through, call it.
+func checkVersionText(author, description string) error {
+	if n := utf8.RuneCountInString(author); n > artifact.MaxAuthorLen {
+		return fmt.Errorf("%w: the author has %d characters, and a version's author has at most %d", ErrInvalidRequest, n, artifact.MaxAuthorLen)
+	}
+	if n := utf8.RuneCountInString(description); n > artifact.MaxDescriptionLen {
+		return fmt.Errorf("%w: the description has %d characters, and a version's description has at most %d", ErrInvalidRequest, n, artifact.MaxDescriptionLen)
+	}
+	return nil
+}
+
+// checkProjectExists returns ErrNotFound when the project has no row.
+func checkProjectExists(tx *gorm.DB, projectID uuid.UUID) error {
+	var projects int64
+	if err := tx.Model(&Project{}).Where("id = ?", projectID).Count(&projects).Error; err != nil {
+		return fmt.Errorf("checking project %s: %w", projectID, err)
+	}
+	if projects == 0 {
+		return fmt.Errorf("%w: project %s", ErrNotFound, projectID)
+	}
+	return nil
 }
 
 // tagsFree returns ErrTagExists when one of names already points at a
@@ -306,11 +366,21 @@ func tagsFree(tx *gorm.DB, projectID uuid.UUID, versionID string, names []string
 	return nil
 }
 
-// latestVersion returns the project's newest version,
-// reading only cols (all when none are given), or nil when there is none.
+// latestWhere selects the latest version of a project: the one no other
+// version of the project is based on. Its two arguments are the project
+// ID, twice. latestVersion and versionCounts share it, so the latest
+// version they report is the same one. NULL bases are left out of the
+// subquery, since NOT IN with a NULL in the list matches nothing.
+const latestWhere = `project_id = ? AND id NOT IN (SELECT base_version_id
+	FROM client_project_versions WHERE project_id = ? AND base_version_id IS NOT NULL)`
+
+// latestVersion returns the project's latest version, the one no other
+// version of the project is based on, reading only cols (all when none
+// are given), or nil when there is none. The versions of a project are one
+// chain, so there is one such version.
 func latestVersion(tx *gorm.DB, projectID uuid.UUID, cols ...string) (*ProjectVersion, error) {
 	var list []ProjectVersion
-	q := tx.Where("project_id = ?", projectID).Order(newestFirst).Limit(1)
+	q := tx.Where(latestWhere, projectID, projectID).Limit(1)
 	if len(cols) > 0 {
 		q = q.Select(cols)
 	}
@@ -321,6 +391,38 @@ func latestVersion(tx *gorm.DB, projectID uuid.UUID, cols ...string) (*ProjectVe
 		return nil, nil
 	}
 	return &list[0], nil
+}
+
+// versionChain returns the project's versions in the order of the chain,
+// newest first: the latest version (see latestVersion), then its base, and
+// so on back to the first version. It reads only cols, which must include
+// id and base_version_id. Creation times play no part: they come from the
+// clocks of the machines that recorded the versions, which can disagree.
+func versionChain(tx *gorm.DB, projectID uuid.UUID, cols ...string) ([]ProjectVersion, error) {
+	latest, err := latestVersion(tx, projectID, "id")
+	if err != nil || latest == nil {
+		return nil, err
+	}
+	var all []ProjectVersion
+	if err := tx.Select(cols).Where("project_id = ?", projectID).Find(&all).Error; err != nil {
+		return nil, fmt.Errorf("listing versions: %w", err)
+	}
+	byID := make(map[string]int, len(all))
+	for i, v := range all {
+		byID[v.ID] = i
+	}
+	// Bases are hashed into IDs, so the chain has no loop; the length check
+	// only keeps a damaged table from looping forever.
+	out := make([]ProjectVersion, 0, len(all))
+	for id := &latest.ID; id != nil && len(out) < len(all); {
+		i, ok := byID[*id]
+		if !ok {
+			break
+		}
+		out = append(out, all[i])
+		id = all[i].BaseVersionID
+	}
+	return out, nil
 }
 
 // versionByID returns a whole version of the project, or ErrNotFound.
@@ -336,10 +438,11 @@ func versionByID(tx *gorm.DB, projectID uuid.UUID, id string) (*ProjectVersion, 
 	return &v, nil
 }
 
-// ListVersions returns the project's versions, newest first, with their
-// tags ("latest" on the newest), origin and whether
-// each is the installed one. File contents are left out; GetVersionFile
-// serves them.
+// ListVersions returns the project's versions in the order of the chain,
+// newest first: the latest version, then its base, and so on back to the
+// first version (see versionChain). Each comes with its tags ("latest" on
+// the latest), origin and whether it is the installed one. File contents
+// are left out; GetVersionFile serves them.
 func (s *Service) ListVersions(ctx context.Context, projectID uuid.UUID) ([]ProjectVersionSummary, error) {
 	var out []ProjectVersionSummary
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -347,9 +450,9 @@ func (s *Service) ListVersions(ctx context.Context, projectID uuid.UUID) ([]Proj
 		if err != nil {
 			return err
 		}
-		var list []ProjectVersion
-		if err := tx.Select(summaryColumns).Where("project_id = ?", projectID).Order(newestFirst).Find(&list).Error; err != nil {
-			return fmt.Errorf("listing versions: %w", err)
+		list, err := versionChain(tx, projectID, summaryColumns...)
+		if err != nil {
+			return err
 		}
 		out, err = summarize(tx, p, list)
 		return err
@@ -462,13 +565,17 @@ type SetTagRequest struct {
 // SetTag creates a tag on a version of the project, or moves an existing
 // one when req.Move is set. Setting a tag on the version it already points
 // at changes nothing. Tags are local to this machine. It returns
-// ErrInvalidRequest when req.VersionID is not set.
+// ErrInvalidRequest when req.VersionID is not set, and a *BusyError while
+// the project's import has not ended (see checkNotImporting).
 func (s *Service) SetTag(ctx context.Context, req SetTagRequest) (*ProjectTag, error) {
-	if err := validateTagName(req.Name); err != nil {
+	if err := ValidateTagName(req.Name); err != nil {
 		return nil, err
 	}
 	if req.VersionID == "" {
 		return nil, fmt.Errorf("%w: a version ID is required", ErrInvalidRequest)
+	}
+	if err := s.checkNotImporting(ctx, req.ProjectID); err != nil {
+		return nil, err
 	}
 	var out ProjectTag
 	err := s.versionTx(ctx, func(tx *gorm.DB) error {
@@ -509,25 +616,60 @@ func (s *Service) SetTag(ctx context.Context, req SetTagRequest) (*ProjectTag, e
 	return &out, nil
 }
 
-// DeleteTag removes a tag. The version it pointed at stays. "latest" is not
-// stored and cannot be deleted.
-func (s *Service) DeleteTag(ctx context.Context, projectID uuid.UUID, name string) error {
+// ValidateTagDelete returns ErrInvalidTag when name can never be deleted:
+// "latest", in any case, which is not stored. DeleteTag checks it; a caller
+// that makes several changes checks every name with it first.
+func ValidateTagDelete(name string) error {
 	if strings.EqualFold(name, LatestTag) {
 		return fmt.Errorf("%w: %q is reserved and cannot be deleted", ErrInvalidTag, name)
 	}
+	return nil
+}
+
+// DeleteTagRequest removes a tag.
+type DeleteTagRequest struct {
+	ProjectID uuid.UUID
+	Name      string
+	// VersionID, when set, is the full ID of the version the tag must be
+	// on. It is checked in the transaction that deletes the tag, so a tag
+	// another process moved since the caller read it is not deleted from
+	// the version it is on now.
+	VersionID string
+}
+
+// DeleteTag removes a tag. The version it pointed at stays. "latest" is not
+// stored and cannot be deleted (see ValidateTagDelete). It returns
+// ErrNotFound when the tag does not exist, or when req.VersionID is set and
+// the tag is on another version; the tag then stays. It refuses with a
+// *BusyError while the project's import has not ended (see
+// checkNotImporting).
+func (s *Service) DeleteTag(ctx context.Context, req DeleteTagRequest) error {
+	if err := ValidateTagDelete(req.Name); err != nil {
+		return err
+	}
+	if err := s.checkNotImporting(ctx, req.ProjectID); err != nil {
+		return err
+	}
 	return s.versionTx(ctx, func(tx *gorm.DB) error {
-		p, err := projectIn(tx, projectID)
+		p, err := projectIn(tx, req.ProjectID)
 		if err != nil {
 			return err
 		}
-		res := tx.Where("project_id = ? AND name = ?", projectID, name).Delete(&ProjectTag{})
+		q := tx.Where("project_id = ? AND name = ?", req.ProjectID, req.Name)
+		if req.VersionID != "" {
+			q = q.Where("version_id = ?", req.VersionID)
+		}
+		res := q.Delete(&ProjectTag{})
 		if res.Error != nil {
-			return fmt.Errorf("deleting tag %q: %w", name, res.Error)
+			return fmt.Errorf("deleting tag %q: %w", req.Name, res.Error)
 		}
-		if res.RowsAffected == 0 {
-			return fmt.Errorf("%w: tag %q of project %s", ErrNotFound, name, p.Name)
+		if res.RowsAffected > 0 {
+			return nil
 		}
-		return nil
+		if req.VersionID != "" {
+			return fmt.Errorf("%w: tag %q is not on version %s of project %s", ErrNotFound, req.Name, ShortID(req.VersionID), p.Name)
+		}
+		return fmt.Errorf("%w: tag %q of project %s", ErrNotFound, req.Name, p.Name)
 	})
 }
 
@@ -626,7 +768,8 @@ func summarize(tx *gorm.DB, p *Project, list []ProjectVersion) ([]ProjectVersion
 type versionCounts struct {
 	// Count is the number of versions of the project.
 	Count int
-	// Latest is the newest version's ID; nil when there are no versions.
+	// Latest is the latest version's ID (see latestVersion); nil when
+	// there are no versions.
 	Latest *string
 }
 
@@ -636,17 +779,17 @@ func (s *Service) versionCounts(ctx context.Context, projectID uuid.UUID) (versi
 	var out versionCounts
 	if err := s.db.WithContext(ctx).Raw(`SELECT
 	(SELECT COUNT(*) FROM client_project_versions WHERE project_id = ?) AS count,
-	(SELECT id FROM client_project_versions WHERE project_id = ?
-		ORDER BY `+newestFirst+` LIMIT 1) AS latest`,
-		projectID, projectID).Scan(&out).Error; err != nil {
+	(SELECT id FROM client_project_versions WHERE `+latestWhere+` LIMIT 1) AS latest`,
+		projectID, projectID, projectID).Scan(&out).Error; err != nil {
 		return versionCounts{}, fmt.Errorf("counting versions: %w", err)
 	}
 	return out, nil
 }
 
 // deleteProjectVersions deletes every tag and version of the project
-// inside tx, the transaction that deletes the project row. It is the only
-// code that deletes versions: they are never deleted on their own.
+// inside tx, the transaction that deletes the project row. Apart from it,
+// only DeleteVersion, one head version at a time, and RebaseVersions, which
+// records the versions it deletes again, delete versions.
 func deleteProjectVersions(tx *gorm.DB, projectID uuid.UUID) error {
 	if err := tx.Where("project_id = ?", projectID).Delete(&ProjectTag{}).Error; err != nil {
 		return fmt.Errorf("deleting tags: %w", err)
@@ -665,10 +808,11 @@ type workingCopy struct {
 }
 
 // readWorkingCopy reads pixi.toml and pixi.lock from dir. It returns
-// ErrWorkingCopyMissing when the directory or pixi.toml is gone.
+// ErrWorkingCopyMissing when the directory or pixi.toml is gone, also when
+// a regular file stands where the directory or one above it should be.
 func readWorkingCopy(dir string) (workingCopy, error) {
 	manifest, err := os.ReadFile(filepath.Join(dir, artifact.ManifestFile))
-	if errors.Is(err, fs.ErrNotExist) {
+	if err != nil && dirGone(dir, err) {
 		return workingCopy{}, fmt.Errorf("%w: no %s in %s", ErrWorkingCopyMissing, artifact.ManifestFile, dir)
 	}
 	if err != nil {
@@ -679,8 +823,39 @@ func readWorkingCopy(dir string) (workingCopy, error) {
 	switch {
 	case err == nil:
 		wc.Lock, wc.HasLock = string(lock), true
-	case !errors.Is(err, fs.ErrNotExist):
+	case !isNotExist(err):
 		return workingCopy{}, fmt.Errorf("reading %s: %w", artifact.LockFile, err)
 	}
 	return wc, nil
+}
+
+// isNotExist reports whether err, from a file system call on a path, means
+// there is nothing at the path: it does not exist, or a component of it is
+// a regular file, which is ENOTDIR on Unix. Windows reports a regular file
+// in the path as ERROR_PATH_NOT_FOUND, which matches fs.ErrNotExist.
+func isNotExist(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
+
+// dirGone reports whether err, from reading a file in dir, is because dir
+// is gone: there is nothing at dir (see isNotExist), or a regular file
+// stands at dir or above it, whatever error the system gave for reading
+// through it.
+func dirGone(dir string, err error) bool {
+	return isNotExist(err) || fileInPath(dir)
+}
+
+// fileInPath reports whether the nearest of dir and the directories above
+// it that exists is a regular file, so nothing can be below it.
+func fileInPath(dir string) bool {
+	for d := filepath.Clean(dir); ; {
+		if info, err := os.Stat(d); err == nil {
+			return !info.IsDir()
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return false
+		}
+		d = parent
+	}
 }

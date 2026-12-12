@@ -5,28 +5,27 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/nebari-dev/nebi/internal/artifact"
 )
 
+// TestNameFormat checks that CheckNameFormat applies artifact's rule and
+// keeps both sentinels and the rule's message. The rule's table of names is
+// tested in internal/artifact.
 func TestNameFormat(t *testing.T) {
-	valid := []string{
-		"a", "0", "demo", "my-analysis", "data.v2_final", "0abc", "a__b", "a--b", "a---b", "a.b.c", "x1_y2",
-		strings.Repeat("a", 63),
-	}
-	invalid := []string{
-		"", "MyEnv", "Demo", "my env", "-x", ".x", "_x", "a/b", `a\b`, "a:b", "ä", "x\n", " demo", "demo ",
-		strings.Repeat("a", 64), "..", ".",
-		// OCI separators: never at the ends, never next to each other,
-		// and at most two underscores.
-		"a-", "x_", "a.", "a..b", "a._b", "a-.b", "a_-b", "a___b", "a__", "__a",
-	}
-	for _, n := range valid {
+	for _, n := range []string{"demo", "data.v2_final", strings.Repeat("a", 63)} {
 		if err := CheckNameFormat(n); err != nil {
 			t.Errorf("%q should be valid: %v", n, err)
 		}
 	}
-	for _, n := range invalid {
-		if err := CheckNameFormat(n); !errors.Is(err, ErrInvalidName) {
-			t.Errorf("%q: want ErrInvalidName, got %v", n, err)
+	for _, n := range []string{"", "Bad Name", "a..b", strings.Repeat("a", 64)} {
+		err := CheckNameFormat(n)
+		if !errors.Is(err, ErrInvalidName) || !errors.Is(err, artifact.ErrInvalidProjectName) {
+			t.Errorf("%q: want ErrInvalidName and artifact.ErrInvalidProjectName, got %v", n, err)
+			continue
+		}
+		if want := artifact.CheckProjectName(n).Error(); err.Error() != want {
+			t.Errorf("%q: message %q, want the rule's %q", n, err, want)
 		}
 	}
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
+	"gorm.io/gorm"
 )
 
 // The tests here cover the rebase entry point of
@@ -207,6 +208,40 @@ func TestRebaseVersionsOntoTheSameBaseDatesTheChainAgain(t *testing.T) {
 	if len(chain) != 3 || *chain[1].BaseVersionID != f.shared.ID || chain[2].ID != moved[1].NewID || !chain[1].CreatedAt.Equal(f.at) {
 		t.Fatalf("want the chain on version 1, dated again: %+v", chain)
 	}
+}
+
+// Then runs in the rebase's transaction after the hooks, with the moved
+// pairs and the new rows readable through tx; an error from it undoes the
+// whole rebase.
+func TestRebaseVersionsThen(t *testing.T) {
+	f := newRebaseFixture(t)
+	h := f.h
+	before := h.stateOf(f.p)
+	req := f.request()
+	var seen []RebasedVersion
+	hooksBefore := -1
+	req.Then = func(tx *gorm.DB, moved []RebasedVersion) error {
+		seen = append([]RebasedVersion(nil), moved...)
+		hooksBefore = len(f.hooks.seen())
+		if _, err := versionByID(tx, f.p.ID, moved[1].NewID); err != nil {
+			t.Errorf("the new row is not readable in Then: %v", err)
+		}
+		return errors.New("the caller's copy changed")
+	}
+	if _, err := h.svc.RebaseVersions(context.Background(), req); err == nil || !strings.Contains(err.Error(), "the caller's copy changed") {
+		t.Fatalf("want Then's error, got %v", err)
+	}
+	if len(seen) != 2 || seen[0].OldID != f.unpushed[0].ID || seen[1].OldID != f.unpushed[1].ID || hooksBefore != 2 {
+		t.Fatalf("Then saw %+v after %d hook calls, want both pairs after both hooks", seen, hooksBefore)
+	}
+	h.wantState(f.p, before)
+
+	req.Then = func(*gorm.DB, []RebasedVersion) error { return nil }
+	moved, err := h.svc.RebaseVersions(context.Background(), req)
+	if err != nil {
+		t.Fatalf("RebaseVersions: %v", err)
+	}
+	h.wantLatest(f.p, moved[1].NewID)
 }
 
 // A project that shares no version with the server takes the server's line

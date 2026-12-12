@@ -33,6 +33,14 @@ type RebaseRequest struct {
 	// empty. Empty means no version, which only a project that shares no
 	// version with the server and is sent no server version has.
 	Onto string
+	// Then, when set, runs in the rebase's transaction after its last step,
+	// with each moved version's old and new ID, so the caller can check in
+	// the same transaction that what it read before is still so (such as
+	// sdk/server checking that its copy of the server's line still holds
+	// ServerVersions): an error from it undoes the whole rebase. Like a
+	// VersionHook, it reads and writes through tx only and must not call a
+	// method of this Service that writes or submits a job.
+	Then func(tx *gorm.DB, moved []RebasedVersion) error
 }
 
 // RebasedVersion is one version a rebase moved: its ID before and after.
@@ -65,7 +73,7 @@ type RebasedVersion struct {
 //     that names an old ID (InstalledVersionID, LastInstalledVersionID,
 //     InstallingVersionID, WorkingCopyVersionID) to the new one;
 //  6. runs Options.VersionHooks with each pair of old and new ID, in the
-//     order of the chain.
+//     order of the chain, and then req.Then.
 //
 // When any step fails, nothing is committed and the project is exactly as
 // it was. When it commits, the project's versions are one chain again. It
@@ -157,6 +165,11 @@ func (s *Service) rebase(tx *gorm.DB, req RebaseRequest) ([]RebasedVersion, erro
 			if err := hook(tx, p.ID, m.OldID, m.NewID); err != nil {
 				return nil, err
 			}
+		}
+	}
+	if req.Then != nil {
+		if err := req.Then(tx, moved); err != nil {
+			return nil, err
 		}
 	}
 	return moved, nil

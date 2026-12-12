@@ -215,7 +215,7 @@ func (s *Service) runRebase(ctx context.Context, log io.Writer, projectID uuid.U
 	moved, err := s.local.RebaseVersions(ctx, req)
 	switch {
 	case errors.Is(err, local.ErrVersionIDMismatch):
-		return fmt.Errorf("%w: %w", ErrVersionRejected, err)
+		return rejectedHere(err)
 	case errors.Is(err, local.ErrRebaseMismatch):
 		return fmt.Errorf("a version was recorded here during the rebase; rebase again: %w", err)
 	case err != nil:

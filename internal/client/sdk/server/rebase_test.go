@@ -391,8 +391,10 @@ func TestRebaseRefusals(t *testing.T) {
 		h.withDB(func(tx *gorm.DB) error {
 			return tx.Model(&ServerVersion{}).Where("link_id = ? AND id = ?", link.ID, d.s3.ID).Update("lock", "tampered").Error
 		})
-		if err := h.rebaseNow(d.p.ID, nil); !errors.Is(err, ErrVersionRejected) {
-			t.Fatalf("rebase = %v, want ErrVersionRejected", err)
+		err := h.rebaseNow(d.p.ID, nil)
+		var vr *VersionRejectedError
+		if !errors.As(err, &vr) || vr.VersionID != d.s3.ID || vr.Reason != RejectedIDMismatch || vr.Host != "" {
+			t.Fatalf("rebase = %v, want a *VersionRejectedError for %s", err, d.s3.ID)
 		}
 		if h.localState(d.p.ID) != here {
 			t.Fatal("a refused rebase changed the versions")

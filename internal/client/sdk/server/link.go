@@ -873,18 +873,35 @@ func versionOnServerQuery(tx *gorm.DB, req local.DeleteVersionRequest) *gorm.DB 
 // composition roots pass it in local.Options.VersionHooks, so it runs in
 // the transaction that changes the version.
 //
-// Neither change touches what the copies hold about the server: a rebase
-// moves and a delete removes only versions that are not in the server's
-// line (CheckVersionDelete refuses the rest), the server's tags and
-// records name versions of its line, and SyncedVersionID never names a
-// version that is not on the server, so a rebase changes no tag's state.
-// A rebase also records the server's versions that were missing here: on
-// a rebase (newID set) their files are emptied in the copies, as a pull
-// empties them, since the version rows hold them now.
+// Neither change may touch a version the copies hold: a delete of one is
+// refused by CheckVersionDelete, and a rebase (newID set) of one is
+// refused here, with an error that wraps local.ErrVersionOnServer and
+// undoes the rebase. A rebase onto the line of one server moves only the
+// versions that are not in that line, but a project can be linked to
+// several servers, and another server's line may hold one of them: the
+// rebase would give it a new ID here, and this machine would no longer
+// have the version that server has. The same check catches a version a
+// push recorded in the copy after the rebase read it. Removing the other
+// link lifts the rule, as it does for a delete.
+//
+// So the server's tags and records, which name versions of its line, are
+// never touched, and SyncedVersionID, which never names a version that is
+// not on the server, names no version a rebase moves: a rebase changes no
+// tag's state. A rebase also records the server's versions that were
+// missing here: their files are emptied in the copies, as a pull empties
+// them, since the version rows hold them now.
 func VersionChanged(tx *gorm.DB, projectID uuid.UUID, oldID, newID string) error {
-	_ = oldID
 	if newID == "" {
 		return nil
+	}
+	var urls []string
+	err := versionOnServerQuery(tx, local.DeleteVersionRequest{ProjectID: projectID, VersionID: oldID}).Pluck("server_url", &urls).Error
+	if err != nil {
+		return fmt.Errorf("checking whether version %s is on a server: %w", local.ShortID(oldID), err)
+	}
+	if len(urls) > 0 {
+		return fmt.Errorf("%w: version %s is on %s, and a rebase would replace it here; remove the link to that server to rebase it",
+			local.ErrVersionOnServer, local.ShortID(oldID), urls[0])
 	}
 	return clearLocalFiles(tx, projectID)
 }

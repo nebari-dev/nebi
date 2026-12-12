@@ -225,7 +225,7 @@ func (s *Service) runRebase(ctx context.Context, log io.Writer, projectID uuid.U
 		fmt.Fprintf(log, "recorded version %s, pushed by %s\n", local.ShortID(sv.ID), sv.PushedBy)
 	}
 	for _, m := range moved {
-		fmt.Fprintf(log, "rebased version %s as %s\n", m.OldID, m.NewID)
+		fmt.Fprintf(log, "rebased version %s as %s\n", local.ShortID(m.OldID), local.ShortID(m.NewID))
 	}
 	onto := "no version"
 	if plan.onto != "" {

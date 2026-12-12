@@ -142,7 +142,7 @@ func TestResetToServer(t *testing.T) {
 		if _, err := h.local.ResolveVersion(ctxT(t), p.ID, u.ID); !errors.Is(err, local.ErrNotFound) {
 			t.Fatalf("unpushed version %s is still here: %v", local.ShortID(u.ID), err)
 		}
-		if !strings.Contains(log.String(), "deleted unpushed version "+u.ID) {
+		if !strings.Contains(log.String(), "deleted unpushed version "+local.ShortID(u.ID)+"\n") {
 			t.Fatalf("the log does not name %s:\n%s", local.ShortID(u.ID), log.String())
 		}
 	}

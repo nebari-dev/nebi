@@ -166,7 +166,7 @@ func (s *Service) runReset(ctx context.Context, log io.Writer, projectID uuid.UU
 			return err
 		}
 		for _, id := range ids {
-			fmt.Fprintf(log, "deleted unpushed version %s\n", id)
+			fmt.Fprintf(log, "deleted unpushed version %s\n", local.ShortID(id))
 		}
 	}
 

@@ -179,8 +179,8 @@ func TestRebaseLog(t *testing.T) {
 	for _, want := range []string{
 		"recorded version " + local.ShortID(d.s2.ID) + ", pushed by bob",
 		"recorded version " + local.ShortID(d.s3.ID),
-		"rebased version " + d.u1.ID + " as " + moved[1],
-		"rebased version " + d.u2.ID + " as " + moved[0],
+		"rebased version " + local.ShortID(d.u1.ID) + " as " + local.ShortID(moved[1]) + "\n",
+		"rebased version " + local.ShortID(d.u2.ID) + " as " + local.ShortID(moved[0]) + "\n",
 		"moved 2 versions onto version " + local.ShortID(d.s3.ID),
 	} {
 		if !strings.Contains(log.String(), want) {

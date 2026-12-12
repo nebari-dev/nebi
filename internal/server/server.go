@@ -152,7 +152,7 @@ func Run(ctx context.Context, cfg Config) error {
 	if readTimeout > 0 {
 		// A request may take the read timeout to arrive, and then has a
 		// minute to be answered.
-		writeTimeout = readTimeout + time.Minute
+		writeTimeout = readTimeout + writeTimeoutGrace
 	}
 	srv := &http.Server{
 		Handler:           handler,

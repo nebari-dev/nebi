@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -675,6 +677,165 @@ func TestRunStopsWithinTheTimeLimit(t *testing.T) {
 		lock.release()
 		<-answered
 	})
+}
+
+// The read header timeout and the time a request has to be answered
+// after the read timeout are shortened, so the tests can see them pass.
+const (
+	testReadHeaderTimeout = 2 * time.Second
+	testWriteTimeoutGrace = 2 * time.Second
+)
+
+func TestMain(m *testing.M) {
+	server.ShortenHTTPTimeouts(testReadHeaderTimeout, testWriteTimeoutGrace)
+	os.Exit(m.Run())
+}
+
+// rawRequest writes raw to a new connection to the server and returns how
+// long it took the server to answer or close the connection. It fails the
+// test when that takes 10 seconds.
+func rawRequest(t *testing.T, in *instance, raw string) time.Duration {
+	t.Helper()
+	conn, err := net.Dial("tcp", strings.TrimPrefix(in.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	sent := time.Now()
+	if _, err := io.WriteString(conn, raw); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.SetReadDeadline(sent.Add(10 * time.Second))
+	_, err = conn.Read(make([]byte, 1))
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		t.Fatalf("the server neither answered nor closed the connection within 10s")
+	}
+	return time.Since(sent)
+}
+
+// TestRunReadHeaderTimeout sends a request whose headers never end: the
+// server closes the connection once the read header timeout passes, well
+// before the read timeout of 30 seconds.
+func TestRunReadHeaderTimeout(t *testing.T) {
+	t.Parallel()
+	in := start(t, sqliteDatabase(t), "", options{yaml: "auth:\n  type: none\n"})
+	took := rawRequest(t, in, "GET /api/v1/health HTTP/1.1\r\nHost: nebi\r\n")
+	if took < testReadHeaderTimeout {
+		t.Errorf("the server closed the connection after %s, before the read header timeout of %s", took, testReadHeaderTimeout)
+	}
+}
+
+// TestRunReadTimeout sends a body that never ends: the server stops
+// reading it once server.read_timeout_seconds passes.
+func TestRunReadTimeout(t *testing.T) {
+	t.Parallel()
+	in := start(t, sqliteDatabase(t), "", options{yaml: "auth:\n  type: none\nserver:\n  read_timeout_seconds: 1\n"})
+	took := rawRequest(t, in, "POST /api/v1/projects HTTP/1.1\r\nHost: nebi\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n{")
+	if took < time.Second {
+		t.Errorf("the server answered after %s, before the read timeout of 1s", took)
+	}
+}
+
+// TestRunWriteTimeout holds a request past the read timeout and the time
+// a request then has to be answered: its answer is not sent, and the
+// connection is closed.
+func TestRunWriteTimeout(t *testing.T) {
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		t.Parallel()
+		in := start(t, d, "", options{yaml: "auth:\n  type: none\nserver:\n  read_timeout_seconds: 1\n"})
+		lock := lockDatabase(t, d, "projects")
+		sent := time.Now()
+		answered := pushInBackground(in, "", firstPush(t, "frank"))
+		waitForWaiter(t, d)
+		time.Sleep(time.Until(sent.Add(time.Second + testWriteTimeoutGrace + time.Second)))
+		lock.release()
+		if r := <-answered; r.status != 0 {
+			t.Errorf("the request was answered after its write timeout: %d %s", r.status, r.body)
+		}
+	})
+}
+
+// TestRunFetchesSigningKeysWhileStopping stops a server while a request
+// waits for the identity provider's signing keys: the fetch is not
+// cancelled by the signal, and the request is answered.
+func TestRunFetchesSigningKeysWhileStopping(t *testing.T) {
+	t.Parallel()
+	idp := newIdP(t)
+	var doc map[string]any
+	if err := json.Unmarshal(do(t, http.MethodGet, idp.URL+"/.well-known/openid-configuration", "", nil).body, &doc); err != nil {
+		t.Fatal(err)
+	}
+	keysURL, _ := doc["jwks_uri"].(string)
+
+	// The server discovers the provider through a proxy that holds the
+	// first fetch of the keys until gate is closed.
+	requested := make(chan struct{}, 1)
+	gate := make(chan struct{})
+	var openGate sync.Once
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			proxied := maps.Clone(doc)
+			proxied["jwks_uri"] = "http://" + r.Host + "/keys"
+			_ = json.NewEncoder(w).Encode(proxied)
+		case "/keys":
+			select {
+			case requested <- struct{}{}:
+			default:
+			}
+			select {
+			case <-gate:
+			case <-r.Context().Done():
+				return
+			}
+			resp, err := http.Get(keysURL)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadGateway)
+				return
+			}
+			defer func() { _ = resp.Body.Close() }()
+			w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
+			_, _ = io.Copy(w, resp.Body)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(proxy.Close)
+	t.Cleanup(func() { openGate.Do(func() { close(gate) }) })
+
+	in := start(t, sqliteDatabase(t), "", options{yaml: oidcYAML(idp) + "  oidc_discovery_url: " + proxy.URL + "\n"})
+	answered := make(chan response, 1)
+	go func() {
+		r, err := tryDo(http.MethodGet, in.URL+"/api/v1/auth/me", idp.Token(identity("erin")), nil)
+		if err != nil {
+			r = response{body: []byte(err.Error())}
+		}
+		answered <- r
+	}()
+	select {
+	case <-requested:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the server did not fetch the signing keys")
+	}
+
+	in.stop()
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(in.logs.String(), "stopping: no new requests") {
+		if time.Now().After(deadline) {
+			t.Fatalf("the server did not start stopping\nlogs:\n%s", in.logs)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond) // for a fetch cancelled by the signal to fail
+	openGate.Do(func() { close(gate) })
+
+	if r := <-answered; r.status != http.StatusOK || r.json(t)["username"] != "erin" {
+		t.Errorf("the request waiting for the keys: %d %s", r.status, r.body)
+	}
+	if err := in.waitStopped(t, 10*time.Second); err != nil {
+		t.Errorf("Run: %v", err)
+	}
 }
 
 func TestRunRefusesAnInvalidConfiguration(t *testing.T) {

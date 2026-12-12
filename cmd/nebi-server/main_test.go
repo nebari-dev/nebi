@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"os"
@@ -10,9 +12,13 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/nebari-dev/nebi/internal/server/core"
+	"github.com/nebari-dev/nebi/internal/server/core/coretest"
 )
 
 const module = "github.com/nebari-dev/nebi"
@@ -128,10 +134,19 @@ func TestNoOldServerPackage(t *testing.T) {
 
 // TestServeAndStopOnSignal runs the binary with only auth.type none and a
 // database file set, and stops it with SIGTERM.
-func TestServeAndStopOnSignal(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("no SIGTERM on Windows")
-	}
+// served is a nebi-server running with auth.type none and a SQLite
+// database in a directory of its own.
+type served struct {
+	cmd    *osexec.Cmd
+	exited chan error
+	url    string // the API's URL
+	dbPath string
+	logs   *syncBuffer
+}
+
+// serve starts nebi-server and waits until it answers.
+func serve(t *testing.T) *served {
+	t.Helper()
 	bin := build(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -141,49 +156,147 @@ func TestServeAndStopOnSignal(t *testing.T) {
 	_ = ln.Close()
 
 	dir := t.TempDir()
-	var logs bytes.Buffer
-	cmd := osexec.Command(bin, "--host", "127.0.0.1", "--port", strconv.Itoa(port))
-	cmd.Dir = dir // no config.yaml
-	cmd.Env = environ("NEBI_AUTH_TYPE=none", "NEBI_DATABASE_DSN="+filepath.Join(dir, "nebi.db"))
-	cmd.Stdout = &logs
-	cmd.Stderr = &logs
-	if err := cmd.Start(); err != nil {
+	s := &served{
+		exited: make(chan error, 1),
+		url:    "http://127.0.0.1:" + strconv.Itoa(port) + "/api/v1",
+		dbPath: filepath.Join(dir, "nebi.db"),
+		logs:   &syncBuffer{},
+	}
+	s.cmd = osexec.Command(bin, "--host", "127.0.0.1", "--port", strconv.Itoa(port))
+	s.cmd.Dir = dir // no config.yaml
+	s.cmd.Env = environ("NEBI_AUTH_TYPE=none", "NEBI_DATABASE_DSN="+s.dbPath)
+	s.cmd.Stdout = s.logs
+	s.cmd.Stderr = s.logs
+	if err := s.cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	exited := make(chan error, 1)
-	go func() { exited <- cmd.Wait() }()
-	t.Cleanup(func() { _ = cmd.Process.Kill() })
+	go func() { s.exited <- s.cmd.Wait() }()
+	t.Cleanup(func() { _ = s.cmd.Process.Kill() })
 
-	url := "http://127.0.0.1:" + strconv.Itoa(port) + "/api/v1/health"
 	deadline := time.Now().Add(20 * time.Second)
 	for {
-		resp, err := http.Get(url)
+		resp, err := http.Get(s.url + "/health")
 		if err == nil {
 			_ = resp.Body.Close()
 			if resp.StatusCode != http.StatusOK {
 				t.Fatalf("health: %d", resp.StatusCode)
 			}
-			break
+			return s
 		}
 		select {
-		case err := <-exited:
-			t.Fatalf("nebi-server exited: %v\n%s", err, logs.String())
+		case err := <-s.exited:
+			t.Fatalf("nebi-server exited: %v\n%s", err, s.logs)
 		case <-time.After(50 * time.Millisecond):
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("nebi-server did not answer within 20s")
 		}
 	}
+}
 
-	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+func TestServeAndStopOnSignal(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no SIGTERM on Windows")
+	}
+	s := serve(t)
+	if err := s.cmd.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
 	select {
-	case err := <-exited:
+	case err := <-s.exited:
 		if err != nil {
-			t.Errorf("nebi-server after SIGTERM: %v", err)
+			t.Errorf("nebi-server after SIGTERM: %v\n%s", err, s.logs)
 		}
 	case <-time.After(20 * time.Second):
 		t.Fatal("nebi-server did not stop within 20s of SIGTERM")
 	}
+}
+
+// TestSecondSignalEndsTheProcess sends SIGTERM while a request waits on
+// the database, so the server waits for it, and then SIGTERM again: the
+// second signal ends the process at once.
+func TestSecondSignalEndsTheProcess(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no SIGTERM on Windows")
+	}
+	s := serve(t)
+
+	// Hold SQLite's write lock (Begin is BEGIN IMMEDIATE) so the first
+	// push of a project waits, up to the busy timeout of 10 seconds.
+	db, err := core.Open(core.DatabaseOptions{Driver: core.DriverSQLite, DSN: s.dbPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	tx := db.Begin()
+	if tx.Error != nil {
+		t.Fatal(tx.Error)
+	}
+	t.Cleanup(func() { tx.Rollback() })
+
+	v := coretest.NewVersion(nil, coretest.Manifest("held", 0), coretest.Lock(0), "author", coretest.VersionTime(0))
+	body, err := json.Marshal(map[string]any{
+		"name": "held",
+		"version": map[string]any{
+			"id": v.ID, "content_hash": v.ContentHash, "author": v.Author,
+			"created_at": v.CreatedAt, "manifest": v.Manifest, "lock": v.Lock,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		resp, err := http.Post(s.url+"/projects", "application/json", bytes.NewReader(body))
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+	}()
+	time.Sleep(500 * time.Millisecond) // for the push to wait on the lock
+
+	if err := s.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(s.logs.String(), "stopping: no new requests") {
+		if time.Now().After(deadline) {
+			t.Fatalf("nebi-server did not start stopping\n%s", s.logs)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond) // for main to stop catching signals
+	if err := s.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-s.exited:
+		var exit *osexec.ExitError
+		if !errors.As(err, &exit) || exit.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGTERM {
+			t.Errorf("nebi-server after a second SIGTERM: %v, want it ended by SIGTERM\n%s", err, s.logs)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("nebi-server still runs 5s after a second SIGTERM\n%s", s.logs)
+	}
+}
+
+// syncBuffer is a bytes.Buffer the process's output may be written to
+// while the test reads it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }

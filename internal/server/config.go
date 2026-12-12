@@ -17,11 +17,19 @@ import (
 	"github.com/nebari-dev/nebi/internal/server/core"
 )
 
+// The HTTP server's fixed time limits. They are variables only so the
+// tests can shorten them (export_test.go).
+var (
+	readHeaderTimeout = 10 * time.Second
+	// writeTimeoutGrace is how long a request has to be answered once the
+	// read timeout has passed.
+	writeTimeoutGrace = time.Minute
+)
+
 // The HTTP server's fixed limits.
 const (
-	readHeaderTimeout = 10 * time.Second
-	idleTimeout       = 120 * time.Second
-	maxHeaderBytes    = 1 << 20
+	idleTimeout    = 120 * time.Second
+	maxHeaderBytes = 1 << 20
 	// readTimeoutBytesPerSecond and minReadTimeoutSeconds derive the
 	// default of server.read_timeout_seconds from the body limit: the time
 	// a body of that size takes at 256 KiB/s, and at least 30 seconds.

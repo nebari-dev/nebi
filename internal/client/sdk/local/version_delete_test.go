@@ -552,3 +552,69 @@ func TestDeleteVersionsAndTheProjectsJobs(t *testing.T) {
 	}
 	h.wantLatest(p, f.v1.ID)
 }
+
+// A delete's Then runs in its transaction after the last version is
+// deleted, with the tags the deleted versions had, and the tags it returns
+// are put back in the same transaction. A tag it cannot put back, and an
+// error from it, undo the whole delete.
+func TestDeleteVersionsThenPutsTagsBack(t *testing.T) {
+	t.Run("put back", func(t *testing.T) {
+		f := newDeleteFixture(t)
+		var got map[string]string
+		err := f.h.svc.DeleteVersions(context.Background(), DeleteVersionsRequest{
+			ProjectID:  f.p.ID,
+			VersionIDs: f.ids(2, 1),
+			Then: func(tx *gorm.DB, deleted map[string]string) (map[string]string, error) {
+				got = deleted
+				var n int64
+				if err := tx.Model(&ProjectVersion{}).Where("project_id = ? AND id IN ?", f.p.ID, f.ids(2, 1)).Count(&n).Error; err != nil || n != 0 {
+					t.Errorf("Then ran before the versions were deleted: %d left, %v", n, err)
+				}
+				return map[string]string{"three": f.v1.ID, "also-two": f.u[0].ID}, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("DeleteVersions: %v", err)
+		}
+		if want := map[string]string{"three": f.u[2].ID, "two": f.u[1].ID, "also-two": f.u[1].ID}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("Then was given %v, want %v", got, want)
+		}
+		if tags, want := f.h.versions.tagsOf(t, f.p.ID), map[string]string{"one": f.u[0].ID, "three": f.v1.ID, "also-two": f.u[0].ID}; !reflect.DeepEqual(tags, want) {
+			t.Fatalf("tags = %v, want %v", tags, want)
+		}
+		f.h.wantLatest(f.p, f.u[0].ID)
+	})
+
+	cases := []struct {
+		name string
+		then func(f *deleteFixture) (map[string]string, error)
+		want error
+	}{
+		{"an error", func(*deleteFixture) (map[string]string, error) { return nil, errors.New("no") }, nil},
+		{"a tag that was on no deleted version", func(f *deleteFixture) (map[string]string, error) {
+			return map[string]string{"new": f.v1.ID}, nil
+		}, ErrInvalidRequest},
+		{"onto a deleted version", func(f *deleteFixture) (map[string]string, error) {
+			return map[string]string{"two": f.u[2].ID}, nil
+		}, ErrNotFound},
+	}
+	for _, c := range cases {
+		t.Run(strings.ReplaceAll(c.name, " ", "_"), func(t *testing.T) {
+			f := newDeleteFixture(t)
+			before := f.h.stateOf(f.p)
+			tags := f.h.versions.tagsOf(t, f.p.ID)
+			err := f.h.svc.DeleteVersions(context.Background(), DeleteVersionsRequest{
+				ProjectID:  f.p.ID,
+				VersionIDs: f.ids(2, 1),
+				Then:       func(*gorm.DB, map[string]string) (map[string]string, error) { return c.then(f) },
+			})
+			if err == nil || (c.want != nil && !errors.Is(err, c.want)) {
+				t.Fatalf("DeleteVersions = %v, want %v", err, c.want)
+			}
+			f.h.wantState(f.p, before)
+			if got := f.h.versions.tagsOf(t, f.p.ID); !reflect.DeepEqual(got, tags) {
+				t.Fatalf("tags = %v, want %v", got, tags)
+			}
+		})
+	}
+}

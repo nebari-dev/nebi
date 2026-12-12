@@ -3,6 +3,8 @@ package local
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
@@ -36,6 +38,19 @@ type DeleteVersionsRequest struct {
 	// ForgetPublications is DeleteVersionRequest.ForgetPublications, for
 	// every version of the list.
 	ForgetPublications bool
+	// Then, when set, runs in the delete's transaction after the last
+	// version of the list is deleted, with the tags those versions had, by
+	// name, each with the version it was on. It returns the tags to put
+	// back, by name, each with the version to put it on, and they are set
+	// in the same transaction: a name must be one of the tags it was given
+	// (ErrInvalidRequest otherwise), and a version one the project keeps
+	// (ErrNotFound otherwise). An error from it, or from putting a tag
+	// back, undoes the whole delete. sdk/server uses it so a reset to the
+	// server puts a tag that the server has back where both sides last
+	// agreed on it, in the delete itself. Like a VersionHook, it reads and
+	// writes through tx only and must not call a method of this Service
+	// that writes or submits a job.
+	Then func(tx *gorm.DB, deletedTags map[string]string) (putBack map[string]string, err error)
 }
 
 // VersionDeleteCheck can refuse the delete of a version. It runs inside the
@@ -117,7 +132,8 @@ func (s *Service) DeleteVersion(ctx context.Context, req DeleteVersionRequest) e
 // deleted, LastInstalledVersionID and WorkingCopyVersionID are cleared when
 // they name it, so no project pointer names a missing version, and
 // Options.VersionHooks run with its ID and an empty new ID. An error from a
-// hook undoes everything too.
+// hook undoes everything too. Last, req.Then runs, and the tags it returns
+// are put back (see DeleteVersionsRequest.Then).
 //
 // It never contacts a server or a registry: a published version is not
 // unpublished. It refuses with a *BusyError (errors.Is ErrProjectBusy)
@@ -161,9 +177,44 @@ func (s *Service) deleteVersions(tx *gorm.DB, req DeleteVersionsRequest) error {
 		}
 		return fmt.Errorf("%w: the %d versions to delete are every version of project %s, which must keep one", ErrOnlyVersion, len(req.VersionIDs), p.Name)
 	}
+	var deletedTags []ProjectTag
+	if req.Then != nil {
+		if err := tx.Where("project_id = ? AND version_id IN ?", p.ID, req.VersionIDs).Find(&deletedTags).Error; err != nil {
+			return fmt.Errorf("reading the tags of the versions to delete: %w", err)
+		}
+	}
 	for _, id := range req.VersionIDs {
 		if err := s.deleteHead(tx, p, req, id); err != nil {
 			return err
+		}
+	}
+	if req.Then == nil {
+		return nil
+	}
+	return putTagsBack(tx, p, deletedTags, req.Then)
+}
+
+// putTagsBack runs a DeleteVersionsRequest's then with the tags the deleted
+// versions had, and sets the tags it returns, in tx.
+func putTagsBack(tx *gorm.DB, p *Project, deletedTags []ProjectTag, then func(*gorm.DB, map[string]string) (map[string]string, error)) error {
+	deleted := make(map[string]string, len(deletedTags))
+	for _, t := range deletedTags {
+		deleted[t.Name] = t.VersionID
+	}
+	putBack, err := then(tx, maps.Clone(deleted))
+	if err != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(putBack)) {
+		if _, ok := deleted[name]; !ok {
+			return fmt.Errorf("%w: tag %q of project %s was on none of the deleted versions", ErrInvalidRequest, name, p.Name)
+		}
+		id := putBack[name]
+		if _, err := versionByIDCols(tx, p.ID, id); err != nil {
+			return err
+		}
+		if err := tx.Create(&ProjectTag{ProjectID: p.ID, Name: name, VersionID: id}).Error; err != nil {
+			return fmt.Errorf("putting tag %q back on version %s: %w", name, ShortID(id), err)
 		}
 	}
 	return nil

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 )
 
 // Errors returned by the service. Callers match them with errors.Is; the
@@ -282,4 +284,16 @@ func (e *VersionRejectedError) Unwrap() error { return ErrVersionRejected }
 // args.
 func rejected(id, reason, host, serverTime, format string, args ...any) error {
 	return &VersionRejectedError{VersionID: id, Reason: reason, Host: host, ServerTime: serverTime, msg: fmt.Sprintf(format, args...)}
+}
+
+// rejectedHere is err, or, when sdk/local refused a version from the
+// server because it does not match its ID or content hash, the
+// *VersionRejectedError with the version's ID and RejectedIDMismatch that
+// says so, as a version the refresh refuses is.
+func rejectedHere(err error) error {
+	var mismatch *local.VersionIDMismatchError
+	if !errors.As(err, &mismatch) {
+		return err
+	}
+	return rejected(mismatch.VersionID, RejectedIDMismatch, "", "", "%v", mismatch)
 }

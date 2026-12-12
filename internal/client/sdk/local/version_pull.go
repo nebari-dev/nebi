@@ -59,7 +59,7 @@ type PulledVersion struct {
 // The version is checked, and nothing is recorded, when:
 //   - its ID does not hash from its base, files, author and creation time
 //     (artifact.VersionID), or ContentHash is set and does not match its
-//     files: ErrVersionIDMismatch;
+//     files: ErrVersionIDMismatch, as a *VersionIDMismatchError;
 //   - it is not based on the project's latest version at the moment it is
 //     recorded: ErrBaseNotLatest. A version with no base is the first
 //     version of a line, and only a project with no versions takes it; a
@@ -157,10 +157,10 @@ func checkPulled(pv PulledVersion) error {
 		CreatedAt: pv.CreatedAt,
 	})
 	if pv.ID != want {
-		return fmt.Errorf("%w: version %s: its base, files, author and creation time hash to %s", ErrVersionIDMismatch, ShortID(pv.ID), ShortID(want))
+		return &VersionIDMismatchError{VersionID: pv.ID, msg: "its base, files, author and creation time hash to " + ShortID(want)}
 	}
 	if pv.ContentHash != "" && pv.ContentHash != pv.Hash() {
-		return fmt.Errorf("%w: version %s: its files do not have the content hash %s", ErrVersionIDMismatch, ShortID(pv.ID), ShortID(pv.ContentHash))
+		return &VersionIDMismatchError{VersionID: pv.ID, msg: "its files do not have the content hash " + ShortID(pv.ContentHash)}
 	}
 	return nil
 }

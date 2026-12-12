@@ -537,8 +537,10 @@ func TestPullFailsPartWay(t *testing.T) {
 		return tx.Model(&ServerVersion{}).Where("link_id = ? AND id = ?", link.ID, s3.ID).Update("lock", "tampered").Error
 	})
 
-	if err := h.pullNow(PullRequest{ProjectID: p.ID}, nil); !errors.Is(err, ErrVersionRejected) {
-		t.Fatalf("pull = %v, want ErrVersionRejected", err)
+	err := h.pullNow(PullRequest{ProjectID: p.ID}, nil)
+	var vr *VersionRejectedError
+	if !errors.As(err, &vr) || vr.VersionID != s3.ID || vr.Reason != RejectedIDMismatch || vr.Host != "" {
+		t.Fatalf("pull = %v, want a *VersionRejectedError for %s", err, s3.ID)
 	}
 	if got := h.chainIDs(p.ID); !reflect.DeepEqual(got, []string{s2.ID, v1.ID}) {
 		t.Fatalf("versions after the failed pull %v", got)

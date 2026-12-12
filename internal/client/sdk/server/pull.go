@@ -346,7 +346,7 @@ func (s *Service) recordPull(ctx context.Context, c *apiClient, link *ProjectLin
 	})
 	switch {
 	case errors.Is(err, local.ErrVersionIDMismatch):
-		return fmt.Errorf("%w: %w", ErrVersionRejected, err)
+		return rejectedHere(err)
 	case errors.Is(err, local.ErrBaseNotLatest):
 		// A version was recorded here after the refresh. When that
 		// diverged the project, say so.

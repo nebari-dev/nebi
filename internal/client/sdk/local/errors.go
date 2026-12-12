@@ -237,3 +237,19 @@ func (e *VersionPublishedError) Error() string {
 
 // Unwrap makes errors.Is(err, ErrVersionPublished) true.
 func (e *VersionPublishedError) Unwrap() error { return ErrVersionPublished }
+
+// VersionIDMismatchError is ErrVersionIDMismatch with the version: a
+// pulled version that does not hash to its ID, or whose files do not have
+// its content hash.
+type VersionIDMismatchError struct {
+	// VersionID is the full ID the version came with.
+	VersionID string
+	msg       string
+}
+
+func (e *VersionIDMismatchError) Error() string {
+	return fmt.Sprintf("%v: version %s: %s", ErrVersionIDMismatch, ShortID(e.VersionID), e.msg)
+}
+
+// Unwrap makes errors.Is(err, ErrVersionIDMismatch) true.
+func (e *VersionIDMismatchError) Unwrap() error { return ErrVersionIDMismatch }

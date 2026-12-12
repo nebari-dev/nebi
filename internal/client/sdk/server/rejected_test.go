@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/sdk/server/serverapi"
 )
 
@@ -67,5 +68,21 @@ func TestConcurrentErrorsMatchErrConcurrentChange(t *testing.T) {
 	}
 	if errors.Is(errCopyChanged, errLineChanged) {
 		t.Error("errCopyChanged matches errLineChanged")
+	}
+}
+
+// rejectedHere turns sdk/local's refusal of a version from the server
+// into the rejected-version error with the version's ID, as a pull, a
+// rebase and an import return it, and leaves any other error as it is.
+func TestRejectedHere(t *testing.T) {
+	id := strings.Repeat("ab", 32)
+	var vr *VersionRejectedError
+	err := rejectedHere(fmt.Errorf("recording: %w", &local.VersionIDMismatchError{VersionID: id}))
+	if !errors.As(err, &vr) || vr.VersionID != id || vr.Reason != RejectedIDMismatch || vr.Host != "" || !strings.Contains(err.Error(), local.ShortID(id)) {
+		t.Fatalf("rejectedHere = %v", err)
+	}
+	other := fmt.Errorf("recording: %w", local.ErrBaseNotLatest)
+	if got := rejectedHere(other); got != other {
+		t.Fatalf("rejectedHere(other) = %v", got)
 	}
 }

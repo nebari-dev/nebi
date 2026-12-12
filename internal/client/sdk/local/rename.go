@@ -10,13 +10,17 @@ import (
 // RenameProject changes the project's name. Only the row changes: Path, the
 // directory name and [workspace].name in pixi.toml are left alone (changing
 // pixi.toml would need a new version). Links to server projects use the
-// remote project ID, so they keep working.
+// remote project ID, so they keep working. It refuses with a *BusyError
+// while the project's import has not ended (see checkNotImporting).
 func (s *Service) RenameProject(ctx context.Context, id uuid.UUID, name string) (*Project, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	p, err := s.loadProject(ctx, id)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.checkNotImporting(ctx, p.ID); err != nil {
 		return nil, err
 	}
 	if err := s.ValidateProjectName(ctx, name, &id); err != nil {

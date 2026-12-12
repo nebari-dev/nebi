@@ -5,7 +5,7 @@ title: "Nebi UI"
 Nebi has a graphical interface you can use in two ways:
 
 - **Desktop app**: a locally-installed application, started from your system Application drawer or from the CLI with `nebi-desktop`. See [installation](/installation/) for how to get it.
-- **Nebi server**: the web UI served by a running Nebi server at `http://localhost:8460`. See [Server Setup](/server-setup/).
+- **Nebi server**: a web UI served by a Nebi server. The reworked server does not serve it yet. See [Server Setup](/server-setup/).
 
 The screenshots and instructions below apply to either option.
 

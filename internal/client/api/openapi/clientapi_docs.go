@@ -171,7 +171,7 @@ const docTemplateclientapi = `{
                     },
                     {
                         "type": "string",
-                        "description": "Comma-separated types, and may be repeated: create, create_version, install, uninstall, delete_files, publish, unpublish, registry_import",
+                        "description": "Comma-separated types, and may be repeated: create, create_version, install, uninstall, delete_files, publish, unpublish, registry_import, server_import, push, pull, rebase, reset_to_server",
                         "name": "type",
                         "in": "query"
                     },
@@ -455,7 +455,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Returns every local project, ordered by name. Sizes come from a cache that is refreshed in the background, so a project's first listing has no size.",
+                "description": "Returns every local project, ordered by name, with its links to projects on nebi servers. Sizes come from a cache that is refreshed in the background, so a project's first listing has no size. Each project carries its sync_state relative to the connected server, read from this machine's copy of the server's line: the list makes no server call.",
                 "produces": [
                     "application/json"
                 ],
@@ -697,6 +697,93 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "/projects/import-from-server": {
+            "post": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Creates a local project from a project on the connected server, linked to it: every version of the server's line is recorded with the IDs, bases, authors and creation times the server holds, with the server's tags and publication records, and the files of the latest version, or of version, are written to the project directory and their lock checked. name is required and need not be the server project's; the name and path are checked with the rules of POST /projects, before anything is created and with no request to the server. The project is then listed at once, in state creating, and the server_import job does the rest, and installs with install. A failure inside the job, such as a project that is gone or no longer shared, a version that names nothing in the line, or a stale lock, fails the job rather than this request; a failed or cancelled import leaves nothing behind. An install that fails afterwards keeps the project, linked, in state install_failed. The same server project can be imported any number of times, each under another name. Nothing is sent to the server. Call GET /server/projects/{id} first to report a project that is gone or not shared before a project exists.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "projects"
+                ],
+                "summary": "Import a project from the server",
+                "parameters": [
+                    {
+                        "description": "The server project and the new project",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.ImportServerProjectRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/api.CreatedProject"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_body",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token, never the server's credentials",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "server_project_not_found: server_project_id is not a server project ID",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "not_connected; name_taken, path_taken, path_not_empty (the directory holds a pixi.toml or a pixi.lock) or protected_path; secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "body_too_large",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_name, also for a missing name; or invalid_path when path is not absolute, is a file, or the directory cannot be created there",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/projects/validate-name": {
             "get": {
                 "security": [
@@ -769,7 +856,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Returns one project with everything the list shows, and its version count.",
+                "description": "Returns one project with everything the list shows, its sync_state and server links included, and its version count. It never contacts a server.",
                 "produces": [
                     "application/json"
                 ],
@@ -820,7 +907,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Deletes the project's records and answers 204; its files stay on disk. With delete_files=true it also removes the whole project directory, including files nebi did not write, whether nebi created the directory or the project was created on an existing one, and answers 202 with the job that removes it. The API does not ask for confirmation. A directory that is a filesystem root, or that is or contains the home directory or the projects directory, is refused with 409 protected_path; the same request without delete_files deletes the records and leaves the files. A project with a pending or running job is refused with 409 project_busy, whose details carry project_id and the job_ids to cancel first.",
+                "description": "Deletes the project's records and answers 204; its files stay on disk. With delete_files=true it also removes the whole project directory, including files nebi did not write, whether nebi created the directory or the project was created on an existing one, and answers 202 with the job that removes it. The API does not ask for confirmation. A directory that is a filesystem root, or that is or contains the home directory, the projects directory or the nebi data directory, is refused with 409 protected_path; the same request without delete_files deletes the records and leaves the files. A project with a pending or running job is refused with 409 project_busy, whose details carry project_id and the job_ids to cancel first.",
                 "produces": [
                     "application/json"
                 ],
@@ -974,6 +1061,95 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "/projects/{id}/install": {
+            "post": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Starts the install job, which writes the version's pixi.toml and pixi.lock into the project directory and runs pixi install. One version is installed at a time: installing another replaces it, and installing the installed one again repairs it. Without version_id it installs the version installed last; when none was, the version whose install did not finish, or else the latest version. version_id is a full version ID; GET /projects/{id}/versions/{version} turns a tag, latest or a prefix into one.\n\nThe install overwrites pixi.toml and pixi.lock, so without force it is refused when they hold changes that are in no version. The job checks the files again when it starts, and fails with the same reason, changing nothing, when they were edited while it waited: read the job's error.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "projects"
+                ],
+                "summary": "Install a version of a project",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The version to install; {} for the default",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.InstallRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/api.JobResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_body",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: the project or the version",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "no_versions when no version_id is given and the project has none; project_busy, with project_id and job_ids in details, while a job for the project is pending or running; working_copy_modified, with the files in details, when pixi.toml or pixi.lock hold changes that are in no version and force is false; working_copy_missing when the project directory is gone; project_retired when the project is being deleted; version_server_only when the version is on the server only, so pull it first",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "body_too_large",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "runner_closed: the process is shutting down",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/projects/{id}/publications": {
             "get": {
                 "security": [
@@ -1020,6 +1196,1130 @@ const docTemplateclientapi = `{
                     },
                     "404": {
                         "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/pull": {
+            "post": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Starts a pull job: it refreshes the copy of the server's line, then records the version asked for (or the server's latest) and every version before it that is not on this machine, oldest first, and brings the server's tag changes down. A tag that was changed here is left alone unless reset_tags is set; GET /projects/{id}/sync reports tags_diverged, so a client can ask first. Nothing is installed and no file is written. The job fails with error_code diverged, with the missing versions in error_details, when the project has unpushed versions that are not based on the server's latest: nothing is pulled, and the ways out are POST /projects/{id}/rebase and POST /projects/{id}/reset-to-server. It also fails with not_found for a version that is not in the server's line, version_rejected, server_project_gone, server_denied, server_unreachable or server_auth_expired.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "sync"
+                ],
+                "summary": "Pull a project's versions from the server",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The pull; {} for the server's latest",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.PullRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "The pull job",
+                        "schema": {
+                            "$ref": "#/definitions/api.JobResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_body",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "not_connected, not_linked, server_auth_expired, project_retired, or project_busy while a push, pull, rebase or reset of the project is pending or running",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "body_too_large",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "runner_closed",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/push": {
+            "post": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Starts a push job: it refreshes the copy of the server's line, then sends the version asked for (or the newest) and every unpushed version it is based on, oldest first, then the tag changes, then the publication records that changed, also when there is no version to send. A project with no link on the connected server gets a server project, named server_name or the project's name, and the link. A push that stops halfway is not undone. The job fails with error_code not_latest, with the missing versions in error_details, when the versions do not build on the server's latest; with tag_conflict, naming the tags, when a tag changed here and on the server and overwrite_tags is false; and with nothing_to_push, server_name_taken, version_rejected, server_project_gone, server_denied, server_unreachable or server_auth_expired. A job that completes has a result, an api.PushResult: whether it created the server project or linked to one that has the project's first version, the versions the server took, the tag changes it took, and how many publication records it set and removed. A client reports that, not what POST /projects/{id}/push/check expected. The request itself makes no server call.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "sync"
+                ],
+                "summary": "Push a project's versions to the server",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The push; {} for the newest version",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.PushRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "The push job",
+                        "schema": {
+                            "$ref": "#/definitions/api.JobResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_body",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: the project or the version",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "not_connected, server_auth_expired, ambiguous_version, version_server_only, project_retired, or project_busy, with project_id and job_ids in details, while a push, pull, rebase or reset of the project is pending or running",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "body_too_large",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_name: server_name breaks the project name rule; invalid_request: server_name on a project that is linked already, or a prefix that is too short",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "runner_closed",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/push/check": {
+            "post": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Refreshes the project's copy of the server's line and reports what POST /projects/{id}/push would do with the same body: whether it creates the server project, the versions it would send, the tag changes, those of them that conflict with a change on the server, how many publication records it would set or remove, and, when the push would be refused as not_latest, the versions this machine is missing. It changes nothing on the server. A client calls it to ask the user about each tag conflict, and pushes with overwrite_tags on a yes. A project with no link on the connected server is not refreshed: its push creates the server project.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "sync"
+                ],
+                "summary": "Check what a push would do",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The push to check; {} for the newest version",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.PushRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.PushCheck"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_body",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: the project or the version",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "not_connected, server_auth_expired, ambiguous_version, no_versions, version_server_only, server_project_gone, server_denied or concurrent_change",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "body_too_large",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_name: server_name breaks the project name rule; invalid_request: server_name on a project that is linked already, or a prefix that is too short; version_rejected",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "server_unreachable, unsupported_server or server_error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/rebase": {
+            "post": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Starts a rebase job: it refreshes the copy of the server's line, then, in one transaction, records the server's versions that are not on this machine and records every unpushed version again on top of the server's latest, in the order of their chain, with the same files, author and description and a new creation time, so a new ID. Tags, the installed marker and publication records follow to the new IDs. No file is written and nothing is pushed. The job's result is the list of moved versions, each old ID with its new ID, oldest first. It fails with error_code nothing_to_rebase when no unpushed version needs a rebase, and with version_rejected, version_on_server, concurrent_change, server_project_gone, server_denied, server_unreachable or server_auth_expired; a rebase that fails changes nothing.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "sync"
+                ],
+                "summary": "Rebase a project's unpushed versions onto the server's",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "The rebase job",
+                        "schema": {
+                            "$ref": "#/definitions/api.JobResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "not_connected, not_linked, server_auth_expired, project_retired, or project_busy while a push, pull, rebase or reset of the project is pending or running",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "runner_closed",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/reset-to-server": {
+            "post": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Starts a reset_to_server job (\"take theirs\"): it refreshes the copy of the server's line, deletes the unpushed versions named in unpushed_version_ids, newest first, in one transaction, and pulls the server's versions. Tags on the deleted versions go with them. Nothing is installed and no file is written. It is the only sync operation that loses work, so a client shows the unpushed versions, confirms, and sends the ones it showed. The job fails, changing nothing, with error_code concurrent_change when the project's unpushed versions are not exactly those when it deletes; version_installed while an unpushed version is installed (uninstall first); version_on_server; only_version when the project shares no version with the server; and version_published, with the publications in error_details, while an unpushed version is published and forget_publications is false, which comes only when nothing else refuses the delete, so a client can ask about unpublishing then. A job that completes has a result: {\"deleted\": [the deleted IDs, newest first], \"pulled\": the number of versions pulled}.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "sync"
+                ],
+                "summary": "Discard the unpushed versions and pull the server's",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The unpushed versions the user agreed to discard",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.ResetToServerRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "The reset_to_server job",
+                        "schema": {
+                            "$ref": "#/definitions/api.JobResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_body",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "not_connected, not_linked, server_auth_expired, project_retired, or project_busy while a push, pull, rebase or reset of the project is pending or running",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "body_too_large",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "runner_closed",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/server-links": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Returns each link of the local project to a project on a nebi server: the server URL, the server project's ID and name (also after a disconnect and after the project is gone), whether it is gone or no longer shared and since when, when its line was last read and how many versions the copy holds; for the link to the connected server, active, also its owners and the user's role as the copy of the server project list has them, and the sync state. It reads this machine only and works with no connection. It returns server links only: what the project has in a registry is GET /projects/{id}/publications.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "projects"
+                ],
+                "summary": "List a project's server links",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ServerLinkList"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/server-links/{link_id}": {
+            "delete": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Removes the link and this machine's copy of the server's line, with its tags and publication records. No version, tag or file changes, here or on the server, and the server is not contacted; it works on a link that is not active, gone or denied. The project then reads as not linked to that server, and a later push creates a new server project. It is refused while a job of the project is pending or running. The API does not ask for confirmation.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "projects"
+                ],
+                "summary": "Remove a project's server link",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Link ID",
+                        "name": "link_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: no project has that ID, or it has no link with that ID",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "project_busy, whose details carry project_id and job_ids",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/sync": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Returns where the project is relative to the connected server: its state, how many versions are not on the server, the server's versions that are not on this machine with who pushed each, when and what changed in it, the tags that are not in sync, and how many publication records a push would send. It is read from this machine's copy of the server's line and makes no server call, so it is as old as link.synced_at; POST /projects/{id}/sync/refresh reads the server first. A project with no link on the connected server, or with no connection, is not_linked.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "sync"
+                ],
+                "summary": "Get a project's sync state",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ProjectSync"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/sync/refresh": {
+            "post": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Reads the server's versions after the last one this machine knows, its tags and its publication records, fetches the pixi.toml and pixi.lock of each server version that is not on this machine, and returns the sync state as GET /projects/{id}/sync does. It records no version here and changes no tag: a pull does that. A server project that was deleted, or is no longer shared with the user, marks the link gone or denied and answers server_project_gone or server_denied.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "sync"
+                ],
+                "summary": "Refresh a project's copy of the server's line",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ProjectSync"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "not_connected, not_linked, server_auth_expired, server_project_gone, server_denied, or concurrent_change when another write changed the copy meanwhile",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "version_rejected: a server version does not match its ID; details carry version_id and reason",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "server_unreachable, unsupported_server or server_error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/tags/{tag}": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Returns the tag and the full ID of the version it is on. latest names the latest version. tag is resolved as a version is (latest, a tag, a full version ID or a unique prefix of one, in that order), so a full ID or a prefix also answers, with the version it names.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "versions"
+                ],
+                "summary": "Get the version a tag is on",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tag",
+                        "name": "tag",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ProjectTag"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: the project, or no version or tag matches tag",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "ambiguous_version: tag is no tag, and as a prefix it matches several versions",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_request: tag is no tag, and as a prefix it is shorter than 4 characters",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Creates the tag on the version, or with move moves it there from another version. Putting a tag on the version it is on changes nothing. Tags are this machine's: the write makes no server call. Tag names follow the OCI tag grammar; latest and names starting with sha- are reserved.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "versions"
+                ],
+                "summary": "Put a tag on a version",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tag",
+                        "name": "tag",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The version to put the tag on",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.SetTagRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ProjectTag"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_body",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: the project or the version",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "tag_exists: the tag is on another version and move is false; version_server_only: the version is on the server only, so pull it first",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "body_too_large",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_tag: the name breaks the tag grammar or is reserved; invalid_request: version_id is missing",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Removes the tag. The version it was on stays. latest is not stored and cannot be deleted. The delete makes no server call.\n\nWith version_id, the tag is deleted only when it is on that version, checked in the same transaction as the delete: a client that read where the tag is, and wants that tag removed from that version, is never made to remove it from a version another client moved it to since. A tag on another version is then not_found, and stays.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "versions"
+                ],
+                "summary": "Delete a tag",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tag",
+                        "name": "tag",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Full ID of the version the tag must be on",
+                        "name": "version_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: the project or the tag, or with version_id, the tag is not on that version",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_tag: latest",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/uninstall": {
+            "post": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Starts the uninstall job, which removes the project's environment (.pixi/envs). pixi.toml and pixi.lock stay, so the project can be installed again. An environment a failed install left behind is removed too.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "projects"
+                ],
+                "summary": "Uninstall a project",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/api.JobResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "project_busy, with project_id and job_ids in details, while a job for the project is pending or running; not_installed when there is nothing to remove; project_retired when the project is being deleted",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "runner_closed: the process is shutting down",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/versions": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Returns the project's versions in the order of the chain, newest first: the latest version, then the version it is recorded on, and so on back to the first version. Each comes with its tags (latest on the latest version), its origin and whether it is installed, without its pixi.toml and pixi.lock, which GET /projects/{id}/versions/{version}/pixi.toml and /pixi.lock serve.\n\nOn a project linked to the connected server, each version also carries its sync_state, whether it is the server's newest, the server's tags on it, the server's publication records of it, and who pushed it and when; and the versions that are on the server only are listed too, with sync_state server_only, no origin and no tags here: the unpushed versions first, then the server-only ones, then those both sides have. It is read from this machine's copy of the server's line and makes no server call.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "versions"
+                ],
+                "summary": "List the versions of a project",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.VersionList"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Makes a new version from the version from_version_id names, with the pixi.toml spec or manifest gives, or as an unchanged copy of it with neither. Whatever version it starts from, the new version is recorded on the project's latest version and becomes the latest.\n\nAn unchanged copy is recorded at once, with the from version's pixi.lock: 201 with the version. This is how an older version becomes the latest again, and it needs no confirmation. A changed pixi.toml is solved by a create_version job, which starts from the from version's pixi.lock, runs pixi lock in the project directory, puts the files there back, and records the version when it succeeds: 202 with the job, whose version_id names the version once it is recorded. Changing a version that is not the latest needs allow_older_base, because the new version leaves out what later versions changed.\n\nThe solve writes pixi.toml and pixi.lock in the project directory, so it is refused when they hold changes that are in no version; record them first with POST /projects/{id}/working-copy/record. With install the recorded version is then installed, which is refused the same way: 202 with the job, and with the version too when it was recorded at once.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "versions"
+                ],
+                "summary": "Create a version of a project",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The new version",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.CreateVersionRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "The version is recorded; install_error says why an install asked for could not start",
+                        "schema": {
+                            "$ref": "#/definitions/api.CreatedVersion"
+                        }
+                    },
+                    "202": {
+                        "description": "A job solves the version, or installs the recorded version",
+                        "schema": {
+                            "$ref": "#/definitions/api.CreatedVersion"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_body",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: the project or the from version",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "older_base when the from version is not the latest, the new pixi.toml changes it and allow_older_base is false; tag_exists when a tag is on another version; working_copy_modified, with the files in details when they are known, when pixi.toml or pixi.lock hold changes that are in no version; working_copy_missing when the project directory or its pixi.toml is gone; project_retired when the project is being deleted; version_server_only when the from version is on the server only, so pull it first",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "body_too_large",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_request when from_version_id is missing; invalid_manifest when the pixi.toml does not parse or validate, or both spec and manifest are set; no_platform; invalid_tag",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "runner_closed: the process is shutting down",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -1103,7 +2403,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "409": {
-                        "description": "ambiguous_version; reference_taken when another version's publication holds a target's reference; already_published when the version is published to a target's registry under another reference; project_busy, with the project_id and job_ids in details, while a job for the project is pending or running",
+                        "description": "ambiguous_version; reference_taken when another version's publication holds a target's reference; already_published when the version is published to a target's registry under another reference; project_busy, with the project_id and job_ids in details, while a job for the project is pending or running; version_server_only when the version is on the server only, so pull it first",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -1181,6 +2481,78 @@ const docTemplateclientapi = `{
                         }
                     },
                     "409": {
+                        "description": "ambiguous_version: the prefix matches several versions; version_server_only: the version is on the server only, so pull it first",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_request: the prefix is shorter than 4 characters",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/versions/{version}": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Returns one version of the project, without its pixi.toml and pixi.lock: its full ID, base, content hash, origin, author, description, tags and whether it is installed. version is latest, a tag, a full version ID or a unique prefix of one, in that order, so a tag that looks like a prefix names its own version. A client that names a version by a tag, latest or a prefix reads its full ID here. On a project linked to the connected server, version also names a version that is on the server only, by a server tag, its ID or a prefix (latest is this machine's latest), and the version carries its sync state as in GET /projects/{id}/versions. No server call is made.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "versions"
+                ],
+                "summary": "Get a version of a project",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Version: latest, a tag, a full version ID or a unique prefix of at least 4 characters",
+                        "name": "version",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.Version"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: the project, or no version or tag matches version",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
                         "description": "ambiguous_version: the prefix matches several versions",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
@@ -1188,6 +2560,603 @@ const docTemplateclientapi = `{
                     },
                     "422": {
                         "description": "invalid_request: the prefix is shorter than 4 characters",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Deletes a head version of the project, one that no other version is based on, with its tags. No file is touched and nothing is sent to a server or a registry. version names the version as for GET /projects/{id}/versions/{version}. A version that is in the server's line of one of the project's links is refused with version_on_server: the automatic pull would bring it back. A published version is refused with version_published, with its publications in details, unless forget_publications is true: its publication records are then deleted with it, and the registry keeps what was published. A client asks whether to unpublish first, and does that with POST /publications/{id}/unpublish.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "versions"
+                ],
+                "summary": "Delete a version",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Version: latest, a tag, a full version ID or a unique prefix of at least 4 characters",
+                        "name": "version",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Delete a published version, and its publication records with it",
+                        "name": "forget_publications",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: the project, or no version or tag matches version",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "version_not_head, version_installed, only_version, version_on_server, version_published, version_server_only, ambiguous_version, or project_busy while a job of the project is pending or running",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_request: the prefix is shorter than 4 characters; invalid_parameter: forget_publications is not a boolean",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/versions/{version}/archive": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Returns a zip with the version's pixi.toml and pixi.lock at the top level, named \u003cproject\u003e-\u003cshort version ID\u003e.zip in Content-Disposition. It is not the installed environment. The same version always gives the same bytes from the same nebi build. The full ID of the version is in the Nebi-Version-Id header.\n\nversion names the version as for GET /projects/{id}/versions/{version}/spec, also one on the server only, whose files are read from this machine's copy of the server's line.",
+                "produces": [
+                    "application/zip"
+                ],
+                "tags": [
+                    "versions"
+                ],
+                "summary": "Download the archive of a version",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Version: latest, a tag, a server tag, a full version ID or a unique prefix of at least 4 characters",
+                        "name": "version",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The zip",
+                        "schema": {
+                            "type": "file"
+                        },
+                        "headers": {
+                            "Content-Disposition": {
+                                "type": "string",
+                                "description": "attachment; filename=\u003cproject\u003e-\u003cshort version ID\u003e.zip"
+                            },
+                            "Nebi-Version-Id": {
+                                "type": "string",
+                                "description": "The full ID of the version"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: the project, or no version or tag matches version",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "ambiguous_version: the prefix matches several versions; files_not_fetched: the version is on the server only and no refresh has fetched its files yet",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_request: the prefix is shorter than 4 characters",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/versions/{version}/packages": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Returns the packages the version's pixi.lock resolved, for each environment and platform: name, version, build, kind (conda or pypi), channel or index, location, and the download size where the lock records one (null where it does not; PyPI packages usually have none). Each environment and platform also carries the sum of the recorded sizes, the number of packages without one, and download_size_is_lower_bound, true when that number is not 0. Nothing is solved or fetched. The answer is not paged: a large lock gives a large answer.\n\nWith platform, only that platform's entries are returned; environments and platforms still list all of the lock's. A platform the lock does not hold is not_found. A lock in a format nebi does not read is unsupported_lock_version, never an empty list.\n\nversion names the version as for GET /projects/{id}/versions/{version}/spec, also one on the server only, whose pixi.lock is read from this machine's copy of the server's line.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "versions"
+                ],
+                "summary": "Get the resolved packages of a version",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Version: latest, a tag, a server tag, a full version ID or a unique prefix of at least 4 characters",
+                        "name": "version",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only this platform, such as linux-64",
+                        "name": "platform",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.VersionPackages"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: the project, no version or tag matches version, or the lock has no such platform",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "ambiguous_version: the prefix matches several versions; files_not_fetched: the version is on the server only and no refresh has fetched its files yet",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_request: the prefix is shorter than 4 characters; invalid_lock: the version's pixi.lock cannot be read or is empty; unsupported_lock_version, with lock_version and supported_lock_versions in details: the lock is in a format nebi does not read",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/versions/{version}/pixi.lock": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Returns the version's pixi.lock as it was recorded. It can be several MB. version names the version as for GET /projects/{id}/versions/{version}, so also one on the server only, whose file is read from this machine's copy of the server's line.",
+                "produces": [
+                    "text/plain"
+                ],
+                "tags": [
+                    "versions"
+                ],
+                "summary": "Get the pixi.lock of a version",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Version: latest, a tag, a full version ID or a unique prefix of at least 4 characters",
+                        "name": "version",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The pixi.lock",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: the project, or no version or tag matches version",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "ambiguous_version: the prefix matches several versions; files_not_fetched: a version on the server only whose files no refresh has fetched",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_request: the prefix is shorter than 4 characters",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/versions/{version}/pixi.toml": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Returns the version's pixi.toml as it was recorded. version names the version as for GET /projects/{id}/versions/{version}, so also one on the server only, whose file is read from this machine's copy of the server's line.",
+                "produces": [
+                    "text/plain"
+                ],
+                "tags": [
+                    "versions"
+                ],
+                "summary": "Get the pixi.toml of a version",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Version: latest, a tag, a full version ID or a unique prefix of at least 4 characters",
+                        "name": "version",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The pixi.toml",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: the project, or no version or tag matches version",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "ambiguous_version: the prefix matches several versions; files_not_fetched: a version on the server only whose files no refresh has fetched",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_request: the prefix is shorter than 4 characters",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/versions/{version}/spec": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Returns what the version's pixi.toml requests: the [workspace] name and description, the platforms, the channels and the requested packages of the default feature, conda and PyPI, each with its version constraint, and unread_tables, the tables it leaves out (other features, per-platform dependencies, tasks and so on), so a screen can say what it does not show.\n\nversion is latest, a tag, a full version ID or a unique prefix of one. On a project linked to the connected server it can also name a version that is on the server only, by its ID, a prefix or a server tag; its pixi.toml is read from this machine's copy of the server's line, which a refresh keeps. Nothing contacts the server.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "versions"
+                ],
+                "summary": "Get the environment specification of a version",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Version: latest, a tag, a server tag, a full version ID or a unique prefix of at least 4 characters",
+                        "name": "version",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.VersionSpec"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: the project, or no version or tag matches version",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "ambiguous_version: the prefix matches several versions; files_not_fetched: the version is on the server only and no refresh has fetched its files yet",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_request: the prefix is shorter than 4 characters; invalid_manifest: the version's pixi.toml cannot be read",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/working-copy": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Reports whether pixi.toml and pixi.lock in the project directory hold the installed version (clean), differ from it (modified), are gone (missing), or there is no installed version to compare with (no_base).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "versions"
+                ],
+                "summary": "Compare the project directory with the installed version",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.WorkingCopy"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/working-copy/record": {
+            "post": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Records pixi.toml and pixi.lock as they are in the project directory as a new version, with origin resolved, for a pixi.toml edited by hand and solved with pixi outside nebi. Nothing is solved: pixi.lock must already match pixi.toml. The version is recorded on the project's latest version and becomes the latest, also when the files came from an older version, with no confirmation. It is not installed: install it with POST /projects/{id}/install.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "versions"
+                ],
+                "summary": "Record the project directory as a version",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The description and tags of the new version; {} for none",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.RecordWorkingCopyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "The recorded version",
+                        "schema": {
+                            "$ref": "#/definitions/api.CreatedVersion"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_body",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "lock_stale when pixi.lock is missing or does not match pixi.toml; working_copy_missing when there is no pixi.toml; project_busy, with project_id and job_ids in details, while a job for the project is pending or running; tag_exists when a tag is on another version; working_copy_changed when pixi.toml or pixi.lock changed while they were checked, which is safe to try again",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "body_too_large",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_manifest when pixi.toml does not parse; invalid_tag",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "lock_check_failed when pixi could not check pixi.lock for another reason than a stale lock; the message carries pixi's error and output",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -1962,6 +3931,706 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "/server": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Returns the stored connection, or null when this machine is not connected to a server, where the tokens are kept, and how many local projects are linked to a project on the connection's server. It never contacts the server: a connection means a URL and credentials are stored, not that the server can be reached. A client learns that from auth_expired, unreachable_since and the calls that use the server. It never fails for lack of a connection, and it returns no token.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "server"
+                ],
+                "summary": "Get the server connection",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ServerStatus"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Removes the connection, its tokens and this machine's copy of the server project list. It never contacts the server and revokes nothing at the identity provider. Projects, their versions and their links stay: connecting to the same URL again picks the links up. The API does not ask for confirmation. If the tokens cannot be deleted, the connection is kept.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "server"
+                ],
+                "summary": "Disconnect from the server",
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "not_connected, or secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/server/connect": {
+            "post": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Connects with no credentials, to a server with authentication disabled, or with an access token from the server's identity provider, which is never refreshed. The token is write-only: no response returns it, and it is never logged. Nothing is stored until the server has accepted the credentials. A stored connection, to this server or another, is replaced only when this succeeds; a failed attempt leaves it as it was. Projects and their links are not touched. To connect by signing in, use POST /server/sign-ins.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "server"
+                ],
+                "summary": "Connect to a server",
+                "parameters": [
+                    {
+                        "description": "The server's URL, and a token for a server that needs one",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.ConnectServerRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ServerConnection"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_body",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token, never the server's credentials",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "server_auth_required (no token, and the server needs one), server_auth_not_supported (a token, and the server has authentication disabled), server_auth_failed (the server refused the token), secret_store_not_configured (a token, and there is no OS keyring and no NEBI_SECRETS_KEY), or secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "body_too_large",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_server_url",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "server_unreachable, unsupported_server, or server_error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/server/probe": {
+            "post": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Normalizes the URL and asks the server how it authenticates: none (authentication disabled: connect without a token) or oidc (start a sign-in, or connect with an access token). It stores nothing.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "server"
+                ],
+                "summary": "Ask a server how it authenticates",
+                "parameters": [
+                    {
+                        "description": "The server's URL",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.ServerURLRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ServerInfo"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_body",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "body_too_large",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_server_url",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "server_unreachable, unsupported_server, or server_error for an error answer the client does not know",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/server/projects": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Returns this machine's copy of the list of projects the signed-in user can view on the connected server, each with the user's role, its owners, its latest version and the local projects linked to it. It never contacts the server, also when the copy is old, the server is down or the credentials have expired: synced_at says how old the copy is, and is null, with no projects, until the first refresh. search keeps the projects whose name contains it, ignoring case and the spaces around it.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "server"
+                ],
+                "summary": "List the server's projects",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Text the project name contains, ignoring case",
+                        "name": "search",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ServerProjectList"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "not_connected",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/server/projects/refresh": {
+            "post": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Verifies the connection, reads the whole list of projects the signed-in user can view from the server, replaces this machine's copy with it and returns it, as GET /server/projects returns it with no search. If any page fails, the copy and synced_at stay as they were. It also brings the links of this machine's projects on that server up to date: each link gets the server project's name, and a linked project whose server line changed, or that is no longer in the list, is refreshed, which marks it gone or denied when the server says so; those refreshes do not fail the request. It is a direct call, not a job.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "server"
+                ],
+                "summary": "Refresh the server's project list",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ServerProjectList"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token, never the server's credentials",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "not_connected, server_auth_expired or secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "server_unreachable, or unsupported_server, also for an error answer of the server",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/server/projects/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Reads one project from the connected server, updates its row in this machine's copy of the list, and returns it with the local projects linked to it. It is for a client that has an ID and wants to check it before an import. When the server answers that the project does not exist, or that the user cannot view it, its row is removed from the copy.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "server"
+                ],
+                "summary": "Get a project from the server",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "The project's ID on the server",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ServerProject"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token, never the server's credentials",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "server_project_not_found: no project on the server has that ID",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "not_connected, server_denied (the signed-in user cannot view the project), server_auth_expired or secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "server_unreachable, unsupported_server, or server_error for an error answer the client does not know",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/server/sign-ins": {
+            "post": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Starts a device sign-in with the identity provider of the server at the URL. The user opens verification_uri_complete, or verification_uri and types user_code, in a browser; GET /server/sign-ins/{id} waits for that and returns the stored connection. There is one pending sign-in at a time: starting one drops the previous one. A pending sign-in lives in this process's memory and does not survive a restart. Nothing is stored until the user approves and the server accepts the token. A stored connection is replaced only then. A sign-in whose request the client gave up on before the answer, as on Ctrl-C, is cancelled: nobody knows its ID.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "server"
+                ],
+                "summary": "Start a sign-in to a server",
+                "parameters": [
+                    {
+                        "description": "The server's URL",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.ServerURLRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api.SignIn"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_body",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "server_auth_not_supported (the server has authentication disabled: connect without a token), secret_store_not_configured (there is no OS keyring and no NEBI_SECRETS_KEY to keep the tokens in), or secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "body_too_large",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_server_url",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "server_unreachable (the server or its identity provider), unsupported_server, or server_error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/server/sign-ins/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Returns pending while the user has not approved the sign-in, and approved with the stored connection once they have. With wait, the request is held until the status changes, for at most that many seconds and never more than 30, and then answers pending. A refused or expired sign-in is an error, not a status. An approved sign-in keeps answering approved until another one starts.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "server"
+                ],
+                "summary": "Get or wait for a sign-in",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Sign-in ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "minimum": 0,
+                        "type": "integer",
+                        "description": "Seconds to wait for the status to change, at most 30",
+                        "name": "wait",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SignInStatus"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "sign_in_not_found: no pending sign-in has that ID, because it was cancelled, replaced by a newer one, or started before a restart",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "sign_in_denied, sign_in_expired, server_auth_failed (the server refused the token the sign-in got), secret_store_not_configured or secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_parameter: wait is not a whole number of seconds, 0 or more",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "server_unreachable, unsupported_server, or server_error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "app_stopping: the app stopped while it held the request, and the pending sign-in, which lives in its memory, is gone",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Drops a pending sign-in: a request waiting for it gets sign_in_not_found, and approving the code afterwards connects nothing. A sign-in that was already approved, with its connection stored, is not dropped: the answer is 409 sign_in_approved, the connection is kept, and GET /server/sign-ins/{id} still answers approved with it. Disconnect with DELETE /server.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "server"
+                ],
+                "summary": "Cancel a sign-in",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Sign-in ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "sign_in_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "sign_in_approved: the sign-in was approved before the cancel, and its connection is stored",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/server/verify": {
+            "post": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Asks the server who the client is, with the stored credentials, refreshing them when they are about to expire, and updates username, email and verified_at. A server that refuses them, when they cannot be refreshed, is a 409 server_auth_expired, and the connection is kept with auth_expired set; a server that cannot be reached is a 502 server_unreachable and sets unreachable_since. Neither is a 401, which would mean the session token is bad.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "server"
+                ],
+                "summary": "Verify the server connection",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ServerConnection"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token, never the server's credentials",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "not_connected, server_auth_expired, or secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "server_unreachable, unsupported_server, or server_error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/version": {
             "get": {
                 "description": "Returns the nebi version, the client API version and the runtime mode. It is the only route that needs no session token, and it returns nothing secret.",
@@ -2058,6 +4727,21 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "api.ConnectServerRequest": {
+            "type": "object",
+            "properties": {
+                "token": {
+                    "description": "Token is an access token from the server's identity provider. It is\nwrite-only: no response returns it. Missing or empty connects with\nno credentials, to a server with authentication disabled. It is\nnever refreshed: the connection reads as expired once it expires.",
+                    "type": "string",
+                    "format": "password"
+                },
+                "url": {
+                    "description": "URL is the server's URL, as in POST /server/probe.",
+                    "type": "string",
+                    "example": "https://nebi.example.com"
+                }
+            }
+        },
         "api.CreateProjectRequest": {
             "type": "object",
             "properties": {
@@ -2078,7 +4762,7 @@ const docTemplateclientapi = `{
                     "example": "data-science"
                 },
                 "path": {
-                    "description": "Path is the project directory. It must be absolute: a relative path,\nor one that starts with ~, is refused with invalid_path. Empty means\nthe default path, which GET /projects/default-path returns. It may be\nan existing directory with no pixi.toml; a delete with delete_files\nthen removes that directory with everything in it. A filesystem root,\nor a directory that is or contains the home directory or the projects\ndirectory, is refused with protected_path.",
+                    "description": "Path is the project directory. It must be absolute: a relative path,\nor one that starts with ~, is refused with invalid_path. Empty means\nthe default path, which GET /projects/default-path returns. It may be\nan existing directory with no pixi.toml; a delete with delete_files\nthen removes that directory with everything in it. A filesystem root,\nor a directory that is or contains the home directory, the projects\ndirectory or the nebi data directory, is refused with protected_path.",
                     "type": "string",
                     "example": "/home/me/nebi-projects/data-science"
                 },
@@ -2097,6 +4781,52 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "api.CreateVersionRequest": {
+            "type": "object",
+            "properties": {
+                "allow_older_base": {
+                    "description": "AllowOlderBase confirms creating a changed version from a version\nthat is not the latest: the new version starts from that older\nversion's files and leaves out what later versions changed. Without\nit such a create is refused with older_base. An unchanged copy of an\nolder version needs no confirmation.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "description": {
+                    "type": "string",
+                    "example": "Pinned numpy"
+                },
+                "from_version_id": {
+                    "description": "FromVersionID is the full ID of the version the new one starts from:\nits pixi.toml is the starting point for spec, and its pixi.lock the\nstarting point for the solve. Required. GET\n/projects/{id}/versions/{version} turns a tag, latest or a prefix\ninto a full ID. Whatever it is, the new version is recorded on the\nproject's latest version.",
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+                },
+                "install": {
+                    "description": "Install installs the new version once it is recorded.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "manifest": {
+                    "description": "Manifest is the new pixi.toml, as it is. When the field is present\nit must hold a pixi.toml: an empty or blank one is refused with\ninvalid_manifest, and only a request without it is an unchanged\ncopy.",
+                    "type": "string"
+                },
+                "spec": {
+                    "description": "Spec replaces the platforms, the channels and the [dependencies]\ntable of the from version's pixi.toml; every other table is kept.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.ProjectSpec"
+                        }
+                    ]
+                },
+                "tags": {
+                    "description": "Tags are put on the new version. A tag that is on another version is\nrefused with tag_exists: move it with PUT /projects/{id}/tags/{tag}.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "v2"
+                    ]
+                }
+            }
+        },
         "api.CreatedProject": {
             "type": "object",
             "properties": {
@@ -2110,6 +4840,22 @@ const docTemplateclientapi = `{
                 },
                 "project": {
                     "$ref": "#/definitions/api.Project"
+                }
+            }
+        },
+        "api.CreatedVersion": {
+            "type": "object",
+            "properties": {
+                "install_error": {
+                    "description": "InstallError says why the install of a recorded version could not be\nstarted.",
+                    "type": "string",
+                    "example": ""
+                },
+                "job": {
+                    "$ref": "#/definitions/api.Job"
+                },
+                "version": {
+                    "$ref": "#/definitions/api.Version"
                 }
             }
         },
@@ -2171,6 +4917,51 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "api.ImportServerProjectRequest": {
+            "type": "object",
+            "properties": {
+                "install": {
+                    "description": "Install also installs that version once the line is recorded.",
+                    "type": "boolean"
+                },
+                "name": {
+                    "description": "Name is the local project name, which is required. Offer the server\nproject's name as the default and check the pick with\nGET /projects/validate-name: it need not be the server's.",
+                    "type": "string",
+                    "example": "data-science"
+                },
+                "path": {
+                    "description": "Path is the project directory, with the rules of POST /projects: it\nmust be absolute, and empty means the default path. A directory that\nalready holds a pixi.toml or a pixi.lock is refused.",
+                    "type": "string",
+                    "example": "/home/me/nebi-projects/data-science"
+                },
+                "server_project_id": {
+                    "description": "ServerProjectID is the project's ID on the connected server.",
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "7c4b2a10-3e5f-4d6a-9b8c-1d2e3f4a5b6c"
+                },
+                "version": {
+                    "description": "Version is the version written to the project directory, and\ninstalled with install: a version ID of the server's line, a unique\nprefix of one, or a server tag. Empty means the server's latest.\nEvery version of the line is recorded either way.",
+                    "type": "string",
+                    "example": "stable"
+                }
+            }
+        },
+        "api.InstallRequest": {
+            "type": "object",
+            "properties": {
+                "force": {
+                    "description": "Force installs even when pixi.toml or pixi.lock in the project\ndirectory hold changes that are in no version, and overwrites them.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "version_id": {
+                    "description": "VersionID is the full ID of the version to install. Empty installs\nthe version installed last; when none was, the version whose install\ndid not finish, or else the latest version.",
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+                }
+            }
+        },
         "api.Job": {
             "type": "object",
             "properties": {
@@ -2182,6 +4973,16 @@ const docTemplateclientapi = `{
                     "description": "Error is why a failed job failed.",
                     "type": "string",
                     "example": ""
+                },
+                "error_code": {
+                    "description": "ErrorCode is the code of a failed job's error, the one a request that\nfailed the same way answers, such as not_latest. Absent when the job\ndid not fail or its error has no code.",
+                    "type": "string",
+                    "example": "not_latest"
+                },
+                "error_details": {
+                    "description": "ErrorDetails are the details that go with ErrorCode, the same as in an\nerror response: for not_latest the missing versions. Absent when\nthere are none.",
+                    "type": "object",
+                    "additionalProperties": {}
                 },
                 "finished_at": {
                     "description": "FinishedAt is absent until the job finishes.",
@@ -2203,6 +5004,13 @@ const docTemplateclientapi = `{
                     "description": "ProjectName is the project's name, when the project still exists.",
                     "type": "string",
                     "example": "data-science"
+                },
+                "result": {
+                    "description": "Result is what the job reported it did, once it has: for a rebase, a\nlist of RebasedVersion, each moved version's old and new ID, oldest\nfirst; for a push that completed, a PushResult; for a reset to the\nserver that completed, {\"deleted\": [IDs], \"pulled\": n}. Absent for\nother job types.",
+                    "type": "array",
+                    "items": {
+                        "type": "object"
+                    }
                 },
                 "stage": {
                     "description": "Stage is the last step the job reported, such as \"lock\" or \"install\".",
@@ -2237,7 +5045,12 @@ const docTemplateclientapi = `{
                         "delete_files",
                         "publish",
                         "unpublish",
-                        "registry_import"
+                        "registry_import",
+                        "server_import",
+                        "push",
+                        "pull",
+                        "rebase",
+                        "reset_to_server"
                     ],
                     "example": "install"
                 },
@@ -2268,6 +5081,126 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "api.LocalProjectRef": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50"
+                },
+                "name": {
+                    "type": "string",
+                    "example": "data-science"
+                }
+            }
+        },
+        "api.MissingVersion": {
+            "type": "object",
+            "properties": {
+                "added": {
+                    "description": "Added, Removed and Changed are the requested packages that differ\nfrom the version's base. All three are empty while a refresh has not\nfetched the files of the version or of its base.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "seaborn"
+                    ]
+                },
+                "author": {
+                    "type": "string",
+                    "example": "bob"
+                },
+                "base_version_id": {
+                    "type": "string",
+                    "example": "4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4"
+                },
+                "changed": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        ""
+                    ]
+                },
+                "content_hash": {
+                    "type": "string",
+                    "example": "sha-3a7bd3e2360a"
+                },
+                "created_at": {
+                    "type": "string",
+                    "example": "2026-12-11T09:58:00Z"
+                },
+                "description": {
+                    "type": "string",
+                    "example": "Added seaborn"
+                },
+                "id": {
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+                },
+                "pushed_at": {
+                    "type": "string",
+                    "example": "2026-12-11T10:00:00Z"
+                },
+                "pushed_by": {
+                    "description": "PushedBy is the username of the user who pushed it, and PushedAt the\nserver's clock then.",
+                    "type": "string",
+                    "example": "bob"
+                },
+                "removed": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        ""
+                    ]
+                }
+            }
+        },
+        "api.PackageSource": {
+            "type": "object",
+            "properties": {
+                "branch": {
+                    "type": "string",
+                    "example": "main"
+                },
+                "editable": {
+                    "description": "Editable is PyPI's editable = true, for a path.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "path",
+                        "git",
+                        "url"
+                    ],
+                    "example": "git"
+                },
+                "location": {
+                    "description": "Location is the path, repository URL or URL, as written.",
+                    "type": "string",
+                    "example": "https://github.com/org/pkg.git"
+                },
+                "rev": {
+                    "type": "string",
+                    "example": ""
+                },
+                "subdirectory": {
+                    "type": "string",
+                    "example": ""
+                },
+                "tag": {
+                    "type": "string",
+                    "example": ""
+                }
+            }
+        },
         "api.PackageSpec": {
             "type": "object",
             "properties": {
@@ -2293,6 +5226,41 @@ const docTemplateclientapi = `{
                     "description": "Path is the absolute path of the chosen folder.",
                     "type": "string",
                     "example": "/home/me/nebi-projects/data-science"
+                }
+            }
+        },
+        "api.PlatformPackages": {
+            "type": "object",
+            "properties": {
+                "download_size": {
+                    "description": "DownloadSize is the sum, in bytes, of the sizes the lock records.",
+                    "type": "integer",
+                    "example": 52428800
+                },
+                "download_size_is_lower_bound": {
+                    "description": "DownloadSizeIsLowerBound is true when UnknownSizes is not 0: the\nreal download is larger than DownloadSize, and a screen must say so.",
+                    "type": "boolean",
+                    "example": true
+                },
+                "environment": {
+                    "type": "string",
+                    "example": "default"
+                },
+                "packages": {
+                    "description": "Packages are sorted by name, then conda before PyPI, then version,\nbuild and location.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.ResolvedPackage"
+                    }
+                },
+                "platform": {
+                    "type": "string",
+                    "example": "linux-64"
+                },
+                "unknown_sizes": {
+                    "description": "UnknownSizes counts the packages whose size the lock does not\nrecord: PyPI packages, and the odd conda package.",
+                    "type": "integer",
+                    "example": 2
                 }
             }
         },
@@ -2357,7 +5325,7 @@ const docTemplateclientapi = `{
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
                 "latest_version_id": {
-                    "description": "LatestVersionID is the ID of the newest version; null with no versions.",
+                    "description": "LatestVersionID is the ID of the latest version, the one no other\nversion of the project is based on; null with no versions.",
                     "type": "string",
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
@@ -2369,10 +5337,11 @@ const docTemplateclientapi = `{
                     "type": "string",
                     "example": "/home/me/nebi-projects/data-science"
                 },
-                "remotes": {
+                "server_links": {
+                    "description": "ServerLinks are the project's links to projects on nebi servers,\nordered by server URL; empty, never null, when it has none. GET\n/projects/{id}/server-links has the details of each.",
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/api.RemoteRef"
+                        "$ref": "#/definitions/api.ProjectServerLink"
                     }
                 },
                 "size_bytes": {
@@ -2393,6 +5362,21 @@ const docTemplateclientapi = `{
                         "not_installed"
                     ],
                     "example": "installed"
+                },
+                "sync_state": {
+                    "description": "SyncState is where the project is relative to the connected server,\nread from this machine's copy of the server's line: no server call\nis made. It is unknown when the state could not be read, such as\nfor a broken copy: the list and the project are still answered, and\nGET /projects/{id}/sync answers with the error.",
+                    "type": "string",
+                    "enum": [
+                        "not_linked",
+                        "in_sync",
+                        "ahead",
+                        "behind",
+                        "diverged",
+                        "gone",
+                        "denied",
+                        "unknown"
+                    ],
+                    "example": "not_linked"
                 },
                 "version_count": {
                     "type": "integer",
@@ -2427,6 +5411,48 @@ const docTemplateclientapi = `{
                 "path": {
                     "type": "string",
                     "example": "/home/me/nebi-projects/data-science"
+                }
+            }
+        },
+        "api.ProjectServerLink": {
+            "type": "object",
+            "properties": {
+                "active": {
+                    "description": "Active is true when the link's server is the connected one: only\nthen does the project sync with it.",
+                    "type": "boolean",
+                    "example": true
+                },
+                "id": {
+                    "description": "ID is the link's ID, which DELETE\n/projects/{id}/server-links/{link_id} takes.",
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "3a1b5c7d-9e0f-4a2b-8c4d-6e8f0a2b4c6d"
+                },
+                "server_project_id": {
+                    "description": "ServerProjectID is the project's ID on the server.",
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "7c4b2a10-3e5f-4d6a-9b8c-1d2e3f4a5b6c"
+                },
+                "server_project_name": {
+                    "description": "ServerProjectName is the server project's name as last read: when the\nlink was made, or at the last refresh of the server project list.",
+                    "type": "string",
+                    "example": "data-science"
+                },
+                "server_url": {
+                    "description": "ServerURL is the server's normalized URL.",
+                    "type": "string",
+                    "example": "https://nebi.example.com"
+                },
+                "status": {
+                    "description": "Status is what the last refresh of the project found.",
+                    "type": "string",
+                    "enum": [
+                        "ok",
+                        "gone",
+                        "denied"
+                    ],
+                    "example": "ok"
                 }
             }
         },
@@ -2489,7 +5515,7 @@ const docTemplateclientapi = `{
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
                 "latest_version_id": {
-                    "description": "LatestVersionID is the ID of the newest version; null with no versions.",
+                    "description": "LatestVersionID is the ID of the latest version, the one no other\nversion of the project is based on; null with no versions.",
                     "type": "string",
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
@@ -2501,10 +5527,11 @@ const docTemplateclientapi = `{
                     "type": "string",
                     "example": "/home/me/nebi-projects/data-science"
                 },
-                "remotes": {
+                "server_links": {
+                    "description": "ServerLinks are the project's links to projects on nebi servers,\nordered by server URL; empty, never null, when it has none. GET\n/projects/{id}/server-links has the details of each.",
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/api.RemoteRef"
+                        "$ref": "#/definitions/api.ProjectServerLink"
                     }
                 },
                 "size_bytes": {
@@ -2525,6 +5552,94 @@ const docTemplateclientapi = `{
                         "not_installed"
                     ],
                     "example": "installed"
+                },
+                "sync_state": {
+                    "description": "SyncState is where the project is relative to the connected server,\nread from this machine's copy of the server's line: no server call\nis made. It is unknown when the state could not be read, such as\nfor a broken copy: the list and the project are still answered, and\nGET /projects/{id}/sync answers with the error.",
+                    "type": "string",
+                    "enum": [
+                        "not_linked",
+                        "in_sync",
+                        "ahead",
+                        "behind",
+                        "diverged",
+                        "gone",
+                        "denied",
+                        "unknown"
+                    ],
+                    "example": "not_linked"
+                }
+            }
+        },
+        "api.ProjectSync": {
+            "type": "object",
+            "properties": {
+                "link": {
+                    "description": "Link is the project's link to the connected server; absent when it\nhas none, or there is no connection.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.SyncLink"
+                        }
+                    ]
+                },
+                "missing": {
+                    "description": "Missing are the server's versions that are not on this machine, the\nfirst first.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.MissingVersion"
+                    }
+                },
+                "publications_to_remove": {
+                    "description": "PublicationsToRemove counts the publication records a push would\nremove from the server.",
+                    "type": "integer",
+                    "example": 0
+                },
+                "publications_to_send": {
+                    "description": "PublicationsToSend counts the publication records a push would set\non the server.",
+                    "type": "integer",
+                    "example": 0
+                },
+                "state": {
+                    "type": "string",
+                    "enum": [
+                        "not_linked",
+                        "in_sync",
+                        "ahead",
+                        "behind",
+                        "diverged",
+                        "gone",
+                        "denied"
+                    ],
+                    "example": "ahead"
+                },
+                "tags": {
+                    "description": "Tags are the tags that are not in sync. TagsDiverged is true when one\nof them was changed here.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.TagSync"
+                    }
+                },
+                "tags_diverged": {
+                    "type": "boolean",
+                    "example": false
+                },
+                "unpushed": {
+                    "description": "Unpushed counts the versions here that are not on the server.",
+                    "type": "integer",
+                    "example": 1
+                }
+            }
+        },
+        "api.ProjectTag": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "example": "stable"
+                },
+                "version_id": {
+                    "description": "VersionID is the full ID of the version the tag is on.",
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 }
             }
         },
@@ -2652,6 +5767,117 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "api.PullRequest": {
+            "type": "object",
+            "properties": {
+                "reset_tags": {
+                    "description": "ResetTags puts the tags that were changed here back where the server\nhas them.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "reset_tags_seen": {
+                    "description": "ResetTagsSeen, when reset_tags is false, puts back only these tags,\neach while it is still where the client showed it here and on the\nserver: the ones the user agreed to reset. Any other tag changed\nhere is left as it is. A client that asked sends this rather than\nreset_tags.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.TagSeen"
+                    }
+                },
+                "version_id": {
+                    "description": "VersionID is the version to pull, with every version before it that\nis not here: a server tag, a full version ID or a unique prefix of\none. Empty means the server's latest.",
+                    "type": "string",
+                    "example": ""
+                }
+            }
+        },
+        "api.PushCheck": {
+            "type": "object",
+            "properties": {
+                "creates_project": {
+                    "description": "CreatesProject is true when the project has no link on the connected\nserver: the push creates the server project.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "missing": {
+                    "description": "Missing is not empty when the push would be refused with not_latest.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.MissingVersion"
+                    }
+                },
+                "publication_changes": {
+                    "description": "PublicationChanges counts the publication records that would be set\nor removed.",
+                    "type": "integer",
+                    "example": 0
+                },
+                "tag_changes": {
+                    "description": "TagChanges are the tag changes that would be sent.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.TagSync"
+                    }
+                },
+                "tag_conflicts": {
+                    "description": "TagConflicts are those of TagChanges that also changed on the\nserver: a push without overwrite_tags fails with tag_conflict.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.TagSync"
+                    }
+                },
+                "versions": {
+                    "description": "Versions are the IDs that would be pushed, oldest first.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "api.PushRequest": {
+            "type": "object",
+            "properties": {
+                "overwrite_tags": {
+                    "description": "OverwriteTags confirms sending tag changes that conflict with a\nchange on the server. Without it such a push fails with tag_conflict.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "overwrite_tags_seen": {
+                    "description": "OverwriteTagsSeen, when overwrite_tags is false, confirms only these\nconflicting tag changes, each while the tag is still where the\nclient showed it (the tag_conflicts of the push check the user\nanswered): any other conflict the push job meets, one a teammate\nmoved after the question included, fails it with tag_conflict\nbefore anything is sent. A client that asked about each conflict\nsends this rather than overwrite_tags.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.TagSeen"
+                    }
+                },
+                "server_name": {
+                    "description": "ServerName names the server project a first push creates. Empty\nmeans the local project's name. On a linked project it must be empty\nor the server project's name.",
+                    "type": "string",
+                    "example": "data-science"
+                },
+                "version_id": {
+                    "description": "VersionID is the version to push, with every unpushed version it is\nbased on: latest, a tag, a full version ID or a unique prefix of one,\nresolved among the versions here and on the server as GET\n/projects/{id}/versions/{version} resolves it; one on the server only\nis refused with version_server_only. Empty means the newest version\nhere.",
+                    "type": "string",
+                    "example": "latest"
+                }
+            }
+        },
+        "api.RecordWorkingCopyRequest": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string",
+                    "example": "Pinned numpy by hand"
+                },
+                "tags": {
+                    "description": "Tags are put on the new version. A tag that is on another version is\nrefused with tag_exists.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "v2"
+                    ]
+                }
+            }
+        },
         "api.Registry": {
             "type": "object",
             "properties": {
@@ -2731,18 +5957,6 @@ const docTemplateclientapi = `{
                 }
             }
         },
-        "api.RemoteRef": {
-            "type": "object",
-            "properties": {
-                "remote_project_id": {
-                    "type": "string"
-                },
-                "server_url": {
-                    "type": "string",
-                    "example": "https://nebi.example.com"
-                }
-            }
-        },
         "api.RenameProjectRequest": {
             "type": "object",
             "properties": {
@@ -2779,6 +5993,649 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "api.RequestedPackage": {
+            "type": "object",
+            "properties": {
+                "build": {
+                    "description": "Build and Channel are a conda package's build string and the channel\nit must come from.",
+                    "type": "string",
+                    "example": ""
+                },
+                "channel": {
+                    "type": "string",
+                    "example": ""
+                },
+                "extras": {
+                    "description": "Extras are the PyPI extras selected, in the order written.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "index": {
+                    "description": "Index is the index a PyPI package must come from.",
+                    "type": "string",
+                    "example": ""
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "conda",
+                        "pypi"
+                    ],
+                    "example": "conda"
+                },
+                "name": {
+                    "description": "Name is the package name as written.",
+                    "type": "string",
+                    "example": "numpy"
+                },
+                "other": {
+                    "description": "Other holds the keys of a table entry that have no field here, as key\nto value: a string as written, any other value in JSON.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "source": {
+                    "$ref": "#/definitions/api.PackageSource"
+                },
+                "spec": {
+                    "description": "Spec is the entry on one line without its name, as the CLI shows it:\nthe version (left out when it is \"*\" or empty), then the source and\nthe other settings. Empty for a package of any version with no other\nsettings.",
+                    "type": "string",
+                    "example": "\u003e=2"
+                },
+                "version": {
+                    "description": "Version is the version constraint as written. It is \"*\" for any\nversion, and empty for a package from a path, a git repository or a\nURL that gives none.",
+                    "type": "string",
+                    "example": "\u003e=2"
+                }
+            }
+        },
+        "api.ResetToServerRequest": {
+            "type": "object",
+            "properties": {
+                "forget_publications": {
+                    "description": "ForgetPublications confirms deleting unpushed versions that are\npublished: their publication records go, and the registry keeps\nwhat was published. Without it such a reset fails with\nversion_published.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "unpushed_version_ids": {
+                    "description": "UnpushedVersionIDs are the full IDs of the unpushed versions the\nuser agreed to discard, in any order: the ones the client showed.\nThe job deletes exactly these. When the project's unpushed versions\nare not exactly these when it deletes (one was recorded while the\nuser was asked, for example), it fails with concurrent_change and\ndeletes nothing. Empty when the client showed none.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4"
+                    ]
+                }
+            }
+        },
+        "api.ResolvedPackage": {
+            "type": "object",
+            "properties": {
+                "build": {
+                    "type": "string",
+                    "example": "py312h58c1407_0"
+                },
+                "channel": {
+                    "description": "Channel is the URL of the conda channel the package was resolved\nfrom. Empty for a conda package built from source.",
+                    "type": "string",
+                    "example": "https://conda.anaconda.org/conda-forge/"
+                },
+                "index": {
+                    "description": "Index is the URL of the PyPI index a PyPI package was resolved from,\nwhen the lock gives it. Empty for a package from git or a path.",
+                    "type": "string",
+                    "example": ""
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "conda",
+                        "pypi"
+                    ],
+                    "example": "conda"
+                },
+                "location": {
+                    "description": "Location is the URL, path or git reference the lock records.",
+                    "type": "string",
+                    "example": "https://conda.anaconda.org/conda-forge/linux-64/numpy-2.1.3-py312h58c1407_0.conda"
+                },
+                "name": {
+                    "type": "string",
+                    "example": "numpy"
+                },
+                "size": {
+                    "description": "Size is the download size in bytes, null when the lock records none.\nIt is never 0 for an unknown size.",
+                    "type": "integer",
+                    "example": 8388608
+                },
+                "version": {
+                    "description": "Version is empty when the lock records none, as for a PyPI package\nbuilt from a local path.",
+                    "type": "string",
+                    "example": "2.1.3"
+                }
+            }
+        },
+        "api.ServerConnection": {
+            "type": "object",
+            "properties": {
+                "auth": {
+                    "description": "Auth is how the client authenticates: none, oidc (signed in, with a\nrefresh token) or token (an access token it was given).",
+                    "type": "string",
+                    "enum": [
+                        "none",
+                        "oidc",
+                        "token"
+                    ],
+                    "example": "oidc"
+                },
+                "auth_expired": {
+                    "description": "AuthExpired is true when the server refused the stored credentials\nand they could not be refreshed: the user signs in again.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "connected_at": {
+                    "type": "string",
+                    "example": "2026-12-11T10:00:00Z"
+                },
+                "email": {
+                    "type": "string",
+                    "example": "alice@example.com"
+                },
+                "projects_synced_at": {
+                    "description": "ProjectsSyncedAt is when the server project list was last read\nwhole, or null when it never was.",
+                    "type": "string",
+                    "example": "2026-12-11T10:00:05Z"
+                },
+                "signed_in_as": {
+                    "description": "SignedInAs is the email the server returned, or the username when it\nreturned none. It is empty when auth is none.",
+                    "type": "string",
+                    "example": "alice@example.com"
+                },
+                "token_expiry": {
+                    "description": "TokenExpiry is when the stored access token expires, or null when it\nis not known or there is none.",
+                    "type": "string",
+                    "example": "2026-12-11T10:05:00Z"
+                },
+                "unreachable_since": {
+                    "description": "UnreachableSince is when a call first failed to reach the server,\nor null when the last call got an answer.",
+                    "type": "string",
+                    "example": "2026-12-11T10:01:00Z"
+                },
+                "url": {
+                    "description": "URL is the server's normalized URL.",
+                    "type": "string",
+                    "example": "https://nebi.example.com"
+                },
+                "username": {
+                    "description": "Username and Email are who the server says the client is, as of\nverified_at. Both are empty when auth is none.",
+                    "type": "string",
+                    "example": "alice"
+                },
+                "verified_at": {
+                    "description": "VerifiedAt is when the server last confirmed who the client is.",
+                    "type": "string",
+                    "example": "2026-12-11T10:00:00Z"
+                }
+            }
+        },
+        "api.ServerInfo": {
+            "type": "object",
+            "properties": {
+                "auth": {
+                    "description": "Auth is how the server authenticates: none, or oidc for a server\nthat needs a sign-in or a token.",
+                    "type": "string",
+                    "enum": [
+                        "none",
+                        "oidc"
+                    ],
+                    "example": "oidc"
+                },
+                "url": {
+                    "description": "URL is the normalized URL, the server's identity on this machine.",
+                    "type": "string",
+                    "example": "https://nebi.example.com"
+                }
+            }
+        },
+        "api.ServerLink": {
+            "type": "object",
+            "properties": {
+                "active": {
+                    "description": "Active is true when the link's server is the connected one: only\nthen does the project sync with it.",
+                    "type": "boolean",
+                    "example": true
+                },
+                "id": {
+                    "description": "ID is the link's ID, which DELETE\n/projects/{id}/server-links/{link_id} takes.",
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "3a1b5c7d-9e0f-4a2b-8c4d-6e8f0a2b4c6d"
+                },
+                "latest_version_id": {
+                    "description": "LatestVersionID is the server's latest version as of synced_at.",
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+                },
+                "owners": {
+                    "description": "Owners and Role come from this machine's copy of the server project\nlist. Both are null when the copy does not hold the project: after a\ndisconnect, when the link is not active, when access was removed or\nthe project was deleted, and before the list is first read.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "alice"
+                    ]
+                },
+                "role": {
+                    "type": "string",
+                    "enum": [
+                        "owner",
+                        "edit",
+                        "view"
+                    ],
+                    "example": "owner"
+                },
+                "server_project_id": {
+                    "description": "ServerProjectID is the project's ID on the server.",
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "7c4b2a10-3e5f-4d6a-9b8c-1d2e3f4a5b6c"
+                },
+                "server_project_name": {
+                    "description": "ServerProjectName is the server project's name as last read: when the\nlink was made, or at the last refresh of the server project list.",
+                    "type": "string",
+                    "example": "data-science"
+                },
+                "server_url": {
+                    "description": "ServerURL is the server's normalized URL.",
+                    "type": "string",
+                    "example": "https://nebi.example.com"
+                },
+                "server_versions": {
+                    "description": "ServerVersions is how many versions this machine's copy of the\nserver's line holds.",
+                    "type": "integer",
+                    "example": 4
+                },
+                "status": {
+                    "description": "Status is what the last refresh of the project found.",
+                    "type": "string",
+                    "enum": [
+                        "ok",
+                        "gone",
+                        "denied"
+                    ],
+                    "example": "ok"
+                },
+                "status_at": {
+                    "description": "StatusAt is when Status was set to its current value; null while it\nhas never changed.",
+                    "type": "string",
+                    "example": "2026-12-11T10:00:00Z"
+                },
+                "sync": {
+                    "description": "Sync is the project's sync state with this link, or null when the\nlink is not active.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.ServerLinkSync"
+                        }
+                    ]
+                },
+                "synced_at": {
+                    "description": "SyncedAt is when the server's line was last read, or null.",
+                    "type": "string",
+                    "example": "2026-12-11T10:00:00Z"
+                }
+            }
+        },
+        "api.ServerLinkList": {
+            "type": "object",
+            "properties": {
+                "server_links": {
+                    "description": "ServerLinks are ordered by server URL; empty, never null, when the\nproject has none.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.ServerLink"
+                    }
+                }
+            }
+        },
+        "api.ServerLinkSync": {
+            "type": "object",
+            "properties": {
+                "missing": {
+                    "description": "Missing counts the versions on the server that are not here.",
+                    "type": "integer",
+                    "example": 0
+                },
+                "publications_to_remove": {
+                    "description": "PublicationsToRemove counts the publication records a push would\nremove from the server.",
+                    "type": "integer",
+                    "example": 0
+                },
+                "publications_to_send": {
+                    "description": "PublicationsToSend counts the publication records a push would set\non the server.",
+                    "type": "integer",
+                    "example": 0
+                },
+                "state": {
+                    "description": "State is where the project is relative to the server's line. gone\nand denied replace the others while the link has that status.",
+                    "type": "string",
+                    "enum": [
+                        "in_sync",
+                        "ahead",
+                        "behind",
+                        "diverged",
+                        "gone",
+                        "denied"
+                    ],
+                    "example": "in_sync"
+                },
+                "tags_diverged": {
+                    "type": "boolean",
+                    "example": false
+                },
+                "tags_not_in_sync": {
+                    "description": "TagsNotInSync counts the tags that differ here and on the server;\nTagsDiverged is true when one of them was changed here.",
+                    "type": "integer",
+                    "example": 0
+                },
+                "unpushed": {
+                    "description": "Unpushed counts the versions here that are not on the server.",
+                    "type": "integer",
+                    "example": 0
+                }
+            }
+        },
+        "api.ServerProject": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string",
+                    "example": "2026-11-30T10:00:00Z"
+                },
+                "id": {
+                    "description": "ID is the project's ID on the server.",
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "7c4b2a10-3e5f-4d6a-9b8c-1d2e3f4a5b6c"
+                },
+                "latest_description": {
+                    "description": "LatestDescription is that version's description, as its author wrote\nit; empty when it has none.",
+                    "type": "string",
+                    "example": "Add pandas"
+                },
+                "latest_pushed_at": {
+                    "type": "string",
+                    "example": "2026-12-11T10:00:00Z"
+                },
+                "latest_pushed_by": {
+                    "description": "LatestPushedBy is the username of who pushed that version.",
+                    "type": "string",
+                    "example": "alice"
+                },
+                "latest_version_id": {
+                    "description": "LatestVersionID is the last version of the project's line on the\nserver.",
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+                },
+                "local_projects": {
+                    "description": "LocalProjects are the local projects linked to this server project,\nordered by name; empty, never null, when there are none. A client\noffers \"open project\" for them, and an import either way: the same\nserver project can be imported any number of times.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.LocalProjectRef"
+                    }
+                },
+                "name": {
+                    "type": "string",
+                    "example": "data-science"
+                },
+                "owners": {
+                    "description": "Owners are the usernames of the project's owners.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "alice"
+                    ]
+                },
+                "role": {
+                    "description": "Role is the signed-in user's highest role on the project. A server\nadmin is told owner.",
+                    "type": "string",
+                    "enum": [
+                        "owner",
+                        "edit",
+                        "view"
+                    ],
+                    "example": "owner"
+                },
+                "version_count": {
+                    "description": "VersionCount is how many versions the project's line has.",
+                    "type": "integer",
+                    "example": 4
+                }
+            }
+        },
+        "api.ServerProjectList": {
+            "type": "object",
+            "properties": {
+                "projects": {
+                    "description": "Projects are ordered by name, ignoring case, and then by ID.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.ServerProject"
+                    }
+                },
+                "synced_at": {
+                    "description": "SyncedAt is when the whole list was last read from the server, or\nnull when it never was: the list is then empty until a refresh.",
+                    "type": "string",
+                    "example": "2026-12-11T10:00:05Z"
+                }
+            }
+        },
+        "api.ServerPublication": {
+            "type": "object",
+            "properties": {
+                "digest": {
+                    "type": "string",
+                    "example": "sha256:0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9"
+                },
+                "host": {
+                    "type": "string",
+                    "example": "ghcr.io"
+                },
+                "reported_at": {
+                    "type": "string",
+                    "example": "2026-12-11T10:00:00Z"
+                },
+                "reported_by": {
+                    "description": "ReportedBy is the username of the user who sent the record.",
+                    "type": "string",
+                    "example": "alice"
+                },
+                "repository": {
+                    "type": "string",
+                    "example": "acme/data-science"
+                },
+                "tag": {
+                    "type": "string",
+                    "example": "v1"
+                },
+                "version_id": {
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+                }
+            }
+        },
+        "api.ServerStatus": {
+            "type": "object",
+            "properties": {
+                "connection": {
+                    "description": "Connection is the stored connection, or null when this machine is\nnot connected to a server. A connection says that a URL and\ncredentials are stored, not that the server can be reached.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.ServerConnection"
+                        }
+                    ]
+                },
+                "linked_projects": {
+                    "description": "LinkedProjects is how many local projects are linked to a project on\nthe connection's server; 0 with no connection. They stop syncing\nwhile another server is connected.",
+                    "type": "integer",
+                    "example": 2
+                },
+                "secret_store": {
+                    "description": "SecretStore is where the server tokens are kept. With none, only a\nserver with authentication disabled can be connected, until\nNEBI_SECRETS_KEY is set.",
+                    "type": "string",
+                    "enum": [
+                        "keyring",
+                        "encrypted_file",
+                        "none"
+                    ],
+                    "example": "keyring"
+                }
+            }
+        },
+        "api.ServerURLRequest": {
+            "type": "object",
+            "properties": {
+                "url": {
+                    "description": "URL is the server's URL. With no scheme it gets https://; http:// is\nkept as typed, for a local server; a path is kept, for a server\nbehind a base path. User info, a query or a fragment is refused.",
+                    "type": "string",
+                    "example": "nebi.example.com"
+                }
+            }
+        },
+        "api.SetTagRequest": {
+            "type": "object",
+            "properties": {
+                "move": {
+                    "description": "Move moves the tag when it is on another version. Without it, such a\nwrite is refused with tag_exists.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "version_id": {
+                    "description": "VersionID is the full ID of the version to put the tag on. Required.",
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+                }
+            }
+        },
+        "api.SignIn": {
+            "type": "object",
+            "properties": {
+                "expires_at": {
+                    "description": "ExpiresAt is when the code expires.",
+                    "type": "string",
+                    "example": "2026-12-11T10:10:00Z"
+                },
+                "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "0b6e9c2f-1d4a-4c8e-9f3b-2a7d5e1c8b40"
+                },
+                "user_code": {
+                    "type": "string",
+                    "example": "WDJB-MJHT"
+                },
+                "verification_uri": {
+                    "description": "VerificationURI is where the user types the code.",
+                    "type": "string",
+                    "example": "https://id.example.com/realms/nebi/device"
+                },
+                "verification_uri_complete": {
+                    "description": "VerificationURIComplete is the same page with the code filled in,\nwhen the identity provider gives one.",
+                    "type": "string",
+                    "example": "https://id.example.com/realms/nebi/device?user_code=WDJB-MJHT"
+                }
+            }
+        },
+        "api.SignInStatus": {
+            "type": "object",
+            "properties": {
+                "connection": {
+                    "description": "Connection is the stored connection once the sign-in is approved,\nand null while it is pending.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.ServerConnection"
+                        }
+                    ]
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "pending",
+                        "approved"
+                    ],
+                    "example": "approved"
+                }
+            }
+        },
+        "api.SpecChannel": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "description": "Name is the channel as written: a name or a URL.",
+                    "type": "string",
+                    "example": "conda-forge"
+                },
+                "priority": {
+                    "description": "Priority is set for a channel written as a table with a priority.",
+                    "type": "integer",
+                    "example": 1
+                }
+            }
+        },
+        "api.SyncLink": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "6a1d2c3b-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+                },
+                "latest_version_id": {
+                    "description": "LatestVersionID is the server's latest version as of SyncedAt.",
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+                },
+                "server_project_id": {
+                    "description": "ServerProjectID is the project's ID on the server.",
+                    "type": "string",
+                    "example": "0b9a8c7d-6e5f-4a3b-2c1d-0e9f8a7b6c5d"
+                },
+                "server_project_name": {
+                    "description": "ServerProjectName is its name on the server, as last read.",
+                    "type": "string",
+                    "example": "data-science"
+                },
+                "server_url": {
+                    "description": "ServerURL is the normalized URL of the server.",
+                    "type": "string",
+                    "example": "https://nebi.example.com"
+                },
+                "status": {
+                    "description": "Status is what the last refresh found: ok, or gone (deleted on the\nserver) or denied (no longer shared with the user).",
+                    "type": "string",
+                    "enum": [
+                        "ok",
+                        "gone",
+                        "denied"
+                    ],
+                    "example": "ok"
+                },
+                "status_at": {
+                    "type": "string",
+                    "example": "2026-12-11T10:00:00Z"
+                },
+                "synced_at": {
+                    "description": "SyncedAt is when the server's line was last read with success; null\nwhen it never was.",
+                    "type": "string",
+                    "example": "2026-12-11T10:00:00Z"
+                }
+            }
+        },
         "api.Tag": {
             "type": "object",
             "properties": {
@@ -2809,6 +6666,54 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "api.TagSeen": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "example": "stable"
+                },
+                "server_version_id": {
+                    "description": "ServerVersionID is the version the server had it on, \"\" for none.",
+                    "type": "string",
+                    "example": ""
+                },
+                "version_id": {
+                    "description": "VersionID is the version the tag was on here, \"\" for none.",
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+                }
+            }
+        },
+        "api.TagSync": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "example": "stable"
+                },
+                "server_version_id": {
+                    "description": "ServerVersionID is the version it is on on the server, as last read.",
+                    "type": "string",
+                    "example": ""
+                },
+                "state": {
+                    "type": "string",
+                    "enum": [
+                        "in_sync",
+                        "changed_here",
+                        "changed_on_server",
+                        "conflict"
+                    ],
+                    "example": "changed_here"
+                },
+                "version_id": {
+                    "description": "VersionID is the version the tag is on here.",
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+                }
+            }
+        },
         "api.UpdateRegistryRequest": {
             "type": "object",
             "properties": {
@@ -2836,13 +6741,174 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "api.Version": {
+            "type": "object",
+            "properties": {
+                "author": {
+                    "type": "string",
+                    "example": "me"
+                },
+                "base_version_id": {
+                    "description": "BaseVersionID is the version this one is recorded on, the version\nbefore it in the project's one chain. Null only for the first\nversion of a project.",
+                    "type": "string",
+                    "example": "4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4"
+                },
+                "content_hash": {
+                    "description": "ContentHash is the hash of the version's pixi.toml and pixi.lock: two\nversions with the same content hash are the same environment.",
+                    "type": "string",
+                    "example": "sha-3a7bd3e2360a"
+                },
+                "created_at": {
+                    "type": "string",
+                    "example": "2026-11-30T10:00:00Z"
+                },
+                "description": {
+                    "type": "string",
+                    "example": "Pinned numpy"
+                },
+                "id": {
+                    "description": "ID is the version's identity on every machine: its hash, 64\nlowercase hex characters. Output shows its first 7 characters.",
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+                },
+                "installed": {
+                    "description": "Installed reports whether the version is the one installed in the\nproject directory.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "newest_on_server": {
+                    "description": "NewestOnServer marks the server's latest version.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "origin": {
+                    "description": "Origin is how the version entered this machine's history.",
+                    "type": "string",
+                    "enum": [
+                        "created",
+                        "resolved",
+                        "pulled",
+                        "registry"
+                    ],
+                    "example": "created"
+                },
+                "project_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50"
+                },
+                "pushed_at": {
+                    "type": "string",
+                    "example": "2026-12-11T10:00:00Z"
+                },
+                "pushed_by": {
+                    "description": "PushedBy is the username of the user who pushed the version to the\nserver, and PushedAt the server's clock then. Absent for a version\nthat is not on the server.",
+                    "type": "string",
+                    "example": "alice"
+                },
+                "server_publications": {
+                    "description": "ServerPublications are the publication records the server has for\nthe version, as last read.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.ServerPublication"
+                    }
+                },
+                "server_tags": {
+                    "description": "ServerTags are the server's tags on the version, as last read.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "stable"
+                    ]
+                },
+                "sync_state": {
+                    "description": "SyncState is where the version is relative to the connected server:\non_server (here and on the server), ready_to_push (here only, and it\nbuilds on the server's latest), needs_rebase (here only, and it does\nnot) or server_only (on the server only: origin is empty, tags and\ninstalled say nothing, and it is pulled with POST\n/projects/{id}/pull). Absent on a project with no link on the\nconnected server.",
+                    "type": "string",
+                    "enum": [
+                        "on_server",
+                        "ready_to_push",
+                        "needs_rebase",
+                        "server_only"
+                    ],
+                    "example": "on_server"
+                },
+                "tags": {
+                    "description": "Tags are the version's tags, with latest first on the newest version\nand the others by name.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "latest",
+                        "v1"
+                    ]
+                }
+            }
+        },
+        "api.VersionList": {
+            "type": "object",
+            "properties": {
+                "versions": {
+                    "description": "Versions are the project's versions in the order of the chain,\nnewest first: the latest version, then the version it is recorded\non, and so on back to the first version. On a linked project the\nversions on the server only are rows of their own: the unpushed\nversions come first, then the versions on the server only, then the\nversions both sides have, each newest first. Every row carries its\nbase, so a client can show where the two chains part.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.Version"
+                    }
+                }
+            }
+        },
+        "api.VersionPackages": {
+            "type": "object",
+            "properties": {
+                "environments": {
+                    "description": "Environments and Platforms list every environment and platform of\nthe lock, whatever the platform filter: the default environment\nfirst, then by name, and platforms by name.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "default",
+                        "test"
+                    ]
+                },
+                "lock_version": {
+                    "description": "LockVersion is the format of the pixi.lock, its version: field.",
+                    "type": "integer",
+                    "example": 6
+                },
+                "packages": {
+                    "description": "Packages holds one entry per environment and platform, or per\nenvironment on the platform asked for, ordered by environment and\nplatform.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.PlatformPackages"
+                    }
+                },
+                "platforms": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "linux-64",
+                        "osx-arm64"
+                    ]
+                },
+                "version_id": {
+                    "description": "VersionID is the full ID of the version the packages are of.",
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+                }
+            }
+        },
         "api.VersionResponse": {
             "type": "object",
             "properties": {
                 "client_api_version": {
                     "description": "ClientAPIVersion is the version of this API, as major.minor.",
                     "type": "string",
-                    "example": "2.1"
+                    "example": "2.2"
                 },
                 "commit": {
                     "description": "Commit is the git commit it was built from, when known.",
@@ -2860,6 +6926,77 @@ const docTemplateclientapi = `{
                     "example": "0.15.0"
                 }
             }
+        },
+        "api.VersionSpec": {
+            "type": "object",
+            "properties": {
+                "channels": {
+                    "description": "Channels are the workspace channels, in the order written.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.SpecChannel"
+                    }
+                },
+                "dependencies": {
+                    "description": "Dependencies are the requested packages of the default feature, the\ntop-level [dependencies] (conda) and [pypi-dependencies] tables:\nconda packages first, then PyPI packages, each by name.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.RequestedPackage"
+                    }
+                },
+                "description": {
+                    "type": "string",
+                    "example": ""
+                },
+                "name": {
+                    "description": "Name and Description are [workspace].name and description of the\npixi.toml (or of its legacy [project] table), empty when it has\nnone. They are not the project's name and the version's description.",
+                    "type": "string",
+                    "example": "demo"
+                },
+                "platforms": {
+                    "description": "Platforms are the workspace platforms, in the order written. A\nplatform written as a table has the name pixi gives it, such as\nlinux-64-cuda-12.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "linux-64",
+                        "osx-arm64"
+                    ]
+                },
+                "unread_tables": {
+                    "description": "UnreadTables names, as sorted dotted TOML paths, what the\nspecification leaves out, such as other features, per-platform\ndependencies or tasks, so a screen can say what it does not show.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "feature.test",
+                        "tasks"
+                    ]
+                },
+                "version_id": {
+                    "description": "VersionID is the full ID of the version the specification is of.",
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+                }
+            }
+        },
+        "api.WorkingCopy": {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "description": "Status is clean when the files hold the installed version, modified\nwhen they differ from it (as after a hand edit), missing when the\ndirectory or its pixi.toml is gone, and no_base when no version is\ninstalled to compare with.",
+                    "type": "string",
+                    "enum": [
+                        "clean",
+                        "modified",
+                        "missing",
+                        "no_base"
+                    ],
+                    "example": "clean"
+                }
+            }
         }
     },
     "securityDefinitions": {
@@ -2874,7 +7011,7 @@ const docTemplateclientapi = `{
 
 // SwaggerInfoclientapi holds exported Swagger Info so clients can modify it
 var SwaggerInfoclientapi = &swag.Spec{
-	Version:          "2.1",
+	Version:          "2.2",
 	Host:             "",
 	BasePath:         "/api/v1",
 	Schemes:          []string{},

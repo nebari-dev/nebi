@@ -18,79 +18,15 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
+	"github.com/nebari-dev/nebi/internal/client/secrets"
 )
 
-// memSecrets is a registry.SecretStore in memory. When err is set, every
-// Set, Get and Delete returns it. A store of kind none refuses to store,
-// as the SDK's does.
-type memSecrets struct {
-	mu      sync.Mutex
-	kind    string
-	secrets map[uuid.UUID]string
-	err     error
-}
-
-func newMemSecrets(kind string) *memSecrets {
-	return &memSecrets{kind: kind, secrets: map[uuid.UUID]string{}}
-}
-
-func (m *memSecrets) Set(id uuid.UUID, secret string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.err != nil {
-		return m.err
-	}
-	if m.kind == registry.SecretStoreNone {
-		return registry.ErrNoSecretStore
-	}
-	m.secrets[id] = secret
-	return nil
-}
-
-func (m *memSecrets) Get(id uuid.UUID) (string, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.err != nil {
-		return "", m.err
-	}
-	secret, ok := m.secrets[id]
-	if !ok {
-		return "", registry.ErrNoSecret
-	}
-	return secret, nil
-}
-
-func (m *memSecrets) Delete(id uuid.UUID) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.err != nil {
-		return m.err
-	}
-	delete(m.secrets, id)
-	return nil
-}
-
-func (m *memSecrets) Kind() string { return m.kind }
-
-func (m *memSecrets) failWith(err error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.err = err
-}
-
-func (m *memSecrets) stored(id string) (string, bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	secret, ok := m.secrets[uuid.MustParse(id)]
-	return secret, ok
-}
-
-// regEnv serves the client API with a registry SDK over memSecrets and a
+// regEnv serves the client API with a registry SDK over a memory store and a
 // Registry whose Check returns checkErr. It records every response body
 // and every log line, for the test that no secret is ever returned.
 type regEnv struct {
 	h       http.Handler
-	secrets *memSecrets
+	secrets *secrets.MemoryStore
 	logs    *bytes.Buffer
 	bodies  []string
 
@@ -121,7 +57,7 @@ func (c checkRegistry) Check(context.Context) error {
 
 func newRegEnv(t *testing.T, storeKind string) *regEnv {
 	t.Helper()
-	e := &regEnv{secrets: newMemSecrets(storeKind), logs: &bytes.Buffer{}}
+	e := &regEnv{secrets: secrets.NewMemoryStore(storeKind), logs: &bytes.Buffer{}}
 	opts := testOptionsFull(t, jobs.Options{}, fakePixi{}, e.secrets, func(cfg registry.RegistryConfig) (registry.Registry, error) {
 		return checkRegistry{cfg: cfg, env: e}, nil
 	})
@@ -159,7 +95,7 @@ func (e *regEnv) list(t *testing.T) api.RegistryList {
 }
 
 func TestRegistryAddListGet(t *testing.T) {
-	e := newRegEnv(t, registry.SecretStoreKeyring)
+	e := newRegEnv(t, secrets.KindKeyring)
 
 	if rec := e.do(http.MethodGet, "/registries", ""); rec.Code != http.StatusOK ||
 		strings.TrimSpace(rec.Body.String()) != `{"registries":[],"secret_store":"keyring"}` {
@@ -172,7 +108,7 @@ func TestRegistryAddListGet(t *testing.T) {
 		ghcr.Username != "octocat" || !ghcr.HasSecret || ghcr.PlainHTTP || ghcr.CreatedAt.IsZero() {
 		t.Fatalf("added registry %+v", ghcr)
 	}
-	if secret, ok := e.secrets.stored(ghcr.ID); !ok || secret != "tok" {
+	if secret, ok := e.secrets.Stored(secrets.RegistryKey(uuid.MustParse(ghcr.ID))); !ok || secret != "tok" {
 		t.Fatalf("stored secret %q, %t, want tok", secret, ok)
 	}
 	raw := decodeResponse[map[string]json.RawMessage](t, rec, http.StatusCreated)
@@ -200,7 +136,7 @@ func TestRegistryAddListGet(t *testing.T) {
 // A PATCH without secret keeps the stored one, null does too, and an empty
 // secret deletes it.
 func TestRegistryUpdate(t *testing.T) {
-	e := newRegEnv(t, registry.SecretStoreKeyring)
+	e := newRegEnv(t, secrets.KindKeyring)
 	reg := e.add(t, `{"name": "ghcr", "url": "ghcr.io/nebari-dev", "username": "octocat", "secret": "first"}`)
 	path := "/registries/" + reg.ID
 
@@ -210,7 +146,7 @@ func TestRegistryUpdate(t *testing.T) {
 	}
 	wantSecret := func(what, want string) {
 		t.Helper()
-		secret, ok := e.secrets.stored(reg.ID)
+		secret, ok := e.secrets.Stored(secrets.RegistryKey(uuid.MustParse(reg.ID)))
 		if want == "" && ok || want != "" && secret != want {
 			t.Fatalf("%s: stored secret %q (%t), want %q", what, secret, ok, want)
 		}
@@ -243,14 +179,14 @@ func TestRegistryUpdate(t *testing.T) {
 }
 
 func TestRegistryRemove(t *testing.T) {
-	e := newRegEnv(t, registry.SecretStoreKeyring)
+	e := newRegEnv(t, secrets.KindKeyring)
 	reg := e.add(t, `{"name": "ghcr", "url": "ghcr.io", "username": "octocat", "secret": "tok"}`)
 
 	rec := e.do(http.MethodDelete, "/registries/"+reg.ID, "")
 	if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
 		t.Fatalf("DELETE = %d %q, want 204 with no body", rec.Code, rec.Body)
 	}
-	if _, ok := e.secrets.stored(reg.ID); ok {
+	if _, ok := e.secrets.Stored(secrets.RegistryKey(uuid.MustParse(reg.ID))); ok {
 		t.Fatal("the secret is still stored after the registry was removed")
 	}
 	wantError(t, e.do(http.MethodGet, "/registries/"+reg.ID, ""), http.StatusNotFound, api.CodeNotFound)
@@ -261,7 +197,7 @@ func TestRegistryRemove(t *testing.T) {
 }
 
 func TestRegistryCheck(t *testing.T) {
-	e := newRegEnv(t, registry.SecretStoreKeyring)
+	e := newRegEnv(t, secrets.KindKeyring)
 	reg := e.add(t, `{"name": "ghcr", "url": "ghcr.io", "username": "octocat", "secret": "tok"}`)
 	path := "/registries/" + reg.ID + "/check"
 
@@ -283,7 +219,7 @@ func TestRegistryCheck(t *testing.T) {
 }
 
 func TestRegistryErrors(t *testing.T) {
-	e := newRegEnv(t, registry.SecretStoreKeyring)
+	e := newRegEnv(t, secrets.KindKeyring)
 	e.add(t, `{"name": "taken", "url": "ghcr.io"}`)
 	other := e.add(t, `{"name": "other", "url": "quay.io"}`)
 	missing := "/registries/" + uuid.NewString()
@@ -317,7 +253,7 @@ func TestRegistryErrors(t *testing.T) {
 // is refused with a message that names the variable, and a registry
 // without one is still added.
 func TestRegistryNoSecretStore(t *testing.T) {
-	e := newRegEnv(t, registry.SecretStoreNone)
+	e := newRegEnv(t, secrets.KindNone)
 	if list := e.list(t); list.SecretStore != api.SecretStoreNone {
 		t.Fatalf("secret_store %q, want none", list.SecretStore)
 	}
@@ -345,13 +281,13 @@ func TestRegistrySecretStoreFailures(t *testing.T) {
 		status int
 		code   string
 	}{
-		{"key invalid", fmt.Errorf("%w: it is shorter than 32 characters", registry.ErrSecretKey), http.StatusConflict, api.CodeSecretKeyInvalid},
+		{"key invalid", fmt.Errorf("%w: it is shorter than 32 characters", secrets.ErrSecretKey), http.StatusConflict, api.CodeSecretKeyInvalid},
 		{"store unavailable", errors.New("the keyring is locked"), http.StatusInternalServerError, api.CodeSecretStoreUnavailable},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			e := newRegEnv(t, registry.SecretStoreEncryptedFile)
+			e := newRegEnv(t, secrets.KindEncryptedFile)
 			reg := e.add(t, `{"name": "ghcr", "url": "ghcr.io", "username": "u", "secret": "tok"}`)
-			e.secrets.failWith(tt.err)
+			e.secrets.Fail(tt.err)
 			path := "/registries/" + reg.ID
 			for _, req := range []struct{ method, path, body string }{
 				{http.MethodGet, "/registries", ""},
@@ -384,13 +320,13 @@ func TestRegistryErrorTable(t *testing.T) {
 		{registry.ErrNotFound, http.StatusNotFound, api.CodeNotFound},
 		{registry.ErrNameTaken, http.StatusConflict, api.CodeNameTaken},
 		{registry.ErrInvalidRegistry, http.StatusUnprocessableEntity, api.CodeInvalidRegistry},
-		{registry.ErrSecretStore, http.StatusInternalServerError, api.CodeSecretStoreUnavailable},
-		{registry.ErrNoSecretStore, http.StatusConflict, api.CodeSecretStoreNotConfigured},
-		{registry.ErrSecretKey, http.StatusConflict, api.CodeSecretKeyInvalid},
+		{secrets.ErrSecretStore, http.StatusInternalServerError, api.CodeSecretStoreUnavailable},
+		{secrets.ErrNoSecretStore, http.StatusConflict, api.CodeSecretStoreNotConfigured},
+		{secrets.ErrSecretKey, http.StatusConflict, api.CodeSecretKeyInvalid},
 		{registry.ErrAuthFailed, http.StatusConflict, api.CodeRegistryAuthFailed},
 		{registry.ErrUnreachable, http.StatusBadGateway, api.CodeRegistryUnreachable},
-		{errors.Join(fmt.Errorf("%w: x", registry.ErrSecretKey), fmt.Errorf("%w: y", registry.ErrSecretStore)), http.StatusConflict, api.CodeSecretKeyInvalid},
-		{errors.Join(fmt.Errorf("%w: x", registry.ErrNoSecretStore), fmt.Errorf("%w: y", registry.ErrSecretStore)), http.StatusConflict, api.CodeSecretStoreNotConfigured},
+		{errors.Join(fmt.Errorf("%w: x", secrets.ErrSecretKey), fmt.Errorf("%w: y", secrets.ErrSecretStore)), http.StatusConflict, api.CodeSecretKeyInvalid},
+		{errors.Join(fmt.Errorf("%w: x", secrets.ErrNoSecretStore), fmt.Errorf("%w: y", secrets.ErrSecretStore)), http.StatusConflict, api.CodeSecretStoreNotConfigured},
 	} {
 		wrapped := fmt.Errorf("doing something: %w", tt.err)
 		if status, body := m.resolve(wrapped); status != tt.status || body.Code != tt.code || body.Message != wrapped.Error() {
@@ -403,7 +339,7 @@ func TestRegistryErrorTable(t *testing.T) {
 // whatever the route and whether it succeeds or fails.
 func TestRegistrySecretIsWriteOnly(t *testing.T) {
 	const first, second = "first-s3cret-7f3a91", "second-s3cret-c2d8e4"
-	e := newRegEnv(t, registry.SecretStoreKeyring)
+	e := newRegEnv(t, secrets.KindKeyring)
 
 	reg := e.add(t, `{"name": "ghcr", "url": "ghcr.io/nebari-dev", "username": "octocat", "secret": "`+first+`"}`)
 	path := "/registries/" + reg.ID
@@ -419,10 +355,10 @@ func TestRegistrySecretIsWriteOnly(t *testing.T) {
 	e.setCheckErr(fmt.Errorf("%w: refused", registry.ErrAuthFailed))
 	e.do(http.MethodPost, path+"/check", "")
 	// A store that fails is a server error, which the router logs.
-	e.secrets.failWith(errors.New("the keyring is locked"))
+	e.secrets.Fail(errors.New("the keyring is locked"))
 	e.do(http.MethodPatch, path, `{"secret": "`+first+`"}`)
 	e.do(http.MethodGet, "/registries", "")
-	e.secrets.failWith(nil)
+	e.secrets.Fail(nil)
 	e.do(http.MethodDelete, path, "")
 
 	if !strings.Contains(e.logs.String(), "the keyring is locked") {

@@ -3,8 +3,10 @@ package local
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -143,7 +145,7 @@ func waitStarted(t *testing.T, started <-chan struct{}) {
 func TestInstallSpecificLastAndLatest(t *testing.T) {
 	h := newHarness(t)
 	p, v1 := h.newProject("pick", false)
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, BaseVersionID: v1.ID, Spec: newerSpec()})
+	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
 	v2 := h.versions.versionsOf(t, p.ID)[1]
 
 	// Nothing installed before: no version means the latest.
@@ -160,7 +162,7 @@ func TestInstallSpecificLastAndLatest(t *testing.T) {
 
 	// Version 3 becomes the latest, but no version still means the last
 	// installed one.
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, BaseVersionID: v2.ID, AllowOlderBase: true})
+	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v2.ID, AllowOlderBase: true})
 	if n := len(h.versions.versionsOf(t, p.ID)); n != 3 {
 		t.Fatalf("want 3 versions, got %d", n)
 	}
@@ -288,7 +290,7 @@ func TestInstallProtectsUnsavedEdits(t *testing.T) {
 func TestInstallAcceptsRecordedOrMissingFiles(t *testing.T) {
 	h := newHarness(t)
 	p, v1 := h.newProject("replaceable", false)
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, BaseVersionID: v1.ID, Spec: newerSpec()})
+	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
 	v2 := h.versions.versionsOf(t, p.ID)[1]
 
 	// The directory holds version 1, which is not installed.
@@ -423,7 +425,7 @@ func TestInstallAndUninstallWhileBusy(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	p, v1 := h.newProject("busy", true)
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, BaseVersionID: v1.ID, Spec: newerSpec()})
+	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
 	v2 := h.versions.versionsOf(t, p.ID)[1]
 
 	gate := make(chan struct{})
@@ -539,7 +541,7 @@ func TestInstallAndUninstallWhilePending(t *testing.T) {
 func TestInstallFailureKeepsLastInstalled(t *testing.T) {
 	h := newHarness(t)
 	p, v1 := h.newProject("failing", true)
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, BaseVersionID: v1.ID, Spec: newerSpec()})
+	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
 	v2 := h.versions.versionsOf(t, p.ID)[1]
 
 	h.setPixi(func(f *fakePixi) { f.installErr, f.partialEnv = errors.New("download failed"), true })
@@ -576,7 +578,7 @@ func TestInstallFailureOutlivesARefusedInstall(t *testing.T) {
 	h := newHarnessWithRunner(t, jobs.Options{MaxRunning: 1, KeepFinished: 1})
 	blocker, _ := h.newProject("blocker", false)
 	p, v1 := h.newProject("failing", true)
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, BaseVersionID: v1.ID, Spec: newerSpec()})
+	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
 	v2 := h.versions.versionsOf(t, p.ID)[1]
 
 	h.setPixi(func(f *fakePixi) { f.installErr, f.partialEnv = errors.New("download failed"), true })
@@ -624,7 +626,7 @@ func TestInstallFailureOutlivesARefusedInstall(t *testing.T) {
 func TestInstallInterruptedByRestart(t *testing.T) {
 	h := newHarness(t)
 	p, v1 := h.newProject("interrupted-install", true)
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, BaseVersionID: v1.ID, Spec: newerSpec()})
+	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
 	v2 := h.versions.versionsOf(t, p.ID)[1]
 
 	started := make(chan struct{}, 1)
@@ -693,7 +695,7 @@ func TestCreateVersionInstallFailureSurvivesRestart(t *testing.T) {
 	h := newHarness(t)
 	p, v1 := h.newProject("failed-new-version", true)
 	h.setPixi(func(f *fakePixi) { f.installErr = errors.New("solve failed") })
-	res, err := h.svc.CreateVersion(context.Background(), CreateVersionRequest{ProjectID: p.ID, BaseVersionID: v1.ID, Spec: newerSpec(), Install: true})
+	res, err := h.svc.CreateVersion(context.Background(), CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec(), Install: true})
 	if err != nil {
 		t.Fatalf("CreateVersion: %v", err)
 	}
@@ -884,14 +886,137 @@ func TestEveryInstallSetsLastInstalled(t *testing.T) {
 	p, v1 := h.newProject("shared-step", true)
 	h.wantInstalled(p, v1)
 
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, BaseVersionID: v1.ID, Spec: newerSpec(), Install: true})
+	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec(), Install: true})
 	v2 := h.versions.versionsOf(t, p.ID)[1]
 	h.wantInstalled(p, v2)
 
-	res, _ := h.createVersion(CreateVersionRequest{ProjectID: p.ID, BaseVersionID: v1.ID, AllowOlderBase: true, Install: true})
+	res, _ := h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, AllowOlderBase: true, Install: true})
 	h.wait(res.Job)
 	h.wantInstalled(p, *res.Version)
 
 	h.install(InstallRequest{ProjectID: p.ID, VersionID: &v1.ID})
 	h.wantInstalled(p, v1)
+}
+
+// TestInstallNamesModifiedFiles checks that the refusal of an install
+// names the files that differ from the version nebi last put in the
+// project directory.
+func TestInstallNamesModifiedFiles(t *testing.T) {
+	h := newHarness(t)
+	p, v1 := h.newProject("named", true)
+	manifestPath := filepath.Join(p.Path, artifact.ManifestFile)
+	lockPath := filepath.Join(p.Path, artifact.LockFile)
+
+	for _, tt := range []struct {
+		name           string
+		manifest, lock string
+		want           []string
+	}{
+		{"pixi.toml", v1.Manifest + "\n# edit\n", v1.Lock, []string{artifact.ManifestFile}},
+		{"pixi.lock", v1.Manifest, v1.Lock + "# edit\n", []string{artifact.LockFile}},
+		{"both", v1.Manifest + "\n# edit\n", v1.Lock + "# edit\n", []string{artifact.ManifestFile, artifact.LockFile}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			writeTestFile(t, manifestPath, tt.manifest)
+			writeTestFile(t, lockPath, tt.lock)
+
+			_, err := h.svc.InstallVersion(context.Background(), InstallRequest{ProjectID: p.ID})
+			var modified *WorkingCopyModifiedError
+			if !errors.As(err, &modified) || !errors.Is(err, ErrWorkingCopyModified) {
+				t.Fatalf("want a *WorkingCopyModifiedError, got %v", err)
+			}
+			if modified.Dir != p.Path || !slices.Equal(modified.Files, tt.want) {
+				t.Errorf("error names %s %v, want %s %v", modified.Dir, modified.Files, p.Path, tt.want)
+			}
+			if !strings.Contains(err.Error(), strings.Join(tt.want, " and ")+" in "+p.Path) {
+				t.Errorf("error %q does not name %v", err, tt.want)
+			}
+		})
+	}
+}
+
+// An install with no version named installs the last installed version.
+// When nothing was ever installed, it retries the version whose install
+// did not finish (InstallingVersionID), not the latest; once an uninstall
+// has cleared that, it installs the latest. The last installed version
+// coming first after a failed install is covered by
+// TestInstallFailureKeepsLastInstalled.
+func TestInstallRetriesTheUnfinishedInstall(t *testing.T) {
+	h := newHarness(t)
+	p, v1 := h.newProject("retry", false)
+	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
+
+	// The install of version 1, which is not the latest, fails.
+	h.setPixi(func(f *fakePixi) { f.installErr = errors.New("download failed") })
+	if done := h.install(InstallRequest{ProjectID: p.ID, VersionID: &v1.ID}); done.Status != jobs.StatusFailed {
+		t.Fatalf("want a failed install, got %+v", done)
+	}
+	h.setPixi(func(f *fakePixi) { f.installErr = nil })
+	if id := h.installingVersionID(p.ID); id == nil || *id != v1.ID {
+		t.Fatalf("installing version = %v, want version 1", deref(id))
+	}
+
+	// No version: version 1 again, not the latest.
+	if done := h.install(InstallRequest{ProjectID: p.ID}); done.Status != jobs.StatusCompleted {
+		t.Fatalf("retry: %+v", done)
+	}
+	h.wantInstalled(p, v1)
+
+	// On another project, nothing installed: after a failed install and an
+	// uninstall, no version means the latest.
+	q, w1 := h.newProject("retry-after-uninstall", false)
+	h.createVersion(CreateVersionRequest{ProjectID: q.ID, FromVersionID: w1.ID, Spec: newerSpec()})
+	w2 := h.versions.versionsOf(t, q.ID)[1]
+	h.setPixi(func(f *fakePixi) { f.installErr = errors.New("download failed") })
+	if done := h.install(InstallRequest{ProjectID: q.ID, VersionID: &w1.ID}); done.Status != jobs.StatusFailed {
+		t.Fatalf("want a failed install, got %+v", done)
+	}
+	h.setPixi(func(f *fakePixi) { f.installErr = nil })
+	h.uninstall(q.ID)
+	if done := h.install(InstallRequest{ProjectID: q.ID}); done.Status != jobs.StatusCompleted {
+		t.Fatalf("install after the uninstall: %+v", done)
+	}
+	h.wantInstalled(q, w2)
+}
+
+// The same after an import of a line that wrote an older version to the
+// directory and failed to install it: nothing was ever installed, and no
+// version means the version whose install failed, not the latest.
+func TestInstallRetriesTheUnfinishedInstallOfAnImport(t *testing.T) {
+	for _, cancel := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cancelled %v", cancel), func(t *testing.T) {
+			h := newHarness(t)
+			if cancel {
+				h.pixi.installGate = make(chan struct{})
+				h.pixi.installStarted = make(chan struct{}, 1)
+			} else {
+				h.pixi.installErr = errors.New("download failed")
+			}
+			line := serverLine(3)
+			req := lineRequest("from-server", (&lineFetch{line: line, checkout: line[1].ID}).fetch)
+			req.Install = true
+			p, job := h.startImport(req)
+			if cancel {
+				waitStarted(t, h.pixi.installStarted)
+				if err := h.runner.Cancel(context.Background(), job.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if done := h.wait(job); done.Status == jobs.StatusCompleted {
+				t.Fatalf("import = %+v, want its install failed or cancelled", done)
+			}
+			if row := h.projectRow(p.ID); row.LastInstalledVersionID != nil {
+				t.Fatalf("last installed = %s, want none", *row.LastInstalledVersionID)
+			}
+			h.setPixi(func(f *fakePixi) { f.installErr, f.installGate, f.installStarted = nil, nil, nil })
+			if done := h.install(InstallRequest{ProjectID: p.ID}); done.Status != jobs.StatusCompleted {
+				t.Fatalf("retry: %+v", done)
+			}
+			v, err := versionByID(h.db, p.ID, line[1].ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.wantInstalled(p, *v)
+		})
+	}
 }

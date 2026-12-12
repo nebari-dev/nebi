@@ -1,9 +1,8 @@
-# Nebi Configuration File
-# This is an example configuration for local development
+# Nebi team server configuration for local development (make dev-server).
+# See config.yaml.example for every key.
 
 server:
   port: 8460
-  mode: development  # "development" or "production"
 
 database:
   driver: sqlite  # "sqlite" or "postgres"
@@ -11,20 +10,12 @@ database:
   # Example Postgres DSN: "host=localhost user=nebi password=secret dbname=nebi port=5432 sslmode=disable"
 
 auth:
-  # Local development runs without authentication: every request is an
-  # implicit admin. Set type: oidc plus oidc_issuer_url and oidc_client_id to
-  # sign in through an identity provider (see config.yaml.example).
+  # Local development runs without authentication: every request runs as
+  # the built-in admin user, anonymous. Set type: oidc plus oidc_issuer_url
+  # and oidc_client_id to sign in through an identity provider (see
+  # config.yaml.example).
   type: none
-
-# Secret that stored registry credentials are encrypted with.
-encryption_key: dev-secret-that-is-at-least-32-chars-long
 
 log:
   format: text  # "text" or "json"
   level: info   # "debug", "info", "warn", "error"
-
-# pixi_path: /custom/path/to/pixi  # Optional: Custom pixi binary path
-
-storage:
-  projects_dir: ./data/projects  # Directory where projects are stored
-  # For production, consider: /var/lib/nebi/projects

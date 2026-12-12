@@ -11,25 +11,18 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/apiconv"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
-	"github.com/nebari-dev/nebi/internal/client/setup"
 )
 
 // registrySDK returns the registry SDK over the service's database and
 // project SDK, whose runner its jobs go to, built the first time a command
 // needs it, so a project command never builds it or repairs publication
 // records.
-//
-// A NEBI_SECRETS_KEY that cannot be used does not fail here. As in the app,
-// the actions that need a secret return its error (see
-// setup.OpenSecretStore), so a command fails the same way on either path.
 func (s *service) registrySDK() (*registry.Service, error) {
 	if s.regs != nil {
 		return s.regs, nil
 	}
 
-	secrets, _ := setup.OpenSecretStore(s.owner.Dir())
-
-	regs, err := registry.New(registry.Options{DB: s.db, Local: s.sdk, Secrets: secrets})
+	regs, err := registry.New(registry.Options{DB: s.db, Local: s.sdk, Secrets: s.secretStore()})
 	if err != nil {
 		return nil, err
 	}

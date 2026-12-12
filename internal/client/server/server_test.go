@@ -18,9 +18,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/nebari-dev/nebi/internal/artifact"
 	"github.com/nebari-dev/nebi/internal/client/api"
+	"github.com/nebari-dev/nebi/internal/client/apiconv"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
+	sdkserver "github.com/nebari-dev/nebi/internal/client/sdk/server"
+	"github.com/nebari-dev/nebi/internal/client/secrets"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
@@ -51,18 +54,28 @@ func testOptionsWith(t *testing.T, runnerOpts jobs.Options) Options {
 // testOptionsWithPixi is testOptionsWith with pixi as the Service's runner.
 func testOptionsWithPixi(t *testing.T, runnerOpts jobs.Options, pixi local.PixiRunner) Options {
 	t.Helper()
-	return testOptionsFull(t, runnerOpts, pixi, newMemSecrets(registry.SecretStoreKeyring), nil)
+	return testOptionsFull(t, runnerOpts, pixi, secrets.NewMemoryStore(secrets.KindKeyring), nil)
 }
 
 // testOptionsFull is testOptionsWithPixi with the registry SDK's secret
 // store and NewRegistry. A nil newRegistry means the SDK's own.
 func testOptionsFull(t *testing.T, runnerOpts jobs.Options, pixi local.PixiRunner,
-	secrets registry.SecretStore, newRegistry func(registry.RegistryConfig) (registry.Registry, error)) Options {
+	secretStore secrets.Store, newRegistry func(registry.RegistryConfig) (registry.Registry, error)) Options {
+	t.Helper()
+	opts, _ := testOptionsDB(t, runnerOpts, pixi, secretStore, newRegistry)
+	return opts
+}
+
+// testOptionsDB is testOptionsFull that also returns the database, for a
+// test that writes rows no SDK call can, such as a stored version from
+// before a check.
+func testOptionsDB(t *testing.T, runnerOpts jobs.Options, pixi local.PixiRunner,
+	secretStore secrets.Store, newRegistry func(registry.RegistryConfig) (registry.Registry, error)) (Options, *gorm.DB) {
 	t.Helper()
 	// Opened as setup.OpenDatabase opens the client database: a publish
 	// job writes its rows while the request that started it still writes,
 	// and without the busy timeout one of them fails with SQLITE_BUSY.
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "nebi-client.db")+"?_pragma=busy_timeout(10000)&_pragma=foreign_keys(ON)"), &gorm.Config{
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "nebi-client.db")+"?_pragma=busy_timeout(10000)&_pragma=foreign_keys(ON)&_txlock=immediate"), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
 	})
 	if err != nil {
@@ -79,20 +92,48 @@ func testOptionsFull(t *testing.T, runnerOpts jobs.Options, pixi local.PixiRunne
 	if err := registry.Migrate(db); err != nil {
 		t.Fatal(err)
 	}
+	if err := sdkserver.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	// The runner classifies a failed job's error as the app's does.
+	if runnerOpts.ErrorCode == nil {
+		runnerOpts.ErrorCode = apiconv.JobError
+	}
 	runner := jobs.NewMemory(runnerOpts)
 	t.Cleanup(runner.Close)
-	svc, err := local.New(local.Options{DB: db, Jobs: runner, Pixi: pixi, ProjectsDir: t.TempDir(),
-		DeleteHooks: []local.DeleteHook{registry.DeletePublications}})
+	svc, err := local.New(local.Options{DB: db, Jobs: runner, Pixi: pixi, DataDir: t.TempDir(), ProjectsDir: t.TempDir(),
+		DeleteHooks:         []local.DeleteHook{registry.DeletePublications, sdkserver.DeleteLinks},
+		VersionDeleteChecks: []local.VersionDeleteCheck{sdkserver.CheckVersionDelete, registry.CheckVersionDelete},
+		VersionHooks:        []local.VersionHook{registry.MovePublications, sdkserver.VersionChanged}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(svc.Close)
-	regs, err := registry.New(registry.Options{DB: db, Local: svc, Secrets: secrets, NewRegistry: newRegistry})
+	regs, err := registry.New(registry.Options{DB: db, Local: svc, Secrets: secretStore, NewRegistry: newRegistry})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Options{Service: svc, Jobs: runner, Registries: regs,
-		Logger: testLogger(), Version: VersionInfo{NebiVersion: "1.2.3", Commit: "abc123"}}
+	// The publications a push sends, from sdk/registry, as boot adapts
+	// them.
+	published := func(ctx context.Context, projectID uuid.UUID) ([]sdkserver.PublishedRef, error) {
+		pubs, err := regs.ListPublications(ctx, projectID)
+		if err != nil {
+			return nil, err
+		}
+		var out []sdkserver.PublishedRef
+		for _, p := range pubs {
+			if p.Status == registry.PublicationPublished {
+				out = append(out, sdkserver.PublishedRef{VersionID: p.VersionID, Host: p.Host, Repository: p.Repository, Tag: p.Tag, Digest: p.Digest})
+			}
+		}
+		return out, nil
+	}
+	conn, err := sdkserver.New(sdkserver.Options{DB: db, Local: svc, Secrets: secretStore, Publications: published})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Options{Service: svc, Jobs: runner, Registries: regs, Server: conn,
+		Logger: testLogger(), Version: VersionInfo{NebiVersion: "1.2.3", Commit: "abc123"}}, db
 }
 
 func testLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
@@ -167,6 +208,7 @@ func TestNewRequiresDependencies(t *testing.T) {
 		"service":    func(o *Options) { o.Service = nil },
 		"jobs":       func(o *Options) { o.Jobs = nil },
 		"registries": func(o *Options) { o.Registries = nil },
+		"server":     func(o *Options) { o.Server = nil },
 		"version":    func(o *Options) { o.Version.NebiVersion = "" },
 	} {
 		opts := full

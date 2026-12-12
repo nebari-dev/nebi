@@ -1,0 +1,2051 @@
+# The contract of the nebi team server: the reworked server of
+# https://github.com/nebari-dev/nebi/issues/737.
+#
+# Written by hand. The server's handler interface and types
+# (internal/server/api/apigen) and the client the SDK uses
+# (internal/client/sdk/server/serverapi) are generated from this file with
+# oapi-codegen. After editing it, run `make swagger` and commit the
+# regenerated code; CI fails when the generated code is stale.
+#
+# Layout, so that later parts only add to it:
+# - Every operation has a tag, an operationId (lowerCamelCase, a verb and a
+#   noun: get, list, delete, ...), a description that states who may call it
+#   and each refusal, and an explicit `security`: `[]` for the few public
+#   operations, the bearer scheme for every other.
+# - Every refusal answers with the ErrorResponse schema, and its `code` is
+#   one of ErrorCode. A new refusal adds its code to ErrorCode.
+# - Shared pieces are under `components` and referred to by `$ref`.
+# - Every time is `format: date-time`: RFC 3339 with an offset, in UTC.
+openapi: 3.0.3
+
+info:
+  title: Nebi team server API
+  version: "1.0"
+  description: |
+    The API of the nebi team server. Every route is under
+    `<server.base_path>/api/v1`; the paths below are relative to that.
+
+    A request authenticates with `Authorization: Bearer <access token>`,
+    a token issued by the identity provider that `GET /auth/config` names.
+    The server issues no token. On a server whose authentication type is
+    `none`, no header is read and every request runs as the built-in user
+    `anonymous`, who is an admin.
+
+    Errors have one shape, `{"error": {"code", "message", "details"}}`
+    (ErrorResponse). `code` is stable and part of the contract, `message`
+    is for people and may change.
+
+    A list is read in pages: it takes `limit` and `cursor` and returns
+    `next_cursor`, which is empty on the last page.
+
+    Every string a client sends is text: valid UTF-8 with no NUL
+    character. One that is not is refused before it is stored: a field
+    of a body as a 400 `invalid_body` that names the field, a query or
+    path parameter as a 422 `invalid_parameter`, and a pixi.toml or a
+    pixi.lock as a 422 `invalid_version`. A field of a body that breaks
+    a `pattern`, a `minLength`, a `maxLength` or a `maxItems` of this
+    spec is a 400 `invalid_body` that names the field; lengths count
+    characters.
+  license:
+    name: Apache-2.0
+
+servers:
+  - url: /api/v1
+
+# Every operation states its own `security`; this default only applies to
+# one that forgets, and a test refuses such an operation.
+security:
+  - bearerAuth: []
+
+tags:
+  - name: system
+    description: Whether the server is up, what it is, and this spec.
+  - name: auth
+    description: How the server authenticates, and who the caller is.
+  - name: projects
+    description: Projects on the server.
+  - name: admin
+    description: What only a server admin may do.
+  - name: versions
+    description: The line of versions of a project, and pushing to it.
+  - name: tags
+    description: Movable names on the versions of a project.
+  - name: publications
+    description: Where the versions of a project were published, as clients report it.
+
+paths:
+  /health:
+    get:
+      tags: [system]
+      operationId: getHealth
+      summary: Whether the server is up
+      description: |
+        Answers 200 when the server's database answers, for a load balancer
+        or an orchestrator to probe. It does not ask the identity provider.
+        Needs no token.
+
+        Refusals:
+        - 503 `database_unavailable`: the database does not answer.
+      security: []
+      responses:
+        "200":
+          description: The server and its database answer.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DatabaseUnavailable"
+        default:
+          $ref: "#/components/responses/UnexpectedError"
+
+  /version:
+    get:
+      tags: [system]
+      operationId: getServerVersion
+      summary: What the server is
+      description: |
+        Returns the server's build and the version of this API it serves.
+        A client calls it before it has any credentials, so it needs no
+        token.
+      security: []
+      responses:
+        "200":
+          description: The server's build and API version.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VersionInfo"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        default:
+          $ref: "#/components/responses/UnexpectedError"
+
+  /openapi.yaml:
+    get:
+      tags: [system]
+      operationId: getOpenAPISpec
+      summary: This spec
+      description: |
+        Returns this document, byte for byte: the spec the server's handlers
+        were generated from. Needs no token.
+      security: []
+      responses:
+        "200":
+          description: The spec.
+          content:
+            application/yaml:
+              schema:
+                type: string
+        "500":
+          $ref: "#/components/responses/InternalError"
+        default:
+          $ref: "#/components/responses/UnexpectedError"
+
+  /auth/config:
+    get:
+      tags: [auth]
+      operationId: getAuthConfig
+      summary: How the server authenticates
+      description: |
+        Says how a client authenticates to this server: with no credentials
+        (`type: none`), or with an access token from the identity provider
+        named here (`type: oidc`). A client calls it before it has any
+        credentials, so it needs no token and never answers 401.
+      security: []
+      responses:
+        "200":
+          description: How the server authenticates.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthConfig"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        default:
+          $ref: "#/components/responses/UnexpectedError"
+
+  /auth/me:
+    get:
+      tags: [auth]
+      operationId: getCurrentUser
+      summary: Who the caller is
+      description: |
+        Returns the user the request runs as. Needs a valid access token,
+        or nothing on a server whose authentication type is `none`, where it
+        returns the built-in user `anonymous`, an admin.
+
+        This is the only response that holds an email, and only the
+        caller's own.
+
+        Refusals:
+        - 401 `unauthorized`: the token is missing, expired, malformed or not
+          from the server's identity provider.
+        - 503 `identity_provider_unavailable`: the server has not reached its
+          identity provider yet.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The caller.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CurrentUser"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/IdentityProviderUnavailable"
+        default:
+          $ref: "#/components/responses/UnexpectedError"
+
+  /projects:
+    get:
+      tags: [projects]
+      operationId: listProjects
+      summary: List the projects the caller can view
+      description: |
+        Returns the projects the caller can view, a page at a time, ordered
+        by name and then by ID. A user can view a project when they hold
+        Owner, Can edit or Can view on it, given to them directly or through
+        a group. A server admin can view every project and is told the role
+        `owner` on each. There is no parameter that widens the list, and no
+        search, sort or filter parameter.
+
+        Needs a valid access token.
+
+        Refusals:
+        - 401 `unauthorized`: the token is missing, expired, malformed or not
+          from the server's identity provider.
+        - 422 `invalid_parameter`: `limit` is out of range, or `cursor` was
+          not issued by this server.
+        - 503 `identity_provider_unavailable`: the server has not reached its
+          identity provider yet.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of the projects the caller can view.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/InvalidParameter"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/IdentityProviderUnavailable"
+        default:
+          $ref: "#/components/responses/UnexpectedError"
+    post:
+      tags: [projects]
+      operationId: createProject
+      summary: Push the first version of a new project
+      description: |
+        The first push. In one transaction it creates the project with the
+        name it is given, gives the caller Owner on it, records its first
+        version with the version's `publications`, and writes the audit
+        entries `project.create` and `version.push` (and
+        `publication.set` for each record). There is no other way to create
+        a project. Answers 201 with the project, as `GET /projects/{id}`
+        returns it.
+
+        The version is checked as `POST /projects/{id}/versions` checks a
+        push, in the same order, after the name: the name follows the
+        project name rule, pixi.toml parses and pixi.lock is not empty, the
+        ID and the content hash match the fields, and the creation time is
+        at most five minutes after the server's clock. The first version
+        of a project has no base, so `base_version_id` is left out.
+
+        A first push that is sent again, by a client that lost the answer,
+        is accepted again and changes nothing: when a project of that name
+        exists, the caller can edit it and its first version is the pushed
+        version, the answer is 200 with that project as it is now, and no
+        audit entry is written. The version's `publications` are not
+        written again either.
+
+        Needs a valid access token, and no role: any signed-in user can
+        create a project.
+
+        Refusals:
+        - 400 `invalid_body`: the body is not a CreateProjectRequest,
+          `version.created_at` is outside the years 0000 to 9999 in UTC, or
+          a record in `version.publications` has an empty part. `details`
+          has `field` when one field is wrong.
+        - 401 `unauthorized`: the token is missing, expired, malformed or not
+          from the server's identity provider.
+        - 409 `name_taken`: a project with that name exists on the server,
+          whether or not the caller can view it, and this is not the same
+          first push sent again by a caller who can edit it. The refusal
+          names no owner and no ID.
+        - 413 `body_too_large`: the body is over the server's limit.
+        - 422 `invalid_name`: the name does not follow the project name
+          rule.
+        - 422 `invalid_version`: pixi.toml does not parse, pixi.lock is
+          empty, or the version has a base.
+        - 422 `version_id_mismatch`: the ID or the content hash does not
+          match the version's fields.
+        - 422 `invalid_creation_time`: the creation time is more than five
+          minutes after the server's clock. `details` is an
+          InvalidCreationTimeDetails.
+        - 503 `identity_provider_unavailable`: the server has not reached its
+          identity provider yet.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateProjectRequest"
+      responses:
+        "200":
+          description: |
+            The push was sent before and changed nothing. The project as it
+            is now.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "201":
+          description: The project is created with its first version.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/NameTaken"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "422":
+          description: |
+            422 `invalid_name`, `invalid_version`, `version_id_mismatch` or
+            `invalid_creation_time`, as the operation's description says.
+            For `invalid_creation_time`, `details` is an
+            InvalidCreationTimeDetails.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/IdentityProviderUnavailable"
+        default:
+          $ref: "#/components/responses/UnexpectedError"
+
+  /projects/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectID"
+    get:
+      tags: [projects]
+      operationId: getProject
+      summary: Read one project
+      description: |
+        Returns one project, in the shape of a list entry.
+
+        Needs Can view on the project, or a server admin.
+
+        Refusals:
+        - 401 `unauthorized`: the token is missing, expired, malformed or not
+          from the server's identity provider.
+        - 403 `forbidden`: the caller cannot view the project. A server admin
+          is never refused this way.
+        - 404 `not_found`: no project has that ID.
+        - 422 `invalid_parameter`: the ID is not a UUID.
+        - 503 `identity_provider_unavailable`: the server has not reached its
+          identity provider yet.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The project.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/InvalidParameter"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/IdentityProviderUnavailable"
+        default:
+          $ref: "#/components/responses/UnexpectedError"
+    delete:
+      tags: [projects]
+      operationId: deleteProject
+      summary: Delete a project
+      description: |
+        Deletes the project for good, at once. In one transaction it removes
+        the project, every version of its line, its tags, its publication
+        records and every share of it, and writes the audit entry
+        `project.delete`. There is no job, no soft delete and no undo, and
+        the server asks nothing: a client that offers the delete confirms
+        first. The project's name is free again afterwards.
+
+        Linked projects on client machines are not told and do not change.
+
+        Needs Owner on the project, or a server admin. Can edit is not
+        enough.
+
+        Refusals:
+        - 401 `unauthorized`: the token is missing, expired, malformed or not
+          from the server's identity provider.
+        - 403 `forbidden`: the caller is neither an owner of the project nor
+          a server admin.
+        - 404 `not_found`: no project has that ID.
+        - 422 `invalid_parameter`: the ID is not a UUID.
+        - 503 `identity_provider_unavailable`: the server has not reached its
+          identity provider yet.
+      security:
+        - bearerAuth: []
+      responses:
+        "204":
+          description: The project is deleted.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/InvalidParameter"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/IdentityProviderUnavailable"
+        default:
+          $ref: "#/components/responses/UnexpectedError"
+
+  # Versions, tags and publication records of a project:
+  # https://github.com/nebari-dev/nebi/issues/733, "Server endpoints".
+  /projects/{id}/versions:
+    parameters:
+      - $ref: "#/components/parameters/ProjectID"
+    get:
+      tags: [versions]
+      operationId: listVersions
+      summary: List the project's line of versions
+      description: |
+        Returns the project's line, a page at a time, without files: in the
+        order of the bases, the first version of the project first and the
+        latest last. Creation time plays no part in the order.
+
+        `after` selects the versions that follow that version in the line,
+        so a client that knows the line up to a version asks only for the
+        rest. The cursor pages within that selection: send the same `after`
+        with every page of one read. A page is a keyed read, so a version
+        pushed during the read is on a later page and none is skipped or
+        repeated. An empty list with `after` means that `after` is the
+        latest version. An `after` that is not in the line is a 404 with
+        VersionNotFoundDetails, which a client tells from a project that is
+        gone by its `details`.
+
+        Needs Can view on the project, or a server admin.
+
+        Refusals:
+        - 401 `unauthorized`: the token is missing, expired, malformed or not
+          from the server's identity provider.
+        - 403 `forbidden`: the caller cannot view the project.
+        - 404 `not_found`: no project has that ID, or `after` is not in the
+          project's line. In the second case `details` is a
+          VersionNotFoundDetails.
+        - 422 `invalid_parameter`: the ID is not a UUID, `after` is not 64
+          lowercase hex characters, `limit` is out of range, or `cursor` was
+          not issued by this server or not for this `after`.
+        - 503 `identity_provider_unavailable`: the server has not reached its
+          identity provider yet.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/AfterVersion"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of the project's line.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VersionList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/VersionNotFound"
+        "422":
+          $ref: "#/components/responses/InvalidParameter"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/IdentityProviderUnavailable"
+        default:
+          $ref: "#/components/responses/UnexpectedError"
+    post:
+      tags: [versions]
+      operationId: pushVersion
+      summary: Push one version onto the project's line
+      description: |
+        Adds one version to the end of the project's line, with the
+        version's `publications`, and writes the audit entries
+        `version.push` (and `publication.set` for each record). Answers 201
+        with the version as stored. A client pushes several versions one
+        request each, oldest first.
+
+        Checks, in this order: the caller can edit the project; pixi.toml
+        parses and pixi.lock is not empty; the ID and the content hash
+        match the fields; the creation time is at most five minutes after
+        the server's clock; the line rule. The line rule accepts the version
+        when its base is the project's latest version. The check and the
+        move of the latest version are one conditional write, so of two
+        pushes from the same base only one is accepted.
+
+        A version whose ID is already in the line, wherever it is, passes
+        the line rule and changes nothing, its `publications` included: the
+        answer is 200 with the version as stored, its `pushed_by` and
+        `pushed_at` from when it was first accepted. So a client that lost
+        the answer to a push can send it again. Records for a version that
+        is already on the server go through `PUT
+        /projects/{id}/publications`.
+
+        Needs Can edit on the project, or a server admin.
+
+        Refusals:
+        - 400 `invalid_body`: the body is not a PushVersionRequest,
+          `created_at` is outside the years 0000 to 9999 in UTC, or a
+          record in `publications` has an empty part. `details` has `field`
+          when one field is wrong.
+        - 401 `unauthorized`: the token is missing, expired, malformed or not
+          from the server's identity provider.
+        - 403 `forbidden`: the caller cannot edit the project.
+        - 404 `not_found`: no project has that ID.
+        - 409 `not_latest`: the version's base is not the project's latest
+          version. `details` is a NotLatestDetails.
+        - 413 `body_too_large`: the body is over the server's limit.
+        - 422 `invalid_parameter`: the ID is not a UUID.
+        - 422 `invalid_version`: pixi.toml does not parse, or pixi.lock is
+          empty.
+        - 422 `version_id_mismatch`: the ID or the content hash does not
+          match the version's fields.
+        - 422 `invalid_creation_time`: the creation time is more than five
+          minutes after the server's clock. `details` is an
+          InvalidCreationTimeDetails.
+        - 503 `identity_provider_unavailable`: the server has not reached its
+          identity provider yet.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PushVersionRequest"
+      responses:
+        "200":
+          description: The version was already in the line. Nothing changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Version"
+        "201":
+          description: The version is the project's latest version now.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Version"
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/NotLatest"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "422":
+          description: |
+            422 `invalid_parameter`, `invalid_version`, `version_id_mismatch`
+            or `invalid_creation_time`, as the operation's description says.
+            For `invalid_parameter`, `details` has `parameter` and `value`.
+            For `invalid_creation_time`, `details` is an
+            InvalidCreationTimeDetails.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/IdentityProviderUnavailable"
+        default:
+          $ref: "#/components/responses/UnexpectedError"
+
+  /projects/{id}/versions/{version}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectID"
+      - $ref: "#/components/parameters/VersionID"
+    get:
+      tags: [versions]
+      operationId: getVersion
+      summary: Read one version with its files
+      description: |
+        Returns one version of the project's line with its pixi.toml and
+        pixi.lock.
+
+        Needs Can view on the project, or a server admin.
+
+        Refusals:
+        - 401 `unauthorized`: the token is missing, expired, malformed or not
+          from the server's identity provider.
+        - 403 `forbidden`: the caller cannot view the project.
+        - 404 `not_found`: no project has that ID, or the version is not in
+          the project's line. In the second case `details` is a
+          VersionNotFoundDetails.
+        - 422 `invalid_parameter`: the project ID is not a UUID, or the
+          version ID is not 64 lowercase hex characters.
+        - 503 `identity_provider_unavailable`: the server has not reached its
+          identity provider yet.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The version with its files.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VersionWithFiles"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/VersionNotFound"
+        "422":
+          $ref: "#/components/responses/InvalidParameter"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/IdentityProviderUnavailable"
+        default:
+          $ref: "#/components/responses/UnexpectedError"
+
+  /projects/{id}/tags:
+    parameters:
+      - $ref: "#/components/parameters/ProjectID"
+    get:
+      tags: [tags]
+      operationId: listTags
+      summary: List the project's tags
+      description: |
+        Returns the project's tags, a page at a time, ordered by name.
+        `latest` is never among them: it is the last version of the line.
+
+        Needs Can view on the project, or a server admin.
+
+        Refusals:
+        - 401 `unauthorized`: the token is missing, expired, malformed or not
+          from the server's identity provider.
+        - 403 `forbidden`: the caller cannot view the project.
+        - 404 `not_found`: no project has that ID.
+        - 422 `invalid_parameter`: the ID is not a UUID, `limit` is out of
+          range, or `cursor` was not issued by this server.
+        - 503 `identity_provider_unavailable`: the server has not reached its
+          identity provider yet.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of the project's tags.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TagList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/InvalidParameter"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/IdentityProviderUnavailable"
+        default:
+          $ref: "#/components/responses/UnexpectedError"
+
+  /projects/{id}/tags/{tag}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectID"
+      - $ref: "#/components/parameters/TagName"
+    put:
+      tags: [tags]
+      operationId: setTag
+      summary: Set or move a tag
+      description: |
+        Puts the tag on `version_id`, a version of the project's line. A
+        compare and set: the server changes the tag only when it is where
+        `expected_version_id` says, on that version, or on no version when
+        `expected_version_id` is left out. The comparison and the write are
+        one conditional write. `overwrite` skips the comparison.
+
+        A write that would change nothing, because the tag is already on
+        `version_id`, is accepted whatever `expected_version_id` says, and
+        writes no audit entry. Otherwise it writes `tag.set` (the tag was on
+        no version) or `tag.move`. The answer says which happened:
+        `changed` and `previous_version_id`.
+
+        Needs Can edit on the project, or a server admin.
+
+        Refusals:
+        - 400 `invalid_body`: the body is not a SetTagRequest, or
+          `version_id` is missing. `details` has `field` when one field is
+          wrong.
+        - 401 `unauthorized`: the token is missing, expired, malformed or not
+          from the server's identity provider.
+        - 403 `forbidden`: the caller cannot edit the project.
+        - 404 `not_found`: no project has that ID, or `version_id` is not in
+          the project's line. In the second case `details` is a
+          VersionNotFoundDetails.
+        - 409 `tag_conflict`: the tag is not where `expected_version_id`
+          says, and `overwrite` is false. `details` is a TagConflictDetails.
+        - 422 `invalid_parameter`: the ID is not a UUID, or the tag name is
+          not valid or is reserved.
+        - 503 `identity_provider_unavailable`: the server has not reached its
+          identity provider yet.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetTagRequest"
+      responses:
+        "200":
+          description: The tag is on `version_id`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TagWriteResult"
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/VersionNotFound"
+        "409":
+          $ref: "#/components/responses/TagConflict"
+        "422":
+          $ref: "#/components/responses/InvalidParameter"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/IdentityProviderUnavailable"
+        default:
+          $ref: "#/components/responses/UnexpectedError"
+    delete:
+      tags: [tags]
+      operationId: deleteTag
+      summary: Remove a tag
+      description: |
+        Removes the tag from the server. A compare and set, as `PUT` is:
+        the tag is removed only when it is where `expected_version_id`
+        says, or with `overwrite`. Leaving `expected_version_id` out says
+        the caller believes the server has no such tag, so with a tag
+        there it is a conflict unless `overwrite` is true.
+
+        Answers 204 also when the server has no tag of that name: that
+        delete changes nothing, is accepted whatever `expected_version_id`
+        says, and writes no audit entry. A removal writes `tag.remove`.
+
+        Needs Can edit on the project, or a server admin.
+
+        Refusals:
+        - 401 `unauthorized`: the token is missing, expired, malformed or not
+          from the server's identity provider.
+        - 403 `forbidden`: the caller cannot edit the project.
+        - 404 `not_found`: no project has that ID.
+        - 409 `tag_conflict`: the tag is not where `expected_version_id`
+          says, and `overwrite` is false. `details` is a TagConflictDetails.
+        - 422 `invalid_parameter`: the ID is not a UUID, the tag name is not
+          valid or is reserved, or `expected_version_id` is not 64 lowercase
+          hex characters or `overwrite` is not a boolean.
+        - 503 `identity_provider_unavailable`: the server has not reached its
+          identity provider yet.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ExpectedVersionID"
+        - $ref: "#/components/parameters/Overwrite"
+      responses:
+        "204":
+          description: The server has no tag of that name now.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/TagConflict"
+        "422":
+          $ref: "#/components/responses/InvalidParameter"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/IdentityProviderUnavailable"
+        default:
+          $ref: "#/components/responses/UnexpectedError"
+
+  /projects/{id}/publications:
+    parameters:
+      - $ref: "#/components/parameters/ProjectID"
+    get:
+      tags: [publications]
+      operationId: listPublications
+      summary: List the project's publication records
+      description: |
+        Returns the project's publication records, a page at a time, ordered
+        by host, then repository, then tag. A record is what a client
+        reported: the server never contacts a registry.
+
+        Needs Can view on the project, or a server admin.
+
+        Refusals:
+        - 401 `unauthorized`: the token is missing, expired, malformed or not
+          from the server's identity provider.
+        - 403 `forbidden`: the caller cannot view the project.
+        - 404 `not_found`: no project has that ID.
+        - 422 `invalid_parameter`: the ID is not a UUID, `limit` is out of
+          range, or `cursor` was not issued by this server.
+        - 503 `identity_provider_unavailable`: the server has not reached its
+          identity provider yet.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of the project's publication records.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicationList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/InvalidParameter"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/IdentityProviderUnavailable"
+        default:
+          $ref: "#/components/responses/UnexpectedError"
+    put:
+      tags: [publications]
+      operationId: setPublication
+      summary: Set or move the record of a reference
+      description: |
+        Records that `version_id` was published under the reference `host`,
+        `repository` and `tag`, with `digest`. A reference names one version
+        of a project: a record of the same reference on another version is
+        moved, with no comparison and no question, because the tag in the
+        registry has already moved. The last write wins.
+
+        The server checks that `version_id` is in the project's line and
+        nothing else. A write that changes nothing (same version and
+        digest) is accepted and writes no audit entry; otherwise it writes
+        `publication.set`. Answers 200 with the record as stored.
+
+        Needs Can edit on the project, or a server admin.
+
+        Refusals:
+        - 400 `invalid_body`: the body is not a SetPublicationRequest, or
+          `version_id`, `host`, `repository`, `tag` or `digest` is empty.
+          `details` has `field` when one field is wrong.
+        - 401 `unauthorized`: the token is missing, expired, malformed or not
+          from the server's identity provider.
+        - 403 `forbidden`: the caller cannot edit the project.
+        - 404 `not_found`: no project has that ID, or `version_id` is not in
+          the project's line. In the second case `details` is a
+          VersionNotFoundDetails.
+        - 422 `invalid_parameter`: the ID is not a UUID.
+        - 503 `identity_provider_unavailable`: the server has not reached its
+          identity provider yet.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetPublicationRequest"
+      responses:
+        "200":
+          description: The record of the reference, as stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Publication"
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/VersionNotFound"
+        "422":
+          $ref: "#/components/responses/InvalidParameter"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/IdentityProviderUnavailable"
+        default:
+          $ref: "#/components/responses/UnexpectedError"
+    delete:
+      tags: [publications]
+      operationId: deletePublication
+      summary: Remove the record of a reference
+      description: |
+        Removes the record of the reference `host`, `repository` and `tag`,
+        whatever version it is on, and writes `publication.remove`. Answers
+        204 also when there is no such record; that delete writes no audit
+        entry. A client removes only the records it sent.
+
+        Needs Can edit on the project, or a server admin.
+
+        Refusals:
+        - 401 `unauthorized`: the token is missing, expired, malformed or not
+          from the server's identity provider.
+        - 403 `forbidden`: the caller cannot edit the project.
+        - 404 `not_found`: no project has that ID.
+        - 422 `invalid_parameter`: the ID is not a UUID, or `host`,
+          `repository` or `tag` is missing, empty or longer than its
+          `maxLength`.
+        - 503 `identity_provider_unavailable`: the server has not reached its
+          identity provider yet.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/PublicationHost"
+        - $ref: "#/components/parameters/PublicationRepository"
+        - $ref: "#/components/parameters/PublicationTag"
+      responses:
+        "204":
+          description: The server has no record of that reference now.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/InvalidParameter"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/IdentityProviderUnavailable"
+        default:
+          $ref: "#/components/responses/UnexpectedError"
+
+  /admin/audit-log:
+    get:
+      tags: [admin]
+      operationId: listAuditEntries
+      summary: Read the audit log
+      description: |
+        Returns the audit log a page at a time, newest first: one entry for
+        every change to the server's data, written in the transaction of the
+        change. Reads are not in it. Entries are never changed or deleted.
+
+        Needs a server admin.
+
+        Refusals:
+        - 401 `unauthorized`: the token is missing, expired, malformed or not
+          from the server's identity provider.
+        - 403 `forbidden`: the caller is not a server admin.
+        - 422 `invalid_parameter`: `limit` is out of range, or `cursor` was
+          not issued by this server for the audit log.
+        - 503 `identity_provider_unavailable`: the server has not reached its
+          identity provider yet.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of the audit log.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditLog"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/InvalidParameter"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/IdentityProviderUnavailable"
+        default:
+          $ref: "#/components/responses/UnexpectedError"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: |
+        An access token issued by the identity provider in `GET
+        /auth/config` for its `client_id`. The server checks its signature,
+        issuer, audience and expiry. A missing or refused token is a 401
+        `unauthorized` with `WWW-Authenticate: Bearer`.
+
+        On a server whose authentication type is `none`, no header is read
+        and every request runs as the built-in user `anonymous`, an admin.
+
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: |
+        The most entries a page holds. 100 when it is not given, 500 at
+        most. A value below 1 or above 500 is a 422 `invalid_parameter`.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 500
+        default: 100
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: |
+        Where the page starts: the `next_cursor` of the previous page. Not
+        given for the first page. A cursor is opaque to the client. One the
+        server did not issue is a 422 `invalid_parameter`.
+      schema:
+        type: string
+    ProjectID:
+      name: id
+      in: path
+      required: true
+      description: The project's ID on the server, a UUID.
+      schema:
+        type: string
+        format: uuid
+    # Parameters of the version, tag and publication record operations
+    # (https://github.com/nebari-dev/nebi/issues/733).
+    VersionID:
+      name: version
+      in: path
+      required: true
+      description: |
+        A version's ID: the SHA-256, in 64 lowercase hex characters, that
+        `artifact.VersionID` computes. Not a prefix and not a tag.
+      schema:
+        type: string
+        pattern: "^[0-9a-f]{64}$"
+    AfterVersion:
+      name: after
+      in: query
+      required: false
+      description: |
+        A version's ID. Only the versions that follow it in the line are
+        listed. Not given for the whole line. One that is not 64 lowercase
+        hex characters is a 422 `invalid_parameter`, and one that is not in
+        the project's line a 404 `not_found` with VersionNotFoundDetails.
+      schema:
+        type: string
+        pattern: "^[0-9a-f]{64}$"
+    TagName:
+      name: tag
+      in: path
+      required: true
+      description: |
+        A tag's name: up to 128 letters, digits, `_`, `.` and `-`, not
+        starting with `.` or `-`, the OCI tag grammar. `latest` and names
+        starting with `sha-`, in any case, are reserved, and so is a name of
+        64 hex characters, which reads as a version ID. A name that breaks
+        the rule is a 422 `invalid_parameter`.
+      schema:
+        type: string
+        pattern: "^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$"
+    ExpectedVersionID:
+      name: expected_version_id
+      in: query
+      required: false
+      description: |
+        The version the caller believes the tag is on. Left out when the
+        caller believes the server has no tag of that name.
+      schema:
+        type: string
+        pattern: "^[0-9a-f]{64}$"
+    Overwrite:
+      name: overwrite
+      in: query
+      required: false
+      description: Skips the comparison with `expected_version_id`. False when it is not given.
+      schema:
+        type: boolean
+        default: false
+    PublicationHost:
+      name: host
+      in: query
+      required: true
+      description: The registry host of the reference, such as `ghcr.io`.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 259
+    PublicationRepository:
+      name: repository
+      in: query
+      required: true
+      description: The repository of the reference, such as `acme/data-science`.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 1024
+    PublicationTag:
+      name: tag
+      in: query
+      required: true
+      description: The tag of the reference in the registry.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+
+  schemas:
+    ErrorResponse:
+      type: object
+      description: |
+        The body of every response with a status of 400 or more.
+      required: [error]
+      properties:
+        error:
+          $ref: "#/components/schemas/ErrorBody"
+
+    ErrorBody:
+      type: object
+      description: The `error` object of an ErrorResponse.
+      required: [code, message, details]
+      properties:
+        code:
+          $ref: "#/components/schemas/ErrorCode"
+        message:
+          type: string
+          description: What went wrong, for people. It may change; never branch on it.
+          example: the token is missing, expired or not from the server's identity provider
+        details:
+          type: object
+          description: |
+            Extra data for the error, as the code's refusal describes. Always
+            present, and `{}` when there is nothing to add.
+          additionalProperties: true
+
+    ErrorCode:
+      type: string
+      description: |
+        Names the error. Stable and part of the contract. Every code the
+        server returns is listed here:
+
+        - `unauthorized` (401): the token is missing, expired, malformed or
+          not from the server's identity provider. The response carries
+          `WWW-Authenticate: Bearer`.
+        - `identity_provider_unavailable` (503): the server has not reached
+          its identity provider yet, or cannot fetch the signing key a
+          token needs from it.
+        - `database_unavailable` (503): the server's database does not
+          answer, or, on SQLite, a write waited for other writes longer than
+          the busy timeout (10 seconds) and nothing was written. Any
+          operation that writes can answer it, with a `Retry-After` header:
+          the request can be sent again.
+        - `forbidden` (403): the caller's role on the project is too low, or
+          the caller is not an admin.
+        - `not_found` (404): nothing has that ID, or the path is not a route.
+        - `method_not_allowed` (405): the route does not take that method.
+        - `invalid_body` (400): the body is not the JSON the route takes.
+          When one field is wrong, `details` has `field`, its name, such as
+          `publications[0].digest`.
+        - `body_too_large` (413): the body is over the server's limit.
+        - `invalid_parameter` (422): a query or path parameter is not valid.
+        - `not_implemented` (501): the operation is in this spec and not
+          built yet.
+        - `internal_error` (500): anything else. The cause is logged, not
+          returned.
+        - `not_latest` (409): a pushed version's base is not the project's
+          latest version. `details` is a NotLatestDetails.
+        - `tag_conflict` (409): the tag is not where `expected_version_id`
+          says, and `overwrite` is false. `details` is a
+          TagConflictDetails.
+        - `name_taken` (409): a project with that name exists on the server.
+        - `version_id_mismatch` (422): a pushed version's ID or content hash
+          does not match its fields.
+        - `invalid_creation_time` (422): a pushed version's creation time is
+          more than five minutes after the server's clock. `details` is an
+          InvalidCreationTimeDetails.
+        - `invalid_version` (422): a pushed version's pixi.toml does not
+          parse, its pixi.lock is empty, one of them is not text (UTF-8
+          with no NUL character), or the first version of a project has a
+          base.
+        - `invalid_name` (422): a project name does not follow the project
+          name rule.
+      enum:
+        - unauthorized
+        - identity_provider_unavailable
+        - database_unavailable
+        - forbidden
+        - not_found
+        - method_not_allowed
+        - invalid_body
+        - body_too_large
+        - invalid_parameter
+        - not_implemented
+        - internal_error
+        - not_latest
+        - tag_conflict
+        - name_taken
+        - version_id_mismatch
+        - invalid_creation_time
+        - invalid_version
+        - invalid_name
+
+    NextCursor:
+      type: string
+      description: |
+        The `cursor` of the next page. Empty on the last page. Opaque to the
+        client.
+
+    Health:
+      type: object
+      description: The server and its database answer.
+      required: [status]
+      properties:
+        status:
+          type: string
+          description: Always `ok`.
+          enum:
+            - ok
+
+    VersionInfo:
+      type: object
+      description: The server's build and the version of this API it serves.
+      required: [version, commit, go_version, os, arch, api_version]
+      properties:
+        version:
+          type: string
+          description: The server's release, or `dev` for a build that is not one.
+          example: v0.15.0
+        commit:
+          type: string
+          description: The commit the server was built from. Empty when unknown.
+        go_version:
+          type: string
+          description: The Go version the server was built with.
+          example: go1.26.0
+        os:
+          type: string
+          description: The operating system the server runs on, as Go names it.
+          example: linux
+        arch:
+          type: string
+          description: The architecture the server runs on, as Go names it.
+          example: amd64
+        api_version:
+          type: string
+          description: |
+            The version of this API the server serves, as major.minor: the
+            spec's `info.version`. The minor version is raised when endpoints
+            are added, the major version when an endpoint changes in a way
+            an older client cannot read.
+          example: "1.0"
+
+    AuthType:
+      type: string
+      description: |
+        How the server authenticates: `none` (no credentials; every request
+        runs as the built-in admin `anonymous`) or `oidc` (an access token
+        from the identity provider).
+      enum:
+        - none
+        - oidc
+
+    AuthConfig:
+      type: object
+      description: How a client authenticates to this server.
+      required: [type]
+      properties:
+        type:
+          $ref: "#/components/schemas/AuthType"
+        issuer_url:
+          type: string
+          description: The identity provider's issuer URL. Present when `type` is `oidc`.
+          example: https://auth.example.com/realms/nebi
+          x-go-type-skip-optional-pointer: true
+        client_id:
+          type: string
+          description: The client ID to request tokens for. Present when `type` is `oidc`.
+          example: nebi
+          x-go-type-skip-optional-pointer: true
+        scopes:
+          type: array
+          description: |
+            The scopes to request. Present when `type` is `oidc`. A client
+            that signs in adds `offline_access` for a refresh token.
+          items:
+            type: string
+          x-go-type-skip-optional-pointer: true
+
+    CurrentUser:
+      type: object
+      description: The user a request runs as.
+      required: [id, username, email, avatar_url, admin]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The user's ID on the server.
+        username:
+          type: string
+          description: |
+            The name to show. Taken from the token, with a suffix when another
+            identity already holds the name.
+        email:
+          type: string
+          description: The verified email of the user's last token. Empty when it had none.
+        avatar_url:
+          type: string
+          description: The picture of the user's last token. Empty when it had none.
+        admin:
+          type: boolean
+          description: |
+            Whether the user is a server admin: a member of a group in
+            `auth.oidc_admin_groups`, or every request on a server whose
+            authentication type is `none`. Worked out on each request.
+
+    UserRef:
+      type: object
+      description: |
+        How every response names a user, other than the caller in `GET
+        /auth/me`. It never holds an email.
+      required: [id, username]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The user's ID on the server. The only safe key for a user.
+        username:
+          type: string
+          description: The name to show.
+
+    Role:
+      type: string
+      description: |
+        A role on a project: `owner` (Owner), `edit` (Can edit) or `view`
+        (Can view). Owner is above Can edit, and Can edit above Can view.
+      enum:
+        - owner
+        - edit
+        - view
+
+    VersionRef:
+      type: object
+      description: A version of a project's line, without its files.
+      required: [id, pushed_by, pushed_at]
+      properties:
+        id:
+          type: string
+          description: The version's ID, the hash that names it.
+        description:
+          type: string
+          description: The version's description. Left out when it has none.
+          x-go-type-skip-optional-pointer: true
+        pushed_by:
+          $ref: "#/components/schemas/UserRef"
+        pushed_at:
+          type: string
+          format: date-time
+          description: When the version was pushed to the server.
+
+    Project:
+      type: object
+      description: A project on the server, as the list and `GET /projects/{id}` return it.
+      required: [id, name, owners, role, latest_version, version_count, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The project's ID on the server.
+        name:
+          type: string
+          description: |
+            The project's name. Unique on the whole server, and always a valid
+            local project name.
+        owners:
+          type: array
+          description: The users who were given Owner. Never empty.
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/UserRef"
+        role:
+          $ref: "#/components/schemas/Role"
+        latest_version:
+          $ref: "#/components/schemas/VersionRef"
+        version_count:
+          type: integer
+          minimum: 1
+          description: How many versions the project's line has.
+        created_at:
+          type: string
+          format: date-time
+          description: When the project was created, by its first push.
+
+    AuditEntry:
+      type: object
+      description: One entry of the audit log.
+      required: [id, at, actor, action, target_kind, target_id, target_name, details]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The entry's ID.
+        at:
+          type: string
+          format: date-time
+          description: When the change was made, by the server's clock.
+        actor:
+          $ref: "#/components/schemas/UserRef"
+        action:
+          type: string
+          description: |
+            What was done, as `<kind>.<verb>`, such as `user.create`,
+            `group.member_add` or `project.delete`. Later versions of the
+            server add actions; a client shows one it does not know as it is.
+          example: user.create
+        target_kind:
+          type: string
+          description: What the entry is about, such as `user`, `group` or `project`.
+          example: user
+        target_id:
+          type: string
+          description: The ID of what the entry is about.
+        target_name:
+          type: string
+          description: |
+            The name of what the entry is about, when the entry was written.
+            The target may no longer exist. Empty when it has no name.
+        details:
+          type: object
+          description: |
+            What changed: the IDs and names involved and, for a change, the
+            old and the new value of each field, as `{"old": ..., "new":
+            ...}`. Never a token or a manifest. `{}` when there is nothing to
+            add.
+          additionalProperties: true
+
+    AuditLog:
+      type: object
+      description: One page of the audit log.
+      required: [entries, next_cursor]
+      properties:
+        entries:
+          type: array
+          description: The entries of this page, newest first. Never null.
+          items:
+            $ref: "#/components/schemas/AuditEntry"
+        next_cursor:
+          $ref: "#/components/schemas/NextCursor"
+
+    ProjectList:
+      type: object
+      description: One page of the projects the caller can view.
+      required: [projects, next_cursor]
+      properties:
+        projects:
+          type: array
+          description: |
+            The projects of this page, ordered by name and then by ID. Never
+            null; empty when the caller can view none.
+          items:
+            $ref: "#/components/schemas/Project"
+        next_cursor:
+          $ref: "#/components/schemas/NextCursor"
+
+    # Versions, tags and publication records of a project
+    # (https://github.com/nebari-dev/nebi/issues/733), and the `details` of
+    # their refusals. A `*Details` schema is the `details` object of the
+    # refusal that names it; ErrorBody.details stays a free-form object.
+    Version:
+      type: object
+      description: A version of a project's line, without its files.
+      required: [id, content_hash, author, created_at, pushed_by, pushed_at]
+      properties:
+        id:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: |
+            The version's ID: the SHA-256, in 64 lowercase hex characters,
+            of its base, pixi.toml, pixi.lock, author and creation time, as
+            `artifact.VersionID` computes it. Not a UUID.
+        base_version_id:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: |
+            The ID of the version before this one in the line. Left out for
+            the first version of the project, and only for it.
+        content_hash:
+          type: string
+          pattern: "^sha-[0-9a-f]{12}$"
+          description: |
+            The hash of pixi.toml and pixi.lock alone, as
+            `contenthash.Hash` computes it. Two versions with the same files
+            have the same content hash and different IDs.
+        author:
+          type: string
+          description: |
+            Who recorded the version, as the client that recorded it names
+            them. Part of the ID. A name the client chose, not a user of
+            this server.
+        description:
+          type: string
+          description: The version's description. Left out when it has none. Not part of the ID.
+          x-go-type-skip-optional-pointer: true
+        created_at:
+          type: string
+          format: date-time
+          description: |
+            When the version was recorded, by the clock of the client that
+            recorded it. It is part of the ID at microsecond precision in
+            UTC: the server stores and returns it to the microsecond, and a
+            finer fraction or the time zone plays no part in the ID. It
+            orders nothing: the line is ordered by base.
+        pushed_by:
+          $ref: "#/components/schemas/UserRef"
+        pushed_at:
+          type: string
+          format: date-time
+          description: When the server accepted the version, by the server's clock.
+
+    VersionWithFiles:
+      description: A version of a project's line, with its pixi.toml and pixi.lock.
+      allOf:
+        - $ref: "#/components/schemas/Version"
+        - type: object
+          required: [manifest, lock]
+          properties:
+            manifest:
+              type: string
+              description: The version's pixi.toml.
+            lock:
+              type: string
+              description: The version's pixi.lock.
+
+    VersionList:
+      type: object
+      description: One page of a project's line, without files.
+      required: [versions, next_cursor]
+      properties:
+        versions:
+          type: array
+          description: |
+            The versions of this page in the order of the line, the earliest
+            first. Never null; empty when no version follows `after`.
+          items:
+            $ref: "#/components/schemas/Version"
+        next_cursor:
+          $ref: "#/components/schemas/NextCursor"
+
+    PushVersionRequest:
+      type: object
+      description: |
+        One version, as the client recorded it. The server computes the ID
+        and the content hash again from these fields and refuses the
+        version when they differ.
+      required: [id, content_hash, author, created_at, manifest, lock]
+      properties:
+        id:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: The version's ID, as in Version.
+        base_version_id:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: |
+            The ID of the version this one is based on, which has to be the
+            project's latest version. Left out for the first version of a
+            project, and only for it.
+        content_hash:
+          type: string
+          pattern: "^sha-[0-9a-f]{12}$"
+          description: The content hash, as in Version.
+        author:
+          type: string
+          maxLength: 256
+          description: |
+            The author, as in Version. Part of the ID. At most 256
+            characters (`artifact.MaxAuthorLen`): a client refuses to record
+            a longer one.
+        description:
+          type: string
+          maxLength: 4096
+          description: |
+            The version's description. Left out when it has none. At most
+            4096 characters (`artifact.MaxDescriptionLen`): a client refuses
+            to record a longer one.
+          x-go-type-skip-optional-pointer: true
+        created_at:
+          type: string
+          format: date-time
+          description: |
+            The creation time, as in Version: part of the ID at microsecond
+            precision in UTC. More than five minutes after the server's
+            clock is a 422 `invalid_creation_time`. A time before
+            0000-01-01T00:00:00Z or after 9999-12-31T23:59:59.999999Z in
+            UTC, which a response could not carry back, and
+            0001-01-01T00:00:00Z, the zero time of the server's language,
+            are a 400 `invalid_body` for this field.
+        manifest:
+          type: string
+          description: The version's pixi.toml. It has to parse.
+        lock:
+          type: string
+          description: The version's pixi.lock. It must not be empty.
+        publications:
+          type: array
+          maxItems: 100
+          description: |
+            The references the version was published under on the client,
+            stored with the version in the same transaction, each reported
+            by the caller at `pushed_at`. Left out or empty when it has none.
+            At most 100 (`core.MaxPublicationsPerPush`): a client with more
+            pushes the version with 100 and sets the others with `PUT
+            /projects/{id}/publications`.
+          items:
+            $ref: "#/components/schemas/PublicationReference"
+          x-go-type-skip-optional-pointer: true
+
+    CreateProjectRequest:
+      type: object
+      description: The first push of a project.
+      required: [name, version]
+      properties:
+        name:
+          type: string
+          description: |
+            The project's name, unique on the whole server. It follows the
+            project name rule (`artifact.CheckProjectName`): up to 63
+            lowercase letters and digits, separated by `.`, `_`, `__` or
+            `-`, starting and ending with a letter or digit.
+        version:
+          $ref: "#/components/schemas/PushVersionRequest"
+
+    NotLatestDetails:
+      type: object
+      description: |
+        The `details` of a 409 `not_latest`: what the pushed version is
+        missing.
+      required: [latest_version_id, base_in_line, missing, missing_count]
+      properties:
+        latest_version_id:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: The ID of the project's latest version.
+        base_in_line:
+          type: boolean
+          description: |
+            Whether the pushed version's base is a version of the line. False
+            for a version with no base pushed to a project that has versions,
+            and for a base the server does not have: then `missing` starts at
+            the first version of the line.
+        missing:
+          type: array
+          description: |
+            The versions of the line after the pushed version's base (from
+            the first version of the line when `base_in_line` is false), in
+            the order of the line, the earliest first, without files: the
+            versions the push would have to be rebased onto. At most 100, the
+            ones right after the base; when `missing_count` is larger, the
+            rest are read with `GET /projects/{id}/versions` and `after` the
+            last one here. Never null.
+          items:
+            $ref: "#/components/schemas/Version"
+        missing_count:
+          type: integer
+          minimum: 1
+          description: |
+            How many versions follow the base (or make up the line, when
+            `base_in_line` is false): the length of `missing` when it is 100
+            or fewer.
+
+    InvalidCreationTimeDetails:
+      type: object
+      description: The `details` of a 422 `invalid_creation_time`.
+      required: [server_time]
+      properties:
+        server_time:
+          type: string
+          format: date-time
+          description: |
+            The server's clock when it refused the version. A creation time
+            more than five minutes after it is refused.
+
+    VersionNotFoundDetails:
+      type: object
+      description: |
+        The `details` of a 404 `not_found` for a version that is not in the
+        project's line. A 404 for a project that does not exist has empty
+        `details`, so a client can tell the two apart.
+      required: [version_id]
+      properties:
+        version_id:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: The version ID that is not in the line.
+
+    Tag:
+      type: object
+      description: |
+        A movable name on one version of a project. `latest` is never a
+        tag: it is the last version of the line.
+      required: [name, version_id, updated_by, updated_at]
+      properties:
+        name:
+          type: string
+          description: The tag's name.
+        version_id:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: The ID of the version the tag is on.
+        updated_by:
+          $ref: "#/components/schemas/UserRef"
+        updated_at:
+          type: string
+          format: date-time
+          description: When the tag was last set or moved, by the server's clock.
+
+    TagList:
+      type: object
+      description: One page of a project's tags.
+      required: [tags, next_cursor]
+      properties:
+        tags:
+          type: array
+          description: The tags of this page, ordered by name. Never null.
+          items:
+            $ref: "#/components/schemas/Tag"
+        next_cursor:
+          $ref: "#/components/schemas/NextCursor"
+
+    SetTagRequest:
+      type: object
+      description: Where to put a tag, and where the caller believes it is.
+      required: [version_id]
+      properties:
+        version_id:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: The ID of the version to put the tag on. It has to be in the project's line.
+        expected_version_id:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: |
+            The ID of the version the caller believes the tag is on. Left
+            out when the caller believes the server has no tag of that name.
+        overwrite:
+          type: boolean
+          description: Skips the comparison with `expected_version_id`. False when it is left out.
+          x-go-type-skip-optional-pointer: true
+
+    TagWriteResult:
+      description: |
+        The tag after a `PUT`, and what the write changed: `changed` is
+        false when the tag was already on `version_id`. `previous_version_id`
+        tells a set (left out) from a move.
+      allOf:
+        - $ref: "#/components/schemas/Tag"
+        - type: object
+          required: [changed]
+          properties:
+            changed:
+              type: boolean
+              description: |
+                Whether the write changed the tag. When false, `updated_by`
+                and `updated_at` are those of the write before.
+            previous_version_id:
+              type: string
+              pattern: "^[0-9a-f]{64}$"
+              description: |
+                The ID of the version the tag was on before the write. Left
+                out when the server had no tag of that name.
+
+    TagConflictDetails:
+      type: object
+      description: The `details` of a 409 `tag_conflict`.
+      properties:
+        tag:
+          $ref: "#/components/schemas/Tag"
+
+    PublicationReference:
+      type: object
+      description: |
+        A reference a version was published under in a registry. It holds
+        no credential.
+      required: [host, repository, tag, digest]
+      properties:
+        host:
+          type: string
+          minLength: 1
+          maxLength: 259
+          description: The registry host, such as `ghcr.io`, with its port when it has one.
+        repository:
+          type: string
+          minLength: 1
+          maxLength: 1024
+          description: The repository, such as `acme/data-science`.
+        tag:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: The tag in the registry.
+        digest:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: The digest of the published manifest, such as `sha256:3a7b...`.
+
+    Publication:
+      description: |
+        A publication record: a reference, the version published under it
+        and who reported it. The server stores what a client reports. One
+        record per reference in a project.
+      allOf:
+        - $ref: "#/components/schemas/PublicationReference"
+        - type: object
+          required: [version_id, reported_by, reported_at]
+          properties:
+            version_id:
+              type: string
+              pattern: "^[0-9a-f]{64}$"
+              description: The ID of the version published under the reference.
+            reported_by:
+              $ref: "#/components/schemas/UserRef"
+            reported_at:
+              type: string
+              format: date-time
+              description: When the record was last set or moved, by the server's clock.
+
+    PublicationList:
+      type: object
+      description: One page of a project's publication records.
+      required: [publications, next_cursor]
+      properties:
+        publications:
+          type: array
+          description: |
+            The records of this page, ordered by host, then repository, then
+            tag. Never null.
+          items:
+            $ref: "#/components/schemas/Publication"
+        next_cursor:
+          $ref: "#/components/schemas/NextCursor"
+
+    SetPublicationRequest:
+      description: The record of a reference to set or move.
+      allOf:
+        - $ref: "#/components/schemas/PublicationReference"
+        - type: object
+          required: [version_id]
+          properties:
+            version_id:
+              type: string
+              pattern: "^[0-9a-f]{64}$"
+              description: The ID of the version published under the reference. It has to be in the project's line.
+
+  responses:
+    # One response per generic refusal. Operations refer to the ones they
+    # can return; each one's description is the general rule, and the
+    # operation's description says when it applies there.
+    InvalidBody:
+      description: |
+        400 `invalid_body`. The body is not the JSON the route takes. When
+        one field is wrong, `details` has `field`, its name.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Unauthorized:
+      description: |
+        401 `unauthorized`. The token is missing, expired, malformed or not
+        from the server's identity provider.
+      headers:
+        WWW-Authenticate:
+          description: Always `Bearer`.
+          required: true
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Forbidden:
+      description: |
+        403 `forbidden`. The caller's role on the project is too low, or the
+        caller is not an admin.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    NotFound:
+      description: 404 `not_found`. Nothing has that ID.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    MethodNotAllowed:
+      description: 405 `method_not_allowed`. The route does not take that method.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    BodyTooLarge:
+      description: 413 `body_too_large`. The body is over the server's limit.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    InvalidParameter:
+      description: |
+        422 `invalid_parameter`. A query or path parameter is not valid.
+        `details` has `parameter`, the parameter's name, and `value`, the
+        value it was given.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    InternalError:
+      description: |
+        500 `internal_error`. Anything else went wrong. The cause is logged
+        and not returned.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    NotImplemented:
+      description: 501 `not_implemented`. The operation is in this spec and not built yet.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    IdentityProviderUnavailable:
+      description: |
+        503 `identity_provider_unavailable`. The server has not reached its
+        identity provider yet.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    DatabaseUnavailable:
+      description: 503 `database_unavailable`. The server's database does not answer.
+      headers:
+        Retry-After:
+          description: |
+            Sent when a write waited for other writes too long: the seconds
+            to wait before the request is sent again.
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    UnexpectedError:
+      description: |
+        Any other refusal, in the error shape with a code from ErrorCode:
+        for example 501 `not_implemented` while the operation is not built,
+        or 405, 400 and 413 from the router.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    # Refusals of the version, tag and publication record operations
+    # (https://github.com/nebari-dev/nebi/issues/733).
+    NotLatest:
+      description: |
+        409 `not_latest`. The pushed version's base is not the project's
+        latest version: someone pushed first. `details` is a
+        NotLatestDetails, with the latest version's ID and the versions the
+        push is missing. The client rebases and pushes again.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    TagConflict:
+      description: |
+        409 `tag_conflict`. The tag is not where `expected_version_id` says,
+        and `overwrite` is false. `details` is a TagConflictDetails, with the
+        tag as the server has it, left out when the server has no tag of
+        that name.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    NameTaken:
+      description: |
+        409 `name_taken`. A project with that name exists on the server,
+        whether or not the caller can view it. It names no owner and no ID.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    VersionNotFound:
+      description: |
+        404 `not_found`. No project has that ID, with empty `details`; or
+        the version is not in the project's line, and `details` is a
+        VersionNotFoundDetails.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"

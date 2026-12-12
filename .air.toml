@@ -4,13 +4,12 @@ tmp_dir = "tmp"
 
 [build]
   args_bin = []
-  # Default to nebi-server when running air directly.
-  # Override with Air's --build.cmd and --build.bin flags.
-  # make dev supplies these overrides to match FRONTEND_APP.
+  # make dev-server runs this: nebi-server, the team server's API.
+  # make dev overrides --build.cmd and --build.bin to run nebi-web.
   bin = "./tmp/nebi-server"
-  cmd = "swag init -g cmd/nebi-server/main.go -o internal/swagger --packageName swagger && go build -o ./tmp/nebi-server ./cmd/nebi-server"
+  cmd = "make swagger && go build -o ./tmp/nebi-server ./cmd/nebi-server"
   delay = 1000
-  exclude_dir = ["assets", "tmp", "vendor", "testdata", "docs", "web", "internal/swagger", "internal/client/api/openapi"]
+  exclude_dir = ["assets", "tmp", "vendor", "testdata", "docs", "web", "internal/client/api/openapi", "internal/server/api/apigen", "internal/client/sdk/server/serverapi"]
   exclude_file = []
   exclude_regex = ["_test.go"]
   exclude_unchanged = false

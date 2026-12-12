@@ -3,6 +3,7 @@ package jobs
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -256,6 +257,82 @@ func TestContextCarriesJobIDAndStage(t *testing.T) {
 	}
 	ReportStage(context.Background(), "ignored") // must not panic
 	ReportVersion(context.Background(), version)
+}
+
+// A job's result is the JSON of the last value it reported, and nil until
+// it reports one. Outside a job ReportResult does nothing.
+func TestReportResult(t *testing.T) {
+	m := newRunner(t, Options{})
+	type pair struct {
+		Old string `json:"old"`
+		New string `json:"new"`
+	}
+	j := mustSubmit(t, m, uuid.New(), TypeRebase, func(ctx context.Context, _ io.Writer) error {
+		if err := ReportResult(ctx, []pair{{"a", "b"}}); err != nil {
+			return err
+		}
+		if err := ReportResult(ctx, func() {}); err == nil {
+			return errors.New("a result that does not encode was taken")
+		}
+		return ReportResult(ctx, []pair{{"a", "b"}, {"c", "d"}})
+	})
+	got := mustWait(t, m, j.ID)
+	if got.Status != StatusCompleted || string(got.Result) != `[{"old":"a","new":"b"},{"old":"c","new":"d"}]` {
+		t.Fatalf("got %+v, result %s", got, got.Result)
+	}
+	other := mustSubmit(t, m, uuid.New(), TypeResetToServer, func(context.Context, io.Writer) error { return nil })
+	if got := mustWait(t, m, other.ID); got.Result != nil {
+		t.Fatalf("a job that reported nothing has result %s", got.Result)
+	}
+	if err := ReportResult(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestErrorCode: a failed job carries the code and details
+// Options.ErrorCode gives its error; a completed job, a cancelled one and a
+// job of a runner with no ErrorCode carry none.
+func TestErrorCode(t *testing.T) {
+	errCoded := errors.New("coded")
+	m := newRunner(t, Options{ErrorCode: func(err error) (string, json.RawMessage) {
+		if errors.Is(err, errCoded) {
+			return "coded_error", json.RawMessage(`{"n":1}`)
+		}
+		return "", nil
+	}})
+	failed := mustSubmit(t, m, uuid.New(), TypePush, func(context.Context, io.Writer) error {
+		return fmt.Errorf("wrapped: %w", errCoded)
+	})
+	if got := mustWait(t, m, failed.ID); got.Status != StatusFailed || got.ErrorCode != "coded_error" || string(got.ErrorDetails) != `{"n":1}` {
+		t.Fatalf("failed job %+v, details %s", got, got.ErrorDetails)
+	}
+	uncoded := mustSubmit(t, m, uuid.New(), TypePush, func(context.Context, io.Writer) error { return errors.New("other") })
+	if got := mustWait(t, m, uncoded.ID); got.Status != StatusFailed || got.ErrorCode != "" || got.ErrorDetails != nil {
+		t.Fatalf("job with an uncoded error %+v", got)
+	}
+	done := mustSubmit(t, m, uuid.New(), TypePush, func(context.Context, io.Writer) error { return nil })
+	if got := mustWait(t, m, done.ID); got.ErrorCode != "" || got.ErrorDetails != nil {
+		t.Fatalf("completed job %+v", got)
+	}
+	started := make(chan struct{})
+	cancelled := mustSubmit(t, m, uuid.New(), TypePush, func(ctx context.Context, _ io.Writer) error {
+		close(started)
+		<-ctx.Done()
+		return fmt.Errorf("stopped: %w", errCoded)
+	})
+	<-started
+	if err := m.Cancel(context.Background(), cancelled.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustWait(t, m, cancelled.ID); got.Status != StatusCancelled || got.ErrorCode != "" {
+		t.Fatalf("cancelled job %+v", got)
+	}
+
+	plain := newRunner(t, Options{})
+	j := mustSubmit(t, plain, uuid.New(), TypePush, func(context.Context, io.Writer) error { return errCoded })
+	if got := mustWait(t, plain, j.ID); got.Status != StatusFailed || got.ErrorCode != "" {
+		t.Fatalf("job of a runner with no ErrorCode %+v", got)
+	}
 }
 
 func TestUnknownJobAndNilBody(t *testing.T) {

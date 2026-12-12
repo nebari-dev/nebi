@@ -8,6 +8,7 @@ import (
 
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
+	"github.com/nebari-dev/nebi/internal/client/secrets"
 	"github.com/nebari-dev/nebi/internal/client/setup"
 )
 
@@ -155,7 +156,7 @@ func TestRegistryCommandsRoutedErrorsAreTyped(t *testing.T) {
 		startOwnerHelper(t, ownerHelperNoKeyringEnv+"=1")
 
 		_, _, err := runWithStdin(t, "tok\n", "registry", "add", "--name", "ghcr", "--url", "ghcr.io", "--username", "u", "--password-stdin")
-		if !errors.Is(err, registry.ErrNoSecretStore) || !strings.Contains(err.Error(), setup.EnvSecretsKey) {
+		if !errors.Is(err, secrets.ErrNoSecretStore) || !strings.Contains(err.Error(), setup.EnvSecretsKey) {
 			t.Fatalf("add with a password and no store: %v, want ErrNoSecretStore naming %s", err, setup.EnvSecretsKey)
 		}
 
@@ -169,7 +170,7 @@ func TestRegistryCommandsRoutedErrorsAreTyped(t *testing.T) {
 		startOwnerHelper(t, setup.EnvSecretsKey+"=too-short")
 
 		_, _, err := runWithStdin(t, "tok\n", "registry", "add", "--name", "ghcr", "--url", "ghcr.io", "--username", "u", "--password-stdin")
-		if !errors.Is(err, registry.ErrSecretKey) || !strings.Contains(err.Error(), setup.EnvSecretsKey) {
+		if !errors.Is(err, secrets.ErrSecretKey) || !strings.Contains(err.Error(), setup.EnvSecretsKey) {
 			t.Fatalf("add with a password: %v, want ErrSecretKey naming %s", err, setup.EnvSecretsKey)
 		}
 	})

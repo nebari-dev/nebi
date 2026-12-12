@@ -1,7 +1,6 @@
 package server
 
 import (
-	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -13,16 +12,6 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
 )
-
-// ambiguousDetails returns the registries an *registry.AmbiguousRegistryError
-// names, so a client can ask the user to pick one and send its ID.
-func ambiguousDetails(err error) map[string]any {
-	var amb *registry.AmbiguousRegistryError
-	if !errors.As(err, &amb) {
-		return nil
-	}
-	return map[string]any{"candidates": apiconv.RegistryCandidates(amb.Candidates)}
-}
 
 // optionalRegistryID parses the registry ID a request may carry, in its
 // query or its body. Empty means none. As in a path, an ID that is not a

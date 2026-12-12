@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -21,9 +20,6 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/setup"
 )
-
-// versionIDPattern is a whole version ID: a SHA-256 in hex.
-var versionIDPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // setupCLI points the commands at a data directory and a projects
 // directory of the test's own, and replaces pixi with fakePixi (see
@@ -44,6 +40,11 @@ func setupCLI(t *testing.T) string {
 	orig := newPixiRunner
 	newPixiRunner = func(context.Context, string) (local.PixiRunner, error) { return fakePixi{}, nil }
 	t.Cleanup(func() { newPixiRunner = orig })
+
+	// No test opens a browser. A test that follows a sign-in sets its own.
+	origBrowser := openBrowser
+	openBrowser = func(string) error { return errNoBrowser }
+	t.Cleanup(func() { openBrowser = origBrowser })
 
 	return dataDir
 }
@@ -651,7 +652,7 @@ func TestProjectJSONIsTheClientAPIs(t *testing.T) {
 	}
 
 	if detail.Name != "demo" || detail.State != string(local.StateNotInstalled) || detail.VersionCount != 1 ||
-		detail.LatestVersionID == nil || !versionIDPattern.MatchString(*detail.LatestVersionID) || detail.Remotes == nil {
+		detail.LatestVersionID == nil || !versionIDPattern.MatchString(*detail.LatestVersionID) || detail.ServerLinks == nil {
 		t.Errorf("show --json = %+v, want demo, not_installed, one version with its whole ID, remotes []", detail)
 	}
 

@@ -15,25 +15,33 @@ make install-tools
 make dev
 ```
 
-This will start:
+This will start the client, as `nebi-web` and the desktop app run it:
 
 - **Frontend dev server** at http://localhost:8461 (with hot reload)
-- **Backend API** at http://localhost:8460 (with hot reload)
-- **API docs** at http://localhost:8460/docs
-
-**Authentication:**
-The checked-in `config.yaml` runs the dev server with `auth.type: none`, so there is no login and every request is an admin. To develop against a real identity provider, start the Keycloak stack from `docker-compose.yml` (see [Server Setup](docs/src/content/docs/server-setup.md#docker-compose-deployment)) and point the dev server at it with the `NEBI_AUTH_*` variables in `.env.example`. The identity provider's client must then also allow the dev frontend's `http://localhost:8461/auth/callback` redirect URI and web origin.
+- **`nebi-web`**, the client API, at http://127.0.0.1:8460 (with hot reload)
 
 > **Tip**: Access the app at http://localhost:8461 for the best development experience with instant hot reload of frontend changes!
+
+To work on the team server, run its API with hot reload (it serves no UI until the server UI is rebuilt):
+
+```bash
+make dev-server
+```
+
+It listens at http://localhost:8460/api/v1, with its OpenAPI spec at `/api/v1/openapi.yaml`.
+
+**Authentication:**
+The checked-in `config.yaml` runs the dev server with `auth.type: none`, so there is no login and every request runs as the built-in admin user `anonymous`. To develop against a real identity provider, start the Keycloak stack from `docker-compose.yml` (see [Server Setup](docs/src/content/docs/server-setup.md#docker-compose-deployment)) and point the dev server at it with the `NEBI_AUTH_*` variables in `.env.example`. The server needs a new, empty database: delete a `nebi.db` an earlier server left in the repository root.
 
 ### Make Targets
 
 ```bash
 make help           # Show all targets
-make dev            # Run with hot reload
+make dev            # Run the client UI and nebi-web with hot reload
+make dev-server     # Run the team server's API with hot reload
 make build          # Build CLI, server, and local web binaries
 make test           # Run tests
-make swagger        # Generate API docs
+make swagger        # Generate the client API spec and the server API code
 ```
 
 ### Desktop App
@@ -81,15 +89,14 @@ nebi/
 ├── cmd/nebi-server/      # Team server entry point
 ├── cmd/nebi-web/         # Local web entry point
 ├── internal/
-│   ├── api/              # HTTP handlers and routing
-│   ├── auth/             # Authentication (OIDC resource server)
-│   ├── cliclient/        # HTTP client for CLI-to-server communication
-│   ├── store/            # Local index, config, and credentials
-│   ├── db/               # Database models and migrations
-│   ├── executor/         # Job execution (local/docker)
-│   ├── queue/            # Job queue (in-memory)
-│   ├── server/           # Server initialization logic
-│   ├── worker/           # Background job processor
+│   ├── client/           # The client: composition roots, client API, SDKs, UI
+│   ├── server/           # The team server: composition root (Run)
+│   │   ├── api/          # Router, middleware, sign-in, openapi.yaml
+│   │   └── core/         # Models, migration, roles, audit log
+│   ├── artifact/         # What the client and the server share
+│   ├── auth/, rbac/, models/, audit/   # Kept only for the old CLI
+│   ├── cliclient/        # The old CLI's HTTP client
+│   ├── store/            # The old CLI's local index, config, and credentials
 │   └── pixi/             # Pixi CLI integration
 └── frontend/             # React web UI
 ```

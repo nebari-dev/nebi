@@ -1,11 +1,15 @@
 package local
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
+
+	"github.com/nebari-dev/nebi/internal/artifact"
 )
 
 func TestDefaultProjectPath(t *testing.T) {
@@ -235,4 +239,87 @@ func mustResolve(t *testing.T, p string) string {
 		t.Fatal(err)
 	}
 	return r
+}
+
+// TestDataDirectoryIsProtected covers issue 703: a project directory that
+// is or contains the nebi data directory is refused on create, on import
+// and on delete with files, so a delete can never remove the client
+// database. A data directory is guarded through a symlink too.
+func TestDataDirectoryIsProtected(t *testing.T) {
+	h := newHarness(t)
+	db := filepath.Join(h.dataDir, "nebi-client.db")
+	if err := os.MkdirAll(h.dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(db, []byte("database"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dirs := map[string]string{
+		"the data directory":          h.dataDir,
+		"the data directory's parent": filepath.Dir(h.dataDir),
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(filepath.Dir(h.dataDir), link); err == nil {
+		dirs["a symlink to the data directory's parent"] = link
+	}
+
+	refused := func(err error) bool {
+		return errors.Is(err, ErrProtectedPath) && strings.Contains(err.Error(), "the nebi data directory")
+	}
+	for name, dir := range dirs {
+		t.Run(name, func(t *testing.T) {
+			req := specRequest("refused")
+			req.Path = dir
+			if _, _, err := h.svc.CreateProject(context.Background(), req); !refused(err) {
+				t.Errorf("create: want ErrProtectedPath for the data directory, got %v", err)
+			}
+			if exists(filepath.Join(dir, artifact.ManifestFile)) {
+				t.Error("a refused create must not write pixi.toml")
+			}
+
+			f := &fetchCounter{spec: importedSpec()}
+			ireq := importRequest("refused", f)
+			ireq.Path = dir
+			if _, job, err := h.svc.ImportProject(context.Background(), ireq); !refused(err) || job != nil {
+				t.Errorf("import: want ErrProtectedPath for the data directory and no job, got %v, job %v", err, job)
+			}
+			if f.calls.Load() != 0 {
+				t.Error("a refused import must not fetch")
+			}
+
+			// A row for such a directory (written by an older client or
+			// inserted directly) must not be deleted with its files.
+			p := &Project{Name: "stored", Path: h.resolved(dir)}
+			h.insertRow(p)
+			_, err := h.svc.DeleteProject(context.Background(), p.ID, DeleteProjectOptions{DeleteFiles: true})
+			if !refused(err) {
+				t.Fatalf("delete with files: want ErrProtectedPath for the data directory, got %v", err)
+			}
+			if readFile(t, db) != "database" || h.pendingCount() != 0 {
+				t.Fatal("a refused delete must leave the data directory in place")
+			}
+			if _, err := h.svc.DeleteProject(context.Background(), p.ID, DeleteProjectOptions{}); err != nil {
+				t.Fatalf("delete without files after a refusal: %v", err)
+			}
+			if readFile(t, db) != "database" {
+				t.Fatal("delete without files must keep the data directory")
+			}
+		})
+	}
+	if h.projectCount() != 0 {
+		t.Fatal("a refused create or import must not insert a row")
+	}
+}
+
+// TestNewNeedsAnAbsoluteDataDir covers the DataDir option: it is required
+// and must be absolute, so no entrypoint can leave the data directory
+// unguarded.
+func TestNewNeedsAnAbsoluteDataDir(t *testing.T) {
+	for _, dir := range []string{"", "relative/nebi"} {
+		h := newHarness(t)
+		_, err := New(Options{DB: h.db, Jobs: h.runner, Pixi: h.pixi, ProjectsDir: h.projectsDir, DataDir: dir})
+		if err == nil || !strings.Contains(err.Error(), "DataDir") {
+			t.Errorf("DataDir %q: want an error about DataDir, got %v", dir, err)
+		}
+	}
 }

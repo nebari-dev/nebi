@@ -144,15 +144,19 @@ jobs:
       - name: Create stub frontend bundles for embed
         run: make prepare-frontend-embed
 
-      # The Release workflow regenerates these docs and GoReleaser refuses a
-      # dirty tree, so stale committed docs break releases. Catch the drift on
-      # the PR that causes it instead. Uses SWAG_VERSION through Makefile to
-      # match release.yml.
-      - name: Check Swagger docs are up to date
+      # The Release workflow regenerates these files and GoReleaser refuses
+      # a dirty tree, so stale committed files break releases. Catch the
+      # drift on the PR that causes it instead. Uses SWAG_VERSION and
+      # OAPI_CODEGEN_VERSION through Makefile to match release.yml: the
+      # client API's spec, and the code generated from
+      # internal/server/api/openapi.yaml. A generated file that is new and
+      # not committed counts as stale.
+      - name: Check generated API code is up to date
         run: |
           make swagger
-          if ! git diff --exit-code internal/swagger/ internal/client/api/openapi/; then
-            echo "::error::internal/swagger or internal/client/api/openapi is stale. Run: make swagger"
+          generated="internal/client/api/openapi/ internal/server/api/apigen/ internal/client/sdk/server/serverapi/"
+          if ! git diff --exit-code $generated || [ -n "$(git ls-files --others --exclude-standard $generated)" ]; then
+            echo "::error::Generated API code is stale (internal/client/api/openapi, internal/server/api/apigen or internal/client/sdk/server/serverapi). Run: make swagger"
             exit 1
           fi
 
@@ -161,10 +165,30 @@ jobs:
         with:
           version: ${{ steps.tool_versions.outputs.GOLANGCI_LINT_VERSION }}
 
+  # The team server's tests (internal/server,
+  # https://github.com/nebari-dev/nebi/issues/737) run against SQLite and
+  # against this Postgres, through internal/server/core/coretest. The image
+  # is the one docker-compose.yml deploys. NEBI_TEST_POSTGRES_REQUIRED makes
+  # a missing or unreachable Postgres a failure instead of a skip.
   backend-test:
     name: Backend / Test
     runs-on: ubuntu-latest
     needs: frontend-build
+    services:
+      postgres:
+        image: postgres:18.4@sha256:3a82e1f56c8f0f5616a11103ac3d47e632c3938698946a7ad26da0df1334744a
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      NEBI_TEST_POSTGRES_DSN: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
+      NEBI_TEST_POSTGRES_REQUIRED: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -205,8 +229,9 @@ jobs:
   # process group on unix and a job object on Windows (#677). The registry
   # SDK (#724) writes the asset files of a pulled bundle, which are untrusted
   # paths, through os.Root and removes them again on failure, and that
-  # differs by OS too. The packages need no frontend embed, so only they run
-  # here, with the same flags as the Linux job.
+  # differs by OS too, as does the lock of the client's encrypted secret
+  # file (internal/client/secrets). The packages need no frontend embed, so
+  # only they run here, with the same flags as the Linux job.
   backend-test-os:
     name: Backend / Test client jobs (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -223,7 +248,7 @@ jobs:
           go-version-file: 'go.mod'
 
       - name: Run tests
-        run: go test -tags=e2e -v -race -count=1 ./internal/client/jobs/... ./internal/process/... ./internal/client/sdk/registry/...
+        run: go test -tags=e2e -v -race -count=1 ./internal/client/jobs/... ./internal/process/... ./internal/client/secrets/... ./internal/client/sdk/registry/...
 
   # The client's pixi runner (internal/client/sdk/exec) is tested against a
   # real pixi at the version nebi pins (internal/pixi/installer.go) and at
@@ -272,6 +297,7 @@ jobs:
         run: |
           go test -tags=e2e -v -race -count=1 ./internal/client/sdk/exec/...
           go test -tags=e2e -v -race -count=1 -run RealPixi ./internal/client/sdk/local/...
+          go test -tags=e2e -v -race -count=1 -run RealPixi ./internal/artifact/...
 
   # The registry SDK's OCI implementation (internal/client/sdk/registry) runs
   # its contract suite against a real registry process (#724): registry:2,

@@ -32,8 +32,15 @@ import (
 type handle interface {
 	projects
 	registries
+	serverConnection
 	publications
 	imports
+	jobActions
+	installs
+	versions
+	versionEnvironment
+	syncs
+	serverProjects
 	// jobSource is where the jobs the actions start run, for Wait.
 	jobSource() JobSource
 	// close releases what the command holds: the owner lock and the
@@ -261,7 +268,8 @@ func parseAPIVersion(v string) (major, minor int, ok bool) {
 
 // ownerAPI sends a command's actions to the owner's client API. The jobs
 // they start run in the owner and keep running if this command exits. Its
-// registry actions are in registry_owner.go.
+// registry actions are in registry_owner.go, its server connection actions
+// in server_owner.go.
 type ownerAPI struct {
 	c *Client
 }
@@ -304,15 +312,24 @@ func apiCreateProjectRequest(req local.CreateProjectRequest) api.CreateProjectRe
 		Description: req.Description, Tags: req.Tags, Install: req.Install,
 	}
 
-	if req.Spec != nil {
-		out.Spec = &api.ProjectSpec{
-			Platforms: req.Spec.Platforms,
-			Channels:  req.Spec.Channels,
-			Packages:  make([]api.PackageSpec, len(req.Spec.Packages)),
-		}
-		for i, p := range req.Spec.Packages {
-			out.Spec.Packages[i] = apiPackageSpec(p)
-		}
+	out.Spec = apiProjectSpec(req.Spec)
+
+	return out
+}
+
+// apiProjectSpec is spec as the client API's spec, or nil when it is nil.
+func apiProjectSpec(spec *artifact.Spec) *api.ProjectSpec {
+	if spec == nil {
+		return nil
+	}
+
+	out := &api.ProjectSpec{
+		Platforms: spec.Platforms,
+		Channels:  spec.Channels,
+		Packages:  make([]api.PackageSpec, len(spec.Packages)),
+	}
+	for i, p := range spec.Packages {
+		out.Packages[i] = apiPackageSpec(p)
 	}
 
 	return out

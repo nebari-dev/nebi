@@ -20,6 +20,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
+	"github.com/nebari-dev/nebi/internal/client/secrets"
 	"github.com/nebari-dev/nebi/internal/client/setup"
 )
 
@@ -366,7 +367,7 @@ func TestRegistryNoSecretStore(t *testing.T) {
 	t.Cleanup(keyring.MockInit)
 
 	_, _, err := runWithStdin(t, "tok\n", "registry", "add", "--name", "ghcr", "--url", "ghcr.io", "--username", "u", "--password-stdin")
-	if !errors.Is(err, registry.ErrNoSecretStore) || !strings.Contains(err.Error(), setup.EnvSecretsKey) {
+	if !errors.Is(err, secrets.ErrNoSecretStore) || !strings.Contains(err.Error(), setup.EnvSecretsKey) {
 		t.Fatalf("add with a password and no store: %v, want ErrNoSecretStore naming %s", err, setup.EnvSecretsKey)
 	}
 
@@ -394,7 +395,7 @@ func TestRegistryUnusableSecretsKey(t *testing.T) {
 	}
 
 	_, _, err := runWithStdin(t, "tok\n", "registry", "add", "--name", "ghcr", "--url", "ghcr.io", "--username", "u", "--password-stdin")
-	if !errors.Is(err, registry.ErrSecretKey) || !strings.Contains(err.Error(), setup.EnvSecretsKey) || strings.Contains(err.Error(), "too-short") {
+	if !errors.Is(err, secrets.ErrSecretKey) || !strings.Contains(err.Error(), setup.EnvSecretsKey) || strings.Contains(err.Error(), "too-short") {
 		t.Fatalf("add with a password: %v, want ErrSecretKey naming %s and not the key", err, setup.EnvSecretsKey)
 	}
 
@@ -469,8 +470,8 @@ func TestRegistryRemoveConfirmation(t *testing.T) {
 func TestCodeErrorsCoverRegistryCodes(t *testing.T) {
 	for code, target := range map[string]error{
 		api.CodeNotFound: registry.ErrNotFound, api.CodeNameTaken: registry.ErrNameTaken,
-		api.CodeInvalidRegistry: registry.ErrInvalidRegistry, api.CodeSecretStoreUnavailable: registry.ErrSecretStore,
-		api.CodeSecretStoreNotConfigured: registry.ErrNoSecretStore, api.CodeSecretKeyInvalid: registry.ErrSecretKey,
+		api.CodeInvalidRegistry: registry.ErrInvalidRegistry, api.CodeSecretStoreUnavailable: secrets.ErrSecretStore,
+		api.CodeSecretStoreNotConfigured: secrets.ErrNoSecretStore, api.CodeSecretKeyInvalid: secrets.ErrSecretKey,
 		api.CodeRegistryAuthFailed: registry.ErrAuthFailed, api.CodeRegistryUnreachable: registry.ErrUnreachable,
 	} {
 		if err := error(&APIError{Code: code}); !errors.Is(err, target) {
@@ -478,7 +479,7 @@ func TestCodeErrorsCoverRegistryCodes(t *testing.T) {
 		}
 	}
 
-	if err := error(&APIError{Code: api.CodeSecretKeyInvalid}); errors.Is(err, registry.ErrSecretStore) {
+	if err := error(&APIError{Code: api.CodeSecretKeyInvalid}); errors.Is(err, secrets.ErrSecretStore) {
 		t.Error("secret_key_invalid matches ErrSecretStore")
 	}
 }

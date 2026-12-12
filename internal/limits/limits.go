@@ -3,7 +3,6 @@ package limits
 import (
 	"fmt"
 	"runtime"
-	"time"
 )
 
 // Limits captures resource caps for request payloads and asynchronous jobs.
@@ -77,30 +76,4 @@ func (l Limits) Validate() error {
 		}
 	}
 	return nil
-}
-
-func (l Limits) JobTimeout() time.Duration {
-	if l.JobTimeoutSeconds <= 0 {
-		return 0
-	}
-	return time.Duration(l.JobTimeoutSeconds) * time.Second
-}
-
-func (l Limits) ProcessLimits() ProcessLimits {
-	fileBytes := l.JobStorageBytes
-	if runtime.GOOS == "windows" {
-		fileBytes = 0
-	}
-	return ProcessLimits{
-		CPUSeconds: l.JobCPUSeconds,
-		FileBytes:  fileBytes,
-	}
-}
-
-func (l Limits) HTTPWriteTimeout() time.Duration {
-	timeout := l.JobTimeout()
-	if timeout <= 0 {
-		return 0
-	}
-	return timeout + time.Minute
 }

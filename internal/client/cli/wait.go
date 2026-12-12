@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -98,6 +99,16 @@ func jobFromAPI(j api.Job) (jobs.Job, error) {
 		v := j.VersionID
 		out.VersionID = &v
 	}
+	out.ErrorCode, out.Result = j.ErrorCode, j.Result
+	if len(j.ErrorDetails) > 0 {
+		// The runner encodes the details from a map, so they encode back
+		// the same, with their keys in order.
+		raw, err := json.Marshal(j.ErrorDetails)
+		if err != nil {
+			return jobs.Job{}, fmt.Errorf("error details of job %s from the owner: %w", j.ID, err)
+		}
+		out.ErrorDetails = raw
+	}
 	return out, nil
 }
 
@@ -132,11 +143,25 @@ func (r Result) ExitCode() int {
 // function once ctx ends, so that a second Ctrl-C ends the process while
 // Wait follows a cancelled job to its end.
 //
-// The output is the same for both sources, except that output which is
-// not UTF-8 arrives from an owner with U+FFFD in place of those bytes.
+// The log is written escaped for a terminal, as safeLogWriter writes it,
+// and is the same for both sources: a byte that is not UTF-8 is written
+// as U+FFFD, as it arrives from an owner.
 func Wait(ctx context.Context, src JobSource, id uuid.UUID, stderr io.Writer) (Result, error) {
 	// The log and the Ctrl-C messages are written from two goroutines.
-	stderr = &lockedWriter{w: stderr}
+	w := &lockedWriter{w: stderr}
+	return wait(ctx, src, id, w, w)
+}
+
+// waitWithLog is Wait with the job's log written to logOut, and only the
+// Ctrl-C messages to stderr. 'nebi job logs --follow' writes the log to
+// stdout, since the log is what it prints.
+func waitWithLog(ctx context.Context, src JobSource, id uuid.UUID, logOut, stderr io.Writer) (Result, error) {
+	return wait(ctx, src, id, &lockedWriter{w: logOut}, &lockedWriter{w: stderr})
+}
+
+// wait is Wait with the writers each locked, as the log and the Ctrl-C
+// messages are written from two goroutines.
+func wait(ctx context.Context, src JobSource, id uuid.UUID, logOut, stderr *lockedWriter) (Result, error) {
 	followCtx, stopFollow := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopFollow()
 	type outcome struct {
@@ -145,7 +170,10 @@ func Wait(ctx context.Context, src JobSource, id uuid.UUID, stderr io.Writer) (R
 	}
 	done := make(chan outcome, 1)
 	go func() {
-		j, err := src.follow(followCtx, id, jobs.LogWriter(stderr))
+		// The log is escaped for the terminal (see safeLogWriter).
+		safe := &safeLogWriter{w: logOut}
+		j, err := src.follow(followCtx, id, jobs.LogWriter(safe))
+		safe.flush()
 		done <- outcome{j, err}
 	}()
 

@@ -38,7 +38,7 @@ func TestPublishSecretNeverLeaks(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "nebi.db")
 	// Opened as setup.OpenDatabase opens the client database: the job and
 	// the service write at the same time.
-	db, err := gorm.Open(sqlite.Open(dbPath+"?_pragma=busy_timeout(10000)&_pragma=foreign_keys(ON)"), &gorm.Config{
+	db, err := gorm.Open(sqlite.Open(dbPath+"?_pragma=busy_timeout(10000)&_pragma=foreign_keys(ON)&_txlock=immediate"), &gorm.Config{
 		Logger: logger.New(log.New(&logs, "", 0), logger.Config{LogLevel: logger.Info}),
 	})
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/google/uuid"
 
@@ -16,7 +17,8 @@ import (
 // One that submits a job uses SubmitWhenIdle.
 //
 // It returns ErrNotFound when the project does not exist and a *BusyError
-// while a job for it is pending or running, without calling fn; otherwise
+// while a job for it is pending or running or its import has not ended
+// (see checkNotImporting), without calling fn; otherwise
 // it returns what fn returns. The checks and fn run under the lock that
 // every operation here that submits a job holds, so no job can be submitted
 // for the project between the check and what fn does. fn must not call the
@@ -26,6 +28,9 @@ func (s *Service) WhenIdle(ctx context.Context, projectID uuid.UUID, fn func() e
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, err := s.loadProject(ctx, projectID); err != nil {
+		return err
+	}
+	if err := s.checkNotImporting(ctx, projectID); err != nil {
 		return err
 	}
 	if err := s.checkIdle(ctx, projectID); err != nil {
@@ -54,26 +59,70 @@ type IdleJob struct {
 func (s *Service) SubmitWhenIdle(ctx context.Context, projectID uuid.UUID, prepare func() (*IdleJob, error)) (*jobs.Job, error) {
 	var job *jobs.Job
 	err := s.WhenIdle(ctx, projectID, func() error {
-		j, err := prepare()
-		if err != nil {
-			return err
-		}
-		job, err = s.jobs.Submit(ctx, projectID, j.Type, j.Run)
-		if err == nil {
-			return nil
-		}
-		err = fmt.Errorf("submitting %s job: %w", j.Type, err)
-		if j.Undo != nil {
-			if undoErr := j.Undo(context.WithoutCancel(ctx)); undoErr != nil {
-				err = errors.Join(err, undoErr)
-			}
-		}
+		var err error
+		job, err = s.submitPrepared(ctx, projectID, prepare)
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
 	return job, nil
+}
+
+// SubmitUnlessBusy is SubmitWhenIdle for a job that waits its turn behind
+// the project's other jobs, such as a push behind an install: it refuses
+// with a *BusyError only while a job of one of the types in busy is pending
+// or running for the project (the error names those jobs), or while the
+// project's import has not ended. Another active job does not refuse it;
+// the runner starts the job when the project's earlier jobs have finished,
+// as it runs one job of a project at a time.
+//
+// The checks, prepare and the submit run under the lock of WhenIdle, so no
+// job of the busy types can be submitted between the check and the job. It
+// returns ErrNotFound when the project does not exist.
+func (s *Service) SubmitUnlessBusy(ctx context.Context, projectID uuid.UUID, busy []jobs.Type, prepare func() (*IdleJob, error)) (*jobs.Job, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.loadProject(ctx, projectID); err != nil {
+		return nil, err
+	}
+	if err := s.checkNotImporting(ctx, projectID); err != nil {
+		return nil, err
+	}
+	list, err := s.jobs.ProjectJobs(ctx, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("reading jobs of project %s: %w", projectID, err)
+	}
+	var active []uuid.UUID
+	for _, j := range list {
+		if j.Active() && slices.Contains(busy, j.Type) {
+			active = append(active, j.ID)
+		}
+	}
+	if len(active) > 0 {
+		return nil, &BusyError{ProjectID: projectID, JobIDs: active}
+	}
+	return s.submitPrepared(ctx, projectID, prepare)
+}
+
+// submitPrepared runs prepare and submits the job it returns, running its
+// Undo when the job cannot be submitted. s.mu must be held.
+func (s *Service) submitPrepared(ctx context.Context, projectID uuid.UUID, prepare func() (*IdleJob, error)) (*jobs.Job, error) {
+	j, err := prepare()
+	if err != nil {
+		return nil, err
+	}
+	job, err := s.jobs.Submit(ctx, projectID, j.Type, j.Run)
+	if err == nil {
+		return job, nil
+	}
+	err = fmt.Errorf("submitting %s job: %w", j.Type, err)
+	if j.Undo != nil {
+		if undoErr := j.Undo(context.WithoutCancel(ctx)); undoErr != nil {
+			err = errors.Join(err, undoErr)
+		}
+	}
+	return nil, err
 }
 
 // ProjectJobs returns the project's jobs this SDK's runner still keeps,

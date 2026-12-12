@@ -5,8 +5,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-
-	"github.com/pelletier/go-toml/v2"
 )
 
 var (
@@ -180,8 +178,9 @@ func valueEnd(lines []string, i, end int, value string) int {
 //
 // A Spec holds only names and version specs. When a package or channel the
 // Spec keeps has settings it cannot express, such as a dependency's channel
-// or build, or a channel's priority, ApplySpec returns ErrInvalid instead
-// of dropping them; such a pixi.toml is edited as a raw manifest.
+// or build, a channel's priority, or a platform written as a table with
+// virtual packages, ApplySpec returns ErrInvalid instead of dropping them;
+// such a pixi.toml is edited as a raw manifest.
 //
 // The result is parsed again and checked, so a layout the line editor
 // does not understand (for example dotted keys, or dependencies written
@@ -245,13 +244,14 @@ func ApplySpec(content string, spec Spec) (string, error) {
 }
 
 // checkNothingDropped returns ErrInvalid when applying spec to content
-// would drop settings of a top-level dependency or a workspace channel that
-// the Spec keeps: any key of a dependency table other than version, or of a
+// would drop settings of a top-level dependency, a workspace platform or a
+// workspace channel that the Spec keeps: any key of a dependency table
+// other than version, a platform written as a table, or any key of a
 // channel table other than channel.
 func checkNothingDropped(content string, spec Spec) error {
-	var doc map[string]any
-	if err := toml.Unmarshal([]byte(content), &doc); err != nil {
-		return fmt.Errorf("%w: %v", ErrInvalid, err)
+	doc, err := decodeManifest(content)
+	if err != nil {
+		return err
 	}
 	deps, _ := doc["dependencies"].(map[string]any)
 	for _, pkg := range spec.Packages {
@@ -266,6 +266,14 @@ func checkNothingDropped(content string, spec Spec) error {
 		}
 	}
 	table, _ := workspaceTable(doc)
+	for _, p := range asList(table["platforms"]) {
+		if _, isTable := p.(map[string]any); !isTable {
+			continue
+		}
+		if name, err := platformName(p); err == nil && slices.Contains(spec.Platforms, name) {
+			return fmt.Errorf("%w: platform %q is written as a table, which a spec cannot hold; edit pixi.toml directly", ErrInvalid, name)
+		}
+	}
 	for _, c := range asList(table["channels"]) {
 		entry, ok := c.(map[string]any)
 		if !ok {
@@ -305,9 +313,9 @@ func extraKey(value any, allowed string) string {
 // checkSpecApplied parses out and checks that its workspace channels and
 // platforms and its top-level dependencies are exactly spec's.
 func checkSpecApplied(out string, spec Spec) error {
-	var doc map[string]any
-	if err := toml.Unmarshal([]byte(out), &doc); err != nil {
-		return fmt.Errorf("%w: could not apply the spec: %v", ErrInvalid, err)
+	doc, err := decodeManifest(out)
+	if err != nil {
+		return fmt.Errorf("could not apply the spec: %w", err)
 	}
 	failed := fmt.Errorf("%w: could not apply the spec to this pixi.toml layout", ErrInvalid)
 	table, ok := workspaceTable(doc)

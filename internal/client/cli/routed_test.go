@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -15,13 +16,18 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/nebari-dev/nebi/internal/artifact"
 	"github.com/nebari-dev/nebi/internal/client/api"
+	"github.com/nebari-dev/nebi/internal/client/apiconv"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
+	sdkserver "github.com/nebari-dev/nebi/internal/client/sdk/server"
 	"github.com/nebari-dev/nebi/internal/client/server"
 	"github.com/nebari-dev/nebi/internal/client/setup"
 	"github.com/zalando/go-keyring"
@@ -31,13 +37,114 @@ import (
 // the owner lock for NEBI_DATA_DIR, serves the client API on loopback with
 // fakePixi, publishes its address and token, prints "ready", and exits when
 // stdin closes. ownerHelperAPIEnv overrides the client API version it
-// publishes, and ownerHelperNoKeyringEnv gives it no OS keyring.
+// publishes, ownerHelperNoKeyringEnv gives it no OS keyring,
+// ownerHelperGateEnv gives it a gatedPixi on the gate directory it names,
+// and ownerHelperLogEnv names a file it writes its client API log to, at
+// debug level.
 const (
 	ownerHelperEnv          = "NEBI_TEST_CLI_OWNER_HELPER"
 	ownerHelperAPIEnv       = "NEBI_TEST_CLI_OWNER_API_VERSION"
 	ownerHelperNoKeyringEnv = "NEBI_TEST_CLI_OWNER_NO_KEYRING"
+	ownerHelperGateEnv      = "NEBI_TEST_CLI_OWNER_GATE_DIR"
+	ownerHelperLogEnv       = "NEBI_TEST_CLI_OWNER_LOG"
 	ownerHelperToken        = "helper-token"
 )
+
+// gatedPixi is fakePixi whose lock and install wait while the project has
+// a gate file: a file in dir named like the project directory, which is the
+// project's name for a project at the default path. Before it waits it
+// writes "<step> <name>: waiting" to the job's log, and once the gate is
+// removed "<step> <name>: released". It stops waiting when the job is
+// cancelled. A step fails, after writing "<step> <name>: failing", when
+// dir holds a file <name>.fail-<step>.
+type gatedPixi struct {
+	fakePixi
+	dir string
+}
+
+func (p gatedPixi) gate(ctx context.Context, projectDir, step string, log io.Writer) error {
+	name := filepath.Base(projectDir)
+	gate := filepath.Join(p.dir, name)
+
+	if _, err := os.Stat(filepath.Join(p.dir, name+".fail-"+step)); err == nil {
+		fmt.Fprintf(log, "%s %s: failing\n", step, name)
+
+		return fmt.Errorf("pixi %s failed", step)
+	}
+
+	if _, err := os.Stat(gate); err != nil {
+		return nil
+	}
+
+	fmt.Fprintf(log, "%s %s: waiting\n", step, name)
+
+	for {
+		if _, err := os.Stat(gate); errors.Is(err, fs.ErrNotExist) {
+			fmt.Fprintf(log, "%s %s: released\n", step, name)
+
+			return nil
+		}
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+func (p gatedPixi) Lock(ctx context.Context, dir string, log io.Writer) error {
+	if err := p.gate(ctx, dir, "lock", log); err != nil {
+		return err
+	}
+
+	return p.fakePixi.Lock(ctx, dir, log)
+}
+
+func (p gatedPixi) Install(ctx context.Context, dir string, log io.Writer) error {
+	if err := p.gate(ctx, dir, "install", log); err != nil {
+		return err
+	}
+
+	return p.fakePixi.Install(ctx, dir, log)
+}
+
+// CheckLock fails, as pixi failing to run would, when dir holds a file
+// <name>.fail-check, and appends a line to pixi.toml, as an edit made while
+// the check runs would, when it holds <name>.change-check.
+func (p gatedPixi) CheckLock(ctx context.Context, projectDir string, log io.Writer) error {
+	name := filepath.Base(projectDir)
+	if _, err := os.Stat(filepath.Join(p.dir, name+".fail-check")); err == nil {
+		return errors.New("pixi check failed")
+	}
+
+	if _, err := os.Stat(filepath.Join(p.dir, name+".change-check")); err == nil {
+		f, err := os.OpenFile(filepath.Join(projectDir, artifact.ManifestFile), os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			return err
+		}
+
+		if _, err := f.WriteString("# changed during the check\n"); err != nil {
+			f.Close()
+
+			return err
+		}
+
+		return f.Close()
+	}
+
+	return p.fakePixi.CheckLock(ctx, projectDir, log)
+}
+
+// helperPixi is the owner helper's pixi: a gatedPixi when
+// ownerHelperGateEnv names a gate directory, fakePixi otherwise.
+func helperPixi() local.PixiRunner {
+	if dir := os.Getenv(ownerHelperGateEnv); dir != "" {
+		return gatedPixi{dir: dir}
+	}
+
+	return fakePixi{}
+}
 
 func TestMain(m *testing.M) {
 	// Tests never touch the real OS keyring, in this process or in the
@@ -98,11 +205,17 @@ func runOwnerHelper() error {
 		return err
 	}
 
-	runner := jobs.NewMemory(jobs.Options{})
+	if err := sdkserver.Migrate(db); err != nil {
+		return err
+	}
+
+	runner := jobs.NewMemory(jobs.Options{ErrorCode: apiconv.JobError})
 	defer runner.Close()
 
-	svc, err := local.New(local.Options{DB: db, Jobs: runner, Pixi: fakePixi{}, ProjectsDir: setup.ProjectsDir(),
-		DeleteHooks: []local.DeleteHook{registry.DeletePublications}})
+	svc, err := local.New(local.Options{DB: db, Jobs: runner, Pixi: helperPixi(), DataDir: dataDir, ProjectsDir: setup.ProjectsDir(),
+		DeleteHooks:         []local.DeleteHook{registry.DeletePublications, sdkserver.DeleteLinks},
+		VersionDeleteChecks: []local.VersionDeleteCheck{sdkserver.CheckVersionDelete, registry.CheckVersionDelete},
+		VersionHooks:        []local.VersionHook{registry.MovePublications, sdkserver.VersionChanged}})
 	if err != nil {
 		return err
 	}
@@ -115,8 +228,45 @@ func runOwnerHelper() error {
 		return err
 	}
 
-	h, err := server.New(server.Options{Service: svc, Jobs: runner, Registries: regs,
-		Version: server.VersionInfo{NebiVersion: "test"}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	// The publications a push sends, as boot adapts them.
+	published := func(ctx context.Context, projectID uuid.UUID) ([]sdkserver.PublishedRef, error) {
+		pubs, err := regs.ListPublications(ctx, projectID)
+		if err != nil {
+			return nil, err
+		}
+
+		var out []sdkserver.PublishedRef
+
+		for _, p := range pubs {
+			if p.Status == registry.PublicationPublished {
+				out = append(out, sdkserver.PublishedRef{VersionID: p.VersionID, Host: p.Host, Repository: p.Repository, Tag: p.Tag, Digest: p.Digest})
+			}
+		}
+
+		return out, nil
+	}
+
+	conn, err := sdkserver.New(sdkserver.Options{DB: db, Local: svc, Secrets: secrets, Publications: published})
+	if err != nil {
+		return err
+	}
+
+	logOut := io.Discard
+	if path := os.Getenv(ownerHelperLogEnv); path != "" {
+		f, err := os.Create(path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+
+		logOut = f
+	}
+
+	logger := slog.New(slog.NewTextHandler(logOut, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	slog.SetDefault(logger)
+
+	h, err := server.New(server.Options{Service: svc, Jobs: runner, Registries: regs, Server: conn,
+		Version: server.VersionInfo{NebiVersion: "test"}, Logger: logger})
 	if err != nil {
 		return err
 	}
@@ -126,7 +276,11 @@ func runOwnerHelper() error {
 		return err
 	}
 
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	// The requests' context is cancelled at shutdown, as the app's is.
+	requestCtx, cancelRequests := context.WithCancel(context.Background())
+	defer cancelRequests()
+
+	srv := &http.Server{BaseContext: func(net.Listener) context.Context { return requestCtx }, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+ownerHelperToken {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusUnauthorized)
@@ -135,7 +289,7 @@ func runOwnerHelper() error {
 			return
 		}
 		h.ServeHTTP(w, r)
-	}), ReadHeaderTimeout: 10 * time.Second}
+	}), ReadHeaderTimeout: 10 * time.Second, ErrorLog: slog.NewLogLogger(logger.Handler(), slog.LevelWarn)}
 	go func() { _ = srv.Serve(ln) }()
 	defer srv.Close()
 
@@ -147,13 +301,28 @@ func runOwnerHelper() error {
 	fmt.Println("ready")
 	_, _ = io.Copy(io.Discard, os.Stdin)
 
+	// Stop as the app does (internal/client/boot): stop accepting, cancel
+	// the requests in flight, and let them answer.
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	stopped := make(chan struct{})
+	go func() {
+		_ = srv.Shutdown(shutdownCtx)
+		close(stopped)
+	}()
+	cancelRequests()
+	<-stopped
+
 	return nil
 }
 
 // startOwnerHelper starts a second process that owns the test's data
 // directory and serves the client API, and waits until it is ready. env is
-// added to the process environment. It stops when the test ends.
-func startOwnerHelper(t *testing.T, env ...string) {
+// added to the process environment. It stops when the test ends, or when
+// the returned stop is called: as the app stops, or, with kill, at once,
+// as an app that dies does.
+func startOwnerHelper(t *testing.T, env ...string) (stop func(kill bool)) {
 	t.Helper()
 
 	cmd := exec.Command(os.Args[0], "-test.run=^$")
@@ -174,14 +343,22 @@ func startOwnerHelper(t *testing.T, env ...string) {
 		t.Fatal(err)
 	}
 
-	t.Cleanup(func() {
+	// Wait closes stdout, so it runs only once the helper is told to stop.
+	var reap sync.Once
+	done := make(chan struct{})
+
+	stop = func(kill bool) {
+		if kill {
+			_ = cmd.Process.Kill()
+		}
 		_ = stdin.Close()
 
-		done := make(chan struct{})
-		go func() {
-			_ = cmd.Wait()
-			close(done)
-		}()
+		reap.Do(func() {
+			go func() {
+				_ = cmd.Wait()
+				close(done)
+			}()
+		})
 
 		select {
 		case <-done:
@@ -189,7 +366,8 @@ func startOwnerHelper(t *testing.T, env ...string) {
 			_ = cmd.Process.Kill()
 			<-done
 		}
-	})
+	}
+	t.Cleanup(func() { stop(false) })
 
 	ready := make(chan bool, 1)
 	go func() {
@@ -206,12 +384,32 @@ func startOwnerHelper(t *testing.T, env ...string) {
 	case <-time.After(timeout):
 		t.Fatal("the owner helper did not get ready")
 	}
+
+	return stop
 }
 
 // commandResult is what a command printed and returned, with what differs
-// between two data directories (paths, IDs, times) left out.
+// between two data directories (paths, IDs, times) left out, and the code
+// the process exits with.
 type commandResult struct {
 	stdout, stderr, err string
+	exit                int
+}
+
+// exitCode is the code the nebi process exits with when its command
+// returns err, as Execute's caller is told to: 0 with no error, Code for an
+// *ExitError, 1 for any other error.
+func exitCode(err error) int {
+	var exitErr *ExitError
+
+	switch {
+	case err == nil:
+		return 0
+	case errors.As(err, &exitErr):
+		return exitErr.Code
+	default:
+		return 1
+	}
 }
 
 // runScript runs the same project commands against the projects in the
@@ -239,7 +437,7 @@ func runScript(t *testing.T, normalize func(string) string) []commandResult {
 	for i, args := range scripts {
 		stdout, stderr, _, err := runCLIFull(t, t.Context(), strings.NewReader(""), args...)
 
-		r := commandResult{stdout: normalize(stdout), stderr: normalize(stderr)}
+		r := commandResult{stdout: normalize(stdout), stderr: normalize(stderr), exit: exitCode(err)}
 		if err != nil {
 			r.err = normalize(err.Error())
 		}

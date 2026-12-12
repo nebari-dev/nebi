@@ -1,7 +1,6 @@
 package server
 
 import (
-	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -14,20 +13,6 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/apiconv"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 )
-
-// busyDetails returns the project and the jobs a *local.BusyError names,
-// so a client can offer to cancel those jobs.
-func busyDetails(err error) map[string]any {
-	var busy *local.BusyError
-	if !errors.As(err, &busy) {
-		return nil
-	}
-	ids := make([]string, len(busy.JobIDs))
-	for i, id := range busy.JobIDs {
-		ids[i] = id.String()
-	}
-	return map[string]any{"project_id": busy.ProjectID.String(), "job_ids": ids}
-}
 
 // projectID returns the project ID in the path. An ID that is not a UUID
 // names no project.
@@ -51,12 +36,18 @@ func apiToLocalCreateProjectRequest(req api.CreateProjectRequest) local.CreatePr
 		Name: req.Name, Path: req.Path, Manifest: req.Manifest,
 		Description: req.Description, Tags: req.Tags, Install: req.Install,
 	}
-	if req.Spec != nil {
-		spec := &artifact.Spec{Platforms: req.Spec.Platforms, Channels: req.Spec.Channels}
-		for _, p := range req.Spec.Packages {
-			spec.Packages = append(spec.Packages, artifact.Package{Name: p.Name, Operator: p.Operator, Constraint: p.Constraint})
-		}
-		out.Spec = spec
+	out.Spec = localSpec(req.Spec)
+	return out
+}
+
+// localSpec returns spec as the SDK's spec, or nil when it is nil.
+func localSpec(spec *api.ProjectSpec) *artifact.Spec {
+	if spec == nil {
+		return nil
+	}
+	out := &artifact.Spec{Platforms: spec.Platforms, Channels: spec.Channels}
+	for _, p := range spec.Packages {
+		out.Packages = append(out.Packages, artifact.Package{Name: p.Name, Operator: p.Operator, Constraint: p.Constraint})
 	}
 	return out
 }
@@ -100,7 +91,7 @@ func (s *server) projectCreate(w http.ResponseWriter, r *http.Request) error {
 // projectList godoc
 //
 //	@Summary		List projects
-//	@Description	Returns every local project, ordered by name. Sizes come from a cache that is refreshed in the background, so a project's first listing has no size.
+//	@Description	Returns every local project, ordered by name, with its links to projects on nebi servers. Sizes come from a cache that is refreshed in the background, so a project's first listing has no size. Each project carries its sync_state relative to the connected server, read from this machine's copy of the server's line: the list makes no server call.
 //	@Tags			projects
 //	@Produce		json
 //	@Security		SessionToken
@@ -113,9 +104,22 @@ func (s *server) projectList(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	ids := make([]uuid.UUID, len(projects))
+	for i, p := range projects {
+		ids[i] = p.ID
+	}
+	states := s.syncStates(r, ids)
 	out := api.ProjectList{Projects: make([]api.ProjectSummary, len(projects))}
+	refs := make([]*api.ProjectSummary, len(projects))
 	for i, p := range projects {
 		out.Projects[i] = apiconv.ProjectSummary(p)
+		if state, ok := states[p.ID]; ok {
+			out.Projects[i].SyncState = state
+		}
+		refs[i] = &out.Projects[i]
+	}
+	if err := s.withServerLinks(r, refs...); err != nil {
+		return err
 	}
 	writeJSON(w, http.StatusOK, out)
 	return nil
@@ -124,7 +128,7 @@ func (s *server) projectList(w http.ResponseWriter, r *http.Request) error {
 // projectGet godoc
 //
 //	@Summary		Get a project
-//	@Description	Returns one project with everything the list shows, and its version count.
+//	@Description	Returns one project with everything the list shows, its sync_state and server links included, and its version count. It never contacts a server.
 //	@Tags			projects
 //	@Produce		json
 //	@Security		SessionToken
@@ -143,7 +147,14 @@ func (s *server) projectGet(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, apiconv.ProjectDetail(p))
+	out := apiconv.ProjectDetail(p)
+	if out.SyncState, err = s.syncState(r, id); err != nil {
+		return err
+	}
+	if err := s.withServerLinks(r, &out.ProjectSummary); err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, out)
 	return nil
 }
 
@@ -186,7 +197,7 @@ func (s *server) projectRename(w http.ResponseWriter, r *http.Request) error {
 // projectDelete godoc
 //
 //	@Summary		Delete a project
-//	@Description	Deletes the project's records and answers 204; its files stay on disk. With delete_files=true it also removes the whole project directory, including files nebi did not write, whether nebi created the directory or the project was created on an existing one, and answers 202 with the job that removes it. The API does not ask for confirmation. A directory that is a filesystem root, or that is or contains the home directory or the projects directory, is refused with 409 protected_path; the same request without delete_files deletes the records and leaves the files. A project with a pending or running job is refused with 409 project_busy, whose details carry project_id and the job_ids to cancel first.
+//	@Description	Deletes the project's records and answers 204; its files stay on disk. With delete_files=true it also removes the whole project directory, including files nebi did not write, whether nebi created the directory or the project was created on an existing one, and answers 202 with the job that removes it. The API does not ask for confirmation. A directory that is a filesystem root, or that is or contains the home directory, the projects directory or the nebi data directory, is refused with 409 protected_path; the same request without delete_files deletes the records and leaves the files. A project with a pending or running job is refused with 409 project_busy, whose details carry project_id and the job_ids to cancel first.
 //	@Tags			projects
 //	@Produce		json
 //	@Security		SessionToken

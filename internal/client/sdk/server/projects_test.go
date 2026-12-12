@@ -777,6 +777,89 @@ func TestServerProjectListLinkRefreshFailure(t *testing.T) {
 	}
 }
 
+// The refreshes of linked projects that follow a refresh of the list stop
+// at the first that finds the server unreachable, the credentials expired
+// or the connection gone: the others would fail the same way.
+func TestServerProjectListLinkRefreshesStop(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		// refuse runs at each request of a link refresh.
+		refuse func(h *listHarness) *refusal
+		// list is the error of the refresh of the list.
+		list error
+		// stopped says that the first link refresh met the error.
+		stopped func(h *listHarness) bool
+	}{
+		{"unreachable", func(*listHarness) *refusal {
+			return &refusal{status: http.StatusServiceUnavailable, code: apigen.ErrorCodeInternalError}
+		}, nil, func(h *listHarness) bool { return h.harness.row().UnreachableSince != nil }},
+		{"credentials expired", func(*listHarness) *refusal {
+			return &refusal{status: http.StatusUnauthorized, code: apigen.ErrorCodeUnauthorized}
+		}, nil, func(h *listHarness) bool { return h.harness.row().AuthExpired }},
+		{"connection gone", func(h *listHarness) *refusal {
+			// The next request of this link refresh finds the connection
+			// removed.
+			if len(h.harness.rows()) == 1 {
+				if err := h.svc.Disconnect(ctxT(h.t)); err != nil {
+					h.t.Error(err)
+				}
+			}
+			return nil
+		}, ErrNotConnected, func(h *listHarness) bool { return len(h.harness.rows()) == 0 }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newListHarness(t, apigen.AuthTypeOIDC)
+			var ids []string
+			for _, name := range []string{"one", "two", "three"} {
+				_, _, id := h.linkedProject(name, "python >=3.12")
+				h.fake.commit(id, testManifest(name, "numpy"), "from a teammate")
+				ids = append(ids, id)
+			}
+			h.svc.linkLocks.Clear()
+			var refused []string
+			var mu sync.Mutex
+			h.fake.setRefuse(func(op, id string, _ *string) *refusal {
+				if id == "" || op == "getProject" {
+					return nil
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				if len(refused) == 0 {
+					refused = append(refused, id)
+					return tc.refuse(h)
+				}
+				if id != refused[len(refused)-1] {
+					refused = append(refused, id)
+				}
+				return tc.refuse(h)
+			})
+			_, err := h.svc.RefreshServerProjects(ctxT(t))
+			if tc.list == nil && err != nil {
+				t.Fatalf("RefreshServerProjects: %v", err)
+			}
+			if tc.list != nil {
+				mustErr(t, err, tc.list)
+			}
+			if !tc.stopped(h) {
+				t.Fatal("the first link refresh did not meet the error")
+			}
+			locked := 0
+			h.svc.linkLocks.Range(func(any, any) bool { locked++; return true })
+			if locked != 1 {
+				t.Fatalf("%d links refreshed, want 1", locked)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if len(refused) != 1 {
+				t.Fatalf("the server was asked about %d linked projects, want 1", len(refused))
+			}
+		})
+	}
+}
+
 // A first push adds the project to the list, linked to the pushed project.
 func TestServerProjectListAfterFirstPush(t *testing.T) {
 	t.Parallel()
@@ -812,13 +895,27 @@ func TestServerProjectListAuth(t *testing.T) {
 		t.Fatal("AuthExpired is not set")
 	}
 
-	// Signing in again empties the copy and refreshes it.
+	// Signing in again replaces the connection, which empties the copy
+	// (another user may have signed in): with the refresh after the
+	// sign-in failing, the copy is empty and has no last-synced time.
+	h.fake.setRefuse(func(op, _ string, _ *string) *refusal {
+		if op == "listProjects" {
+			return &refusal{status: http.StatusInternalServerError, code: apigen.ErrorCodeInternalError}
+		}
+		return nil
+	})
 	h.signIn(h.ts)
-	if got := names(h.listed("")); !reflect.DeepEqual(got, []string{"demo"}) {
-		t.Fatalf("names after signing in %v", got)
+	if l := h.listed(""); len(l.Projects) != 0 || l.SyncedAt != nil {
+		t.Fatalf("after signing in again with the list refused: %+v", l)
 	}
 	if h.harness.row().AuthExpired {
 		t.Fatal("AuthExpired is still set")
+	}
+	// The refresh after a sign-in fills it.
+	h.fake.setRefuse(nil)
+	h.signIn(h.ts)
+	if got := names(h.listed("")); !reflect.DeepEqual(got, []string{"demo"}) {
+		t.Fatalf("names after signing in %v", got)
 	}
 }
 

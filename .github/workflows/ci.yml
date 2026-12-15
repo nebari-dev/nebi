@@ -162,10 +162,18 @@ jobs:
   # data directory with a stand-in for pixi, and a real team server started
   # in-process from internal/server/servertest (frontend/e2e-client,
   # https://github.com/nebari-dev/nebi/issues/740). Includes the client's
-  # accessibility checks.
+  # accessibility checks. The registry is for the tests that publish and
+  # import (they skip unless NEBI_E2E_REGISTRY is set).
   frontend-e2e-client:
     name: Frontend / E2E against nebi-web
     runs-on: ubuntu-latest
+    services:
+      registry:
+        image: registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+        ports:
+          - 5000:5000
+        env:
+          REGISTRY_STORAGE_DELETE_ENABLED: "true"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -215,6 +223,8 @@ jobs:
       - name: Run e2e tests against nebi-web
         run: npm run test:e2e:client
         working-directory: frontend
+        env:
+          NEBI_E2E_REGISTRY: http://127.0.0.1:5000
 
   frontend-build:
     name: Frontend / Build

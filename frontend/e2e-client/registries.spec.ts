@@ -174,8 +174,8 @@ test('import a version published to a registry, browsing it', async ({
   const api = await nebi.api();
   const host = new URL(REGISTRY).host;
 
-  // A registry and a project, published through the API: the Publish
-  // button is placed on the project page by another part of the UI.
+  // A registry and a project, published through the API (the test after
+  // this one publishes through the project page).
   const added = await api.post('registries', {
     data: { name: 'E2E local', url: `${REGISTRY}/e2e` },
   });
@@ -227,6 +227,53 @@ test('import a version published to a registry, browsing it', async ({
   expect(projects.projects.map((p) => p.name).sort()).toEqual([
     'e2e-imported',
     'e2e-published',
+  ]);
+  expect(unexpected()).toEqual([]);
+});
+
+test('publish a version from the project page, and see where it is published', async ({
+  page,
+  nebi,
+}) => {
+  test.skip(!REGISTRY, 'NEBI_E2E_REGISTRY is not set');
+  test.setTimeout(120_000);
+  const api = await nebi.api();
+  const host = new URL(REGISTRY).host;
+
+  const added = await api.post('registries', {
+    data: { name: 'E2E local', url: `${REGISTRY}/e2e` },
+  });
+  expect(added.ok(), await added.text()).toBe(true);
+  const { project, job } = await nebi.createProject('e2e-publish-ui');
+  await nebi.waitForJob(job.id);
+
+  await nebi.signIn(page);
+  await page.goto(`projects/${project.id}`);
+  await page.getByRole('button', { name: 'Publish' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Publish this version' });
+  const toggle = dialog.getByRole('switch', { name: 'E2E local' });
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText(`Published to ${host}`).first()).toBeVisible({
+    timeout: 60_000,
+  });
+
+  // The badge in the version's row and by its title, and the reference in
+  // the line under the title.
+  const rail = page.getByRole('navigation', { name: 'Version history' });
+  await expect(rail.getByText('Published')).toBeVisible();
+  await expect(
+    page.getByText(new RegExp(`Published to ${host.replace(/\./g, '\\.')}/e2e/`)),
+  ).toBeVisible();
+
+  // The registry holds it: the publication is recorded as published.
+  const list = (await (
+    await api.get(`projects/${project.id}/publications`)
+  ).json()) as { publications: { status: string; host: string }[] };
+  expect(list.publications.map((p) => [p.host, p.status])).toEqual([
+    [host, 'published'],
   ]);
   expect(unexpected()).toEqual([]);
 });

@@ -370,8 +370,14 @@ describe('the Jobs list', () => {
       }),
     );
     await user.click(screen.getByRole('button', { name: 'Started' }));
+    // Leave the list for real: the list's own heading would satisfy a wait
+    // for "a heading" before the job's page has replaced it.
     await router.navigate('/jobs/job-1');
-    await screen.findByRole('heading', { level: 1 });
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('searchbox', { name: 'Search jobs' }),
+      ).not.toBeInTheDocument(),
+    );
     await router.navigate('/jobs');
     expect(
       await screen.findByRole('searchbox', { name: 'Search jobs' }),

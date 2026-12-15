@@ -31,6 +31,8 @@ export function ShareAction({ projectId }: { projectId: string }) {
           size="sm"
           disabled={!!reason}
           onClick={() => setOpen(true)}
+          // The page tour's Share step, only while sharing is on offer.
+          data-tour={reason ? undefined : 'share'}
         >
           <Share2 aria-hidden="true" />
           Share

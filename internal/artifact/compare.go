@@ -359,14 +359,30 @@ func compareResolved(base, next string) ResolvedDiff {
 		}
 		return a.platform < b.platform
 	})
+	// A lock lists no packages for an environment that resolves to none
+	// (pixi writes "packages: {}" for a project with no dependencies), so a
+	// side without an entry still has the environment and the platform
+	// when its lock names both: it has them with no packages, and every
+	// package of the other side was added or removed. Only a lock that
+	// names no such environment or platform lacks it.
+	has := func(lock *Lock, k envPlatform) bool {
+		return slices.Contains(lock.Environments, k.environment) && slices.Contains(lock.Platforms, k.platform)
+	}
+	none := func(k envPlatform) PlatformPackages {
+		return PlatformPackages{Environment: k.environment, Platform: k.platform, Packages: []ResolvedPackage{}}
+	}
 	for _, k := range keys {
 		b, inBase := baseBy[k]
 		n, inNext := nextBy[k]
 		switch {
 		case inBase && inNext:
 			d.Platforms = append(d.Platforms, comparePlatform(b, n))
+		case inNext && has(baseLock, k):
+			d.Platforms = append(d.Platforms, comparePlatform(none(k), n))
 		case inNext:
 			d.Platforms = append(d.Platforms, emptyPlatformChanges(k.environment, k.platform, PlatformAdded))
+		case has(nextLock, k):
+			d.Platforms = append(d.Platforms, comparePlatform(b, none(k)))
 		default:
 			d.Platforms = append(d.Platforms, emptyPlatformChanges(k.environment, k.platform, PlatformRemoved))
 		}

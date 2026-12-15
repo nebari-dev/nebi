@@ -372,6 +372,63 @@ func TestCompareSizes(t *testing.T) {
 	}
 }
 
+// emptyLock is the pixi.lock pixi (0.82.1 and 0.87.0) writes for a project
+// with no dependencies: the environment and the platforms are there, with
+// no packages.
+const emptyLock = `version: 7
+platforms:
+- name: linux-64
+  virtual-packages:
+  - __unix=0=0
+- name: osx-arm64
+  virtual-packages:
+  - __unix=0=0
+environments:
+  default:
+    channels:
+    - url: https://conda.anaconda.org/conda-forge/
+    packages: {}
+packages: []
+`
+
+// A side whose environment resolves to no packages still has the
+// environment and the platform: the other side's packages are added or
+// removed, and the platform is not reported as only in one lock.
+func TestCompareWithAnEmptyEnvironment(t *testing.T) {
+	const m = "[workspace]\n"
+	full := lockOf([2]string{"zlib-1.3-0.conda", "100"}, [2]string{"libzlib-1.3-0.conda", "40"})
+
+	c := mustCompare(t, Side{m, emptyLock}, Side{m, full})
+	if len(c.Resolved.Platforms) != 1 {
+		t.Fatalf("resolved %+v", c.Resolved)
+	}
+	pc := c.Resolved.Platforms[0]
+	if pc.Environment != DefaultEnvironment || pc.Platform != "linux-64" || pc.Status != PlatformBoth {
+		t.Errorf("%s on %s is %q, want both", pc.Environment, pc.Platform, pc.Status)
+	}
+	if len(pc.Added) != 2 || len(pc.Removed) != 0 || len(pc.Changed) != 0 || pc.DownloadSizeChange != 140 {
+		t.Errorf("added %d, removed %d, changed %d, size %d; want 2 added and 140 bytes", len(pc.Added), len(pc.Removed), len(pc.Changed), pc.DownloadSizeChange)
+	}
+
+	c = mustCompare(t, Side{m, full}, Side{m, emptyLock})
+	pc = c.Resolved.Platforms[0]
+	if len(c.Resolved.Platforms) != 1 || pc.Status != PlatformBoth || len(pc.Removed) != 2 || len(pc.Added) != 0 || pc.DownloadSizeChange != -140 {
+		t.Errorf("the other way round: %+v", c.Resolved.Platforms)
+	}
+
+	// A platform a lock does not name at all is still only in the other.
+	other := strings.ReplaceAll(emptyLock, "- name: linux-64\n  virtual-packages:\n  - __unix=0=0\n", "")
+	c = mustCompare(t, Side{m, other}, Side{m, full})
+	if len(c.Resolved.Platforms) != 1 || c.Resolved.Platforms[0].Status != PlatformAdded {
+		t.Errorf("a platform the base lock does not name: %+v", c.Resolved.Platforms)
+	}
+
+	// Two empty locks differ in nothing.
+	if c = mustCompare(t, Side{m, emptyLock}, Side{m, emptyLock}); len(c.Resolved.Platforms) != 0 {
+		t.Errorf("two empty locks: %+v", c.Resolved.Platforms)
+	}
+}
+
 func TestCompareUnreadableLock(t *testing.T) {
 	good := readCompareSide(t, "base")
 	next := readCompareSide(t, "to")

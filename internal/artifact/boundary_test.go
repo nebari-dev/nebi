@@ -50,3 +50,29 @@ func forbiddenDeps(deps []string, self string, forbidden []string) []string {
 	}
 	return bad
 }
+
+// TestOpensNoFile keeps the package pure
+// (https://github.com/nebari-dev/nebi/issues/741): it works on the content
+// it is given and opens no file. The packages that open files (os, io/fs,
+// path/filepath, embed) may not be imported by its own code; the standard
+// library reaches os through fmt, so the dependency list cannot say this.
+func TestOpensNoFile(t *testing.T) {
+	gobin, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("needs the go tool")
+	}
+	out, err := exec.Command(gobin, "list", "-f", `{{join .Imports "\n"}}`, ".").Output()
+	if err != nil {
+		t.Fatalf("go list: %v", err)
+	}
+	imports := strings.Fields(string(out))
+	if len(imports) == 0 {
+		t.Fatal("go list named no import")
+	}
+	for _, imp := range imports {
+		switch imp {
+		case "os", "io/fs", "io/ioutil", "path/filepath", "embed", "os/exec", "syscall":
+			t.Errorf("internal/artifact imports %s", imp)
+		}
+	}
+}

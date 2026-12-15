@@ -49,6 +49,7 @@ import { CompareAction } from './slots/compare/CompareAction';
 import { PublishAction } from './slots/publish/PublishAction';
 import { PublishedBadge } from './slots/publish/PublishedBadge';
 import { PublishedTo } from './slots/publish/PublishedTo';
+import { PublishResults } from './slots/publish/PublishResults';
 import { PushAction } from './slots/sync/PushAction';
 import { type PageInstall, useProjectPageState } from './store';
 import { UninstallDialog } from './UninstallDialog';
@@ -172,6 +173,7 @@ export function VersionDetail({
             />
           )}
         </div>
+        <PublishResults projectId={projectId} versionId={version.id} />
         {installing ? (
           <InstallProgress jobId={ours?.jobId} stage={installJob.data?.stage} />
         ) : null}

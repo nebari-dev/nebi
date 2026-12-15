@@ -52,13 +52,13 @@ describe('the project page', () => {
     expect(
       within(actions).getByRole('link', { name: 'Create new version' }),
     ).toHaveAttribute('href', `/projects/p-1/versions/new?from=${v3.id}`);
-    // Pushing, comparing and publishing are other parts': disabled here.
+    // Pushing and comparing are other parts': disabled here.
     expect(
       within(actions).getByRole('button', { name: 'Push to server' }),
     ).toBeDisabled();
     expect(
       within(actions).getByRole('button', { name: 'Publish' }),
-    ).toBeDisabled();
+    ).toBeEnabled();
     // A version this machine made reads "You"; one from elsewhere its author.
     const rows = within(rail()).getAllByRole('link');
     expect(rows).toHaveLength(3);

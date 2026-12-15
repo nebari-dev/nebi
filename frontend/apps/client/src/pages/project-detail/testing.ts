@@ -3,6 +3,7 @@
 // import this file.
 import { HttpResponse, http, type RequestHandler } from 'msw';
 import type { ProjectDetail, Version } from '@/api/types';
+import type { Publication } from '@/features/publish/plan';
 import { api } from '@/test/render';
 import type { PageVersion } from './model';
 import { useProjectPageState } from './store';
@@ -121,10 +122,17 @@ ipykernel = "*"
 
 /** The handlers of the project, its versions, and each version's data. */
 export function projectHandlers(
-  overrides: { project?: Partial<ProjectDetail>; versions?: Version[] } = {},
+  overrides: {
+    project?: Partial<ProjectDetail>;
+    versions?: Version[];
+    publications?: Publication[];
+  } = {},
 ): RequestHandler[] {
   const versions = overrides.versions ?? [v3, v2, v1];
   return [
+    http.get(api('/projects/p-1/publications'), () =>
+      HttpResponse.json({ publications: overrides.publications ?? [] }),
+    ),
     http.get(api('/projects/p-1'), () =>
       HttpResponse.json({ ...project, ...overrides.project }),
     ),

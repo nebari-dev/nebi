@@ -1,5 +1,6 @@
-// The placeholders of the slots the other parts fill: each shows the
-// prototype's control disabled where the prototype shows it, or nothing.
+// The slots the other parts fill: a placeholder shows the prototype's
+// control disabled where the prototype shows it, or nothing; a filled slot
+// shows its part's control in the place the page gives it.
 import { screen, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -19,6 +20,57 @@ async function open(handlers: Parameters<typeof renderApp>[1]) {
 }
 
 describe('the slots', () => {
+  it('shows where a version is published, in its row and its details', async () => {
+    const { details } = await open(
+      projectHandlers({
+        publications: [
+          {
+            id: 'pub-1',
+            version_id: v3.id,
+            registry_id: 'r-ghcr',
+            host: 'ghcr.io',
+            repository: 'example-org/project_1',
+            tag: 'stable',
+            status: 'published',
+          },
+        ],
+      }),
+    );
+    expect(await within(details).findByText('Published')).toBeInTheDocument();
+    expect(details).toHaveTextContent(
+      'Published to ghcr.io/example-org/project_1:stable',
+    );
+    const rows = within(
+      screen.getByRole('navigation', { name: 'Version history' }),
+    ).getAllByRole('link');
+    expect(within(rows[0]).getByText('Published')).toBeInTheDocument();
+    expect(within(rows[1]).queryByText('Published')).not.toBeInTheDocument();
+  });
+
+  it('says under the toolbar that a publish failed', async () => {
+    const { details } = await open(
+      projectHandlers({
+        publications: [
+          {
+            id: 'pub-1',
+            version_id: v3.id,
+            registry_id: 'r-ghcr',
+            host: 'ghcr.io',
+            repository: 'example-org/project_1',
+            tag: 'stable',
+            status: 'failed',
+            error_code: 'registry_unreachable',
+          },
+        ],
+      }),
+    );
+    const alert = await within(details).findByRole('alert');
+    expect(alert).toHaveTextContent('ghcr.io');
+    expect(
+      within(alert).getByRole('button', { name: /Try again/ }),
+    ).toBeInTheDocument();
+  });
+
   it('explains a disabled Share on a project with no server link', async () => {
     const { user } = await open(projectHandlers());
     const share = screen.getByRole('button', { name: 'Share' });

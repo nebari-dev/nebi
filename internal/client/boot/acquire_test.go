@@ -13,6 +13,7 @@ import (
 
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
+	"github.com/nebari-dev/nebi/internal/client/setup"
 )
 
 // holdLock takes the owner lock on dir in this process, as another owner,
@@ -154,7 +155,7 @@ func TestStartFindsPixiAfterLock(t *testing.T) {
 	lookups := 0
 	findPixi = func() (string, error) {
 		lookups++
-		return "", ErrPixiNotFound
+		return "", setup.ErrPixiNotFound
 	}
 
 	dir := t.TempDir()
@@ -174,7 +175,7 @@ func TestStartFindsPixiAfterLock(t *testing.T) {
 	opts = testOptions(t, jobs.OwnerWeb, dir)
 	opts.PixiPath = ""
 	opts.Status = io.Discard
-	if _, err := Start(context.Background(), opts); !errors.Is(err, ErrPixiNotFound) {
+	if _, err := Start(context.Background(), opts); !errors.Is(err, setup.ErrPixiNotFound) {
 		t.Fatalf("Start without pixi = %v, want ErrPixiNotFound", err)
 	}
 	if lookups != 1 {

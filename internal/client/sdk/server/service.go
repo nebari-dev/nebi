@@ -191,7 +191,7 @@ type PublishedRef struct {
 // DefaultHTTPTimeout is the limit on a whole request, the reading of its
 // response included, of the HTTP client a Service uses when
 // Options.HTTPClient is nil. It is generous, for the bodies of several
-// MiB later parts send and read over slow links: a request that runs out
+// MiB a push sends and a pull reads over slow links: a request that runs out
 // of time counts as an unreachable server. A server that does not start
 // to answer is caught sooner, by defaultResponseHeaderTimeout.
 const DefaultHTTPTimeout = 15 * time.Minute

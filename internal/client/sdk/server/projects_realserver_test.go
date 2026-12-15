@@ -14,15 +14,12 @@ import (
 
 // The tests in this file read the server project list of the real
 // reworked server, in-process, on each database driver of coretest, as
-// push_realserver_test.go does. While the server answers listProjects or
-// getProject with 501 not_implemented, each test skips at the first such
-// answer; any other failure fails it.
+// push_realserver_test.go does.
 
-// realListRefresh refreshes the list, skipping the test on a 501.
+// realListRefresh refreshes the list, failing the test on an error.
 func realListRefresh(t *testing.T, h *harness) *ServerProjectList {
 	t.Helper()
 	l, err := h.svc.RefreshServerProjects(ctxT(t))
-	skipIfNotBuilt(t, err, "listProjects")
 	if err != nil {
 		t.Fatalf("RefreshServerProjects: %v", err)
 	}
@@ -103,7 +100,6 @@ func TestRealServerProjectList(t *testing.T) {
 		}
 
 		one, err := h.svc.GetServerProject(ctxT(t), beta.ID.String())
-		skipIfNotBuilt(t, err, "getProject")
 		if err != nil || one.Name != "beta" || one.Role != RoleView {
 			t.Fatalf("GetServerProject(beta) = %+v, %v", one, err)
 		}
@@ -183,7 +179,6 @@ func TestRealServerProjectListDummyAdmin(t *testing.T) {
 			t.Fatalf("list %+v", l.Projects)
 		}
 		one, err := h.svc.GetServerProject(ctxT(t), l.Projects[0].ID)
-		skipIfNotBuilt(t, err, "getProject")
 		if err != nil || one.Name != "theirs" || one.Role != RoleOwner {
 			t.Fatalf("GetServerProject = %+v, %v", one, err)
 		}

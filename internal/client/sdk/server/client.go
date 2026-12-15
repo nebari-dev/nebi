@@ -23,8 +23,8 @@ import (
 
 const (
 	// defaultMaxResponseBytes caps the body of a response from a server.
-	// The largest a later part reads is a version with its pixi.toml and
-	// pixi.lock, which a server caps at 1 MiB and 16 MiB.
+	// The largest it reads is a version with its pixi.toml and pixi.lock,
+	// which a server caps at 1 MiB and 16 MiB.
 	defaultMaxResponseBytes = 64 << 20
 	// refreshMargin is how long before its expiry a signed-in connection's
 	// access token is refreshed.

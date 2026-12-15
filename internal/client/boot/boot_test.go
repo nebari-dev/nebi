@@ -25,6 +25,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/server"
+	"github.com/nebari-dev/nebi/internal/client/setup"
 	"github.com/nebari-dev/nebi/internal/datadir"
 	"github.com/zalando/go-keyring"
 )
@@ -370,7 +371,7 @@ func TestUsesClientDatabaseOnly(t *testing.T) {
 func TestEnvironment(t *testing.T) {
 	data, projects := t.TempDir(), t.TempDir()
 	t.Setenv("NEBI_DATA_DIR", data)
-	t.Setenv(EnvProjectsDir, projects)
+	t.Setenv(setup.EnvProjectsDir, projects)
 	if got, err := DataDir(); err != nil || got != data {
 		t.Fatalf("DataDir() = %q, %v; want %s", got, err, data)
 	}
@@ -392,7 +393,7 @@ func TestEnvironment(t *testing.T) {
 	}
 
 	t.Setenv("NEBI_DATA_DIR", "")
-	t.Setenv(EnvProjectsDir, "")
+	t.Setenv(setup.EnvProjectsDir, "")
 	// The default is datadir.Default, which the CLI uses too, so the apps
 	// and the CLI share the database.
 	cliDir, err := datadir.Default()

@@ -32,8 +32,6 @@ var (
 	port           int
 	basePath       string
 	allowedOrigins []string
-	// host is the removed --host flag, kept hidden to explain its removal.
-	host string
 )
 
 var rootCmd = &cobra.Command{
@@ -90,8 +88,6 @@ func init() {
 		"Serve the UI and the API under this path only, such as /user/alice/nebi (behind a reverse proxy)")
 	rootCmd.Flags().StringArrayVar(&allowedOrigins, "allowed-origin", nil,
 		"An origin whose pages may frame the UI and call the API through a reverse proxy, such as https://hub.example.com; repeat for more")
-	rootCmd.Flags().StringVar(&host, "host", "", "Removed: nebi-web listens on 127.0.0.1 only")
-	_ = rootCmd.Flags().MarkHidden("host")
 	rootCmd.AddCommand(versionCmd)
 }
 
@@ -126,9 +122,6 @@ func embedding(cmd *cobra.Command) (server.Embedding, error) {
 }
 
 func run(cmd *cobra.Command, _ []string) error {
-	if cmd.Flags().Changed("host") {
-		return fmt.Errorf("--host was removed: nebi-web listens on 127.0.0.1 only, behind a session token")
-	}
 	if port < 1 || port > 65535 {
 		return fmt.Errorf("--port %d is not a port number", port)
 	}

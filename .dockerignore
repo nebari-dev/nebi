@@ -5,7 +5,8 @@
 # Build artifacts
 bin/
 tmp/
-internal/frontend/dist/
+internal/frontend/clientapp/dist/
+internal/frontend/serverapp/dist/
 output/
 **/node_modules/
 

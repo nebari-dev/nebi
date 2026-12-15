@@ -197,15 +197,6 @@ func Version(v *local.ProjectVersionSummary) api.Version {
 	}
 }
 
-// VersionList returns list as the body of GET /projects/{id}/versions.
-func VersionList(list []local.ProjectVersionSummary) api.VersionList {
-	out := api.VersionList{Versions: make([]api.Version, len(list))}
-	for i := range list {
-		out.Versions[i] = Version(&list[i])
-	}
-	return out
-}
-
 // CreatedVersion returns res, what CreateVersion or CreateResolvedVersion
 // returned, as the API's body. get reads a recorded version as GetVersion
 // does, with its tags, so the body shows the version as the list will;

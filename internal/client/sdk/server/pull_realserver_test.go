@@ -15,15 +15,12 @@ import (
 
 // The tests in this file pull from the real reworked server, in-process,
 // as push_realserver_test.go pushes to it: on each database driver, with
-// two machines where a flow needs a teammate, skipping at the first 501
-// not_implemented of a handler that is not built yet.
+// two machines where a flow needs a teammate.
 
-// realPull pulls as pullNow does, skipping the test on a 501.
+// realPull pulls as pullNow does, without a log.
 func (h *linkHarness) realPull(t *testing.T, req PullRequest) error {
 	t.Helper()
-	err := h.pullNow(req, nil)
-	skipIfNotBuilt(t, err, "a pull (listVersions, getVersion, listTags, listPublications)")
-	return err
+	return h.pullNow(req, nil)
 }
 
 // share gives the user called username the role on the server project.

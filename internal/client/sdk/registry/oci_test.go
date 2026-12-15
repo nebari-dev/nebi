@@ -13,7 +13,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -1488,16 +1487,6 @@ func testArtifactFormat(t *testing.T, reg *testRegistry) {
 			t.Errorf("object = %+v, stored digest %s", obj, id)
 		}
 	})
-}
-
-func writeFile(t *testing.T, path string, data []byte) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, data, 0o644); err != nil {
-		t.Fatal(err)
-	}
 }
 
 // A host that redirects GET /v2/ to another path is not answering as an OCI

@@ -95,9 +95,9 @@ const (
 	StateUnknown = "unknown"
 )
 
-// States of a tag relative to the server (TagSync.State).
+// States of a tag relative to the server (TagSync.State), other than
+// in_sync.
 const (
-	TagInSync          = "in_sync"
 	TagChangedHere     = "changed_here"
 	TagChangedOnServer = "changed_on_server"
 	TagConflict        = "conflict"

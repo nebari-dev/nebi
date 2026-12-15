@@ -41,8 +41,9 @@ import (
 //
 // Tests change the server directly through its methods (a teammate's push
 // is commit, a tag change setTag), or through the stub, as the client
-// does. Later parts (push, pull, rebase) use the write operations as they
-// are, and can add to refuse what else they need to see refused.
+// does. The push, pull and rebase tests use the write operations as they
+// are, and make it refuse what else they need to see refused with
+// setRefuse.
 type fakeServer struct {
 	mu       sync.Mutex
 	projects map[string]*fakeProject

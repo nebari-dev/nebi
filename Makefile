@@ -1,4 +1,4 @@
-.PHONY: help build build-frontend prepare-frontend-embed build-cli build-server build-web build-backend run swagger swagger-go swagger-ts test clean install-tools dev dev-server build-docker-pixi build-docker test-pixi build-all build-platforms build-desktop
+.PHONY: help build build-frontend prepare-frontend-embed build-cli build-server build-web build-backend run swagger swagger-go swagger-ts test clean install-tools dev dev-server build-docker-pixi build-docker test-pixi build-all build-platforms build-desktop tidy fmt vet lint
 
 # Variables
 include .github/tool-versions.env

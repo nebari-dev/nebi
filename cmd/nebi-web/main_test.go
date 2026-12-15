@@ -288,17 +288,6 @@ func TestServesAndStopsOnSignal(t *testing.T) {
 	}
 }
 
-func TestHostFlagRemoved(t *testing.T) {
-	dir := t.TempDir()
-	web := runWeb(t, dir, "--host", "0.0.0.0")
-	if code := web.wait(); code != 1 || !strings.Contains(web.err.String(), "--host was removed") {
-		t.Fatalf("nebi-web --host exited with %d: %s", code, web.err.String())
-	}
-	if _, err := os.Stat(filepath.Join(dir, jobs.OwnerLockFile)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("nebi-web --host touched the data directory: %v", err)
-	}
-}
-
 func TestPortInUse(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

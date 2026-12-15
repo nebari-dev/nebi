@@ -104,12 +104,16 @@ type requirementKey struct {
 
 var pypiNameSeparators = regexp.MustCompile(`[-_.]+`)
 
-func (r Requirement) key() requirementKey {
-	name := strings.ToLower(r.Name)
-	if r.Kind == KindPyPI {
+func (r Requirement) key() requirementKey { return packageKey(r.Kind, r.Name) }
+
+// packageKey is the requirementKey of a package of the given kind and name,
+// requested or resolved.
+func packageKey(kind PackageKind, name string) requirementKey {
+	name = strings.ToLower(name)
+	if kind == KindPyPI {
 		name = pypiNameSeparators.ReplaceAllString(name, "-")
 	}
-	return requirementKey{kind: r.Kind, name: name}
+	return requirementKey{kind: kind, name: name}
 }
 
 // readChannels returns the workspace channels. A channel list or an entry

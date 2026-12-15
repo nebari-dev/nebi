@@ -67,8 +67,9 @@ func (e jobEnv) wait(t *testing.T, id uuid.UUID) jobs.Job {
 func (e jobEnv) createProject(t *testing.T, name string) *local.Project {
 	t.Helper()
 	p, j, err := e.opts.Service.CreateProject(context.Background(), local.CreateProjectRequest{
-		Name: name,
-		Spec: &artifact.Spec{Platforms: []string{"linux-64"}, Channels: []string{"conda-forge"}},
+		Description: "First version",
+		Name:        name,
+		Spec:        &artifact.Spec{Platforms: []string{"linux-64"}, Channels: []string{"conda-forge"}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -256,8 +257,9 @@ func TestGetJob(t *testing.T) {
 func TestGetJobCarriesTheVersionID(t *testing.T) {
 	e := newJobEnv(t)
 	p, created, err := e.opts.Service.CreateProject(context.Background(), local.CreateProjectRequest{
-		Name: "versioned",
-		Spec: &artifact.Spec{Platforms: []string{"linux-64"}, Channels: []string{"conda-forge"}},
+		Description: "First version",
+		Name:        "versioned",
+		Spec:        &artifact.Spec{Platforms: []string{"linux-64"}, Channels: []string{"conda-forge"}},
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -253,7 +253,7 @@ func (m *spMachine) wait(j *jobs.Job) {
 func (m *spMachine) createProject(name, python string, tags ...string) *local.Project {
 	m.t.Helper()
 
-	p, j, err := m.local.CreateProject(m.t.Context(), local.CreateProjectRequest{Name: name, Manifest: spManifest(name, python), Tags: tags})
+	p, j, err := m.local.CreateProject(m.t.Context(), local.CreateProjectRequest{Description: "First version", Name: name, Manifest: spManifest(name, python), Tags: tags})
 	if err != nil {
 		m.t.Fatal(err)
 	}

@@ -43,6 +43,8 @@ type CreateVersionRequest struct {
 	Spec     *artifact.Spec
 	Manifest *string
 
+	// Description is required: an empty or blank one is refused with a
+	// *FieldError for "description". It is stored trimmed.
 	Description string
 	Tags        []string
 	// Install installs the new version once it is recorded, with the
@@ -113,7 +115,8 @@ type CreateVersionResult struct {
 // ErrInvalidTag, and one already on another version ErrTagExists.
 //
 // Besides the errors in #661's table, CreateVersion returns
-// ErrInvalidRequest when FromVersionID is not set, ErrWorkingCopyModified
+// ErrInvalidRequest when FromVersionID is not set, a *FieldError (which
+// matches ErrInvalidRequest) for a Description that is empty or blank, ErrWorkingCopyModified
 // (#682) as above, and ErrWorkingCopyMissing when Install is asked for and
 // the project directory is gone. While the project's import has not ended
 // it refuses with a *BusyError, whichever way the version would be made
@@ -137,6 +140,9 @@ func (s *Service) CreateVersion(ctx context.Context, req CreateVersionRequest) (
 		return nil, fmt.Errorf("%w: the version to create from is required", ErrInvalidRequest)
 	}
 	// Before a solve, which would record nothing in the end.
+	if req.Description, err = newVersionDescription(req.Description); err != nil {
+		return nil, err
+	}
 	if err := checkVersionText(s.author, req.Description); err != nil {
 		return nil, err
 	}
@@ -774,6 +780,9 @@ func writeFileAtomic(path, content string) error {
 // takes both files, as they are in the project directory, instead of
 // solving the lock from the pixi.toml.
 //
+// The description is required: an empty or blank one is refused with a
+// *FieldError for "description", which matches ErrInvalidRequest.
+//
 // It returns ErrWorkingCopyMissing when pixi.toml is gone, and ErrLockStale
 // when pixi.lock is missing or does not satisfy pixi.toml
 // (PixiRunner.CheckLock, which changes neither file, reports a
@@ -806,6 +815,12 @@ func (s *Service) CreateResolvedVersion(ctx context.Context, projectID uuid.UUID
 	}
 	tags, err = checkTags(tags)
 	if err != nil {
+		return nil, err
+	}
+	if description, err = newVersionDescription(description); err != nil {
+		return nil, err
+	}
+	if err := checkVersionText(s.author, description); err != nil {
 		return nil, err
 	}
 	if err := s.checkIdle(ctx, p.ID); err != nil {

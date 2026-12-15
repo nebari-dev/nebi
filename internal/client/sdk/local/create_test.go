@@ -20,7 +20,7 @@ import (
 func TestCreateFromSpec(t *testing.T) {
 	h := newHarness(t)
 	req := specRequest("my-analysis")
-	req.Description = "Q3 sales analysis"
+	req.Description = "  Q3 sales analysis\n"
 	req.Tags = []string{"stable", " stable ", "", "q3"}
 
 	p, job, err := h.svc.CreateProject(context.Background(), req)
@@ -40,8 +40,9 @@ func TestCreateFromSpec(t *testing.T) {
 	if err != nil {
 		t.Fatalf("written pixi.toml does not parse: %v\n%s", err, manifest)
 	}
-	if parsed.Name != "my-analysis" || parsed.Description != "Q3 sales analysis" {
-		t.Fatalf("[workspace] name/description not written: %+v", parsed)
+	// The description is the first version's, not the workspace's.
+	if parsed.Name != "my-analysis" || parsed.Description != "" {
+		t.Fatalf("[workspace] name not written, or a description written: %+v", parsed)
 	}
 	if !strings.Contains(manifest, `numpy = ">=1.26"`) || !strings.Contains(manifest, `platforms = ["linux-64", "osx-arm64"]`) {
 		t.Fatalf("spec not rendered:\n%s", manifest)
@@ -67,8 +68,8 @@ func TestCreateFromSpec(t *testing.T) {
 	if tags := h.versions.tagsOf(t, p.ID); len(tags) != 2 || tags["stable"] != v.ID || tags["q3"] != v.ID {
 		t.Fatalf("tags = %v; want stable and q3 on version 1", tags)
 	}
-	if v.Author != "tester" || v.Description != "" {
-		t.Fatalf("version 1 author/description = %q/%q; want the service author and no description", v.Author, v.Description)
+	if v.Author != "tester" || v.Description != "Q3 sales analysis" {
+		t.Fatalf("version 1 author/description = %q/%q; want the service author and the description, trimmed", v.Author, v.Description)
 	}
 	if v.Manifest != manifest || v.Lock != fakeLockFor(manifest) {
 		t.Fatal("version 1 must hold the pixi.toml and pixi.lock contents")
@@ -101,13 +102,15 @@ platforms = ["linux-64"]
 python = "3.12.*"
 `
 	p, job := h.mustCreate(CreateProjectRequest{Name: "raw-env", Manifest: raw, Description: "from a paste"})
+	if v := h.versions.nth(t, p.ID, 1); v.Description != "from a paste" {
+		t.Fatalf("version 1 description = %q, want the request's", v.Description)
+	}
 	if job.Status != jobs.StatusCompleted {
 		t.Fatalf("job: %+v", job)
 	}
 	want := `# keep this comment
 [workspace]
 name = "raw-env"
-description = "from a paste"
 channels = ["conda-forge"]
 platforms = ["linux-64"]
 
@@ -115,7 +118,7 @@ platforms = ["linux-64"]
 python = "3.12.*"
 `
 	if got := readFile(t, filepath.Join(p.Path, artifact.ManifestFile)); got != want {
-		t.Fatalf("manifest must be written as given with only name/description set\n--- got ---\n%s\n--- want ---\n%s", got, want)
+		t.Fatalf("manifest must be written as given with only the name set\n--- got ---\n%s\n--- want ---\n%s", got, want)
 	}
 	if n := len(h.versions.versionsOf(t, p.ID)); n != 1 {
 		t.Fatalf("want 1 version, got %d", n)
@@ -134,7 +137,7 @@ func TestCreateLeavesPlatformsAndChannelsToPixi(t *testing.T) {
 			"[feature.py.dependencies]\npython = \"*\"\n\n[feature.py]\nchannels = [\"conda-forge\"]\n\n" +
 			"[environments]\npy = [\"py\"]\n",
 	} {
-		p, job := h.mustCreate(CreateProjectRequest{Name: name, Manifest: raw})
+		p, job := h.mustCreate(CreateProjectRequest{Description: "First version", Name: name, Manifest: raw})
 		if job.Status != jobs.StatusCompleted {
 			t.Fatalf("%s: job: %+v", name, job)
 		}
@@ -241,20 +244,20 @@ func TestCreateValidation(t *testing.T) {
 		req  CreateProjectRequest
 		want error
 	}{
-		{"invalid name", CreateProjectRequest{Name: "Bad Name", Spec: spec}, ErrInvalidName},
-		{"empty name", CreateProjectRequest{Name: "", Spec: spec}, ErrInvalidName},
-		{"both spec and manifest", CreateProjectRequest{Name: "x", Spec: spec, Manifest: "[workspace]\nplatforms=[\"linux-64\"]\n"}, ErrInvalidManifest},
-		{"neither spec nor manifest", CreateProjectRequest{Name: "x"}, ErrInvalidManifest},
-		{"blank manifest", CreateProjectRequest{Name: "x", Manifest: "  \n"}, ErrInvalidManifest},
-		{"spec without platform", CreateProjectRequest{Name: "x", Spec: noPlatform}, ErrNoPlatform},
-		{"spec with blank platform", CreateProjectRequest{Name: "x", Spec: &artifact.Spec{Platforms: []string{" "}}}, ErrNoPlatform},
-		{"manifest without platform", CreateProjectRequest{Name: "x", Manifest: "[workspace]\nchannels = [\"conda-forge\"]\n"}, ErrNoPlatform},
-		{"manifest does not parse", CreateProjectRequest{Name: "x", Manifest: "[workspace\nname="}, ErrInvalidManifest},
-		{"manifest without workspace", CreateProjectRequest{Name: "x", Manifest: "[dependencies]\nnumpy = \"*\"\n"}, ErrInvalidManifest},
-		{"bad package in spec", CreateProjectRequest{Name: "x", Spec: &artifact.Spec{Platforms: []string{"linux-64"}, Channels: []string{"conda-forge"}, Packages: []artifact.Package{{Name: "bad name"}}}}, ErrInvalidManifest},
-		{"spec without channel", CreateProjectRequest{Name: "x", Spec: &artifact.Spec{Platforms: []string{"linux-64"}}}, ErrInvalidManifest},
-		{"spec with operator twice", CreateProjectRequest{Name: "x", Spec: &artifact.Spec{Platforms: []string{"linux-64"}, Channels: []string{"conda-forge"}, Packages: []artifact.Package{{Name: "numpy", Operator: ">=", Constraint: ">=1"}}}}, ErrInvalidManifest},
-		{"manifest with duplicate platform", CreateProjectRequest{Name: "x", Manifest: "[workspace]\nchannels = [\"conda-forge\"]\nplatforms = [\"linux-64\", \"linux-64\"]\n"}, ErrInvalidManifest},
+		{"invalid name", CreateProjectRequest{Description: "First version", Name: "Bad Name", Spec: spec}, ErrInvalidName},
+		{"empty name", CreateProjectRequest{Description: "First version", Name: "", Spec: spec}, ErrInvalidName},
+		{"both spec and manifest", CreateProjectRequest{Description: "First version", Name: "x", Spec: spec, Manifest: "[workspace]\nplatforms=[\"linux-64\"]\n"}, ErrInvalidManifest},
+		{"neither spec nor manifest", CreateProjectRequest{Description: "First version", Name: "x"}, ErrInvalidManifest},
+		{"blank manifest", CreateProjectRequest{Description: "First version", Name: "x", Manifest: "  \n"}, ErrInvalidManifest},
+		{"spec without platform", CreateProjectRequest{Description: "First version", Name: "x", Spec: noPlatform}, ErrNoPlatform},
+		{"spec with blank platform", CreateProjectRequest{Description: "First version", Name: "x", Spec: &artifact.Spec{Platforms: []string{" "}}}, ErrNoPlatform},
+		{"manifest without platform", CreateProjectRequest{Description: "First version", Name: "x", Manifest: "[workspace]\nchannels = [\"conda-forge\"]\n"}, ErrNoPlatform},
+		{"manifest does not parse", CreateProjectRequest{Description: "First version", Name: "x", Manifest: "[workspace\nname="}, ErrInvalidManifest},
+		{"manifest without workspace", CreateProjectRequest{Description: "First version", Name: "x", Manifest: "[dependencies]\nnumpy = \"*\"\n"}, ErrInvalidManifest},
+		{"bad package in spec", CreateProjectRequest{Description: "First version", Name: "x", Spec: &artifact.Spec{Platforms: []string{"linux-64"}, Channels: []string{"conda-forge"}, Packages: []artifact.Package{{Name: "bad name"}}}}, ErrInvalidManifest},
+		{"spec without channel", CreateProjectRequest{Description: "First version", Name: "x", Spec: &artifact.Spec{Platforms: []string{"linux-64"}}}, ErrInvalidManifest},
+		{"spec with operator twice", CreateProjectRequest{Description: "First version", Name: "x", Spec: &artifact.Spec{Platforms: []string{"linux-64"}, Channels: []string{"conda-forge"}, Packages: []artifact.Package{{Name: "numpy", Operator: ">=", Constraint: ">=1"}}}}, ErrInvalidManifest},
+		{"manifest with duplicate platform", CreateProjectRequest{Description: "First version", Name: "x", Manifest: "[workspace]\nchannels = [\"conda-forge\"]\nplatforms = [\"linux-64\", \"linux-64\"]\n"}, ErrInvalidManifest},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

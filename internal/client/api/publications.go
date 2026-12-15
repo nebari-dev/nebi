@@ -10,7 +10,9 @@ const (
 	CodeAmbiguousVersion = "ambiguous_version"
 	// CodeInvalidRequest: the version ref is malformed, such as a prefix of
 	// fewer than four characters, or a required field of the request is
-	// missing, such as from_version_id or version_id.
+	// missing, such as from_version_id or version_id. When the refusal is
+	// about one field that a form shows, such as the description of a new
+	// version, details carry field, its name in the request.
 	CodeInvalidRequest = "invalid_request"
 	// CodeInvalidTarget: a publish names no target, one registry twice, or
 	// one reference twice. Details carry target, the index of the target,

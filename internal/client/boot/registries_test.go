@@ -104,7 +104,7 @@ func TestProjectDeleteRemovesPublications(t *testing.T) {
 
 	var created api.CreatedProject
 	if code := callAPI(t, inst, http.MethodPost, "/projects",
-		`{"name": "demo", "spec": {"platforms": ["linux-64"], "channels": ["conda-forge"], "packages": []}}`, &created); code != http.StatusAccepted {
+		`{"name": "demo", "description": "First version", "spec": {"platforms": ["linux-64"], "channels": ["conda-forge"], "packages": []}}`, &created); code != http.StatusAccepted {
 		t.Fatalf("POST /projects = %d %+v", code, created)
 	}
 	if _, err := inst.runner.Wait(context.Background(), uuid.MustParse(created.Job.ID)); err != nil {

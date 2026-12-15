@@ -15,7 +15,7 @@ Nebi lets you version your software environments the same way git versions your 
 `nebi project create` writes a `pixi.toml`, solves it with Pixi and records the result as the project's first version, here tagged `v1.0`:
 
 ```bash
-nebi project create my-project --platform linux-64 --channel conda-forge --package python --package numpy --tag v1.0
+nebi project create my-project -d "Python and numpy" --platform linux-64 --channel conda-forge --package python --package numpy --tag v1.0
 ```
 
 The project directory is `~/nebi-projects/my-project`. It holds two files:

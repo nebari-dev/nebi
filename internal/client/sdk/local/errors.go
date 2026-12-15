@@ -174,6 +174,23 @@ func (e *BusyError) Error() string {
 // Unwrap makes errors.Is(err, ErrProjectBusy) true.
 func (e *BusyError) Unwrap() error { return ErrProjectBusy }
 
+// FieldError is an ErrInvalidRequest about one field of a request, such as
+// a new version with no description. It matches ErrInvalidRequest with
+// errors.Is, and names the field so a client can show the refusal there.
+type FieldError struct {
+	// Field is the field's name in the client API, such as "description".
+	Field string
+	// Reason says what is wrong with it.
+	Reason string
+}
+
+func (e *FieldError) Error() string {
+	return fmt.Sprintf("%v: %s", ErrInvalidRequest, e.Reason)
+}
+
+// Unwrap makes errors.Is(err, ErrInvalidRequest) true.
+func (e *FieldError) Unwrap() error { return ErrInvalidRequest }
+
 // WorkingCopyModifiedError is the ErrWorkingCopyModified of a check before
 // pixi.toml and pixi.lock in a project directory are replaced, as an
 // install does. It matches ErrWorkingCopyModified with errors.Is, and names

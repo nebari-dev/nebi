@@ -197,7 +197,7 @@ func TestVersion(t *testing.T) {
 func TestCreateAndList(t *testing.T) {
 	setupEnv(t)
 
-	mustNebi(t, "project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge", "--package", "python")
+	mustNebi(t, "project", "create", "demo", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge", "--package", "python")
 
 	res := mustNebi(t, "project", "list")
 	if !strings.Contains(res.stdout, "demo") {
@@ -245,7 +245,7 @@ func TestExitCodes(t *testing.T) {
 	app := startApp(t)
 	c := appClient(t, app)
 
-	cmd, stdout, stderr := start(t, "project", "create", "slow", "--platform", "linux-64", "--channel", "conda-forge")
+	cmd, stdout, stderr := start(t, "project", "create", "slow", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge")
 
 	jobID := waitForJob(t, c, "slow", stderr)
 
@@ -309,7 +309,7 @@ func TestOldDataUntouched(t *testing.T) {
 
 	commands := [][]string{
 		{"version"},
-		{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"},
+		{"project", "create", "demo", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge"},
 		{"project", "list"},
 		{"project", "show", "demo"},
 		{"project", "version", "list", "demo"},
@@ -376,8 +376,9 @@ func TestSameProjects(t *testing.T) {
 	c := appClient(t, app)
 
 	created, err := c.CreateProject(t.Context(), api.CreateProjectRequest{
-		Name: "from-app",
-		Spec: &api.ProjectSpec{Platforms: []string{"linux-64"}, Channels: []string{"conda-forge"}},
+		Name:        "from-app",
+		Description: "First version",
+		Spec:        &api.ProjectSpec{Platforms: []string{"linux-64"}, Channels: []string{"conda-forge"}},
 	})
 	if err != nil {
 		t.Fatalf("creating a project in the app: %v", err)

@@ -40,7 +40,10 @@ type CreateProjectRequest struct {
 	Spec     *artifact.Spec
 	Manifest string
 
-	// Description is written to [workspace].description in pixi.toml.
+	// Description is the first version's description. It is required: an
+	// empty or blank one is refused with a *FieldError for "description".
+	// It is not written to pixi.toml; a [workspace].description in
+	// Manifest is kept as it is.
 	Description string
 	// Tags are applied to the first version when it is recorded. They are
 	// checked before anything is created: an invalid or reserved tag
@@ -59,7 +62,8 @@ type CreateProjectRequest struct {
 // and that job.
 //
 // The job solves the lock file, records the first version (origin
-// "created", no base, req.Tags) and reports its ID as the job's
+// "created", no base, req.Description and req.Tags) and reports its ID as
+// the job's
 // VersionID. With req.Install it then installs the environment and sets
 // InstalledVersionID.
 // When the job fails the project is kept, with pixi.toml as written, so the
@@ -71,6 +75,13 @@ func (s *Service) CreateProject(ctx context.Context, req CreateProjectRequest) (
 
 	// 1. Validate the request before touching anything.
 	if err := s.ValidateProjectName(ctx, req.Name, nil); err != nil {
+		return nil, nil, err
+	}
+	description, err := newVersionDescription(req.Description)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := checkVersionText(s.author, description); err != nil {
 		return nil, nil, err
 	}
 	tags, err := checkTags(req.Tags)
@@ -131,7 +142,7 @@ func (s *Service) CreateProject(ctx context.Context, req CreateProjectRequest) (
 	}
 
 	// 4. Submit the create job.
-	job, err := s.jobs.Submit(ctx, p.ID, jobs.TypeCreate, s.createJob(p.ID, dir, tags, req.Install))
+	job, err := s.jobs.Submit(ctx, p.ID, jobs.TypeCreate, s.createJob(p.ID, dir, description, tags, req.Install))
 	if err != nil {
 		// Nothing ran: undo the row and the files so the name and the
 		// directory are free for a retry.
@@ -146,7 +157,7 @@ func (s *Service) CreateProject(ctx context.Context, req CreateProjectRequest) (
 
 // buildManifest checks that exactly one of Spec and Manifest is set and
 // that there is at least one platform, and returns the pixi.toml to write
-// with [workspace].name (and description, when given) set.
+// with [workspace].name set.
 func buildManifest(req CreateProjectRequest) (string, error) {
 	hasSpec := req.Spec != nil
 	hasManifest := strings.TrimSpace(req.Manifest) != ""
@@ -158,7 +169,7 @@ func buildManifest(req CreateProjectRequest) (string, error) {
 		if !hasPlatform(req.Spec.Platforms) {
 			return "", ErrNoPlatform
 		}
-		out, err := artifact.RenderManifest(req.Name, req.Description, *req.Spec)
+		out, err := artifact.RenderManifest(req.Name, "", *req.Spec)
 		if err != nil {
 			return "", fmt.Errorf("%w: %v", ErrInvalidManifest, err)
 		}
@@ -175,7 +186,7 @@ func buildManifest(req CreateProjectRequest) (string, error) {
 	if err := parsed.Validate(); err != nil {
 		return "", fmt.Errorf("%w: %v", ErrInvalidManifest, err)
 	}
-	out, err := artifact.SetWorkspaceFields(req.Manifest, req.Name, req.Description)
+	out, err := artifact.SetWorkspaceFields(req.Manifest, req.Name, "")
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", ErrInvalidManifest, err)
 	}
@@ -292,7 +303,7 @@ func cleanTags(tags []string) []string {
 // createJob is the body of the create job. pixi's output goes to the job's
 // log. A create cancelled before the first version is recorded leaves the
 // project with no versions, in StateLockFailed like a failed lock.
-func (s *Service) createJob(projectID uuid.UUID, dir string, tags []string, install bool) jobs.Func {
+func (s *Service) createJob(projectID uuid.UUID, dir, description string, tags []string, install bool) jobs.Func {
 	return func(ctx context.Context, log io.Writer) error {
 		jobs.ReportStage(ctx, StageLock)
 		if err := s.pixi.Lock(ctx, dir, log); err != nil {
@@ -315,9 +326,10 @@ func (s *Service) createJob(projectID uuid.UUID, dir string, tags []string, inst
 					Manifest: string(manifest),
 					Lock:     string(lock),
 				},
-				Origin: OriginCreated,
-				Author: s.author,
-				Tags:   tags,
+				Origin:      OriginCreated,
+				Author:      s.author,
+				Description: description,
+				Tags:        tags,
 			})
 			if err != nil {
 				return err

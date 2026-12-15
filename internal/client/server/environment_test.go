@@ -72,7 +72,7 @@ func (e envEnv) recordFiles(t *testing.T, p *local.Project, manifest, lock strin
 	if err := os.WriteFile(filepath.Join(p.Path, artifact.LockFile), []byte(lock), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	res, err := e.opts.Service.CreateResolvedVersion(context.Background(), p.ID, "", tags)
+	res, err := e.opts.Service.CreateResolvedVersion(context.Background(), p.ID, "Recorded by hand", tags)
 	if err != nil {
 		t.Fatal(err)
 	}

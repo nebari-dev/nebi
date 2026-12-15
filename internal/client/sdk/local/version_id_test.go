@@ -28,7 +28,7 @@ func TestRecordedVersionIDIsTheHashOfItsInputs(t *testing.T) {
 	if want := versionIDOf(nil, v1); v1.ID != want {
 		t.Fatalf("version 1 ID = %s, want the hash of its inputs %s", v1.ID, want)
 	}
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
+	h.createVersion(CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
 	v2 := h.versions.versionsOf(t, p.ID)[1]
 	if want := versionIDOf(&v1.ID, v2); v2.ID != want {
 		t.Fatalf("version 2 ID = %s, want the hash of its inputs with base %s", v2.ID, ShortID(v1.ID))
@@ -38,7 +38,7 @@ func TestRecordedVersionIDIsTheHashOfItsInputs(t *testing.T) {
 func TestUnchangedCopyGetsItsOwnID(t *testing.T) {
 	h := newHarness(t)
 	p, v1 := h.newProject("copied", false)
-	res, err := h.svc.CreateVersion(context.Background(), CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID})
+	res, err := h.svc.CreateVersion(context.Background(), CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v1.ID})
 	if err != nil || res.Version == nil {
 		t.Fatalf("copy = %+v, %v", res, err)
 	}
@@ -83,7 +83,7 @@ func TestShortID(t *testing.T) {
 func TestGetVersionByReference(t *testing.T) {
 	h := newHarness(t)
 	p, v1 := h.newProject("refs", false)
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec(), Tags: []string{"beta"}})
+	h.createVersion(CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec(), Tags: []string{"beta"}})
 	v2 := h.versions.versionsOf(t, p.ID)[1]
 	ctx := context.Background()
 

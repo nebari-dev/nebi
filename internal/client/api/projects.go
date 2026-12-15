@@ -88,8 +88,13 @@ type CreateProjectRequest struct {
 	Path string       `json:"path,omitempty" example:"/home/me/nebi-projects/data-science"`
 	Spec *ProjectSpec `json:"spec,omitempty"`
 	// Manifest is a raw pixi.toml.
-	Manifest    string `json:"manifest,omitempty"`
-	Description string `json:"description,omitempty" example:"Analysis notebooks"`
+	Manifest string `json:"manifest,omitempty"`
+	// Description is the first version's description, which names it.
+	// Required: an empty or blank one is refused with invalid_request, with
+	// details {"field": "description"}. It is stored trimmed and is not
+	// written to pixi.toml; a [workspace].description in manifest is kept
+	// as it is.
+	Description string `json:"description" example:"First version"`
 	// Tags are applied to the first version when the create job records it.
 	Tags []string `json:"tags,omitempty" example:"first"`
 	// Install also installs the environment once the first version is

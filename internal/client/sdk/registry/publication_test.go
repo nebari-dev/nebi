@@ -98,7 +98,7 @@ func TestDeleteProjectDeletesItsPublications(t *testing.T) {
 // the copy is the new head, and returns it.
 func (e *testEnv) copyLatest(projectID uuid.UUID, from string) *local.ProjectVersion {
 	e.t.Helper()
-	res, err := e.local.CreateVersion(context.Background(), local.CreateVersionRequest{ProjectID: projectID, FromVersionID: from})
+	res, err := e.local.CreateVersion(context.Background(), local.CreateVersionRequest{Description: "New version", ProjectID: projectID, FromVersionID: from})
 	if err != nil || res.Version == nil {
 		e.t.Fatalf("copying version %s: %+v, %v", local.ShortID(from), res, err)
 	}

@@ -145,7 +145,7 @@ func waitStarted(t *testing.T, started <-chan struct{}) {
 func TestInstallSpecificLastAndLatest(t *testing.T) {
 	h := newHarness(t)
 	p, v1 := h.newProject("pick", false)
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
+	h.createVersion(CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
 	v2 := h.versions.versionsOf(t, p.ID)[1]
 
 	// Nothing installed before: no version means the latest.
@@ -162,7 +162,7 @@ func TestInstallSpecificLastAndLatest(t *testing.T) {
 
 	// Version 3 becomes the latest, but no version still means the last
 	// installed one.
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v2.ID, AllowOlderBase: true})
+	h.createVersion(CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v2.ID, AllowOlderBase: true})
 	if n := len(h.versions.versionsOf(t, p.ID)); n != 3 {
 		t.Fatalf("want 3 versions, got %d", n)
 	}
@@ -290,7 +290,7 @@ func TestInstallProtectsUnsavedEdits(t *testing.T) {
 func TestInstallAcceptsRecordedOrMissingFiles(t *testing.T) {
 	h := newHarness(t)
 	p, v1 := h.newProject("replaceable", false)
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
+	h.createVersion(CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
 	v2 := h.versions.versionsOf(t, p.ID)[1]
 
 	// The directory holds version 1, which is not installed.
@@ -425,7 +425,7 @@ func TestInstallAndUninstallWhileBusy(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	p, v1 := h.newProject("busy", true)
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
+	h.createVersion(CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
 	v2 := h.versions.versionsOf(t, p.ID)[1]
 
 	gate := make(chan struct{})
@@ -541,7 +541,7 @@ func TestInstallAndUninstallWhilePending(t *testing.T) {
 func TestInstallFailureKeepsLastInstalled(t *testing.T) {
 	h := newHarness(t)
 	p, v1 := h.newProject("failing", true)
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
+	h.createVersion(CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
 	v2 := h.versions.versionsOf(t, p.ID)[1]
 
 	h.setPixi(func(f *fakePixi) { f.installErr, f.partialEnv = errors.New("download failed"), true })
@@ -578,7 +578,7 @@ func TestInstallFailureOutlivesARefusedInstall(t *testing.T) {
 	h := newHarnessWithRunner(t, jobs.Options{MaxRunning: 1, KeepFinished: 1})
 	blocker, _ := h.newProject("blocker", false)
 	p, v1 := h.newProject("failing", true)
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
+	h.createVersion(CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
 	v2 := h.versions.versionsOf(t, p.ID)[1]
 
 	h.setPixi(func(f *fakePixi) { f.installErr, f.partialEnv = errors.New("download failed"), true })
@@ -626,7 +626,7 @@ func TestInstallFailureOutlivesARefusedInstall(t *testing.T) {
 func TestInstallInterruptedByRestart(t *testing.T) {
 	h := newHarness(t)
 	p, v1 := h.newProject("interrupted-install", true)
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
+	h.createVersion(CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
 	v2 := h.versions.versionsOf(t, p.ID)[1]
 
 	started := make(chan struct{}, 1)
@@ -695,7 +695,7 @@ func TestCreateVersionInstallFailureSurvivesRestart(t *testing.T) {
 	h := newHarness(t)
 	p, v1 := h.newProject("failed-new-version", true)
 	h.setPixi(func(f *fakePixi) { f.installErr = errors.New("solve failed") })
-	res, err := h.svc.CreateVersion(context.Background(), CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec(), Install: true})
+	res, err := h.svc.CreateVersion(context.Background(), CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec(), Install: true})
 	if err != nil {
 		t.Fatalf("CreateVersion: %v", err)
 	}
@@ -886,11 +886,11 @@ func TestEveryInstallSetsLastInstalled(t *testing.T) {
 	p, v1 := h.newProject("shared-step", true)
 	h.wantInstalled(p, v1)
 
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec(), Install: true})
+	h.createVersion(CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec(), Install: true})
 	v2 := h.versions.versionsOf(t, p.ID)[1]
 	h.wantInstalled(p, v2)
 
-	res, _ := h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, AllowOlderBase: true, Install: true})
+	res, _ := h.createVersion(CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v1.ID, AllowOlderBase: true, Install: true})
 	h.wait(res.Job)
 	h.wantInstalled(p, *res.Version)
 
@@ -944,7 +944,7 @@ func TestInstallNamesModifiedFiles(t *testing.T) {
 func TestInstallRetriesTheUnfinishedInstall(t *testing.T) {
 	h := newHarness(t)
 	p, v1 := h.newProject("retry", false)
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
+	h.createVersion(CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
 
 	// The install of version 1, which is not the latest, fails.
 	h.setPixi(func(f *fakePixi) { f.installErr = errors.New("download failed") })
@@ -965,7 +965,7 @@ func TestInstallRetriesTheUnfinishedInstall(t *testing.T) {
 	// On another project, nothing installed: after a failed install and an
 	// uninstall, no version means the latest.
 	q, w1 := h.newProject("retry-after-uninstall", false)
-	h.createVersion(CreateVersionRequest{ProjectID: q.ID, FromVersionID: w1.ID, Spec: newerSpec()})
+	h.createVersion(CreateVersionRequest{Description: "New version", ProjectID: q.ID, FromVersionID: w1.ID, Spec: newerSpec()})
 	w2 := h.versions.versionsOf(t, q.ID)[1]
 	h.setPixi(func(f *fakePixi) { f.installErr = errors.New("download failed") })
 	if done := h.install(InstallRequest{ProjectID: q.ID, VersionID: &w1.ID}); done.Status != jobs.StatusFailed {

@@ -129,7 +129,12 @@ func runVersionScript(t *testing.T, gateDir string, normalize func(string) strin
 		}
 	}
 
+	// create gives a new version the description "New version" unless
+	// the step gives its own: a new version needs one.
 	create := func(args ...string) []string {
+		if !slices.Contains(args, "-m") {
+			args = append([]string{"-m", "New version"}, args...)
+		}
 		return append([]string{"project", "version", "create", "demo"}, args...)
 	}
 	tag := func(args ...string) []string {
@@ -137,7 +142,7 @@ func runVersionScript(t *testing.T, gateDir string, normalize func(string) strin
 	}
 
 	script := []versionStep{
-		/* 0 */ {args: cmdArgs("project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge", "--tag", "first")},
+		/* 0 */ {args: cmdArgs("project", "create", "demo", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge", "--tag", "first")},
 		/* 1 */ {args: cmdArgs("project", "version", "list", "demo")},
 		/* 2 */ {args: cmdArgs("project", "version", "list", "demo", "--json")},
 		/* 3 */ {args: cmdArgs("project", "version", "show", "first", "demo")},
@@ -328,7 +333,7 @@ func TestVersionCommandsRouted(t *testing.T) {
 	}
 
 	wantFields(t, "list", routed[1].stdout, false, "DESCRIPTION", "TAGS", "VERSION", "ORIGIN", "AUTHOR", "CREATED", "INSTALLED")
-	wantFields(t, "list", routed[1].stdout, false, "-", "latest,first", "<version>", "created")
+	wantFields(t, "list", routed[1].stdout, false, "First", "version", "latest,first", "<version>", "created")
 	wantFields(t, "show", routed[3].stdout, true, "Version:", "<version>")
 	wantFields(t, "show", routed[3].stdout, true, "Tags:", "latest,", "first")
 	wantFields(t, "show", routed[3].stdout, true, "Base:", "-")
@@ -347,8 +352,8 @@ func TestVersionCommandsRouted(t *testing.T) {
 	wantFields(t, "tags", routed[23].stdout, true, "TAG", "VERSION", "DESCRIPTION")
 	wantFields(t, "tags", routed[23].stdout, true, "latest", "<version>", "installed", "copy")
 	wantFields(t, "tags", routed[23].stdout, true, "stable", "<version>", "installed", "copy")
-	wantFields(t, "tags", routed[23].stdout, true, "v3", "<version>", "-")
-	wantFields(t, "tags", routed[23].stdout, true, "first", "<version>", "-")
+	wantFields(t, "tags", routed[23].stdout, true, "v3", "<version>", "New", "version")
+	wantFields(t, "tags", routed[23].stdout, true, "first", "<version>", "First", "version")
 	wantContains(t, "failed solve", routed[31].stderr, "lock demo: failing\n")
 	wantFields(t, "show in the project directory", routed[35].stdout, true, "Tags:", "latest")
 	wantFields(t, "show in the project directory", routed[35].stdout, true, "Installed:", "no")
@@ -465,6 +470,8 @@ func TestVersionCommandsUsage(t *testing.T) {
 	}{
 		{[]string{"project", "version", "create", "--install"}, "need --from"},
 		{[]string{"project", "version", "create", "--allow-older-base"}, "need --from"},
+		{[]string{"project", "version", "create", "demo"}, "-m/--message is required"},
+		{[]string{"project", "version", "create", "demo", "--from", "latest", "-m", "  "}, "-m/--message is required"},
 		{[]string{"project", "version", "tag", "latest"}, "give at least one --add or --remove"},
 		{[]string{"project", "version", "tag", "latest", "--remove", "a", "--move"}, "--move needs --add"},
 		{[]string{"project", "version", "tag", "latest", "--add", "a", "--remove", "a"}, `tag "a" is given to both --add and --remove`},
@@ -482,7 +489,7 @@ func TestVersionCommandsUsage(t *testing.T) {
 	}
 
 	// A --manifest file that cannot be read is not a usage error.
-	_, printed, err := runCLI(t, "project", "version", "create", "demo", "--from", "latest", "--manifest", filepath.Join(t.TempDir(), "nosuch.toml"))
+	_, printed, err := runCLI(t, "project", "version", "create", "demo", "-m", "New version", "--from", "latest", "--manifest", filepath.Join(t.TempDir(), "nosuch.toml"))
 	if err == nil || !strings.Contains(err.Error(), "unable to read --manifest") || strings.Contains(printed, "Usage:") {
 		t.Errorf("unreadable --manifest: error %v, printed %q", err, printed)
 	}
@@ -506,7 +513,7 @@ func TestVersionCreateRefusesBusyProjectRouted(t *testing.T) {
 
 	waitJobStatus(t, c, job.ID, jobs.StatusRunning)
 
-	_, _, err = runCLI(t, "project", "version", "create", "demo")
+	_, _, err = runCLI(t, "project", "version", "create", "demo", "-m", "New version")
 	if !errors.Is(err, local.ErrProjectBusy) {
 		t.Fatalf("error %v, want ErrProjectBusy", err)
 	}
@@ -565,7 +572,7 @@ func TestVersionTagRemoveChecksTheVersion(t *testing.T) {
 
 			p := createDemo(t, "demo")
 			first := *p.LatestVersionID
-			mustRun(t, "project", "version", "create", "demo", "--from", "latest")
+			mustRun(t, "project", "version", "create", "demo", "-m", "New version", "--from", "latest")
 			mustRun(t, "project", "version", "tag", first, "demo", "--add", "stable")
 			second := listVersionsJSON(t, "demo")[0].ID
 
@@ -624,7 +631,7 @@ func ambiguousPrefix(t *testing.T, latest string) string {
 
 	seen := map[string]bool{latest[:4]: true}
 	for range 5000 {
-		res, err := s.CreateVersion(t.Context(), local.CreateVersionRequest{ProjectID: id, FromVersionID: latest})
+		res, err := s.CreateVersion(t.Context(), local.CreateVersionRequest{Description: "New version", ProjectID: id, FromVersionID: latest})
 		if err != nil {
 			t.Fatalf("copying the latest version of %s: %v", p.Name, err)
 		}
@@ -662,7 +669,7 @@ func TestVersionAmbiguousPrefix(t *testing.T) {
 			{"project", "version", "show", prefix, "demo"},
 			{"project", "version", "show", prefix, "demo", "--manifest"},
 			{"project", "version", "tag", prefix, "demo", "--add", "x"},
-			{"project", "version", "create", "demo", "--from", prefix},
+			{"project", "version", "create", "demo", "-m", "New version", "--from", prefix},
 		} {
 			stdout, stderr, _, err := runCLIFull(t, t.Context(), strings.NewReader(""), args...)
 

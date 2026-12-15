@@ -118,7 +118,7 @@ app = "streamlit run app.py"
 Alice makes a Nebi project of her `pixi.toml`. The file is copied into a new project directory, `~/nebi-projects/data-science-demo`, solved and installed, and recorded as the project's first version, tagged `v1.0`:
 
 ```bash
-nebi project create data-science-demo --from-file ./pixi.toml --tag v1.0 --install
+nebi project create data-science-demo -d "First version" --from-file ./pixi.toml --tag v1.0 --install
 ```
 
 The project directory now holds `pixi.toml` and `pixi.lock`, which pins the exact package versions for reproducibility. Pixi runs tasks in the project directory, so Alice copies her code there and works in it:

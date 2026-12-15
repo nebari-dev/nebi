@@ -303,7 +303,7 @@ func TestUnlink(t *testing.T) {
 	t.Parallel()
 	h := newPushHarness(t)
 	ctx := ctxT(t)
-	p, job, err := h.local.CreateProject(ctx, local.CreateProjectRequest{Name: "demo", Manifest: testManifest("demo", "python >=3.12"), Install: true})
+	p, job, err := h.local.CreateProject(ctx, local.CreateProjectRequest{Description: "First version", Name: "demo", Manifest: testManifest("demo", "python >=3.12"), Install: true})
 	if err != nil {
 		t.Fatal(err)
 	}

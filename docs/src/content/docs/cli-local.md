@@ -11,7 +11,7 @@ Nebi keeps versions of Pixi workspaces on your machine, and publishes them to OC
 A Nebi project is a directory with a `pixi.toml` and a `pixi.lock`, and the versions Nebi recorded of them. `nebi project create` writes a new `pixi.toml`, solves it with `pixi lock`, and records the result as the project's first version:
 
 ```bash
-nebi project create my-data-project --platform linux-64 --channel conda-forge --package python --package numpy --tag v1
+nebi project create my-data-project -d "Python and numpy" --platform linux-64 --channel conda-forge --package python --package numpy --tag v1
 ```
 
 The project directory is `~/nebi-projects/<name>` unless `--path` names another, or `NEBI_PROJECTS_DIR` is set. `--install` also installs the environment.
@@ -21,7 +21,7 @@ The project directory is `~/nebi-projects/<name>` unless `--path` names another,
 To make a project from a `pixi.toml` you already have, pass it with `--from-file`:
 
 ```bash
-nebi project create existing-pixi-project --from-file ./pixi.toml
+nebi project create existing-pixi-project -d "First version" --from-file ./pixi.toml
 ```
 
 The file is copied into the new project directory, where it is solved again. The directory must not already hold a `pixi.toml`.
@@ -60,7 +60,7 @@ nebi project version create -m "Add pandas" --tag v2
 `nebi project version list` lists the versions, newest first, and `nebi project version show <version> --manifest` prints the `pixi.toml` of one. To make an older version the latest again, create a new version from it:
 
 ```bash
-nebi project version create my-data-project --from v1 --install
+nebi project version create my-data-project --from v1 -m "Back to v1" --install
 ```
 
 ## Publish to an OCI Registry

@@ -274,7 +274,7 @@ func TestParseCreateProjectFlags(t *testing.T) {
 	for _, tc := range testcases {
 		t.Run(tc.name, func(t *testing.T) {
 			// As newProjectCreateCmd builds it.
-			cfg := local.CreateProjectRequest{Spec: &artifact.Spec{Platforms: tc.platforms, Channels: tc.channels}}
+			cfg := local.CreateProjectRequest{Description: "First version", Spec: &artifact.Spec{Platforms: tc.platforms, Channels: tc.channels}}
 
 			err := parseCreateProjectFlags(&cfg, tc.packages, tc.fromFile)
 			if tc.wantErr != "" || tc.wantErrIs != nil {
@@ -377,7 +377,7 @@ func TestParseCreateProjectFlagsAbsolutePath(t *testing.T) {
 	for _, tc := range testcases {
 		for _, fromFile := range []string{"", "pixi.toml"} {
 			t.Run(fmt.Sprintf("%s, from-file %q", tc.name, fromFile), func(t *testing.T) {
-				cfg := local.CreateProjectRequest{Path: tc.path, Spec: &artifact.Spec{}}
+				cfg := local.CreateProjectRequest{Description: "First version", Path: tc.path, Spec: &artifact.Spec{}}
 				if fromFile == "" {
 					cfg.Spec.Platforms, cfg.Spec.Channels = []string{"linux-64"}, []string{"conda-forge"}
 				}

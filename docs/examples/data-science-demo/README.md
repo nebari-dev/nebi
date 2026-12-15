@@ -12,7 +12,7 @@ A sample Pixi environment used in the [Share and Reuse Environments](../../docs/
 pixi run train
 ```
 
-To version it with Nebi, make a project of it with `nebi project create data-science-demo --from-file ./pixi.toml`.
+To version it with Nebi, make a project of it with `nebi project create data-science-demo -d "First version" --from-file ./pixi.toml`.
 
 ## Tasks
 

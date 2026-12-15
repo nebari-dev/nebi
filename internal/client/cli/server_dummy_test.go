@@ -43,7 +43,7 @@ func TestServerConnectDummy(t *testing.T) {
 			t.Errorf("status printed %q, %v", stdout, err)
 		}
 
-		if _, stderr, err := runCLI(t, "project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"); err != nil {
+		if _, stderr, err := runCLI(t, "project", "create", "demo", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge"); err != nil {
 			t.Fatalf("project create: %v\n%s", err, stderr)
 		}
 

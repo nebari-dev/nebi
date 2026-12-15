@@ -273,7 +273,7 @@ func testManifest(name string) string {
 func (e *testEnv) createProject(name string) (*local.Project, *local.ProjectVersion) {
 	e.t.Helper()
 	ctx := context.Background()
-	p, job, err := e.local.CreateProject(ctx, local.CreateProjectRequest{Name: name, Manifest: testManifest(name)})
+	p, job, err := e.local.CreateProject(ctx, local.CreateProjectRequest{Description: "First version", Name: name, Manifest: testManifest(name)})
 	if err != nil {
 		e.t.Fatalf("CreateProject(%q): %v", name, err)
 	}

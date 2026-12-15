@@ -55,7 +55,7 @@ func localSpec(spec *api.ProjectSpec) *artifact.Spec {
 // projectCreate godoc
 //
 //	@Summary		Create a project
-//	@Description	Writes the project directory and pixi.toml, records the project and starts its create job, which solves the lock file and records the first version (and installs it with install). Set exactly one of spec and manifest. path, when given, must be absolute. The project is listed at once, in state creating; when the create job fails it stays, in state lock_failed.
+//	@Description	Writes the project directory and pixi.toml, records the project and starts its create job, which solves the lock file and records the first version with description (and installs it with install). Set exactly one of spec and manifest. description is required. path, when given, must be absolute. The project is listed at once, in state creating; when the create job fails it stays, in state lock_failed.
 //	@Tags			projects
 //	@Accept			json
 //	@Produce		json
@@ -67,7 +67,7 @@ func localSpec(spec *api.ProjectSpec) *artifact.Spec {
 //	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		409		{object}	api.ErrorResponse	"name_taken, path_taken, path_not_empty or protected_path"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
-//	@Failure		422		{object}	api.ErrorResponse	"invalid_name, no_platform, invalid_manifest or invalid_tag; or invalid_path when path is not absolute, is a file, or the directory or its pixi.toml cannot be created there"
+//	@Failure		422		{object}	api.ErrorResponse	"invalid_name, no_platform, invalid_manifest or invalid_tag; invalid_path when path is not absolute, is a file, or the directory or its pixi.toml cannot be created there; or invalid_request with details field description when the description is empty or blank"
 //	@Router			/projects [post]
 func (s *server) projectCreate(w http.ResponseWriter, r *http.Request) error {
 	var req api.CreateProjectRequest

@@ -95,7 +95,8 @@ func createHeld(t *testing.T, c *Client, gateDir, name string, status jobs.Statu
 	}
 
 	out, err := c.CreateProject(t.Context(), api.CreateProjectRequest{
-		Name: name, Spec: &api.ProjectSpec{Platforms: []string{"linux-64"}, Channels: []string{"conda-forge"}},
+		Description: "First version",
+		Name:        name, Spec: &api.ProjectSpec{Platforms: []string{"linux-64"}, Channels: []string{"conda-forge"}},
 	})
 	if err != nil {
 		t.Fatal(err)

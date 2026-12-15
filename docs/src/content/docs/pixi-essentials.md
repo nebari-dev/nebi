@@ -84,7 +84,7 @@ Here's how Pixi commands fit into a typical Nebi workflow:
 
 ```bash
 # 1. Create a new project, in ~/nebi-projects/my-project
-nebi project create my-project --platform linux-64 --channel conda-forge --package python
+nebi project create my-project -d "Python" --platform linux-64 --channel conda-forge --package python
 cd ~/nebi-projects/my-project
 
 # 2. Activate the environment

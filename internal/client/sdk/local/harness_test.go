@@ -501,7 +501,8 @@ func (h *harness) insertRow(p *Project) {
 
 func specRequest(name string) CreateProjectRequest {
 	return CreateProjectRequest{
-		Name: name,
+		Description: "First version",
+		Name:        name,
 		Spec: &artifact.Spec{
 			Platforms: []string{"linux-64", "osx-arm64"},
 			Channels:  []string{"conda-forge"},

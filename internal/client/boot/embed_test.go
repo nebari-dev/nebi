@@ -133,7 +133,7 @@ func TestEmbeddedBehindProxy(t *testing.T) {
 		t.Fatalf("GET /capabilities through the proxy = %d %s", resp.StatusCode, body)
 	}
 	// A write.
-	create := `{"name":"%s","spec":{"platforms":["linux-64"],"channels":["conda-forge"],"packages":[]}}`
+	create := `{"name":"%s","description":"First version","spec":{"platforms":["linux-64"],"channels":["conda-forge"],"packages":[]}}`
 	if resp, body := send(http.MethodPost, embedBase+"/api/v1/projects", strings.Replace(create, "%s", "framed", 1), framedWrite); resp.StatusCode >= 300 {
 		t.Fatalf("POST /projects from the framed UI = %d %s", resp.StatusCode, body)
 	}

@@ -281,7 +281,7 @@ func TestImportPaths(t *testing.T) {
 // rules of create.
 func TestImportChecksNameAndPathFirst(t *testing.T) {
 	h := newHarness(t)
-	taken, _ := h.mustCreate(CreateProjectRequest{Name: "taken", Manifest: importManifest})
+	taken, _ := h.mustCreate(CreateProjectRequest{Description: "First version", Name: "taken", Manifest: importManifest})
 	base := h.resolved(t.TempDir())
 	withManifest := filepath.Join(base, "with-manifest")
 	withLock := filepath.Join(base, "with-lock")

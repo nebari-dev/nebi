@@ -28,14 +28,14 @@ const fakeSpecBody = `{"platforms": ["linux-64"], "channels": ["conda-forge"], "
 func createFakeProjectBody(t *testing.T, name string) string {
 	t.Helper()
 
-	return `{"name": "` + name + `", "spec": ` + fakeSpecBody + `}`
+	return `{"name": "` + name + `", "description": "First version", "spec": ` + fakeSpecBody + `}`
 }
 
 // createFakeProjectAtPathBody is the body of POST /projects for a project at path.
 func createFakeProjectAtPathBody(t *testing.T, name, path string) string {
 	t.Helper()
 
-	b, err := json.Marshal(map[string]any{"name": name, "path": path, "spec": json.RawMessage(fakeSpecBody)})
+	b, err := json.Marshal(map[string]any{"name": name, "description": "First version", "path": path, "spec": json.RawMessage(fakeSpecBody)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,8 +132,8 @@ func TestCreateProject_Spec(t *testing.T) {
 	}
 
 	manifest, err := os.ReadFile(filepath.Join(out.Project.Path, artifact.ManifestFile))
-	if err != nil || !strings.Contains(string(manifest), "numpy") || !strings.Contains(string(manifest), ">=1.26") || !strings.Contains(string(manifest), "Analysis") {
-		t.Fatalf("pixi.toml %q, %v, want numpy >=1.26 and the description", manifest, err)
+	if err != nil || !strings.Contains(string(manifest), "numpy") || !strings.Contains(string(manifest), ">=1.26") || strings.Contains(string(manifest), "Analysis") {
+		t.Fatalf("pixi.toml %q, %v, want numpy >=1.26 and not the description, which is the first version's", manifest, err)
 	}
 
 	rec = do(e.h, http.MethodGet, api.Prefix+"/projects/"+out.Project.ID)
@@ -182,7 +182,7 @@ func TestCreateProject_Spec(t *testing.T) {
 func TestCreateProject_Install(t *testing.T) {
 	e := newJobEnv(t)
 	out := decodeResponse[api.CreatedProject](t, do(e.h, http.MethodPost, api.Prefix+"/projects",
-		withBody(`{"name": "with-install", "install": true, "spec": `+fakeSpecBody+`}`)), http.StatusAccepted)
+		withBody(`{"name": "with-install", "description": "First version", "install": true, "spec": `+fakeSpecBody+`}`)), http.StatusAccepted)
 
 	first := e.recordedVersion(t, out.Job.ID)
 
@@ -202,7 +202,7 @@ func TestCreateProject_ManifestAtPath(t *testing.T) {
 	e := newJobEnv(t)
 	dir := filepath.Join(t.TempDir(), "elsewhere")
 	manifest := "[workspace]\nname = \"x\"\nchannels = [\"conda-forge\"]\nplatforms = [\"osx-arm64\"]\n"
-	body, err := json.Marshal(map[string]any{"name": "from-toml", "path": dir, "manifest": manifest})
+	body, err := json.Marshal(map[string]any{"name": "from-toml", "description": "First version", "path": dir, "manifest": manifest})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,10 +249,12 @@ func TestCreateProject_Errors(t *testing.T) {
 		code   string
 	}{
 		{"invalid name", createFakeProjectBody(t, "Bad Name"), http.StatusUnprocessableEntity, "invalid_name"},
-		{"no platform", `{"name": "p", "spec": {"channels": ["conda-forge"]}}`, http.StatusUnprocessableEntity, "no_platform"},
-		{"spec and manifest", `{"name": "p", "manifest": "[workspace]", "spec": ` + fakeSpecBody + `}`, http.StatusUnprocessableEntity, "invalid_manifest"},
-		{"bad manifest", `{"name": "p", "manifest": "not toml ["}`, http.StatusUnprocessableEntity, "invalid_manifest"},
-		{"reserved tag", `{"name": "p", "tags": ["latest"], "spec": ` + fakeSpecBody + `}`, http.StatusUnprocessableEntity, "invalid_tag"},
+		{"no platform", `{"name": "p", "description": "d", "spec": {"channels": ["conda-forge"]}}`, http.StatusUnprocessableEntity, "no_platform"},
+		{"spec and manifest", `{"name": "p", "description": "d", "manifest": "[workspace]", "spec": ` + fakeSpecBody + `}`, http.StatusUnprocessableEntity, "invalid_manifest"},
+		{"bad manifest", `{"name": "p", "description": "d", "manifest": "not toml ["}`, http.StatusUnprocessableEntity, "invalid_manifest"},
+		{"reserved tag", `{"name": "p", "description": "d", "tags": ["latest"], "spec": ` + fakeSpecBody + `}`, http.StatusUnprocessableEntity, "invalid_tag"},
+		{"no description", `{"name": "p", "spec": ` + fakeSpecBody + `}`, http.StatusUnprocessableEntity, api.CodeInvalidRequest},
+		{"blank description", `{"name": "p", "description": " \n", "spec": ` + fakeSpecBody + `}`, http.StatusUnprocessableEntity, api.CodeInvalidRequest},
 		{"name taken", createFakeProjectBody(t, "taken"), http.StatusConflict, "name_taken"},
 		{"path taken", createFakeProjectAtPathBody(t, "other", taken.Path), http.StatusConflict, "path_taken"},
 		{"path not empty", createFakeProjectAtPathBody(t, "other", withToml), http.StatusConflict, "path_not_empty"},
@@ -621,9 +623,10 @@ func (e jobEnv) createProjectAt(t *testing.T, name, dir string) *local.Project {
 	t.Helper()
 
 	p, job, err := e.opts.Service.CreateProject(context.Background(), local.CreateProjectRequest{
-		Name: name,
-		Path: dir,
-		Spec: &artifact.Spec{Platforms: []string{"linux-64"}, Channels: []string{"conda-forge"}},
+		Description: "First version",
+		Name:        name,
+		Path:        dir,
+		Spec:        &artifact.Spec{Platforms: []string{"linux-64"}, Channels: []string{"conda-forge"}},
 	})
 	if err != nil {
 		t.Fatal(err)

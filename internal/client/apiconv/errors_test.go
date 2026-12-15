@@ -112,6 +112,21 @@ func TestSyncErrorTable(t *testing.T) {
 	}
 }
 
+// TestFieldError: a refused field of a request is invalid_request with the
+// field in the details; any other invalid_request has no details.
+func TestFieldError(t *testing.T) {
+	status, body, ok := ErrorBody(fmt.Errorf("create: %w", &local.FieldError{Field: "description", Reason: "a new version needs a description"}))
+	if !ok || status != http.StatusUnprocessableEntity || body.Code != api.CodeInvalidRequest ||
+		!reflect.DeepEqual(body.Details, map[string]any{"field": "description"}) || !strings.Contains(body.Message, "needs a description") {
+		t.Errorf("ErrorBody = %d %+v %t, want 422 invalid_request with field description", status, body, ok)
+	}
+
+	_, body, _ = ErrorBody(fmt.Errorf("%w: a version ID is required", local.ErrInvalidRequest))
+	if body.Code != api.CodeInvalidRequest || len(body.Details) != 0 {
+		t.Errorf("ErrorBody = %+v, want invalid_request with no details", body)
+	}
+}
+
 // TestJobErrorUnknown: an error with no mapping has no code, in a job as in
 // a response.
 func TestJobErrorUnknown(t *testing.T) {

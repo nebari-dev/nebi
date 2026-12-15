@@ -156,7 +156,7 @@ func (h *linkHarness) wait(job *jobs.Job) {
 // createProject creates a local project whose first version requests deps.
 func (h *linkHarness) createProject(name string, deps ...string) (*local.Project, *local.ProjectVersion) {
 	h.t.Helper()
-	p, job, err := h.local.CreateProject(ctxT(h.t), local.CreateProjectRequest{Name: name, Manifest: testManifest(name, deps...)})
+	p, job, err := h.local.CreateProject(ctxT(h.t), local.CreateProjectRequest{Description: "First version", Name: name, Manifest: testManifest(name, deps...)})
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func (h *linkHarness) createVersion(p *local.Project, deps ...string) *local.Pro
 	latest := h.version(p.ID, "latest")
 	h.clock.Advance(time.Second)
 	manifest := testManifest(p.Name, deps...)
-	res, err := h.local.CreateVersion(ctxT(h.t), local.CreateVersionRequest{ProjectID: p.ID, FromVersionID: latest.ID, Manifest: &manifest})
+	res, err := h.local.CreateVersion(ctxT(h.t), local.CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: latest.ID, Manifest: &manifest})
 	if err != nil {
 		h.t.Fatal(err)
 	}

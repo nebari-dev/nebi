@@ -353,7 +353,7 @@ func syncStory(k *syncKit) []kitStep {
 	scipy := k.manifest("scipy", "python >=3.12", "numpy >=2", "scipy >=1")
 
 	return []kitStep{
-		cmdStep("create", "a", "project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge", "--tag", "first"),
+		cmdStep("create", "a", "project", "create", "demo", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge", "--tag", "first"),
 		cmdStep("status not linked", "a", "status", "demo"),
 		cmdStep("status not linked json", "a", "status", "demo", "--json"),
 		cmdStep("status not linked refresh", "a", "status", "demo", "--refresh"),
@@ -388,7 +388,7 @@ func syncStory(k *syncKit) []kitStep {
 		cmdStep("install server only", "a", "project", "install", "demo", "--version", "seaborn"),
 		cmdStep("tag server only", "a", "project", "version", "tag", "seaborn", "demo", "--add", "mine"),
 		cmdStep("delete server only", "a", "project", "version", "delete", "seaborn", "demo"),
-		cmdStep("create from server only", "a", "project", "version", "create", "demo", "--from", "seaborn"),
+		cmdStep("create from server only", "a", "project", "version", "create", "demo", "-m", "New version", "--from", "seaborn"),
 		cmdStep("push version server only", "a", "push", "demo", "--version", "seaborn"),
 		cmdStep("refused push", "a", "push", "demo"),
 		cmdStep("diverged pull", "a", "pull", "demo"),

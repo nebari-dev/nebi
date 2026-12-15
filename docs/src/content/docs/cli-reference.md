@@ -12,7 +12,7 @@ Wherever a command takes a version, it accepts `latest`, a tag, a full version I
 
 | Command | Description |
 |---------|-------------|
-| `nebi project create <name>` | Create a project from `--platform`, `--channel` and `--package`, or from an existing file with `--from-file <pixi.toml>`. `--path` sets the directory |
+| `nebi project create <name>` | Create a project from `--platform`, `--channel` and `--package`, or from an existing file with `--from-file <pixi.toml>`. `--path` sets the directory. `-d`/`--description`, the first version's description, is required |
 | `nebi project list` | List projects |
 | `nebi project show <name>` | Show a project, including its directory |
 | `nebi project rename <name> <new-name>` | Rename a project |
@@ -28,7 +28,7 @@ Wherever a command takes a version, it accepts `latest`, a tag, a full version I
 |---------|-------------|
 | `nebi project version list [project]` | List the versions of a project, newest first |
 | `nebi project version show <version> [project]` | Show a version, or its `--spec`, `--packages`, `--manifest` or `--lock` |
-| `nebi project version create [project]` | Record the project directory as a new version, or with `--from <version>` make a new version from an older one |
+| `nebi project version create [project]` | Record the project directory as a new version, or with `--from <version>` make a new version from an older one. `-m`/`--message`, the new version's description, is required |
 | `nebi project version tag <version> [project]` | Add tags to a version (`--add`) or remove them (`--remove`) |
 | `nebi project version delete <version> [project]` | Delete the latest version |
 | `nebi project version download <version> [project]` | Write a zip of a version's `pixi.toml` and `pixi.lock` |

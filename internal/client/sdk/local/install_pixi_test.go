@@ -71,7 +71,7 @@ func testRealPixiInstallUninstall(t *testing.T, r *sdkexec.Runner, platform stri
 	}
 
 	manifest := fmt.Sprintf("[workspace]\nchannels = [\"conda-forge\"]\nplatforms = [%q]\n\n[dependencies]\nzlib = \"*\"\n", platform)
-	p, job, err := h.svc.CreateProject(ctx, CreateProjectRequest{Name: "real-pixi", Manifest: manifest})
+	p, job, err := h.svc.CreateProject(ctx, CreateProjectRequest{Description: "First version", Name: "real-pixi", Manifest: manifest})
 	if err != nil {
 		t.Fatal(err)
 	}

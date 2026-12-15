@@ -331,9 +331,25 @@ func checkVersionText(author, description string) error {
 		return fmt.Errorf("%w: the author has %d characters, and a version's author has at most %d", ErrInvalidRequest, n, artifact.MaxAuthorLen)
 	}
 	if n := utf8.RuneCountInString(description); n > artifact.MaxDescriptionLen {
-		return fmt.Errorf("%w: the description has %d characters, and a version's description has at most %d", ErrInvalidRequest, n, artifact.MaxDescriptionLen)
+		return &FieldError{Field: "description", Reason: fmt.Sprintf("the description has %d characters, and a version's description has at most %d", n, artifact.MaxDescriptionLen)}
 	}
 	return nil
+}
+
+// newVersionDescription returns the description of a version made on this
+// machine, trimmed, or a *FieldError for the description when it is empty
+// or blank: every new version is named by its description (answer 8 of
+// https://github.com/nebari-dev/nebi/issues/739). CreateProject,
+// CreateVersion and CreateResolvedVersion check it before anything is
+// written. Versions recorded as they come, pulled, imported or
+// rebased, are not checked: a version that already exists without a
+// description keeps its empty one.
+func newVersionDescription(description string) (string, error) {
+	d := strings.TrimSpace(description)
+	if d == "" {
+		return "", &FieldError{Field: "description", Reason: "a new version needs a description"}
+	}
+	return d, nil
 }
 
 // checkProjectExists returns ErrNotFound when the project has no row.

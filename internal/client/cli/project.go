@@ -73,23 +73,30 @@ The manifest is supplied in one of two ways, which cannot be combined:
                                      at least one platform. Its [workspace].name is
                                      set to <name>.
 
+--description is required: it describes the project's first version, which
+the version list and the app name it by.
+
 The project directory is set with --path. When --path is omitted, the directory
 is ~/nebi-projects/<name>, or $NEBI_PROJECTS_DIR/<name> when it is set. The
 manifest is written to pixi.toml in that directory, which must not already
 contain a pixi.toml.
 
 Usage:
-  nebi project create <name> [--path <dir>] [--platform <platform>]... [--channel <channel>]...
-                             [--package <spec>]... [--from-file <pixi.toml>]
-                             [--description <text>] [--tag <tag>]... [--install]
+  nebi project create <name> --description <text> [--path <dir>] [--platform <platform>]...
+                             [--channel <channel>]... [--package <spec>]... [--from-file <pixi.toml>]
+                             [--tag <tag>]... [--install]
 
 Examples:
-  nebi project create myproject --platform linux-64 --channel conda-forge    # Create a project from flags
-  nebi project create myproject --from-file ./pixi.toml                      # Create a project from a pixi.toml file
-  nebi project create myproject --from-file ./pixi.toml --path ./myproject   # Create a project in the given directory`,
+  nebi project create myproject -d "First version" --platform linux-64 --channel conda-forge    # Create a project from flags
+  nebi project create myproject -d "First version" --from-file ./pixi.toml                      # Create a project from a pixi.toml file
+  nebi project create myproject -d "First version" --from-file ./pixi.toml --path ./myproject   # Create a project in the given directory`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg.Name = args[0]
+
+			if strings.TrimSpace(cfg.Description) == "" {
+				return errProjectDescriptionRequired
+			}
 
 			if err := parseCreateProjectFlags(&cfg, packages, manifestFname); err != nil {
 				// A manifest file that cannot be read is not a usage error:
@@ -115,7 +122,7 @@ Examples:
 	f.StringSliceVar(&cfg.Spec.Channels, "channel", nil, "Conda channel (may be repeated)")
 	f.StringArrayVar(&packages, "package", nil, "Package specification, one package per flag (may be repeated)")
 	f.StringVar(&manifestFname, "from-file", "", "Path to a pixi.toml file to use as the manifest; cannot be combined with --platform, --channel or --package")
-	f.StringVar(&cfg.Description, "description", "", "Description written to [workspace].description in pixi.toml")
+	f.StringVarP(&cfg.Description, "description", "d", "", "Description of the project's first version (required)")
 	f.StringSliceVar(&cfg.Tags, "tag", nil, "Tag for the project's first version (may be repeated)")
 	f.BoolVar(&cfg.Install, "install", false, "Also run pixi install after pixi lock")
 
@@ -259,6 +266,10 @@ Examples:
 
 	return cmd
 }
+
+// errProjectDescriptionRequired: project create was given no description,
+// or a blank one, for the first version.
+var errProjectDescriptionRequired = errors.New(`--description is required: describe the project's first version, such as --description "First version"`)
 
 // ExitError is a command error with the exit code the process ends with.
 // Execute returns it; its caller exits with Code.

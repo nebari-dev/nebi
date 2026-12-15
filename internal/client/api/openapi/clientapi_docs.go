@@ -605,7 +605,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Writes the project directory and pixi.toml, records the project and starts its create job, which solves the lock file and records the first version (and installs it with install). Set exactly one of spec and manifest. path, when given, must be absolute. The project is listed at once, in state creating; when the create job fails it stays, in state lock_failed.",
+                "description": "Writes the project directory and pixi.toml, records the project and starts its create job, which solves the lock file and records the first version with description (and installs it with install). Set exactly one of spec and manifest. description is required. path, when given, must be absolute. The project is listed at once, in state creating; when the create job fails it stays, in state lock_failed.",
                 "consumes": [
                     "application/json"
                 ],
@@ -665,7 +665,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "422": {
-                        "description": "invalid_name, no_platform, invalid_manifest or invalid_tag; or invalid_path when path is not absolute, is a file, or the directory or its pixi.toml cannot be created there",
+                        "description": "invalid_name, no_platform, invalid_manifest or invalid_tag; invalid_path when path is not absolute, is a file, or the directory or its pixi.toml cannot be created there; or invalid_request with details field description when the description is empty or blank",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -2513,7 +2513,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "422": {
-                        "description": "invalid_request when from_version_id is missing; invalid_manifest when the pixi.toml does not parse or validate, or both spec and manifest are set; no_platform; invalid_tag",
+                        "description": "invalid_request when from_version_id is missing, or with details field description when the description is empty or blank; invalid_manifest when the pixi.toml does not parse or validate, or both spec and manifest are set; no_platform; invalid_tag",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -3297,7 +3297,7 @@ const docTemplateclientapi = `{
                         "required": true
                     },
                     {
-                        "description": "The description and tags of the new version; {} for none",
+                        "description": "The description and tags of the new version; the description is required",
                         "name": "body",
                         "in": "body",
                         "required": true,
@@ -3350,7 +3350,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "422": {
-                        "description": "invalid_manifest when pixi.toml does not parse; invalid_tag",
+                        "description": "invalid_manifest when pixi.toml does not parse; invalid_tag; invalid_request with details field description when the description is empty or blank",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -4996,8 +4996,9 @@ const docTemplateclientapi = `{
             "type": "object",
             "properties": {
                 "description": {
+                    "description": "Description is the first version's description, which names it.\nRequired: an empty or blank one is refused with invalid_request, with\ndetails {\"field\": \"description\"}. It is stored trimmed and is not\nwritten to pixi.toml; a [workspace].description in manifest is kept\nas it is.",
                     "type": "string",
-                    "example": "Analysis notebooks"
+                    "example": "First version"
                 },
                 "install": {
                     "description": "Install also installs the environment once the first version is\nrecorded.",
@@ -5040,6 +5041,7 @@ const docTemplateclientapi = `{
                     "example": false
                 },
                 "description": {
+                    "description": "Description names the new version. Required: an empty or blank one\nis refused with invalid_request, with details {\"field\":\n\"description\"}. It is stored trimmed.",
                     "type": "string",
                     "example": "Pinned numpy"
                 },
@@ -6270,6 +6272,7 @@ const docTemplateclientapi = `{
             "type": "object",
             "properties": {
                 "description": {
+                    "description": "Description names the new version. Required: an empty or blank one\nis refused with invalid_request, with details {\"field\":\n\"description\"}. It is stored trimmed.",
                     "type": "string",
                     "example": "Pinned numpy by hand"
                 },

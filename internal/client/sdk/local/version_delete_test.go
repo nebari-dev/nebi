@@ -186,8 +186,8 @@ func TestDeleteVersionRefusals(t *testing.T) {
 	})
 	ctx := context.Background()
 	p, v1 := h.newProject("delete-refused", false)
-	v2 := h.copyOf(p, v1.ID, "", "on-two")
-	v3 := h.copyOf(p, v1.ID, "", "on-three")
+	v2 := h.copyOf(p, v1.ID, "copy", "on-two")
+	v3 := h.copyOf(p, v1.ID, "copy", "on-three")
 	only, w1 := h.newProject("delete-only", false)
 
 	onServer := errors.New("on the server")
@@ -257,7 +257,7 @@ func TestDeleteVersionHookFailureUndoesTheDelete(t *testing.T) {
 	rec := &hookRecorder{failAt: 1}
 	h := newHarness(t, func(o *Options) { o.VersionHooks = []VersionHook{rec.hook} })
 	p, v1 := h.newProject("delete-hook-fails", false)
-	v2 := h.copyOf(p, v1.ID, "", "two")
+	v2 := h.copyOf(p, v1.ID, "copy", "two")
 	h.setPointers(p.ID, map[string]any{"working_copy_version_id": v2.ID})
 	if err := h.svc.DeleteVersion(context.Background(), DeleteVersionRequest{ProjectID: p.ID, VersionID: v2.ID}); err == nil {
 		t.Fatal("want the hook's error")
@@ -278,8 +278,8 @@ func TestDeleteVersionAndTheProjectsJobs(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	p, v1 := h.newProject("delete-jobs", false)
-	v2 := h.copyOf(p, v1.ID, "")
-	v3 := h.copyOf(p, v1.ID, "")
+	v2 := h.copyOf(p, v1.ID, "copy")
+	v3 := h.copyOf(p, v1.ID, "copy")
 
 	release := make(chan struct{})
 	started := make(chan struct{})
@@ -318,7 +318,7 @@ func TestDeleteVersionAndTheProjectsJobs(t *testing.T) {
 
 	// A running job of another project is no licence to skip the check.
 	q, w1 := h.newProject("delete-jobs-other", false)
-	w2 := h.copyOf(q, w1.ID, "")
+	w2 := h.copyOf(q, w1.ID, "copy")
 	hold := make(chan struct{})
 	holding := make(chan struct{})
 	holder, err := h.runner.Submit(ctx, q.ID, jobs.TypeInstall, func(context.Context, io.Writer) error {

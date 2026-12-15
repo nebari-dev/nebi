@@ -83,14 +83,14 @@ Nebi records versions of your environment, shows what each one holds, and makes 
 
 ```bash
 # Make a project of your pixi.toml; its first version is tagged v1.0
-nebi project create geo-ml --from-file ./pixi.toml --tag v1.0
+nebi project create geo-ml -d "First version" --from-file ./pixi.toml --tag v1.0
 
 # Later, after adding packages with pixi...
-nebi project version create geo-ml --tag v2.0
+nebi project version create geo-ml -m "Add rasterio" --tag v2.0
 nebi project version list geo-ml
 
 # Something broke? Make v1.0 the latest again and install it.
-nebi project version create geo-ml --from v1.0 --install
+nebi project version create geo-ml --from v1.0 -m "Back to v1.0" --install
 ```
 
 ### Share environments across your team

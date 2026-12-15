@@ -412,7 +412,7 @@ func TestRegistryNameLookupNeedsNoSecret(t *testing.T) {
 	good := ociRegistry(t, ociBehaviour{})
 
 	for _, args := range [][]string{
-		{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"},
+		{"project", "create", "demo", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge"},
 		{"registry", "add", "--name", "good", "--url", good + "/team"},
 		{"publish", "demo"},
 	} {

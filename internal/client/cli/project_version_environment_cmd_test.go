@@ -94,7 +94,7 @@ func runEnvironmentScript(t *testing.T, normalize func(string) string) ([]comman
 	}
 
 	script := []versionStep{
-		/* 0 */ {args: cmdArgs("project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge", "--tag", "first")},
+		/* 0 */ {args: cmdArgs("project", "create", "demo", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge", "--tag", "first")},
 		/* 1 */ {prepare: func() { writeProjectFiles(t, demoDir, manifest+"\n[tasks]\nhello = \"echo hi\"\n", lock) },
 			args: cmdArgs("project", "version", "create", "demo", "-m", "fixture", "--tag", "fx")},
 		/* 2 */ {args: show("fx", "demo", "--spec")},

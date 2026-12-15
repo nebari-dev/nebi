@@ -75,7 +75,7 @@ func (m *machine) wait(j *jobs.Job) jobs.Job {
 
 func (m *machine) createProject(name string) (uuid.UUID, string) {
 	m.t.Helper()
-	p, j, err := m.opts.Service.CreateProject(context.Background(), local.CreateProjectRequest{Name: name, Manifest: syncManifest(name, "python >=3.12")})
+	p, j, err := m.opts.Service.CreateProject(context.Background(), local.CreateProjectRequest{Description: "First version", Name: name, Manifest: syncManifest(name, "python >=3.12")})
 	if err != nil {
 		m.t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func (m *machine) latest(projectID uuid.UUID) string {
 func (m *machine) createVersion(projectID uuid.UUID, name string, deps ...string) string {
 	m.t.Helper()
 	manifest := syncManifest(name, append([]string{"python >=3.12"}, deps...)...)
-	res, err := m.opts.Service.CreateVersion(context.Background(), local.CreateVersionRequest{ProjectID: projectID, FromVersionID: m.latest(projectID), Manifest: &manifest})
+	res, err := m.opts.Service.CreateVersion(context.Background(), local.CreateVersionRequest{Description: "New version", ProjectID: projectID, FromVersionID: m.latest(projectID), Manifest: &manifest})
 	if err != nil {
 		m.t.Fatal(err)
 	}
@@ -404,7 +404,7 @@ func TestSyncRoutesRealServer(t *testing.T) {
 			"tag":     alice.send(http.MethodPut, p+"/tags/mine", fmt.Sprintf(`{"version_id":%q}`, b2[:8])),
 			"install": alice.send(http.MethodPost, p+"/install", fmt.Sprintf(`{"version_id":%q}`, b2)),
 			"delete":  alice.send(http.MethodDelete, p+"/versions/"+b2[:8], ""),
-			"create":  alice.send(http.MethodPost, p+"/versions", fmt.Sprintf(`{"from_version_id":%q}`, b2)),
+			"create":  alice.send(http.MethodPost, p+"/versions", fmt.Sprintf(`{"from_version_id":%q,"description":"copy"}`, b2)),
 			"publish": alice.send(http.MethodGet, p+"/versions/"+b2+"/publish-defaults", ""),
 			"push":    alice.send(http.MethodPost, p+"/push", fmt.Sprintf(`{"version_id":%q}`, b2[:8])),
 		} {

@@ -99,7 +99,7 @@ nebi server connect https://nebi.example.com
 Create a project from your `pixi.toml`, with its first version tagged `v1.0`:
 
 ```bash
-nebi project create myproject --from-file ./my-project/pixi.toml --tag v1.0
+nebi project create myproject -d "First version" --from-file ./my-project/pixi.toml --tag v1.0
 ```
 
 Push its versions to the server:
@@ -111,7 +111,7 @@ nebi push myproject
 After a change made with `pixi` in the project directory, record it as a new version and push again:
 
 ```bash
-nebi project version create myproject --tag v1.1
+nebi project version create myproject -m "Pinned numpy" --tag v1.1
 nebi push myproject
 ```
 

@@ -29,7 +29,7 @@ Clone the example to follow along with this tutorial. `nebi project create --fro
 
 ```bash
 git clone https://github.com/nebari-dev/nebi.git
-nebi project create ml-pipeline --from-file nebi/docs/examples/ml-pipeline/pixi.toml --tag v1.0 --install
+nebi project create ml-pipeline -d "First version" --from-file nebi/docs/examples/ml-pipeline/pixi.toml --tag v1.0 --install
 cd ~/nebi-projects/ml-pipeline
 ```
 
@@ -205,12 +205,12 @@ Here's the full flow at a glance:
 
 | Step                  | Command                                                  |
 |-----------------------|----------------------------------------------------------|
-| Create the project    | `nebi project create --from-file pixi.toml --tag v1.0`   |
-| Record updates        | `nebi project version create --tag v2.0`, `v3.0`, `v4.0` |
+| Create the project    | `nebi project create -d "First version" --from-file pixi.toml --tag v1.0` |
+| Record updates        | `nebi project version create -m "Add pandas" --tag v2.0`, `v3.0`, `v4.0` |
 | Share them            | `nebi push`                                              |
 | View version history  | `nebi project version list`                              |
 | Compare versions      | `nebi project version show <version> --manifest`         |
-| Roll back             | `nebi project version create --from v2.0 --install`      |
+| Roll back             | `nebi project version create --from v2.0 -m "Back to v2.0" --install` |
 | Get the working version | `nebi pull`, then `nebi project install --version latest` |
 
 With nebi, every change is a version, and rolling back is one new version made from a good one.

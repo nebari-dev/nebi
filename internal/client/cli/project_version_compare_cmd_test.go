@@ -62,7 +62,7 @@ func runCompareScript(t *testing.T, normalize func(string) string) ([]commandRes
 	}
 
 	script := []versionStep{
-		/* 0 */ {args: cmdArgs("project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge", "--tag", "first")},
+		/* 0 */ {args: cmdArgs("project", "create", "demo", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge", "--tag", "first")},
 		/* 1 */ {prepare: func() { writeProjectFiles(t, demoDir, manifestA, lockA) },
 			args: cmdArgs("project", "version", "create", "demo", "-m", "a", "--tag", "a")},
 		/* 2 */ {prepare: func() { writeProjectFiles(t, demoDir, manifestB, lockB) },

@@ -150,7 +150,7 @@ func (s *server) versionFile(w http.ResponseWriter, r *http.Request, file local.
 //	@Failure		404		{object}	api.ErrorResponse	"not_found: the project or the from version"
 //	@Failure		409		{object}	api.ErrorResponse	"older_base when the from version is not the latest, the new pixi.toml changes it and allow_older_base is false; tag_exists when a tag is on another version; working_copy_modified, with the files in details when they are known, when pixi.toml or pixi.lock hold changes that are in no version; working_copy_missing when the project directory or its pixi.toml is gone; project_retired when the project is being deleted; version_server_only when the from version is on the server only, so pull it first"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
-//	@Failure		422		{object}	api.ErrorResponse	"invalid_request when from_version_id is missing; invalid_manifest when the pixi.toml does not parse or validate, or both spec and manifest are set; no_platform; invalid_tag"
+//	@Failure		422		{object}	api.ErrorResponse	"invalid_request when from_version_id is missing, or with details field description when the description is empty or blank; invalid_manifest when the pixi.toml does not parse or validate, or both spec and manifest are set; no_platform; invalid_tag"
 //	@Failure		503		{object}	api.ErrorResponse	"runner_closed: the process is shutting down"
 //	@Router			/projects/{id}/versions [post]
 func (s *server) versionCreate(w http.ResponseWriter, r *http.Request) error {
@@ -183,7 +183,7 @@ func (s *server) versionCreate(w http.ResponseWriter, r *http.Request) error {
 //	@Produce		json
 //	@Security		SessionToken
 //	@Param			id		path		string							true	"Project ID"	format(uuid)
-//	@Param			body	body		api.RecordWorkingCopyRequest	true	"The description and tags of the new version; {} for none"
+//	@Param			body	body		api.RecordWorkingCopyRequest	true	"The description and tags of the new version; the description is required"
 //	@Success		201		{object}	api.CreatedVersion				"The recorded version"
 //	@Failure		400		{object}	api.ErrorResponse				"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse
@@ -191,7 +191,7 @@ func (s *server) versionCreate(w http.ResponseWriter, r *http.Request) error {
 //	@Failure		404		{object}	api.ErrorResponse	"not_found"
 //	@Failure		409		{object}	api.ErrorResponse	"lock_stale when pixi.lock is missing or does not match pixi.toml; working_copy_missing when there is no pixi.toml; project_busy, with project_id and job_ids in details, while a job for the project is pending or running; tag_exists when a tag is on another version; working_copy_changed when pixi.toml or pixi.lock changed while they were checked, which is safe to try again"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
-//	@Failure		422		{object}	api.ErrorResponse	"invalid_manifest when pixi.toml does not parse; invalid_tag"
+//	@Failure		422		{object}	api.ErrorResponse	"invalid_manifest when pixi.toml does not parse; invalid_tag; invalid_request with details field description when the description is empty or blank"
 //	@Failure		500		{object}	api.ErrorResponse	"lock_check_failed when pixi could not check pixi.lock for another reason than a stale lock; the message carries pixi's error and output"
 //	@Router			/projects/{id}/working-copy/record [post]
 func (s *server) versionRecordWorkingCopy(w http.ResponseWriter, r *http.Request) error {

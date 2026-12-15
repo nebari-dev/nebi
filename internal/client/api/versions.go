@@ -117,8 +117,11 @@ type CreateVersionRequest struct {
 	// it must hold a pixi.toml: an empty or blank one is refused with
 	// invalid_manifest, and only a request without it is an unchanged
 	// copy.
-	Manifest    *string `json:"manifest,omitempty"`
-	Description string  `json:"description,omitempty" example:"Pinned numpy"`
+	Manifest *string `json:"manifest,omitempty"`
+	// Description names the new version. Required: an empty or blank one
+	// is refused with invalid_request, with details {"field":
+	// "description"}. It is stored trimmed.
+	Description string `json:"description" example:"Pinned numpy"`
 	// Tags are put on the new version. A tag that is on another version is
 	// refused with tag_exists: move it with PUT /projects/{id}/tags/{tag}.
 	Tags []string `json:"tags,omitempty" example:"v2"`
@@ -129,7 +132,10 @@ type CreateVersionRequest struct {
 // RecordWorkingCopyRequest is the body of POST
 // /projects/{id}/working-copy/record.
 type RecordWorkingCopyRequest struct {
-	Description string `json:"description,omitempty" example:"Pinned numpy by hand"`
+	// Description names the new version. Required: an empty or blank one
+	// is refused with invalid_request, with details {"field":
+	// "description"}. It is stored trimmed.
+	Description string `json:"description" example:"Pinned numpy by hand"`
 	// Tags are put on the new version. A tag that is on another version is
 	// refused with tag_exists.
 	Tags []string `json:"tags,omitempty" example:"v2"`

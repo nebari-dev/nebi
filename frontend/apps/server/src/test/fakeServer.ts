@@ -1,9 +1,16 @@
-// A stand-in for nebi-server's API on MSW: GET /auth/config, and GET
-// /auth/me answering for a dummy token or an access token of the fake
-// provider, as the real server would.
+// A stand-in for nebi-server's API on MSW: GET /auth/config, GET /auth/me
+// answering for a dummy token or an access token of the fake provider, and
+// the projects (GET /projects in pages, DELETE /projects/{id}) with the
+// roles of the real server: a caller sees the projects shared with them or
+// their groups, an admin sees all of them as an owner, and only an owner or
+// an admin may delete.
 import { HttpResponse, http } from 'msw';
 import type { AuthConfig, CurrentUser } from '@/api/auth';
+import type { Project, Role, Subject, VersionRef } from '@/api/projects';
 import { CLIENT_ID, type FakeProvider, ISSUER } from './fakeProvider';
+
+const refusal = (status: number, code: string, message: string) =>
+  HttpResponse.json({ error: { code, message, details: {} } }, { status });
 
 const unauthorized = () =>
   HttpResponse.json(
@@ -37,15 +44,176 @@ export interface FakeServerOptions {
   adminGroups?: string[];
   /** Whether GET /auth/config fails as a network error does. */
   unreachable?: boolean;
+  /** The most projects a page of GET /projects holds, below its limit. */
+  pageSize?: number;
+}
+
+/** A share of a fake project: a role given to a user or a group, by name. */
+export interface FakeShare {
+  kind: 'user' | 'group';
+  name: string;
+  role: Role;
+}
+
+/** A project of the fake server, as a test describes it. */
+export interface FakeProjectInput {
+  name: string;
+  shares: FakeShare[];
+  /** The latest version's description; left out for none. */
+  description?: string;
+  /** Who pushed the latest version. */
+  pushedBy?: string;
+  /** When the latest version was pushed. */
+  pushedAt?: Date | string;
+  versionCount?: number;
+}
+
+interface FakeProject extends FakeProjectInput {
+  id: string;
+  versionId: string;
+}
+
+const ROLE_RANK: Record<Role, number> = { view: 1, edit: 2, owner: 3 };
+
+/** A UUID from a counter, so every test makes the same IDs. */
+function uuid(prefix: string, n: number): string {
+  return `${prefix}-0000-4000-8000-${String(n).padStart(12, '0')}`;
+}
+
+/** A 64-character hex version ID from a counter. */
+function versionId(n: number): string {
+  return `${n.toString(16).padStart(7, '0')}${'ab'.repeat(28)}6`.slice(0, 64);
 }
 
 export class FakeServer {
   readonly options: FakeServerOptions;
   /** The Authorization header of every request to /auth/me. */
   readonly meRequests: (string | null)[] = [];
+  /** Every request to GET /projects: its limit and cursor. */
+  readonly listRequests: { limit: string | null; cursor: string | null }[] = [];
+  /** The ID of every project a DELETE removed. */
+  readonly deleted: string[] = [];
+  private projects: FakeProject[] = [];
+  private userIds = new Map<string, string>();
+  private groupIds = new Map<string, string>();
 
   constructor(options: FakeServerOptions = {}) {
     this.options = { adminGroups: ['admin'], ...options };
+    // The user the fake provider signs in.
+    this.userIds.set('priya.shah', '00000000-0000-4000-8000-000000000001');
+  }
+
+  /** The ID of the user with the username. */
+  userId(username: string): string {
+    let id = this.userIds.get(username);
+    if (!id) {
+      id = uuid('00000000', this.userIds.size + 2);
+      this.userIds.set(username, id);
+    }
+    return id;
+  }
+
+  private groupId(name: string): string {
+    let id = this.groupIds.get(name);
+    if (!id) {
+      id = uuid('11111111', this.groupIds.size + 1);
+      this.groupIds.set(name, id);
+    }
+    return id;
+  }
+
+  /** Adds a project; returns its ID. */
+  addProject(input: FakeProjectInput): string {
+    const n = this.projects.length + 1;
+    const project: FakeProject = {
+      ...input,
+      id: uuid('22222222', n),
+      versionId: versionId(n),
+    };
+    this.projects.push(project);
+    return project.id;
+  }
+
+  /** Removes the project with the name, as a delete by someone else does. */
+  removeProject(name: string): void {
+    this.projects = this.projects.filter((p) => p.name !== name);
+  }
+
+  /** The names of the projects the server holds. */
+  get projectNames(): string[] {
+    return this.projects.map((p) => p.name);
+  }
+
+  private roleOf(
+    project: FakeProject,
+    username: string,
+    groups: string[],
+    admin: boolean,
+  ): Role | null {
+    if (admin) return 'owner';
+    let best: Role | null = null;
+    for (const share of project.shares) {
+      const mine =
+        share.kind === 'user'
+          ? share.name === username
+          : groups.includes(share.name);
+      if (mine && (!best || ROLE_RANK[share.role] > ROLE_RANK[best])) {
+        best = share.role;
+      }
+    }
+    return best;
+  }
+
+  private toProject(project: FakeProject, role: Role): Project {
+    const owners: Subject[] = project.shares
+      .filter((s) => s.role === 'owner')
+      .map((s) => ({
+        kind: s.kind,
+        id: s.kind === 'user' ? this.userId(s.name) : this.groupId(s.name),
+        name: s.name,
+      }))
+      .sort((a, b) =>
+        a.kind !== b.kind
+          ? a.kind === 'user'
+            ? -1
+            : 1
+          : a.name.localeCompare(b.name),
+      );
+    const pusher =
+      project.pushedBy ??
+      project.shares.find((s) => s.kind === 'user')?.name ??
+      'someone';
+    const pushedAt = new Date(project.pushedAt ?? Date.now() - 3_600_000);
+    const latest: VersionRef = {
+      id: project.versionId,
+      pushed_by: { id: this.userId(pusher), username: pusher },
+      pushed_at: pushedAt.toISOString(),
+    };
+    if (project.description !== undefined) {
+      latest.description = project.description;
+    }
+    return {
+      id: project.id,
+      name: project.name,
+      owners,
+      role,
+      latest_version: latest,
+      version_count: project.versionCount ?? 1,
+      created_at: pushedAt.toISOString(),
+    };
+  }
+
+  /** The caller of a request, with their groups, or null. */
+  private who(authorization: string | null) {
+    const user = this.caller(authorization);
+    if (!user) return null;
+    const found = this.options.provider
+      ? null
+      : claims(authorization?.replace(/^Bearer /, '') ?? '');
+    const groups = Array.isArray(found?.groups)
+      ? (found.groups as string[])
+      : [];
+    return { user, groups };
   }
 
   get config(): AuthConfig {
@@ -79,7 +247,7 @@ export class FakeServer {
       ? (found.groups as string[])
       : [];
     return {
-      id: '00000000-0000-4000-8000-000000000002',
+      id: this.userId(found.user),
       username: found.user,
       email: '',
       avatar_url: '',
@@ -100,6 +268,58 @@ export class FakeServer {
         this.meRequests.push(authorization);
         const user = this.caller(authorization);
         return user ? HttpResponse.json(user) : unauthorized();
+      }),
+      http.get(`${api}/projects`, ({ request }) => {
+        const who = this.who(request.headers.get('Authorization'));
+        if (!who) return unauthorized();
+        const url = new URL(request.url);
+        const limitParam = url.searchParams.get('limit');
+        const cursor = url.searchParams.get('cursor');
+        this.listRequests.push({ limit: limitParam, cursor });
+        const limit = limitParam === null ? 100 : Number(limitParam);
+        if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
+          return refusal(422, 'invalid_parameter', 'limit is out of range');
+        }
+        const start = cursor === null ? 0 : Number(cursor);
+        if (!Number.isInteger(start) || start < 0) {
+          return refusal(422, 'invalid_parameter', 'cursor is not valid');
+        }
+        const visible = this.projects
+          .map((p) => ({
+            p,
+            role: this.roleOf(p, who.user.username, who.groups, who.user.admin),
+          }))
+          .filter((entry): entry is { p: FakeProject; role: Role } =>
+            Boolean(entry.role),
+          )
+          .sort((a, b) => (a.p.name < b.p.name ? -1 : 1));
+        const size = Math.min(limit, this.options.pageSize ?? limit);
+        const page = visible.slice(start, start + size);
+        const next = start + size < visible.length ? String(start + size) : '';
+        return HttpResponse.json({
+          projects: page.map(({ p, role }) => this.toProject(p, role)),
+          next_cursor: next,
+        });
+      }),
+      http.delete(`${api}/projects/:id`, ({ request, params }) => {
+        const who = this.who(request.headers.get('Authorization'));
+        if (!who) return unauthorized();
+        const project = this.projects.find((p) => p.id === params.id);
+        if (!project) {
+          return refusal(404, 'not_found', 'no project has that ID');
+        }
+        const role = this.roleOf(
+          project,
+          who.user.username,
+          who.groups,
+          who.user.admin,
+        );
+        if (role !== 'owner') {
+          return refusal(403, 'forbidden', 'the caller is not an owner');
+        }
+        this.projects = this.projects.filter((p) => p !== project);
+        this.deleted.push(project.id);
+        return new HttpResponse(null, { status: 204 });
       }),
       ...(this.options.provider?.handlers() ?? []),
     ];

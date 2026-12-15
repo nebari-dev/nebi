@@ -62,3 +62,41 @@ export class ApiError extends Error {
 export function isApiError(error: unknown): error is ApiError {
   return error instanceof ApiError;
 }
+
+/** What to tell the user for a refusal: a sentence per error code. */
+export type RefusalMessages = Partial<Record<ErrorCode, string>>;
+
+/** The sentences every screen shares; a screen overrides the codes it knows better. */
+const COMMON_MESSAGES: RefusalMessages = {
+  network_error:
+    'The server could not be reached. Check your network, then try again.',
+  unauthorized: 'Your sign-in expired. Sign in again.',
+  forbidden: 'You don’t have access to do this.',
+  not_found: 'It is no longer on the server.',
+  identity_provider_unavailable:
+    'The server can’t check sign-ins right now. Try again in a moment.',
+  database_unavailable: 'The server is busy. Try again in a moment.',
+};
+
+/**
+ * The sentence to show for an error a call threw: the screen's own for its
+ * code, else the common one, else a generic one. Never the server's message,
+ * which is written for developers and may change.
+ */
+export function refusalMessage(
+  error: unknown,
+  messages: RefusalMessages = {},
+): string {
+  if (isApiError(error)) {
+    const message = messages[error.code] ?? COMMON_MESSAGES[error.code];
+    if (message) return message;
+  }
+  return 'Something went wrong on the server. Try again.';
+}
+
+/** Refusals of DELETE /projects/{id}. */
+export const DELETE_PROJECT_MESSAGES: RefusalMessages = {
+  forbidden:
+    'Only an owner of this project or a server admin can delete it from the server.',
+  not_found: 'This project is no longer on the server.',
+};

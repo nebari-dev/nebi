@@ -54,9 +54,9 @@ export function AppHeader({ account, showNav = true }: AppHeaderProps) {
         {showNav ? (
           <>
             <NavLink
-              active={
-                pathname === '/projects' || pathname.startsWith('/projects/')
-              }
+              // The list is the only page (742, assumption 42): any other
+              // path is not found, and its link leads back to the list.
+              active={pathname === '/projects'}
               className={navLinkClassName}
               icon={<Server aria-hidden="true" />}
               render={<Link to="/projects" />}

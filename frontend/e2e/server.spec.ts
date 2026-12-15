@@ -24,14 +24,37 @@ const expectNoSeriousViolationsWithMenuOpen = async (page: Page) => {
   ).toEqual([]);
 };
 
+const SAM_ID = '00000000-0000-4000-8000-000000000001';
+
 const mockServerApi = async (page: Page) => {
   await page.route('**/api/v1/auth/config', (route) =>
     fulfillJson(route, { type: 'dummy' }),
   );
+  await page.route('**/api/v1/projects?*', (route) =>
+    fulfillJson(route, {
+      projects: [
+        {
+          id: '22222222-0000-4000-8000-000000000001',
+          name: 'nebi-chat',
+          owners: [{ kind: 'user', id: SAM_ID, name: 'sam.garcia' }],
+          role: 'owner',
+          latest_version: {
+            id: 'a'.repeat(64),
+            description: 'Bumped Python to 3.12',
+            pushed_by: { id: SAM_ID, username: 'sam.garcia' },
+            pushed_at: new Date(Date.now() - 3 * 86_400_000).toISOString(),
+          },
+          version_count: 2,
+          created_at: '2026-12-01T00:00:00Z',
+        },
+      ],
+      next_cursor: '',
+    }),
+  );
   await page.route('**/api/v1/auth/me', (route) =>
     route.request().headers().authorization?.startsWith('Bearer ')
       ? fulfillJson(route, {
-          id: '00000000-0000-4000-8000-000000000001',
+          id: SAM_ID,
           username: 'sam.garcia',
           email: '',
           avatar_url: '',
@@ -69,7 +92,27 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(
       page.getByRole('button', { name: /signed in as sam\.garcia/ }),
     ).toBeVisible();
+    await expect(
+      page.getByRole('cell', { name: 'sam.garcia (you)' }),
+    ).toBeVisible();
     await expectNoCriticalOrSeriousA11yViolations(page);
+
+    // From the keyboard, so the pointer leaves no row hovered.
+    await page.mouse.move(0, 0);
+    await page
+      .getByRole('button', { name: 'More actions for nebi-chat' })
+      .focus();
+    await page.keyboard.press('Enter');
+    await expect(
+      page.getByRole('menuitem', { name: 'Delete from server…' }),
+    ).toBeVisible();
+    await page
+      .getByRole('menu')
+      .evaluate((el) =>
+        Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)),
+      );
+    await expectNoSeriousViolationsWithMenuOpen(page);
+    await page.keyboard.press('Escape');
 
     await page.getByRole('button', { name: /signed in as sam\.garcia/ }).click();
     await expect(page.getByRole('menuitem', { name: 'Sign out' })).toBeVisible();

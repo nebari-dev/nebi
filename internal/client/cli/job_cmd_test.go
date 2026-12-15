@@ -198,6 +198,7 @@ func TestJobCommandsRefuseBadInput(t *testing.T) {
 		{[]string{"job", "list", "--status", "bogus"}, `unknown --status "bogus": use one of pending, running, completed, failed, cancelled`, true},
 		{[]string{"job", "list", "--status", "running,bogus"}, `unknown --status "bogus"`, true},
 		{[]string{"job", "list", "--type", "install", "--type", "nope"}, `unknown --type "nope": use one of create, create_version, install`, true},
+		{[]string{"job", "list", "--sort", "status"}, `unknown --sort "status": use one of newest, oldest`, true},
 		{[]string{"job", "show", "abc"}, `job show failed: unknown job: "abc" is not a job ID`, false},
 		{[]string{"job", "logs", "abc"}, `job logs failed: unknown job: "abc" is not a job ID`, false},
 		{[]string{"job", "cancel", "abc"}, `job cancel failed: unknown job: "abc" is not a job ID`, false},
@@ -317,6 +318,16 @@ func TestJobCommandsRouted(t *testing.T) {
 
 	if _, _, err := runCLI(t, "job", "list", "--project", "nosuch"); !errors.Is(err, local.ErrNotFound) {
 		t.Errorf("job list --project nosuch: error %v, want ErrNotFound", err)
+	}
+
+	// --sort oldest is the same list the other way round, also filtered.
+	newest := jobIDs(listJobsJSON(t))
+	slices.Reverse(newest)
+	if got := jobIDs(listJobsJSON(t, "--sort", "oldest")); !slices.Equal(got, newest) {
+		t.Errorf("job list --sort oldest = %v, want %v", got, newest)
+	}
+	if got := jobIDs(listJobsJSON(t, "--sort", "oldest", "--status", "running")); !slices.Equal(got, []string{held1.ID, held2.ID}) {
+		t.Errorf("job list --sort oldest --status running = %v, want %v", got, []string{held1.ID, held2.ID})
 	}
 
 	// show and logs.

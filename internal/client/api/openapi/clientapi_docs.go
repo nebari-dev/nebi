@@ -244,7 +244,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Returns the jobs the serving process keeps, across every project, newest first, without their output. The filters combine; status and type take comma-separated lists, and may be repeated. An unknown status, type or project_id value, a limit that is not a positive integer, or a project_id or limit given more than once, is 422 invalid_parameter, not an empty list.\n\nJobs live in the memory of the serving process. It keeps every pending and running job, the latest finished job of each type for each project, and the 200 most recently finished others. When the process exits, all of its jobs are gone.",
+                "description": "Returns the jobs the serving process keeps, across every project, without their output, one page at a time. The filters combine; status and type take comma-separated lists, and may be repeated. An unknown status, type, project_id or sort value, a limit outside 1 to 500, a cursor this list did not issue or that was issued for the other sort, or a project_id, sort, limit or cursor given more than once, is 422 invalid_parameter, not an empty list.\n\nsort is newest (the default), the most recently created job first, or oldest, the earliest created first. Both follow the order the jobs were created in, which never changes for a job.\n\nPaging: the first page is read without cursor. next_cursor asks for the page after it, and is empty on the last page; send it as cursor with the same filters and sort. A cursor is the position, in creation order, of the last job of its page, and the next page starts right after it, whatever happened in between: no job is listed on two pages, and no job is skipped because another job started, finished, was cancelled, was dropped or was created. Each page shows its jobs as they are when it is read, so a job whose status changed between two pages is on its page only if it matches the status filter then, and a job dropped before its page is read is not on it. A job created after the first page was read is not on a later page with sort newest (read the first page again to see it), and is on the last pages with sort oldest. A cursor stays valid for as long as the process runs.\n\nJobs live in the memory of the serving process. It keeps every pending and running job, the latest finished job of each type for each project, and the 200 most recently finished others. When the process exits, all of its jobs are gone.",
                 "produces": [
                     "application/json"
                 ],
@@ -273,10 +273,29 @@ const docTemplateclientapi = `{
                         "in": "query"
                     },
                     {
+                        "enum": [
+                            "newest",
+                            "oldest"
+                        ],
+                        "type": "string",
+                        "default": "newest",
+                        "description": "newest: the most recently created job first; oldest: the earliest created first",
+                        "name": "sort",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 500,
                         "minimum": 1,
                         "type": "integer",
-                        "description": "The most jobs returned",
+                        "default": 100,
+                        "description": "The most jobs on the page",
                         "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Where the page starts: the next_cursor of the page before. Not given for the first page",
+                        "name": "cursor",
                         "in": "query"
                     }
                 ],
@@ -5296,11 +5315,16 @@ const docTemplateclientapi = `{
             "type": "object",
             "properties": {
                 "jobs": {
-                    "description": "Jobs are the matching jobs, newest first.",
+                    "description": "Jobs are the matching jobs of this page, in the order sort asks for.",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/api.Job"
                     }
+                },
+                "next_cursor": {
+                    "description": "NextCursor is the cursor of the next page: send it as cursor, with\nthe same filters and sort. Empty on the last page. Opaque to the\nclient.",
+                    "type": "string",
+                    "example": "eyJzIjoibmV3ZXN0IiwicCI6NDJ9"
                 }
             }
         },

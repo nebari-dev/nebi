@@ -19,8 +19,8 @@ import (
 // in-process path no nebi app is running, so the job, if there was one,
 // ended with the command that ran it.
 type jobActions interface {
-	// ListJobs returns the jobs that match f, newest first, as GET /jobs
-	// does.
+	// ListJobs returns every job that matches f, in f.Sort, as the pages
+	// of GET /jobs list them. f.After and f.Limit are not used.
 	ListJobs(ctx context.Context, f jobs.ListFilter) ([]api.Job, error)
 	GetJob(ctx context.Context, id uuid.UUID) (api.Job, error)
 	// JobLogs returns the job's kept output.

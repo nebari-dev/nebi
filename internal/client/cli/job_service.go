@@ -17,6 +17,7 @@ import (
 // holds only the jobs this command started, if any.
 
 func (s *service) ListJobs(ctx context.Context, f jobs.ListFilter) ([]api.Job, error) {
+	f.After, f.Limit = 0, 0
 	return s.withNames(ctx, s.runner.List(f)...), nil
 }
 

@@ -696,8 +696,30 @@ func (m *Memory) ProjectJobs(_ context.Context, projectID uuid.UUID) ([]Job, err
 	return out, nil
 }
 
-// ListFilter selects the jobs List returns. Each field left at its zero
-// value matches every job; the fields that are set must all match.
+// Sort is the order List returns jobs in. Both orders follow submission
+// order, which never changes for a job, so a page that starts after a
+// position (ListFilter.After) skips and repeats no job whatever happens
+// to other jobs in between.
+type Sort string
+
+const (
+	// SortNewest lists the most recently submitted job first. The zero
+	// value of Sort means it.
+	SortNewest Sort = "newest"
+	// SortOldest lists the earliest submitted job first.
+	SortOldest Sort = "oldest"
+)
+
+// Sorts returns every Sort. The client API's spec lists the same values
+// for the sort parameter of GET /jobs.
+func Sorts() []Sort { return []Sort{SortNewest, SortOldest} }
+
+// Valid reports whether s is one of Sorts.
+func (s Sort) Valid() bool { return slices.Contains(Sorts(), s) }
+
+// ListFilter selects the jobs List and ListPage return. Statuses, Types
+// and ProjectID left at their zero value match every job; the ones that
+// are set must all match.
 type ListFilter struct {
 	// Statuses matches a job with any of these statuses.
 	Statuses []Status
@@ -705,8 +727,24 @@ type ListFilter struct {
 	Types []Type
 	// ProjectID matches the jobs of one project.
 	ProjectID uuid.UUID
+	// Sort is the order. "" means SortNewest.
+	Sort Sort
+	// After starts the list after the job at this position in Sort: the
+	// Next of the page before. 0 starts at the first job.
+	After uint64
 	// Limit is the most jobs returned. Values below 1 mean no limit.
 	Limit int
+}
+
+// Page is one page of ListPage.
+type Page struct {
+	// Jobs are the matching jobs, in the filter's Sort.
+	Jobs []Job
+	// Next is the position of the last of Jobs, for ListFilter.After, when
+	// more jobs matched than Limit; 0 when none is left. A position is
+	// the job's place in submission order, which stays valid when that job
+	// is dropped.
+	Next uint64
 }
 
 func (f ListFilter) match(j Job) bool {
@@ -715,27 +753,53 @@ func (f ListFilter) match(j Job) bool {
 		(f.ProjectID == uuid.Nil || f.ProjectID == j.ProjectID)
 }
 
-// List returns snapshots of the kept jobs that match f, across every
-// project, newest first. Jobs the runner has dropped (see Memory) are not
-// listed.
+// List returns the jobs of ListPage, without the position of the next
+// page.
 func (m *Memory) List(f ListFilter) []Job {
+	return m.ListPage(f).Jobs
+}
+
+// ListPage returns snapshots of the kept jobs that match f, across every
+// project, in f.Sort, starting after the position f.After, and at most
+// f.Limit of them. Jobs the runner has dropped (see Memory) are not
+// listed.
+//
+// Paging is keyed by submission order: a page holds the matching jobs
+// submitted after (SortOldest) or before (SortNewest) the last job of the
+// page before, as they are when the page is read. No job is listed on two
+// pages, and none is skipped because another job started, finished, was
+// cancelled or dropped, or was submitted, between two pages. A job
+// dropped before its page is read is not on it; one submitted after the
+// first page is on a later page only in SortOldest.
+func (m *Memory) ListPage(f ListFilter) Page {
+	oldest := f.Sort == SortOldest
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	matched := make([]*entry, 0, len(m.jobs))
 	for _, e := range m.jobs {
+		if f.After > 0 && (oldest && e.seq <= f.After || !oldest && e.seq >= f.After) {
+			continue
+		}
 		if f.match(e.job) {
 			matched = append(matched, e)
 		}
 	}
-	slices.SortFunc(matched, func(a, b *entry) int { return cmp.Compare(b.seq, a.seq) })
+	slices.SortFunc(matched, func(a, b *entry) int {
+		if oldest {
+			return cmp.Compare(a.seq, b.seq)
+		}
+		return cmp.Compare(b.seq, a.seq)
+	})
+	var next uint64
 	if f.Limit > 0 && len(matched) > f.Limit {
 		matched = matched[:f.Limit]
+		next = matched[len(matched)-1].seq
 	}
 	out := make([]Job, len(matched))
 	for i, e := range matched {
 		out[i] = e.job
 	}
-	return out
+	return Page{Jobs: out, Next: next}
 }
 
 // Wait blocks until the job has finished or ctx is done, and returns the

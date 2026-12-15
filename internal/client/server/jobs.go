@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"mime"
 	"net/http"
@@ -68,12 +70,12 @@ func lastEventID(r *http.Request) (int64, error) {
 }
 
 // listFilter decodes the query of GET /jobs. status and type may also be
-// repeated, as URLSearchParams.append sends a list; project_id and limit
-// take one value.
+// repeated, as URLSearchParams.append sends a list; project_id, sort,
+// limit and cursor take one value.
 func listFilter(r *http.Request) (jobs.ListFilter, error) {
 	q := r.URL.Query()
-	var f jobs.ListFilter
-	for _, name := range []string{"project_id", "limit"} {
+	f := jobs.ListFilter{Sort: jobs.SortNewest, Limit: api.JobListDefaultLimit}
+	for _, name := range []string{"project_id", "sort", "limit", "cursor"} {
 		if v := q[name]; len(v) > 1 {
 			return f, invalidParameter(name, strings.Join(v, ","), "given more than once")
 		}
@@ -100,14 +102,58 @@ func listFilter(r *http.Request) (jobs.ListFilter, error) {
 		}
 		f.ProjectID = id
 	}
+	if v := q.Get("sort"); v != "" {
+		if !jobs.Sort(v).Valid() {
+			return f, invalidParameter("sort", v, "use "+api.JobSortNewest+" or "+api.JobSortOldest)
+		}
+		f.Sort = jobs.Sort(v)
+	}
 	if v := q.Get("limit"); v != "" {
 		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 {
-			return f, invalidParameter("limit", v, "not a positive integer")
+		if err != nil || n < 1 || n > api.JobListMaxLimit {
+			return f, invalidParameter("limit", v, "the limit is 1 to "+strconv.Itoa(api.JobListMaxLimit))
 		}
 		f.Limit = n
 	}
+	if v := q.Get("cursor"); v != "" {
+		after, err := decodeJobCursor(v, f.Sort)
+		if err != nil {
+			return f, err
+		}
+		f.After = after
+	}
 	return f, nil
+}
+
+// A cursor of GET /jobs is opaque to clients. It holds the sort it was
+// issued for and the position, in submission order, of the last job of its
+// page (jobs.Page.Next). It is not signed: a client that crafts one can
+// only choose where a list it may read anyway starts.
+type jobCursor struct {
+	Sort     jobs.Sort `json:"s"`
+	Position uint64    `json:"p"`
+}
+
+func encodeJobCursor(sort jobs.Sort, position uint64) string {
+	if position == 0 {
+		return ""
+	}
+	raw, _ := json.Marshal(jobCursor{Sort: sort, Position: position})
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+// decodeJobCursor returns the position in cursor, which must have been
+// issued for sort.
+func decodeJobCursor(cursor string, sort jobs.Sort) (uint64, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(cursor)
+	var c jobCursor
+	if err != nil || json.Unmarshal(raw, &c) != nil || !c.Sort.Valid() || c.Position == 0 {
+		return 0, invalidParameter("cursor", cursor, "not a cursor this list issued")
+	}
+	if c.Sort != sort {
+		return 0, invalidParameter("cursor", cursor, "issued for sort="+string(c.Sort)+": send the sort the cursor was issued for")
+	}
+	return c.Position, nil
 }
 
 // splitList splits a comma-separated query value, dropping empty items.
@@ -124,7 +170,11 @@ func splitList(v string) []string {
 // listJobs godoc
 //
 //	@Summary		List jobs
-//	@Description	Returns the jobs the serving process keeps, across every project, newest first, without their output. The filters combine; status and type take comma-separated lists, and may be repeated. An unknown status, type or project_id value, a limit that is not a positive integer, or a project_id or limit given more than once, is 422 invalid_parameter, not an empty list.
+//	@Description	Returns the jobs the serving process keeps, across every project, without their output, one page at a time. The filters combine; status and type take comma-separated lists, and may be repeated. An unknown status, type, project_id or sort value, a limit outside 1 to 500, a cursor this list did not issue or that was issued for the other sort, or a project_id, sort, limit or cursor given more than once, is 422 invalid_parameter, not an empty list.
+//	@Description
+//	@Description	sort is newest (the default), the most recently created job first, or oldest, the earliest created first. Both follow the order the jobs were created in, which never changes for a job.
+//	@Description
+//	@Description	Paging: the first page is read without cursor. next_cursor asks for the page after it, and is empty on the last page; send it as cursor with the same filters and sort. A cursor is the position, in creation order, of the last job of its page, and the next page starts right after it, whatever happened in between: no job is listed on two pages, and no job is skipped because another job started, finished, was cancelled, was dropped or was created. Each page shows its jobs as they are when it is read, so a job whose status changed between two pages is on its page only if it matches the status filter then, and a job dropped before its page is read is not on it. A job created after the first page was read is not on a later page with sort newest (read the first page again to see it), and is on the last pages with sort oldest. A cursor stays valid for as long as the process runs.
 //	@Description
 //	@Description	Jobs live in the memory of the serving process. It keeps every pending and running job, the latest finished job of each type for each project, and the 200 most recently finished others. When the process exits, all of its jobs are gone.
 //	@Tags			jobs
@@ -132,8 +182,10 @@ func splitList(v string) []string {
 //	@Security		SessionToken
 //	@Param			status		query		string	false	"Comma-separated statuses, and may be repeated: pending, running, completed, failed, cancelled"
 //	@Param			type		query		string	false	"Comma-separated types, and may be repeated: create, create_version, install, uninstall, delete_files, publish, unpublish, registry_import, server_import, push, pull, rebase, reset_to_server"
-//	@Param			project_id	query		string	false	"Only the jobs of this project"	format(uuid)
-//	@Param			limit		query		int		false	"The most jobs returned"		minimum(1)
+//	@Param			project_id	query		string	false	"Only the jobs of this project"																format(uuid)
+//	@Param			sort		query		string	false	"newest: the most recently created job first; oldest: the earliest created first"	Enums(newest, oldest)	default(newest)
+//	@Param			limit		query		int		false	"The most jobs on the page"																	minimum(1)				maximum(500)	default(100)
+//	@Param			cursor		query		string	false	"Where the page starts: the next_cursor of the page before. Not given for the first page"
 //	@Success		200			{object}	api.JobList
 //	@Failure		401			{object}	api.ErrorResponse
 //	@Failure		403			{object}	api.ErrorResponse	"forbidden_host"
@@ -144,7 +196,11 @@ func (s *server) listJobs(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, api.JobList{Jobs: s.withNames(r, s.opts.Jobs.List(f)...)})
+	page := s.opts.Jobs.ListPage(f)
+	writeJSON(w, http.StatusOK, api.JobList{
+		Jobs:       s.withNames(r, page.Jobs...),
+		NextCursor: encodeJobCursor(f.Sort, page.Next),
+	})
 	return nil
 }
 

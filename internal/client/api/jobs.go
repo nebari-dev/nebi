@@ -64,10 +64,33 @@ type Job struct {
 	FinishedAt *time.Time `json:"finished_at,omitempty" example:"2026-11-30T10:02:30Z"`
 }
 
+// The paging of GET /jobs, which follows the paging rule of the team
+// server's lists (https://github.com/nebari-dev/nebi/issues/737).
+const (
+	// JobListDefaultLimit is the limit of a page of GET /jobs when none is
+	// given.
+	JobListDefaultLimit = 100
+	// JobListMaxLimit is the highest limit a page of GET /jobs may have.
+	JobListMaxLimit = 500
+)
+
+// The sort values of GET /jobs. Both orders are by submission, the order
+// of created_at.
+const (
+	// JobSortNewest lists the most recently created job first. The default.
+	JobSortNewest = "newest"
+	// JobSortOldest lists the earliest created job first.
+	JobSortOldest = "oldest"
+)
+
 // JobList is the body of GET /jobs.
 type JobList struct {
-	// Jobs are the matching jobs, newest first.
+	// Jobs are the matching jobs of this page, in the order sort asks for.
 	Jobs []Job `json:"jobs"`
+	// NextCursor is the cursor of the next page: send it as cursor, with
+	// the same filters and sort. Empty on the last page. Opaque to the
+	// client.
+	NextCursor string `json:"next_cursor" example:"eyJzIjoibmV3ZXN0IiwicCI6NDJ9"`
 }
 
 // JobResponse is the body of a route that starts a job and returns only

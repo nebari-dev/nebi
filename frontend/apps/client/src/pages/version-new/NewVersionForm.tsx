@@ -147,7 +147,7 @@ export function NewVersionForm({
     leaveTo === null &&
     (guiChanged || tomlChanged || tags.length > 0 || description !== null);
 
-  const create = useCreateVersionFromPage(projectId, trimmed);
+  const create = useCreateVersionFromPage(projectId, trimmed, source);
   const guard = useUnsavedChangesGuard(dirty);
   // Leave once the guard is off: after a create, or a cancel with no change.
   useEffect(() => {

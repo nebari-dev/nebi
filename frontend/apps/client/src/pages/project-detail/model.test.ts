@@ -115,6 +115,23 @@ describe('dashedTags', () => {
     expect(out.has('same')).toBe(false);
   });
 
+  it('names a server version this machine doesn’t have by its short ID', () => {
+    const out = dashedTags(
+      linked([
+        {
+          name: 'prod',
+          state: 'conflict',
+          version_id: v1.id,
+          server_version_id: `4a2e9f1${'0'.repeat(57)}`,
+        },
+      ]),
+      withIds([{ ...v1, sync_state: 'on_server' }]),
+    );
+    expect(out.get('prod')).toBe(
+      'Tags differ. On the server, prod is on (4a2e9f1).',
+    );
+  });
+
   it('dashes nothing without a link', () => {
     expect(dashedTags(undefined, versions).size).toBe(0);
   });

@@ -3,7 +3,7 @@
 // can be deleted, and which tags are dashed. Pure functions, tested in
 // model.test.ts; the components only render what these return.
 import type { SyncMarkerKind } from '@nebi/ui/components/state-badges';
-import { shortId, versionName } from '@nebi/ui/lib/version-name';
+import { versionName } from '@nebi/ui/lib/version-name';
 import type { ProjectSync } from '@/api/sync';
 import type { ProjectDetail, Version } from '@/api/types';
 
@@ -196,11 +196,9 @@ export function dashedTags(
       ? byId.get(tag.server_version_id)
       : undefined;
     const where = tag.server_version_id
-      ? `On the server, ${name} is on ${
-          serverVersion
-            ? versionName(serverVersion)
-            : `(${shortId(tag.server_version_id)})`
-        }.`
+      ? `On the server, ${name} is on ${versionName(
+          serverVersion ?? { id: tag.server_version_id },
+        )}.`
       : `The server doesn’t have ${name}.`;
     out.set(name, `${prefix} ${where}`);
   }

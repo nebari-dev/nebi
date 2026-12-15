@@ -4,7 +4,7 @@
 // fetches, so it is tested without a page.
 
 import { compareSizes } from '@nebi/ui/lib/format-bytes';
-import { shortId } from '@nebi/ui/lib/version-name';
+import { versionIdName } from '@nebi/ui/lib/version-name';
 import type { ProjectSummary, VersionBrief } from '@/api/types';
 import type { SortDirection } from '@/store/listState';
 
@@ -64,11 +64,11 @@ export function serverProjectName(project: ProjectSummary): string | null {
 
 /**
  * The text the Installed version cell shows for a version: its
- * description, or "Version <short ID>" for a version that has none.
+ * description, or "Version (<short ID>)" for a version that has none.
  */
 export function versionText(version: VersionBrief): string {
   const description = (version.description ?? '').trim();
-  return description || `Version ${shortId(version.id ?? '')}`;
+  return description || `Version ${versionIdName(version.id ?? '')}`;
 }
 
 /** The installed version, or null when nothing is installed. */

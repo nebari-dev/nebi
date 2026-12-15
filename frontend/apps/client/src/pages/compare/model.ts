@@ -5,7 +5,9 @@
 // diff itself is GET /projects/{id}/compare's (assumption 1 of
 // https://github.com/nebari-dev/nebi/issues/741): nothing here decides
 // whether a package changed, it only lays out what the API reported.
+
 import { formatBytes } from '@nebi/ui/lib/format-bytes';
+import type { DiffCell, DiffChange, DiffRow } from '@nebi/ui/lib/package-diff';
 import { versionName } from '@nebi/ui/lib/version-name';
 import type { VersionComparison } from '@/api/compare';
 import type { Schemas } from '@/api/types';
@@ -22,34 +24,6 @@ export type ResolvedPackage = Schemas['api.ResolvedPackage'];
 export type RequestedPackage = Schemas['api.RequestedPackage'];
 export type LockProblem = Schemas['api.LockProblem'];
 export type { VersionComparison };
-
-/** How a row of a table differs between the two sides. */
-export type Change = 'added' | 'removed' | 'changed' | 'same';
-
-/** One side of a row: a package as that version has it. */
-export interface Cell {
-  /** The line number of the side, counting only the rows it has. */
-  line?: number;
-  name: string;
-  kind: string;
-  /** The version, or the requirement and the version, as text. */
-  detail: string;
-  /**
-   * The download size to show after the detail: a number of bytes, null
-   * for a size pixi.lock does not record, absent to show none.
-   */
-  size?: number | null;
-}
-
-/** A row of a side-by-side table: a package on the base and on the to side. */
-export interface DiffRow {
-  key: string;
-  change: Change;
-  /** For a changed resolved package: only its build differs. */
-  buildOnly?: boolean;
-  base: Cell | null;
-  to: Cell | null;
-}
 
 /**
  * The key a package is matched by, as the API matches it: its kind and
@@ -141,13 +115,13 @@ export function requestedRows(
     {
       name: string;
       kind: string;
-      change: Change;
+      change: DiffChange;
       base?: RequestedPackage;
       to?: RequestedPackage;
     }
   >();
   const add = (
-    change: Change,
+    change: DiffChange,
     list: Schemas['api.RequirementChange'][] | undefined,
   ) => {
     for (const rc of list ?? []) {
@@ -177,10 +151,10 @@ export function requestedRows(
     key: string,
     name: string,
     kind: string,
-    change: Change,
+    change: DiffChange,
     p: RequestedPackage | undefined,
     resolved: ResolvedVersions | undefined,
-  ): Cell | null => {
+  ): DiffCell | null => {
     if (!p) return null;
     const version = resolved?.get(key);
     const requirement = requirementText(p);

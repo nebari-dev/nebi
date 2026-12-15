@@ -136,14 +136,14 @@ describe('visibleProjects', () => {
 });
 
 describe('labels', () => {
-  it('names a version by its description, or "Version <short ID>"', () => {
+  it('names a version by its description, or "Version (<short ID>)"', () => {
     const p = project('demo', 1);
     expect(versionLabel(p.latest_version)).toBe('About demo');
     expect(versionLabel({ ...p.latest_version, description: undefined })).toBe(
-      'Version demoxxx',
+      'Version (demoxxx)',
     );
     expect(versionLabel({ ...p.latest_version, description: '  ' })).toBe(
-      'Version demoxxx',
+      'Version (demoxxx)',
     );
   });
 

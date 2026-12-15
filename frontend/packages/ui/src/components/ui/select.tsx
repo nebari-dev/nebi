@@ -51,11 +51,16 @@ function SelectTrigger({ className, children, ...props }: SelectTriggerProps) {
       {...props}
     >
       {children}
+      {/* Without children Base UI fills the icon with its own "▼", which
+          would end up as a text node inside the chevron: in the trigger's
+          text, though not drawn. */}
       <SelectPrimitive.Icon
         render={
           <ChevronDownIcon className="pointer-events-none size-4 text-muted-foreground" />
         }
-      />
+      >
+        {null}
+      </SelectPrimitive.Icon>
     </SelectPrimitive.Trigger>
   );
 }

@@ -20,6 +20,7 @@ import {
 import { Input } from '@nebi/ui/components/ui/input';
 import { Spinner } from '@nebi/ui/components/ui/spinner';
 import { Switch } from '@nebi/ui/components/ui/switch';
+import { shortId } from '@nebi/ui/lib/version-name';
 import { TriangleAlert } from 'lucide-react';
 import { type KeyboardEvent, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -130,7 +131,7 @@ function VersionCard({ version }: { version: Version }) {
             .join(' · ')}
         </span>
         <code className="shrink-0 font-mono text-muted-foreground text-xs">
-          {(version.id ?? '').slice(0, 7)}
+          {shortId(version.id ?? '')}
         </code>
       </li>
     </ul>

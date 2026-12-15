@@ -2,6 +2,7 @@
 // (https://github.com/nebari-dev/nebi/issues/742, assumption 42, and the
 // rules the lists share in https://github.com/nebari-dev/nebi/issues/745).
 // Pure functions of the list, the query and the sort: no component state.
+import { versionIdName } from '@nebi/ui/lib/version-name';
 import type { Project, Subject, VersionRef } from '@/api/projects';
 
 export type SortKey = 'name' | 'latest';
@@ -14,18 +15,13 @@ export interface SortState {
 /** The list opens sorted by project name, ascending. */
 export const DEFAULT_SORT: SortState = { key: 'name', dir: 'asc' };
 
-/** The short form of a version ID: its first 7 characters. */
-export function shortVersionId(id: string): string {
-  return id.slice(0, 7);
-}
-
 /**
- * The text a version's cell shows: its description, or "Version <short ID>"
- * for a version pushed without one (the server still takes those).
+ * The text a version's cell shows: its description, or "Version (<short
+ * ID>)" for a version pushed without one (the server still takes those).
  */
 export function versionLabel(version: VersionRef): string {
   const description = version.description?.trim();
-  return description || `Version ${shortVersionId(version.id)}`;
+  return description || `Version ${versionIdName(version.id)}`;
 }
 
 /** The query as it is matched: spaces around it are ignored. */

@@ -1,7 +1,7 @@
 import { cn } from '@nebi/ui/lib/utils';
 import {
   type NamedVersion,
-  shortId,
+  versionIdName,
   versionName,
 } from '@nebi/ui/lib/version-name';
 
@@ -26,7 +26,7 @@ export function VersionName({
   className,
 }: VersionNameProps) {
   const description = (version.description ?? '').trim();
-  if (!truncate) {
+  if (!truncate || !description) {
     return (
       <span data-slot="version-name" className={cn('font-semibold', className)}>
         {versionName(version)}
@@ -43,7 +43,7 @@ export function VersionName({
       )}
     >
       <span className="truncate">{`“${description}`}</span>
-      <span className="shrink-0 whitespace-nowrap">{`” (${shortId(version.id)})`}</span>
+      <span className="shrink-0 whitespace-nowrap">{`” ${versionIdName(version.id)}`}</span>
     </span>
   );
 }

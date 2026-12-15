@@ -18,6 +18,7 @@
 // origins post nothing. The watching is features/embedding/HostBridge.tsx.
 
 import type { Job } from '@/api/types';
+import { isActiveStatus } from '@/lib/polling';
 
 /** The type of the one message, as the old app sent it. */
 export const JOB_COMPLETED = 'nebi:job-completed';
@@ -83,6 +84,45 @@ export function postToHost(
     if (origin === '*') continue;
     win.parent.postMessage(message, origin);
   }
+}
+
+/** One page of GET /jobs, newest first: the jobs and the next page's cursor. */
+type JobPage = { jobs?: Job[] | null; next_cursor?: string | null };
+
+/**
+ * Reads GET /jobs, newest first, a page at a time, until the jobs read
+ * cover what the bridge must see since the previous read: every job
+ * created since (the pages reach the previous read's newest job) and every
+ * job that was pending or running then (its page shows how it ended). That
+ * is the first page unless many jobs were created since, or a job ran
+ * while many newer ones were created. With no previous read, or one that
+ * listed no job, every page is read, so a job already running far down
+ * the list is followed too.
+ */
+export async function readJobsSince(
+  previous: readonly Job[] | undefined,
+  readPage: (cursor: string | undefined) => Promise<JobPage>,
+): Promise<Job[]> {
+  const readAll = !previous?.length;
+  const wanted = new Set<string>();
+  const newest = previous?.[0]?.id;
+  if (newest) wanted.add(newest);
+  for (const job of previous ?? []) {
+    if (job.id && isActiveStatus(job.status)) {
+      wanted.add(job.id);
+    }
+  }
+  const jobs: Job[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await readPage(cursor);
+    for (const job of page.jobs ?? []) {
+      jobs.push(job);
+      if (job.id) wanted.delete(job.id);
+    }
+    cursor = page.next_cursor || undefined;
+  } while (cursor && (readAll || wanted.size > 0));
+  return jobs;
 }
 
 /**

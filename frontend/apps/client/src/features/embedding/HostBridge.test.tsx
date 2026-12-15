@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Job } from '@/api/types';
 import { jobKeys } from '@/hooks/useJobs';
 import { api, refusal, renderApp } from '@/test/render';
+import { hostBridgeJobsKey } from './hooks';
 
 const job = (
   id: string,
@@ -41,15 +42,21 @@ function capabilities(allowed_origins: string[]) {
   );
 }
 
-/** GET /jobs answers each list in turn, then the last one again. */
+/**
+ * GET /jobs answers the current list, as often as it is read: the poll
+ * reads it too, so the list moves on only when the test says, with next().
+ */
 function jobLists(...lists: Job[][]) {
   const reads = { count: 0 };
+  let current = 0;
   const handler = http.get(api('/jobs'), () => {
-    const list = lists[Math.min(reads.count, lists.length - 1)];
     reads.count += 1;
-    return HttpResponse.json({ jobs: list, next_cursor: '' });
+    return HttpResponse.json({ jobs: lists[current], next_cursor: '' });
   });
-  return { handler, reads };
+  const next = () => {
+    current = Math.min(current + 1, lists.length - 1);
+  };
+  return { handler, reads, next };
 }
 
 async function openProjects() {
@@ -61,7 +68,7 @@ afterEach(() => vi.restoreAllMocks());
 describe('the host bridge', () => {
   it('posts nebi:job-completed to each allowed origin when a job completes, and to no other', async () => {
     const postMessage = framed();
-    const { handler, reads } = jobLists(
+    const { handler, reads, next } = jobLists(
       [job('a', 'running'), job('old', 'completed')],
       [
         job('b', 'completed', 'create'),
@@ -75,9 +82,14 @@ describe('the host bridge', () => {
       handler,
     ]);
     await openProjects();
-    await waitFor(() => expect(reads.count).toBe(1));
+    await waitFor(() =>
+      expect(queryClient.getQueryData(hostBridgeJobsKey)).toBeDefined(),
+    );
+    // The first list, read once or polled again: nothing has completed.
+    await act(() => queryClient.invalidateQueries({ queryKey: jobKeys.all }));
     expect(postMessage).not.toHaveBeenCalled();
 
+    next();
     await act(() => queryClient.invalidateQueries({ queryKey: jobKeys.all }));
     await waitFor(() => expect(postMessage).toHaveBeenCalledTimes(4));
     const create = {
@@ -110,14 +122,62 @@ describe('the host bridge', () => {
     }
 
     // Read again with nothing new: nothing posted again.
+    const before = reads.count;
     await act(() => queryClient.invalidateQueries({ queryKey: jobKeys.all }));
-    await waitFor(() => expect(reads.count).toBe(3));
+    expect(reads.count).toBeGreaterThan(before);
     expect(postMessage).toHaveBeenCalledTimes(4);
+  });
+
+  it('posts the completion of a job that newer jobs pushed off the first page', async () => {
+    const postMessage = framed();
+    // Pages of two jobs. First a runs alone; then three newer jobs push it
+    // to the second page, where it has completed.
+    const newer = ['n1', 'n2', 'n3'].map((id) => job(id, 'running'));
+    const lists = {
+      before: [job('a', 'running')],
+      after: [...newer, job('a', 'completed')],
+    };
+    let list: Job[] = lists.before;
+    const cursors: (string | null)[] = [];
+    const handler = http.get(api('/jobs'), ({ request }) => {
+      const cursor = new URL(request.url).searchParams.get('cursor');
+      cursors.push(cursor);
+      const at = Number(cursor ?? 0);
+      return HttpResponse.json({
+        jobs: list.slice(at, at + 2),
+        next_cursor: at + 2 < list.length ? String(at + 2) : '',
+      });
+    });
+    const { queryClient } = renderApp('/projects', [
+      capabilities(['https://hub.example.com']),
+      handler,
+    ]);
+    await openProjects();
+    await waitFor(() =>
+      expect(queryClient.getQueryData(hostBridgeJobsKey)).toBeDefined(),
+    );
+    expect(postMessage).not.toHaveBeenCalled();
+
+    list = lists.after;
+    await act(() => queryClient.invalidateQueries({ queryKey: jobKeys.all }));
+    // The first page has no sign of a: the bridge read on until it found it.
+    // (A poll may have read the list just before; the last read is this one.)
+    expect(cursors.slice(-2)).toEqual([null, '2']);
+    await waitFor(() => expect(postMessage).toHaveBeenCalledTimes(1));
+    expect(postMessage).toHaveBeenCalledWith(
+      {
+        type: 'nebi:job-completed',
+        jobType: 'install',
+        status: 'completed',
+        projectId: 'project-a',
+      },
+      'https://hub.example.com',
+    );
   });
 
   it('never posts to "*", even if the server answered it', async () => {
     const postMessage = framed();
-    const { handler } = jobLists(
+    const { handler, next } = jobLists(
       [job('a', 'running')],
       [job('a', 'completed')],
     );
@@ -127,8 +187,9 @@ describe('the host bridge', () => {
     ]);
     await openProjects();
     await waitFor(() =>
-      expect(queryClient.getQueryData(jobKeys.list())).toBeDefined(),
+      expect(queryClient.getQueryData(hostBridgeJobsKey)).toBeDefined(),
     );
+    next();
     await act(() => queryClient.invalidateQueries({ queryKey: jobKeys.all }));
     await waitFor(() => expect(postMessage).toHaveBeenCalledTimes(1));
     expect(postMessage.mock.calls[0][1]).toBe('https://hub.example.com');

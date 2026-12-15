@@ -21,6 +21,7 @@
 // to side's specification and both sides' resolved packages only fill in
 // the unchanged rows and the resolved version of each requested package.
 import { Banner } from '@nebi/ui/components/banner';
+import { PackageDiffTable } from '@nebi/ui/components/package-diff-table';
 import { ErrorState, LoadingState } from '@nebi/ui/components/state-blocks';
 import { Button } from '@nebi/ui/components/ui/button';
 import { Card } from '@nebi/ui/components/ui/card';
@@ -31,6 +32,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@nebi/ui/components/ui/select';
+import { DIFF_CHANGE_TEXT } from '@nebi/ui/lib/package-diff';
 import { versionName } from '@nebi/ui/lib/version-name';
 import { X } from 'lucide-react';
 import { type ReactNode, useId } from 'react';
@@ -49,7 +51,6 @@ import { useVersionSpec, useVersions } from '@/hooks/useVersions';
 import { errorText } from '@/lib/errors';
 import { isLinked, type PageVersion, withIds } from '../project-detail/model';
 import { Breadcrumb } from '../project-detail/ui';
-import { DiffTable } from './DiffTable';
 import { useSidePackages } from './hooks';
 import {
   comparedPlatforms,
@@ -66,7 +67,6 @@ import {
   versionFromParam,
   versionLabel,
 } from './model';
-import { CHANGE_TEXT as TEXT } from './styles';
 import { exitUrl } from './url';
 
 export function Component() {
@@ -380,18 +380,18 @@ function Summary({ comparison }: { comparison: VersionComparison }) {
         <span className="text-muted-foreground-strong">No changes</span>
       ) : (
         <>
-          <span className={TEXT.added} title="Added">
+          <span className={DIFF_CHANGE_TEXT.added} title="Added">
             +{counts.added ?? 0}
           </span>
           {/* The dark theme's red on bg-muted is 4.44:1, under 4.5:1;
               a touch lighter is not. */}
           <span
-            className={`${TEXT.removed} dark:text-[color-mix(in_oklab,var(--destructive-foreground)_85%,white)]`}
+            className={`${DIFF_CHANGE_TEXT.removed} dark:text-[color-mix(in_oklab,var(--destructive-foreground)_85%,white)]`}
             title="Removed"
           >
             −{counts.removed ?? 0}
           </span>
-          <span className={TEXT.changed} title="Changed">
+          <span className={DIFF_CHANGE_TEXT.changed} title="Changed">
             ~{counts.changed ?? 0}
           </span>
         </>
@@ -452,7 +452,7 @@ function CompareBody({
   );
   return (
     <>
-      <DiffTable
+      <PackageDiffTable
         label={`Requested packages, ${baseTitle} compared to ${toTitle}`}
         baseTitle={baseTitle}
         toTitle={toTitle}
@@ -494,12 +494,12 @@ function RequestedExtras({ comparison }: { comparison: VersionComparison }) {
               <dt className="text-muted-foreground">{name}</dt>
               <dd className="flex flex-wrap gap-x-3 font-mono text-xs leading-5">
                 {added.map((c) => (
-                  <span key={`+${c}`} className={TEXT.added}>
+                  <span key={`+${c}`} className={DIFF_CHANGE_TEXT.added}>
                     <span className="sr-only">added </span>+{c}
                   </span>
                 ))}
                 {removed.map((c) => (
-                  <span key={`-${c}`} className={TEXT.removed}>
+                  <span key={`-${c}`} className={DIFF_CHANGE_TEXT.removed}>
                     <span className="sr-only">removed </span>−{c}
                   </span>
                 ))}
@@ -645,7 +645,7 @@ function PlatformPart({
           <p className="text-muted-foreground-strong">{sizeChangeText(pc)}</p>
         </div>
         {differ > 0 ? (
-          <DiffTable
+          <PackageDiffTable
             label={`Resolved packages on ${where}, ${baseTitle} compared to ${toTitle}`}
             baseTitle={baseTitle}
             toTitle={toTitle}

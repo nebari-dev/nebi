@@ -5,7 +5,7 @@
 // Go types of internal/client/api (sync.go, projects.go, jobs.go); a code
 // with no details here gets no lines.
 
-import { shortId, versionName } from '@nebi/ui/lib/version-name';
+import { versionIdName, versionName } from '@nebi/ui/lib/version-name';
 import type { Job } from '@/api/types';
 
 type Details = Record<string, unknown>;
@@ -64,7 +64,7 @@ const DETAILS: Record<string, (details: Details) => string[]> = {
       const tag = t as Details;
       const here = text(tag.version_id);
       const there = text(tag.server_version_id);
-      return `${text(tag.name)}: here on (${here ? shortId(here) : 'no version'}), on the server on (${there ? shortId(there) : 'no version'})`;
+      return `${text(tag.name)}: here on ${here ? versionIdName(here) : '(no version)'}, on the server on ${there ? versionIdName(there) : '(no version)'}`;
     }),
   version_rejected: (details) => {
     const id = text(details.version_id);
@@ -72,7 +72,7 @@ const DETAILS: Record<string, (details: Details) => string[]> = {
     const reason = REJECTED_REASONS[text(details.reason)];
     const serverTime = text(details.server_time);
     return [
-      ...(id ? [`Version (${shortId(id)})`] : []),
+      ...(id ? [`Version ${versionIdName(id)}`] : []),
       ...(reason ? [reason] : []),
       ...(host ? [`Refused by ${host}.`] : []),
       ...(serverTime ? [`The server’s clock said ${serverTime}.`] : []),
@@ -89,7 +89,7 @@ const DETAILS: Record<string, (details: Details) => string[]> = {
   },
   version_server_only: (details) => {
     const id = text(details.version_id);
-    return id ? [`Version (${shortId(id)})`] : [];
+    return id ? [`Version ${versionIdName(id)}`] : [];
   },
   project_busy: (details) => {
     const ids = list(details.job_ids).map(text).filter(Boolean);

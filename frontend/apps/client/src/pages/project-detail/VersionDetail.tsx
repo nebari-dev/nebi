@@ -13,7 +13,7 @@ import {
 } from '@nebi/ui/components/ui/tooltip';
 import { VersionName } from '@nebi/ui/components/version-name';
 import { formatBytes } from '@nebi/ui/lib/format-bytes';
-import { versionName } from '@nebi/ui/lib/version-name';
+import { shortId, versionName } from '@nebi/ui/lib/version-name';
 import {
   Check,
   Copy,
@@ -263,7 +263,7 @@ function MetaLine({
       </span>
       <Dot />
       <span className="flex items-center gap-1">
-        <code className="font-mono text-xs">{version.id.slice(0, 7)}</code>
+        <code className="font-mono text-xs">{shortId(version.id)}</code>
         <WithTooltip tip="Copy ID">
           <Button
             variant="ghost"

@@ -6,6 +6,7 @@ import {
   JOB_COMPLETED,
   jobCompletedMessage,
   postToHost,
+  readJobsSince,
   targetOrigins,
 } from './hostBridge';
 
@@ -160,5 +161,81 @@ describe('completionTracker', () => {
         job('c', 'failed'),
       ]),
     ).toEqual([]);
+  });
+});
+
+describe('readJobsSince', () => {
+  /** GET /jobs in pages of size jobs, newest first; records each cursor. */
+  function pages(jobs: Job[], size = 2) {
+    const cursors: (string | undefined)[] = [];
+    const read = async (cursor: string | undefined) => {
+      cursors.push(cursor);
+      const at = Number(cursor ?? 0);
+      return {
+        jobs: jobs.slice(at, at + size),
+        next_cursor: at + size < jobs.length ? String(at + size) : '',
+      };
+    };
+    return { read, cursors };
+  }
+  const ids = (jobs: Job[]) => jobs.map((j) => j.id);
+
+  it('reads every page the first time, and when the last read had no job', async () => {
+    const jobs = ['a', 'b', 'c', 'd', 'e'].map((id) => job(id, 'completed'));
+    const first = pages(jobs);
+    expect(await readJobsSince(undefined, first.read)).toEqual(jobs);
+    expect(first.cursors).toEqual([undefined, '2', '4']);
+    const empty = pages(jobs);
+    expect(await readJobsSince([], empty.read)).toEqual(jobs);
+    expect(empty.cursors).toEqual([undefined, '2', '4']);
+  });
+
+  it('reads only the first page when it holds the last read’s newest job and every job then running', async () => {
+    const { read, cursors } = pages([
+      job('new', 'running'),
+      job('a', 'completed'),
+      job('b', 'completed'),
+      job('c', 'completed'),
+    ]);
+    const previous = [job('a', 'running'), job('b', 'completed')];
+    expect(ids(await readJobsSince(previous, read))).toEqual(['new', 'a']);
+    expect(cursors).toEqual([undefined]);
+  });
+
+  it('reads on until it reaches the last read’s newest job', async () => {
+    const { read, cursors } = pages(
+      ['n1', 'n2', 'n3', 'a', 'b'].map((id) => job(id, 'completed')),
+    );
+    expect(ids(await readJobsSince([job('a', 'completed')], read))).toEqual([
+      'n1',
+      'n2',
+      'n3',
+      'a',
+    ]);
+    expect(cursors).toEqual([undefined, '2']);
+  });
+
+  it('reads on until it finds each job that was pending or running', async () => {
+    const jobs = ['n1', 'n2', 'n3', 'n4', 'old', 'p', 'r'].map((id) =>
+      job(id, 'completed'),
+    );
+    const { read, cursors } = pages(jobs);
+    const previous = [
+      job('n1', 'running'),
+      job('old', 'completed'),
+      job('p', 'pending'),
+      job('r', 'running'),
+    ];
+    expect(ids(await readJobsSince(previous, read))).toEqual(ids(jobs));
+    expect(cursors).toEqual([undefined, '2', '4', '6']);
+  });
+
+  it('stops at the last page when a job it looks for is gone', async () => {
+    const jobs = ['n1', 'n2', 'n3'].map((id) => job(id, 'completed'));
+    const { read, cursors } = pages(jobs);
+    expect(await readJobsSince([job('dropped', 'running')], read)).toEqual(
+      jobs,
+    );
+    expect(cursors).toEqual([undefined, '2']);
   });
 });

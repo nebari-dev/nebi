@@ -1,5 +1,5 @@
 import { VersionName } from '@nebi/ui/components/version-name';
-import { shortId, versionName } from '@nebi/ui/lib/version-name';
+import { shortId, versionIdName, versionName } from '@nebi/ui/lib/version-name';
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
@@ -18,6 +18,17 @@ describe('versionName', () => {
       versionName({ description: '  Bumped pandas  ', id: 'a91c04e99' }),
     ).toBe('“Bumped pandas” (a91c04e)');
     expect(shortId('3e7f0c8aa')).toBe('3e7f0c8');
+  });
+
+  it('names a version known only by its ID by the short ID in brackets', () => {
+    expect(versionIdName('4a2e9f1c0b7d')).toBe('(4a2e9f1)');
+    expect(versionName({ id: '4a2e9f1c0b7d' })).toBe('(4a2e9f1)');
+    expect(versionName({ id: '4a2e9f1c0b7d', description: '  ' })).toBe(
+      '(4a2e9f1)',
+    );
+    expect(versionName({ id: '4a2e9f1c0b7d', description: null })).toBe(
+      '(4a2e9f1)',
+    );
   });
 });
 
@@ -46,5 +57,14 @@ describe('VersionName', () => {
     expect(description).toHaveTextContent('“Added the pytorch channel');
     expect(id).toHaveClass('shrink-0');
     expect(id).toHaveTextContent('” (3e7f0c8)');
+  });
+
+  it('shows the short ID alone for a version without a description', () => {
+    const { container } = render(
+      <VersionName truncate version={{ description: ' ', id: '3e7f0c8aa' }} />,
+    );
+    const root = container.querySelector('[data-slot="version-name"]');
+    expect(root).toHaveTextContent(/^\(3e7f0c8\)$/);
+    expect(root).toHaveClass('font-semibold');
   });
 });

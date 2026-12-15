@@ -34,7 +34,7 @@ function FramedHostBridge() {
 
   useEffect(() => {
     if (!enabled || !data) return;
-    for (const job of completed.current(data.jobs ?? [])) {
+    for (const job of completed.current(data)) {
       postToHost(jobCompletedMessage(job), origins);
     }
   }, [data, enabled, origins]);

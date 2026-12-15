@@ -137,7 +137,7 @@ describe('the project list', () => {
     expect(rowOf('ml-baseline')).toHaveTextContent('alex.kim · 2 hours ago');
     expect(rowOf('jatic-cosmos')).toHaveTextContent('priya.shah · yesterday');
     // A version pushed without a description is named by its short ID.
-    expect(rowOf('oci-test')).toHaveTextContent('Version 0000004');
+    expect(rowOf('oci-test')).toHaveTextContent('Version (0000004)');
   });
 
   it('names two owners and puts the others behind +N, groups included', async () => {

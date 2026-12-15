@@ -131,7 +131,7 @@ describe('sort keys', () => {
       project('c', installed('added seaborn', 'c')),
       project('d', installed('', 'd')),
     ];
-    // "" shows as "Version ddddddd", which sorts by that text.
+    // "" shows as "Version (ddddddd)", which sorts by that text.
     expect(sorted(rows, 'installedVersion', 'asc')).toEqual([
       'c',
       'a',
@@ -235,9 +235,9 @@ describe('what a row shows', () => {
     expect(serverProjectName(project('a'))).toBeNull();
   });
 
-  it('shows a version with no description as Version and its short ID', () => {
+  it('shows a version with no description as Version and its short ID in brackets', () => {
     expect(versionText({ id: hex('f'), description: '  ' })).toBe(
-      'Version fffffff',
+      'Version (fffffff)',
     );
     expect(versionText({ id: hex('f'), description: 'Pinned numpy' })).toBe(
       'Pinned numpy',

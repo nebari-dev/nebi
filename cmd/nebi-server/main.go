@@ -26,7 +26,8 @@ var (
 var rootCmd = &cobra.Command{
 	Use:   "nebi-server",
 	Short: "Run the Nebi team server",
-	Long: `Start the Nebi team server: the HTTP API under <server.base_path>/api/v1.
+	Long: `Start the Nebi team server: the HTTP API under <server.base_path>/api/v1,
+and the server UI at every other path under <server.base_path>.
 
 It reads config.yaml from the working directory or /etc/nebi, and NEBI_
 environment variables, which override the file (NEBI_ and the key in upper

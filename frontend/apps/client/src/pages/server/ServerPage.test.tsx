@@ -399,6 +399,109 @@ describe('the row actions', () => {
     ).toEqual(['Import']);
   });
 
+  it('shows an import it started on the row before the server’s list names the copy (c28)', async () => {
+    let local = localProjects;
+    let job = {
+      id: 'job-import',
+      type: 'server_import',
+      status: 'running',
+      project_id: 'local-ml',
+      project_name: 'ml-baseline',
+    };
+    let imports = 0;
+    const { user } = renderApp('/server', [
+      http.get(api('/projects'), () => HttpResponse.json({ projects: local })),
+      http.get(api('/projects/validate-name'), ({ request }) =>
+        HttpResponse.json({
+          name: new URL(request.url).searchParams.get('name'),
+        }),
+      ),
+      http.get(api('/projects/default-path'), () =>
+        HttpResponse.json({ path: '/home/sam/nebi/ml-baseline' }),
+      ),
+      http.get(api('/server/projects/:id'), ({ params }) =>
+        HttpResponse.json({ id: params.id }),
+      ),
+      http.post(api('/projects/import-from-server'), () => {
+        imports += 1;
+        // The project is listed at once, being created; the server's list
+        // names it only once the import has linked it.
+        local = [
+          ...localProjects,
+          { id: 'local-ml', name: 'ml-baseline', state: 'creating' },
+        ];
+        return HttpResponse.json(
+          {
+            project: { id: 'local-ml', name: 'ml-baseline', state: 'creating' },
+            job,
+          },
+          { status: 202 },
+        );
+      }),
+      http.get(api('/jobs/job-import'), () => HttpResponse.json(job)),
+      ...connectedHandlers(),
+    ]);
+    await screen.findByRole('cell', { name: 'jatic-cosmos' });
+    const group = () =>
+      within(rowOf('ml-baseline')).getByRole('group', {
+        name: 'Actions for ml-baseline',
+      });
+    await user.click(
+      within(group()).getByRole('button', { name: 'Import and install' }),
+    );
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Import and install this project?',
+    });
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Import and install' }),
+    );
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+
+    // Importing: the row cannot start a second import.
+    expect(
+      await within(group()).findByRole('button', { name: /Importing…/ }),
+    ).toBeDisabled();
+    expect(
+      within(group()).getByRole('button', {
+        name: 'More actions for ml-baseline',
+      }),
+    ).toBeDisabled();
+    expect(
+      within(group()).queryByRole('button', { name: 'Import and install' }),
+    ).toBeNull();
+    expect(rowOf('ml-baseline')).not.toHaveTextContent('On this machine');
+    expect(imports).toBe(1);
+
+    // Linked and installing: the copy is on this machine.
+    local = [
+      ...localProjects,
+      { id: 'local-ml', name: 'ml-baseline', state: 'installing' },
+    ];
+    expect(
+      await within(group()).findByRole(
+        'button',
+        { name: /Installing…/ },
+        { timeout: 4000 },
+      ),
+    ).toBeDisabled();
+    expect(rowOf('ml-baseline')).toHaveTextContent('On this machine (1)');
+
+    // Done, while the server's list has not been read again: Open project.
+    local = [
+      ...localProjects,
+      { id: 'local-ml', name: 'ml-baseline', state: 'installed' },
+    ];
+    job = { ...job, status: 'completed' };
+    expect(
+      await within(group()).findByRole(
+        'link',
+        { name: 'Open project' },
+        { timeout: 4000 },
+      ),
+    ).toHaveAttribute('href', '/projects/local-ml');
+    expect(rowOf('ml-baseline')).toHaveTextContent('On this machine (1)');
+  }, 15000);
+
   it('shows the import in progress on the row', async () => {
     const importing = serverProjects.map((p) =>
       p.id === 'sp-ml'

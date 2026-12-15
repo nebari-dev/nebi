@@ -115,7 +115,8 @@ describe('the Jobs list', () => {
     expect(within(created).getByText('Succeeded')).toBeInTheDocument();
     expect(within(created).getByText('42s')).toBeInTheDocument();
     expect(within(pull).getByText('Queued')).toBeInTheDocument();
-    expect(within(pull).getByText('–')).toBeInTheDocument();
+    // An empty cell is the em dash of the projects list and the prototype.
+    expect(within(pull).getByText('\u2014')).toBeInTheDocument();
     expect(within(failed).getByText('Failed')).toBeInTheDocument();
     expect(
       within(cancelled).getByRole('link', {
@@ -123,11 +124,58 @@ describe('the Jobs list', () => {
       }),
     ).toBeInTheDocument();
     expect(within(cancelled).getByText('Cancelled')).toBeInTheDocument();
-    // A project that is gone is not a link.
-    expect(within(cancelled).getByText('gone-project')).toBeInTheDocument();
+    // A project that is gone is "Deleted project", never its ID, and not a link.
+    expect(within(cancelled).getByText('Deleted project')).toBeInTheDocument();
+    expect(within(cancelled).queryByText('gone-project')).toBeNull();
     expect(
-      within(cancelled).queryByRole('link', { name: 'gone-project' }),
+      within(cancelled).queryByRole('link', { name: 'Deleted project' }),
     ).toBeNull();
+  });
+
+  // The jobs that act on a version name it, from the version_id the API
+  // sets when they are submitted, as the prototype writes them (c60):
+  // Push “Added scipy for the new solver” (7f3d2b1).
+  it.each([
+    ['install', 'Install'],
+    ['uninstall', 'Uninstall'],
+    ['publish', 'Publish'],
+    ['unpublish', 'Unpublish'],
+    ['push', 'Push'],
+  ] as const)('names the version of a %s job', async (type, label) => {
+    const { handler } = jobsHandler(() => ({
+      jobs: [aJob({ id: 'job-v', type, version_id: VERSION })],
+    }));
+    renderApp('/jobs', [handler, projects, versionHandler]);
+    expect(
+      await screen.findByRole('link', {
+        name: `${label} “Added scipy for the new solver” (7f3d2b1)`,
+      }),
+    ).toHaveAttribute('href', '/jobs/job-v');
+  });
+
+  it('names no version for a job without one, and none for a project that is gone', async () => {
+    const { handler } = jobsHandler(() => ({
+      jobs: [
+        aJob({ id: 'job-a', type: 'pull' }),
+        aJob({
+          id: 'job-b',
+          type: 'install',
+          version_id: VERSION,
+          project_name: undefined,
+        }),
+      ],
+    }));
+    renderApp('/jobs', [handler, projects]);
+    await screen.findByRole('table');
+    const [pull, gone] = rows();
+    expect(
+      within(pull).getByRole('link', { name: 'Pull' }),
+    ).toBeInTheDocument();
+    // MSW refuses any request not handled: no version is read for it.
+    expect(
+      within(gone).getByRole('link', { name: 'Install' }),
+    ).toBeInTheDocument();
+    expect(within(gone).getByText('Deleted project')).toBeInTheDocument();
   });
 
   it('opens a job from its row', async () => {

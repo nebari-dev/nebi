@@ -26,11 +26,16 @@ const OPENS_PROJECT: ReadonlySet<JobType> = new Set<JobType>([
 /** How long an ended toast without an action stays, in ms. */
 export const ENDED_TIMEOUT = 5000;
 
-/** The words of an ended job's toast. */
+/**
+ * The words of an ended job's toast, or null when the screen says nothing
+ * (see JobMessages: a step that hands its toast on, or a failure shown at
+ * a field).
+ */
 export function endToast(job: Job, messages: JobMessages | undefined) {
   switch (job.status) {
     case 'completed': {
       const custom = messages?.completed?.(job);
+      if (custom === null) return null;
       return {
         type: 'success' as const,
         title: custom?.title ?? `${jobTypeLabel(job.type)} finished`,
@@ -47,15 +52,21 @@ export function endToast(job: Job, messages: JobMessages | undefined) {
           job.project_name ? ` on ${job.project_name}` : ''
         }. Nothing changed.`,
       };
-    default:
+    default: {
+      const failed =
+        typeof messages?.failed === 'function'
+          ? messages.failed(job)
+          : messages?.failed;
+      if (failed === null) return null;
       return {
         type: 'error' as const,
-        title: messages?.failed ?? `${jobTypeLabel(job.type)} failed`,
+        title: failed ?? `${jobTypeLabel(job.type)} failed`,
         // Only the error map's words: a code it does not know, or no code,
         // leaves the reason to the job's page.
         description:
           (job.error_code && ERROR_TEXT[job.error_code]) || undefined,
       };
+    }
   }
 }
 

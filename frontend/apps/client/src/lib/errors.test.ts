@@ -2,7 +2,13 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '@/api/errors';
-import { ERROR_TEXT, errorText, fieldError, jobErrorText } from './errors';
+import {
+  ERROR_TEXT,
+  errorText,
+  fieldError,
+  JOB_FAILED_TEXT,
+  jobErrorText,
+} from './errors';
 
 const repo = path.resolve(__dirname, '../../../../..');
 
@@ -99,12 +105,18 @@ describe('fieldError', () => {
 });
 
 describe('jobErrorText', () => {
-  it('reads a failed job’s error_code, else its error', () => {
-    expect(
-      jobErrorText({ error_code: 'diverged', error: 'pull: diverged' }),
-    ).toBe('This project and the server have different new versions.');
-    expect(jobErrorText({ error: 'pixi install failed: exit 1' })).toBe(
-      'pixi install failed: exit 1',
+  it('reads a failed job’s error_code, else says to see the log, never the raw message', () => {
+    const failed = { error_code: 'diverged', error: 'pull: diverged' };
+    expect(jobErrorText(failed)).toBe(
+      'This project and the server have different new versions.',
     );
+    // c63-job-details-failed: the prototype's sentence, as the job's own
+    // message is the backend's words.
+    const raw = { error_code: undefined, error: 'pixi install failed: exit 1' };
+    expect(jobErrorText(raw)).toBe(
+      'This job couldn’t be completed successfully. Please see logs for details.',
+    );
+    const unknown = { error_code: 'no_such_code', error: 'boom' };
+    expect(jobErrorText(unknown)).toBe(JOB_FAILED_TEXT);
   });
 });

@@ -265,10 +265,15 @@ test('a job that ends while its page is open, and one that fails', async ({
     await waitForStatus(client, held.job.id, /^failed$/);
     const banner = page.getByRole('alert').filter({ hasText: 'Job failed' });
     await expect(banner).toBeVisible();
-    await expect(banner).toContainText('pixi install');
-    await expect(page.getByRole('log', { name: 'Job log' })).toContainText(
-      'connection closed before message completed',
+    // No error code: the banner has the prototype's sentence, and the raw
+    // message is at the end of the log, never in the banner.
+    await expect(banner).toContainText(
+      'This job couldn’t be completed successfully. Please see logs for details.',
     );
+    await expect(banner).not.toContainText('pixi install');
+    const log = page.getByRole('log', { name: 'Job log' });
+    await expect(log).toContainText('connection closed before message completed');
+    await expect(log).toContainText('[nebi] pixi install');
   } finally {
     held.cleanUp();
   }

@@ -181,6 +181,26 @@ test('connect with a token, list, refresh, open, import, search and disconnect',
     await expect(install.getByLabel('Project name')).toHaveValue(
       'e2e-srv-beta',
     );
+    // The row's actions as they change: the stand-in pixi finishes too fast
+    // to catch "Importing…" with a plain assertion, so every text the row
+    // shows is recorded.
+    await page.evaluate(() => {
+      const w = window as unknown as { rowTexts: string[] };
+      w.rowTexts = [];
+      const read = () => {
+        const group = document.querySelector(
+          '[aria-label="Actions for e2e-srv-beta"]',
+        );
+        const text = group?.textContent?.trim() ?? '';
+        if (text && w.rowTexts.at(-1) !== text) w.rowTexts.push(text);
+      };
+      read();
+      new MutationObserver(read).observe(document.body, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+      });
+    });
     await install.getByRole('button', { name: 'Import and install' }).click();
     await expect(install).toBeHidden();
     await expect(
@@ -189,6 +209,17 @@ test('connect with a token, list, refresh, open, import, search and disconnect',
     await expect(beta.getByRole('link', { name: 'Open project' })).toBeVisible(
       { timeout: 10_000 },
     );
+    // While it ran the row said so (c28), and never offered a second
+    // "Import and install".
+    const rowTexts = await page.evaluate(
+      () => (window as unknown as { rowTexts: string[] }).rowTexts,
+    );
+    expect(rowTexts[0]).toBe('Import and install');
+    expect(rowTexts.at(-1)).toBe('Open project');
+    expect(rowTexts.some((text) => text.includes('Importing…'))).toBe(true);
+    expect(
+      rowTexts.slice(1).filter((text) => text.includes('Import and install')),
+    ).toEqual([]);
 
     // The token the user pasted is kept nowhere the page can write.
     const stored = await storedByThePage(page);

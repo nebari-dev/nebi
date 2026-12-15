@@ -64,7 +64,7 @@ describe('a job’s page', () => {
       'href',
       `/projects/${PROJECT}`,
     );
-    expect(screen.getByText('Ended').nextSibling).toHaveTextContent('–');
+    expect(screen.getByText('Ended').nextSibling).toHaveTextContent('\u2014');
 
     const source = await stream();
     expect(new URL(source.url).pathname).toBe('/api/v1/jobs/job-1/logs/stream');
@@ -156,8 +156,10 @@ describe('a job’s page', () => {
     expect(screen.getByRole('button', { name: 'Cancel job' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Copy' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Download' })).toBeDisabled();
-    expect(screen.getByText('Started').nextSibling).toHaveTextContent('–');
-    expect(screen.getByText('Duration').nextSibling).toHaveTextContent('–');
+    expect(screen.getByText('Started').nextSibling).toHaveTextContent('\u2014');
+    expect(screen.getByText('Duration').nextSibling).toHaveTextContent(
+      '\u2014',
+    );
   });
 
   it('names the version a job recorded', async () => {
@@ -178,6 +180,32 @@ describe('a job’s page', () => {
     expect(screen.getByText('Succeeded')).toBeInTheDocument();
     expect(screen.getByText('Duration').nextSibling).toHaveTextContent('42s');
   });
+
+  // c63: Install “Initial project creation” (c73e19a), in the breadcrumb
+  // and the heading, for each job type that acts on a version.
+  it.each([
+    ['install', 'Install'],
+    ['uninstall', 'Uninstall'],
+    ['publish', 'Publish'],
+    ['unpublish', 'Unpublish'],
+    ['push', 'Push'],
+  ] as const)(
+    'names the version of a %s job in the breadcrumb and the heading',
+    async (type, label) => {
+      renderApp('/jobs/job-1', [
+        http.get(api('/jobs/job-1'), () =>
+          HttpResponse.json(aJob({ type, version_id: VERSION })),
+        ),
+        versionHandler,
+      ]);
+      const title = `${label} “Added scipy for the new solver” (7f3d2b1)`;
+      expect(
+        await screen.findByRole('heading', { level: 1, name: title }),
+      ).toBeInTheDocument();
+      const crumbs = screen.getByRole('navigation', { name: 'breadcrumb' });
+      expect(crumbs).toHaveTextContent(`Jobs${title}`);
+    },
+  );
 
   it('says why a job failed, with its error_details in words', async () => {
     renderApp('/jobs/job-1', [
@@ -217,20 +245,46 @@ describe('a job’s page', () => {
     );
   });
 
-  it('shows the error of a failed job that has no code', async () => {
+  it('says to see the log for a failed job that has no code, and puts its error in the log (c63)', async () => {
+    const failed = aJob({
+      status: 'failed',
+      error: 'pixi install failed: exit status 1',
+    });
     renderApp('/jobs/job-1', [
-      http.get(api('/jobs/job-1'), () =>
-        HttpResponse.json(
-          aJob({
-            status: 'failed',
-            error: 'pixi install failed: exit status 1',
-          }),
-        ),
-      ),
+      http.get(api('/jobs/job-1'), () => HttpResponse.json(failed)),
     ]);
     const banner = await screen.findByRole('alert');
     expect(banner).toHaveTextContent('Job failed');
-    expect(banner).toHaveTextContent('pixi install failed: exit status 1');
+    expect(banner).toHaveTextContent(
+      'This job couldn’t be completed successfully. Please see logs for details.',
+    );
+    expect(banner).not.toHaveTextContent('pixi install failed');
+    const source = await stream();
+    act(() => {
+      source.log('Error:   × failed to fetch python\n');
+      source.emit('done', JSON.stringify(failed));
+    });
+    // The log keeps pixi's own lines, then the job's message as its last.
+    await waitFor(() =>
+      expect(screen.getByRole('log', { name: 'Job log' })).toHaveTextContent(
+        'Error: × failed to fetch python [nebi] pixi install failed: exit status 1',
+      ),
+    );
+  });
+
+  it('adds nothing to the log of a failed job whose log already has its error', async () => {
+    const failed = aJob({ status: 'failed', error: 'exit status 1' });
+    renderApp('/jobs/job-1', [
+      http.get(api('/jobs/job-1'), () => HttpResponse.json(failed)),
+    ]);
+    const source = await stream();
+    act(() => {
+      source.log('pixi: exit status 1\n');
+      source.emit('done', JSON.stringify(failed));
+    });
+    const log = screen.getByRole('log', { name: 'Job log' });
+    await waitFor(() => expect(log).toHaveTextContent('pixi: exit status 1'));
+    expect(log).not.toHaveTextContent('[nebi]');
   });
 
   it('says when the job is not on this machine any more', async () => {
@@ -267,7 +321,7 @@ describe('a job’s page', () => {
     ).toBeInTheDocument();
   });
 
-  it('offers no way into a project that is gone', async () => {
+  it('names a project that is gone “Deleted project”, never its ID, and offers no way into it', async () => {
     renderApp('/jobs/job-1', [
       http.get(api('/jobs/job-1'), () =>
         HttpResponse.json(
@@ -275,7 +329,13 @@ describe('a job’s page', () => {
         ),
       ),
     ]);
-    expect(await screen.findByText('gone-project')).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Install' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Project').nextSibling).toHaveTextContent(
+      'Deleted project',
+    );
+    expect(screen.queryByText('gone-project', { exact: false })).toBeNull();
     expect(screen.getByRole('button', { name: 'View project' })).toBeDisabled();
   });
 

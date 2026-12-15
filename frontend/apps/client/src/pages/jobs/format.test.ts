@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   dateTime,
+  EMPTY,
   formatDuration,
   jobDuration,
+  jobProjectName,
   listedStart,
+  logWithError,
   relativeTime,
 } from './format';
 
@@ -52,5 +55,28 @@ describe('the Jobs pages’ times', () => {
   it('lists a queued job by when it was queued', () => {
     expect(listedStart({ created_at: 'c' })).toBe('c');
     expect(listedStart({ created_at: 'c', started_at: 's' })).toBe('s');
+  });
+});
+
+describe('the Jobs pages’ words', () => {
+  it('writes an empty cell as the projects list does, an em dash', () => {
+    expect(EMPTY).toBe('\u2014');
+  });
+
+  it('names a job’s project, or “Deleted project” once it is gone', () => {
+    expect(jobProjectName({ project_name: 'alpha' })).toBe('alpha');
+    expect(jobProjectName({})).toBe('Deleted project');
+  });
+
+  it('ends a failed job’s log with its error, unless the log has it', () => {
+    const failed = { status: 'failed' as const, error: 'exit status 1' };
+    expect(logWithError('a\n', failed)).toBe('a\n[nebi] exit status 1\n');
+    expect(logWithError('a', failed)).toBe('a\n[nebi] exit status 1\n');
+    expect(logWithError('', failed)).toBe('[nebi] exit status 1\n');
+    expect(logWithError('pixi: exit status 1\n', failed)).toBe(
+      'pixi: exit status 1\n',
+    );
+    expect(logWithError('a\n', { status: 'completed' })).toBe('a\n');
+    expect(logWithError('a\n', { status: 'failed' })).toBe('a\n');
   });
 });

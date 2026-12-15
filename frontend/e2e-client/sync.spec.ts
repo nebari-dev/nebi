@@ -141,6 +141,48 @@ async function cleanUp(client: APIRequestContext, nebi: Nebi) {
   expect([204, 409]).toContain(response.status());
 }
 
+/**
+ * Records every toast the page shows from now on (title and text) and the
+ * most shown at once: the stand-in pixi ends jobs before a plain assertion
+ * could read a running toast.
+ */
+async function recordToasts(page: Page) {
+  await page.evaluate(() => {
+    const w = window as unknown as {
+      toastLog: { texts: string[]; most: number };
+    };
+    w.toastLog = { texts: [], most: 0 };
+    const read = () => {
+      const shown = Array.from(
+        document.querySelectorAll('[data-slot="toast"]:not([hidden])'),
+      );
+      w.toastLog.most = Math.max(w.toastLog.most, shown.length);
+      for (const item of shown) {
+        const text = ['toast-title', 'toast-description']
+          .map(
+            (slot) =>
+              item.querySelector(`[data-slot="${slot}"]`)?.textContent ?? '',
+          )
+          .join('');
+        if (!w.toastLog.texts.includes(text)) w.toastLog.texts.push(text);
+      }
+    };
+    new MutationObserver(read).observe(document.body, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+    });
+  });
+}
+
+async function recordedToasts(page: Page) {
+  return page.evaluate(
+    () =>
+      (window as unknown as { toastLog: { texts: string[]; most: number } })
+        .toastLog,
+  );
+}
+
 const toolbar = (page: Page) =>
   page.getByRole('toolbar', { name: 'Version actions' });
 const toast = (page: Page, text: string) =>
@@ -238,24 +280,43 @@ test('push, pull, versions that split, and tags that differ', async ({
     expect(afterRebase[0]?.description).toBe('Mine, not pushed');
     expect(afterRebase[0]?.sync_state).toBe('on_server');
 
-    // Split again; Choose, then Use the server's.
+    // Split again, with my unpushed version installed; Choose, then Use the
+    // server's: the uninstall is a step of it, in its one toast (x41).
     const pullOther = await ok<{ job: { id: string } }>(
       await client.post(`projects/${other}/pull`, { data: {} }),
     );
     await nebi.waitForJob(pullOther.job.id);
-    await newVersion(client, nebi, project.id, 'Mine again');
+    const mineAgain = await newVersion(client, nebi, project.id, 'Mine again');
+    const installMine = await ok<{ job: { id: string } }>(
+      await client.post(`projects/${project.id}/install`, {
+        data: { version_id: mineAgain.id },
+      }),
+    );
+    await nebi.waitForJob(installMine.job.id);
     await newVersion(client, nebi, other, 'Theirs again');
     await pushViaApi(client, nebi, other);
     await page.goto(`/projects/${project.id}`);
     await expect(banner).toBeVisible({ timeout: 15_000 });
     await banner.getByRole('button', { name: 'Choose' }).click();
     await split.getByRole('radio', { name: 'Use the server’s' }).click();
+    await recordToasts(page);
     await split
       .getByRole('button', { name: 'Delete mine and use the server’s' })
       .click();
     await expect(toast(page, 'Version deleted')).toBeVisible({
       timeout: 30_000,
     });
+    await expect(toast(page, 'Nothing is installed for this project.')).toBeVisible();
+    const seen = await recordedToasts(page);
+    // The running toast had the prototype's warning before the fact; the
+    // uninstall said nothing of its own; one toast all along.
+    expect(seen.texts).toContain(
+      'Deleting your version…The installed version is uninstalled first.',
+    );
+    expect(seen.texts.filter((t) => t.includes('Version uninstalled'))).toEqual(
+      [],
+    );
+    expect(seen.most).toBe(1);
     await expect(banner).toHaveCount(0, { timeout: 15_000 });
     const afterReset = await versionsOf(client, project.id);
     expect(afterReset.map((v) => v.description)).not.toContain('Mine again');
@@ -393,6 +454,79 @@ test('a server project that was deleted, and one no longer shared', async ({
     await expect(page.getByText('Needs attention')).toHaveCount(2, {
       timeout: 15_000,
     });
+    expect(problems).toEqual([]);
+  } finally {
+    await alice.dispose();
+    await bob.dispose();
+    await cleanUp(client, nebi);
+  }
+});
+
+test('a first push whose name is taken on the server says so at the field only (c44, c43)', async ({
+  page,
+  nebi,
+  playwright,
+}) => {
+  test.setTimeout(180_000);
+  const client = await nebi.api();
+  await cleanUp(client, nebi);
+  const alice = await teamServer(playwright, nebi, 'e2e.sync.alice');
+  const bob = await teamServer(playwright, nebi, 'e2e.sync.bob');
+  try {
+    await nebi.connectToTeamServer('e2e.sync.alice');
+    const aliceId = (await ok<{ id: string }>(await alice.get('auth/me'))).id;
+    const bobId = (await ok<{ id: string }>(await bob.get('auth/me'))).id;
+    await nebi.signIn(page);
+
+    // A server project alice cannot see takes the name: she pushes it, bob
+    // becomes its owner and takes her off it.
+    const { project: taker, job: takerJob } =
+      await nebi.createProject('e2e-sync-taker');
+    await nebi.waitForJob(takerJob.id);
+    await pushViaApi(client, nebi, taker.id, { server_name: 'e2e-sync-taken' });
+    const takenId = await serverProjectId(client, taker.id);
+    await ok(
+      await client.put(`projects/${taker.id}/access/user/${bobId}`, {
+        data: { role: 'owner' },
+      }),
+    );
+    await ok(await bob.delete(`projects/${takenId}/access/user/${aliceId}`));
+    await ok(await client.post('server/projects/refresh'));
+
+    const { project, job } = await nebi.createProject('e2e-sync-first');
+    await nebi.waitForJob(job.id);
+    await page.goto(`/projects/${project.id}`);
+    await recordToasts(page);
+    await toolbar(page).getByRole('button', { name: 'Push to server' }).click();
+    const first = page.getByRole('dialog', {
+      name: 'Create this project on the server?',
+    });
+    const name = first.getByLabel('Name on the server');
+    await name.fill('e2e-sync-taken');
+    await first.getByRole('button', { name: 'Create and push' }).click();
+    // The push job is refused: the dialog asks again, the error at the field.
+    await expect(
+      first.getByText('This name is already taken on the server.'),
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(name).toHaveValue('e2e-sync-taken');
+    await expect(
+      first.getByRole('button', { name: 'Create and push' }),
+    ).toBeDisabled();
+
+    // Another name: created, and no "Couldn't push" toast was ever shown.
+    await name.fill('e2e-sync-taken-2');
+    await first.getByRole('button', { name: 'Create and push' }).click();
+    await expect(first).toBeHidden();
+    await expect(toast(page, 'Project created on the server')).toBeVisible({
+      timeout: 30_000,
+    });
+    const seen = await recordedToasts(page);
+    expect(seen.texts.filter((t) => t.includes('Couldn’t push'))).toEqual([]);
+    expect(
+      seen.texts.filter((t) =>
+        t.includes('A project with that name already exists on the server.'),
+      ),
+    ).toEqual([]);
     expect(problems).toEqual([]);
   } finally {
     await alice.dispose();

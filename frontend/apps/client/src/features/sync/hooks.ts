@@ -49,7 +49,12 @@ import {
 /** What a sync job's toast says, kept for the job it was started for. */
 interface Words {
   running?: string;
-  completed?: (job: Job) => { title: string; description?: string };
+  description?: string;
+  /** The toast of the action this job is a step of (JobMessages.toastId). */
+  toastId?: string;
+  completed?: (job: Job) => { title: string; description?: string } | null;
+  /** The failed title, or null when the screen shows the failure itself. */
+  failed?: (job: Job) => string | null;
 }
 
 const wordsByJob = new Map<string, Words>();
@@ -70,11 +75,21 @@ function useSyncJob<TInput>(
       get running() {
         return next.current.running;
       },
-      completed: (job: Job) =>
-        (job.id ? wordsByJob.get(job.id)?.completed?.(job) : undefined) ?? {
-          title: `${jobTypeLabel(job.type)} finished`,
-        },
-      failed,
+      get description() {
+        return next.current.description;
+      },
+      get toastId() {
+        return next.current.toastId;
+      },
+      completed: (job: Job) => {
+        const words = job.id ? wordsByJob.get(job.id) : undefined;
+        if (words?.completed) return words.completed(job);
+        return { title: `${jobTypeLabel(job.type)} finished` };
+      },
+      failed: (job: Job) => {
+        const words = job.id ? wordsByJob.get(job.id) : undefined;
+        return words?.failed ? words.failed(job) : failed;
+      },
     }),
     [failed],
   );
@@ -93,6 +108,9 @@ function useSyncJob<TInput>(
 export function isUnpushed(v: Pick<Version, 'sync_state'>): boolean {
   return v.sync_state === 'ready_to_push' || v.sync_state === 'needs_rebase';
 }
+
+/** The running toast's text of "Use the server's" over an installed version. */
+const UNINSTALLED_FIRST = 'The installed version is uninstalled first.';
 
 function errorToast(title: string, error: unknown) {
   toast.add({ type: 'error', title, description: errorText(error) });
@@ -196,6 +214,13 @@ export function useSyncActions(projectId: string) {
               byId: names,
               left,
             }),
+          // A first push whose name is taken asks again in its dialog,
+          // with the error at the field (assumption 21 of
+          // https://github.com/nebari-dev/nebi/issues/740): no toast.
+          failed: (job) =>
+            options.serverName && job.error_code === 'server_name_taken'
+              ? null
+              : 'Couldn’t push',
         },
       },
       {
@@ -363,8 +388,11 @@ export function useSyncActions(projectId: string) {
       .catch((error) => errorToast('Couldn’t push', error));
   };
 
-  /** The reset itself: deletes exactly the unpushed versions shown. */
-  const reset = (ids: string[], uninstalled: boolean) => {
+  /**
+   * The reset itself: deletes exactly the unpushed versions shown. After
+   * an uninstall it carries on in the uninstall's toast (toastId).
+   */
+  const reset = (ids: string[], uninstalled: boolean, toastId?: string) => {
     const n = ids.length;
     return resetJob
       .mutateAsync(
@@ -372,6 +400,8 @@ export function useSyncActions(projectId: string) {
           input: { unpushed_version_ids: ids },
           words: {
             running: `Deleting ${yourVersions(n)}…`,
+            description: uninstalled ? UNINSTALLED_FIRST : undefined,
+            toastId,
             completed: () => ({
               title: n === 1 ? 'Version deleted' : `${n} versions deleted`,
               description: uninstalled
@@ -389,30 +419,35 @@ export function useSyncActions(projectId: string) {
           },
         },
       )
-      .catch((error) =>
-        errorToast('Couldn’t use the server’s versions', error),
-      );
+      .catch((error) => {
+        // The uninstall's running toast would wait for a job that never came.
+        if (toastId) toast.close(toastId);
+        errorToast('Couldn’t use the server’s versions', error);
+      });
   };
 
   /**
    * "Use the server's": deletes the unpushed versions shown and pulls the
    * server's. An installed one is uninstalled first: the API refuses to
-   * delete it (version_installed).
+   * delete it (version_installed). The uninstall is a step of the one
+   * action, as the prototype shows it (x41): one toast, "Deleting your 2
+   * versions…" over "The installed version is uninstalled first.", which
+   * the reset carries on in, and no toast of the uninstall's own.
    */
   const takeServers = () => {
     const ids = unpushed.map((v) => v.id);
     const installed = unpushed.some((v) => v.installed);
     if (!installed) return reset(ids, false);
+    const toastId = `use-servers-${projectId}-${Date.now()}`;
     return uninstallJob
       .mutateAsync(
         {
           input: undefined,
           words: {
             running: `Deleting ${yourVersions(ids.length)}…`,
-            completed: () => ({
-              title: 'Version uninstalled',
-              description: 'The installed version is uninstalled first.',
-            }),
+            description: UNINSTALLED_FIRST,
+            toastId,
+            completed: () => null,
           },
         },
         {
@@ -423,6 +458,7 @@ export function useSyncActions(projectId: string) {
                 kind: 'uninstall-then-reset',
                 jobId,
                 unpushed: ids,
+                toastId,
               });
             }
           },

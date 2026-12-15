@@ -29,7 +29,13 @@ import { errorText } from '@/lib/errors';
 import { JOB_TYPE_LABELS, jobTypeLabel } from '@/lib/jobs';
 import { useListState } from '@/store/listState';
 import { ALL, FilterMenu, type FilterOption } from './FilterMenu';
-import { jobDuration, listedStart, relativeTime } from './format';
+import {
+  EMPTY,
+  jobDuration,
+  jobProjectName,
+  listedStart,
+  relativeTime,
+} from './format';
 import { type JobPagesQuery, useJobPages, useNow } from './hooks';
 import { JobTitle } from './JobTitle';
 
@@ -72,7 +78,7 @@ export function Component() {
         ? loaded.filter(
             (job) =>
               jobTypeLabel(job.type).toLowerCase().includes(search) ||
-              (job.project_name ?? '').toLowerCase().includes(search),
+              jobProjectName(job).toLowerCase().includes(search),
           )
         : loaded,
     [loaded, search],
@@ -273,17 +279,19 @@ function JobRow({ job, now }: { job: Job; now: number }) {
             {job.project_name}
           </Link>
         ) : (
-          <span className="text-muted-foreground-strong">{job.project_id}</span>
+          <span className="text-muted-foreground-strong">
+            {jobProjectName(job)}
+          </span>
         )}
       </TableCell>
       <TableCell className="h-10 py-2">
         {job.status ? <JobStatusBadge status={job.status} /> : null}
       </TableCell>
       <TableCell className="h-10 py-2">
-        {started ? relativeTime(started, now) : '–'}
+        {started ? relativeTime(started, now) : EMPTY}
       </TableCell>
       <TableCell className="h-10 py-2 tabular-nums">
-        {jobDuration(job, now) ?? '–'}
+        {jobDuration(job, now) ?? EMPTY}
       </TableCell>
     </TableRow>
   );

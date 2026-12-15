@@ -62,10 +62,13 @@ function WatchedJobToast({
   useEffect(() => {
     if (toastId.current) return;
     toastId.current = toast.add({
+      // A toastId still open is taken over: add() updates it in place.
+      id: messages?.toastId,
       type: 'loading',
       // The title alone, as the prototype's: the job's stage ("lock",
       // "install") is the backend's word, shown on the job's page.
       title: messages?.running ?? runningTitle(job),
+      description: messages?.description,
       actionProps:
         job.type === 'delete_files'
           ? undefined
@@ -84,9 +87,17 @@ function WatchedJobToast({
     for (const queryKey of keysToInvalidate(job)) {
       void queryClient.invalidateQueries({ queryKey });
     }
+    const end = endToast(job, messages);
+    if (!end) {
+      // The screen says nothing: a completed step leaves its toast to the
+      // next one, and a failure shown at a field closes it.
+      if (job.status !== 'completed') toast.close(toastId.current);
+      unwatch(id);
+      return;
+    }
     const action = endAction(job, pathnameRef.current);
     toast.update(toastId.current, {
-      ...endToast(job, messages),
+      ...end,
       // Each key is set, so nothing of the running toast is left over.
       actionProps: action
         ? {

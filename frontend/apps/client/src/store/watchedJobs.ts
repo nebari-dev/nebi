@@ -18,10 +18,23 @@ export interface WatchedJob {
 export interface JobMessages {
   /** The title while it runs: "Installing ml-baseline…". */
   running?: string;
-  /** The title and text when it completed. */
-  completed?: (job: Job) => { title: string; description?: string };
-  /** The title when it failed; the text is the error map's. */
-  failed?: string;
+  /** The text under the title while it runs. */
+  description?: string;
+  /**
+   * The toast to show the job in. A job given the ID of a toast that is
+   * still open carries on in it, so the steps of one action share a toast.
+   */
+  toastId?: string;
+  /**
+   * The title and text when it completed. Null says nothing: the toast
+   * stays as it is for the next step, started with the same toastId.
+   */
+  completed?: (job: Job) => { title: string; description?: string } | null;
+  /**
+   * The title when it failed; the text is the error map's. Null closes
+   * the toast: the screen shows the failure where it belongs, at a field.
+   */
+  failed?: string | ((job: Job) => string | null);
 }
 
 interface WatchedJobsState {

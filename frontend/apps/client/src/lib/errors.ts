@@ -2,8 +2,8 @@
 // for every code the client API answers (internal/client/api/*.go) and
 // every code a publication carries (internal/client/sdk/registry); a test
 // reads those Go files and fails when a code has no entry here. A code
-// the map lacks falls back to the API's message. Nothing shows a bare
-// HTTP status.
+// the map lacks falls back to the API's message, and for a failed job to
+// a sentence that points to its log. Nothing shows a bare HTTP status.
 //
 // Pages say what failed ("Couldn’t load the projects") and use
 // errorText(error) for why. A form puts fieldError(error, field) under
@@ -215,12 +215,18 @@ export function fieldError(error: unknown, field: string): string | undefined {
   return errorText(error);
 }
 
+/** A failed job's reason when its error_code says nothing the map knows. */
+export const JOB_FAILED_TEXT =
+  'This job couldn’t be completed successfully. Please see logs for details.';
+
 /**
  * Why a failed job failed, in the user's words: the text of its
- * error_code, else its error message. error_details, when a screen needs
+ * error_code, else the prototype's sentence that points to the log. The
+ * job's own message is the backend's words: the job's page puts it in the
+ * log, never in a banner or a toast. error_details, when a screen needs
  * them (the missing versions of not_latest, say), are the job's; this
  * returns the sentence.
  */
-export function jobErrorText(job: Pick<Job, 'error' | 'error_code'>): string {
-  return codeText(job.error_code ?? undefined, job.error ?? undefined);
+export function jobErrorText(job: Pick<Job, 'error_code'>): string {
+  return (job.error_code && ERROR_TEXT[job.error_code]) || JOB_FAILED_TEXT;
 }

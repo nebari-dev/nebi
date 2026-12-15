@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, expect, vi } from 'vitest';
+import { resetPendingImports } from '@/features/server-import/pending';
 import { useSession } from '@/store/session';
 import { useWatchedJobs } from '@/store/watchedJobs';
 import { server } from './msw';
@@ -20,6 +21,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   useSession.setState({ over: false });
   useWatchedJobs.setState({ jobs: {} });
+  resetPendingImports();
   resetStorage();
   window.__NEBI_BASE_PATH__ = undefined;
   window.history.replaceState(null, '', '/');

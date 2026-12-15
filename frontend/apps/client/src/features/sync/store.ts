@@ -73,6 +73,8 @@ export type SyncStep =
       jobId: string;
       /** The unpushed versions the user agreed to delete. */
       unpushed: string[];
+      /** The toast the uninstall shows, which the reset carries on in. */
+      toastId: string;
     };
 
 interface SyncState {

@@ -400,6 +400,56 @@ describe('the first push', () => {
     expect(within(again).getByLabelText('Name on the server')).toHaveValue(
       'sandbox',
     );
+    // The field says it, and only the field (c44): no failed-job toast.
+    expect(
+      within(again).getByRole('button', { name: 'Create and push' }),
+    ).toBeDisabled();
+    const notifications = screen.getByRole('region', { name: 'Notifications' });
+    await waitFor(() =>
+      expect(
+        notifications.querySelector('[data-slot="toast"]:not([hidden])'),
+      ).toBeNull(),
+    );
+    expect(screen.queryByText('Couldn’t push')).toBeNull();
+    expect(
+      screen.queryByText(
+        'A project with that name already exists on the server.',
+      ),
+    ).toBeNull();
+  }, 15000);
+
+  it('still reports a push that fails for another reason after a first-push name', async () => {
+    const table: Record<string, object> = {};
+    const { user } = await open(
+      [
+        connected,
+        check,
+        serverProjects,
+        http.post(api('/projects/p-1/push'), () => {
+          table['job-x'] = job('job-x', 'push', 'failed', {
+            error_code: 'server_unreachable',
+            error: 'dial tcp: refused',
+          });
+          return HttpResponse.json({ job: table['job-x'] }, { status: 202 });
+        }),
+        jobsHandler(table),
+      ],
+      { project: unlinked, versions: local },
+    );
+    await user.click(
+      within(toolbar()).getByRole('button', { name: 'Push to server' }),
+    );
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Create this project on the server?',
+    });
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Create and push' }),
+    );
+    // (The toast and its announcement both carry the title.)
+    expect(
+      (await screen.findAllByText('Couldn’t push', {}, { timeout: 5000 }))[0],
+    ).toBeInTheDocument();
+    expect(screen.queryByText('dial tcp: refused')).toBeNull();
   }, 15000);
 
   it('shows a name the API refuses at the field', async () => {
@@ -685,7 +735,7 @@ describe('versions that split', () => {
     ).toBeInTheDocument();
   }, 15000);
 
-  it('uses the server’s versions, uninstalling the installed one first', async () => {
+  it('uses the server’s versions, uninstalling the installed one first, in one toast (x41)', async () => {
     const table: Record<string, object> = {};
     const calls: string[] = [];
     let reset: unknown;
@@ -695,19 +745,31 @@ describe('versions that split', () => {
         ...syncHandlers(diverged),
         http.post(api('/projects/p-1/uninstall'), () => {
           calls.push('uninstall');
-          table['job-u'] = job('job-u', 'uninstall', 'completed');
+          // Running until the test ends it, to read the toast meanwhile.
+          table['job-u'] = job('job-u', 'uninstall', 'running');
           return HttpResponse.json({ job: table['job-u'] }, { status: 202 });
         }),
         http.post(api('/projects/p-1/reset-to-server'), async ({ request }) => {
           calls.push('reset');
           reset = await request.json();
-          table['job-s'] = job('job-s', 'reset_to_server', 'completed');
+          table['job-s'] = job('job-s', 'reset_to_server', 'running');
           return HttpResponse.json({ job: table['job-s'] }, { status: 202 });
         }),
         jobsHandler(table),
       ],
-      { project: { ...linked, sync_state: 'diverged' }, versions },
+      {
+        project: { ...linked, sync_state: 'diverged' },
+        versions: versions.map((v) =>
+          v.id === v3.id ? { ...v, installed: true } : v,
+        ),
+      },
     );
+    const toasts = () =>
+      Array.from(
+        screen
+          .getByRole('region', { name: 'Notifications' })
+          .querySelectorAll('[data-slot="toast"]'),
+      ).filter((t) => !t.hasAttribute('hidden'));
     await user.click(
       within(screen.getByRole('alert')).getByRole('button', { name: 'Choose' }),
     );
@@ -722,17 +784,43 @@ describe('versions that split', () => {
         name: 'Delete mine and use the server’s',
       }),
     );
+    // One loading toast: the prototype's title and its warning before the
+    // fact, while the uninstall runs.
+    expect(
+      await screen.findByText('Deleting your version…', {}, { timeout: 5000 }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('The installed version is uninstalled first.'),
+    ).toBeInTheDocument();
+    expect(toasts()).toHaveLength(1);
+    expect(calls).toEqual(['uninstall']);
+
+    // The uninstall ends: no toast of its own, the reset carries on in it.
+    table['job-u'] = job('job-u', 'uninstall', 'completed');
     await waitFor(() => expect(calls).toEqual(['uninstall', 'reset']), {
       timeout: 5000,
     });
     expect(reset).toEqual({ unpushed_version_ids: [v3.id] });
+    expect(screen.getByText('Deleting your version…')).toBeInTheDocument();
+    expect(
+      screen.getByText('The installed version is uninstalled first.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Version uninstalled')).toBeNull();
+    expect(toasts()).toHaveLength(1);
+
+    table['job-s'] = job('job-s', 'reset_to_server', 'completed');
     expect(
       await screen.findByText('Version deleted', {}, { timeout: 5000 }),
     ).toBeInTheDocument();
     expect(
       screen.getByText('Nothing is installed for this project.'),
     ).toBeInTheDocument();
-  }, 15000);
+    expect(screen.queryByText('Version uninstalled')).toBeNull();
+    expect(
+      screen.queryByText('The installed version is uninstalled first.'),
+    ).toBeNull();
+    expect(toasts()).toHaveLength(1);
+  }, 20000);
 
   it('opens the dialog when the push job is refused as not latest', async () => {
     const table: Record<string, object> = {};

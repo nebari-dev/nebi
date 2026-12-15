@@ -15,6 +15,7 @@ import {
   useSaveFile,
 } from '@/hooks/useSystem';
 import { errorText } from '@/lib/errors';
+import { logWithError } from './format';
 import { jobLogUrl } from './hooks';
 
 interface JobLogProps {
@@ -25,7 +26,14 @@ interface JobLogProps {
   running: boolean;
 }
 
-export function JobLog({ job, text, skippedBytes, running }: JobLogProps) {
+export function JobLog({
+  job,
+  text: streamed,
+  skippedBytes,
+  running,
+}: JobLogProps) {
+  // A failed job's own message is read here, not in the banner.
+  const text = logWithError(streamed, job);
   const empty = text === '';
 
   const copy = async () => {

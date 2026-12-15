@@ -36,6 +36,10 @@ import {
   ImportServerProjectDialog,
   type ServerProject,
 } from '@/features/server-import/ImportServerProjectDialog';
+import {
+  usePendingImportStates,
+  usePendingImports,
+} from '@/features/server-import/pending';
 import { projectKeys, useProjects } from '@/hooks/useProjects';
 import {
   serverKeys,
@@ -51,6 +55,7 @@ import { errorText } from '@/lib/errors';
 import { useListState } from '@/store/listState';
 import { ConnectDialog } from './ConnectDialog';
 import { DisconnectDialog } from './DisconnectDialog';
+import { withPendingImport } from './logic';
 import { Fact } from './parts';
 import { ServerProjectActions } from './ServerProjectActions';
 import { ServerProjectsTable } from './ServerProjectsTable';
@@ -170,6 +175,22 @@ function Connected({ connection }: { connection: ServerConnection }) {
       ),
     [projects.data],
   );
+  // The imports started here, folded into their rows until the server's
+  // list names their copy (see withPendingImport).
+  const pendingImports = usePendingImportStates();
+  const forgetImport = usePendingImports((s) => s.remove);
+  const rowsOf = (projects: ServerProject[]) =>
+    projects.map((p) =>
+      withPendingImport(p, pendingImports.get(p.id ?? ''), localStates),
+    );
+  const settled = rowsOf(list.data?.projects ?? [])
+    .filter((row) => row.settled)
+    .map((row) => row.project.id ?? '')
+    .join(' ');
+  useEffect(() => {
+    for (const id of settled.split(' ').filter(Boolean)) forgetImport(id);
+  }, [settled, forgetImport]);
+
   const unavailable = expired
     ? 'Sign in again to import projects.'
     : unreachableSince
@@ -264,22 +285,29 @@ function Connected({ connection }: { connection: ServerConnection }) {
         <LoadingState label="Loading the server’s projects" />
       ) : (
         <QueryState query={list} what="the server’s projects">
-          {(data) => (
-            <ServerProjectsTable
-              projects={data.projects ?? []}
-              me={connection.username}
-              actions={(project) => (
-                <ServerProjectActions
-                  project={project}
-                  localStates={localStates}
-                  unavailable={unavailable}
-                  onImport={(p, how) =>
-                    setDialog({ kind: 'import', project: p, how })
-                  }
-                />
-              )}
-            />
-          )}
+          {(data) => {
+            const rows = rowsOf(data.projects ?? []);
+            const importing = new Set(
+              rows.filter((r) => r.importing).map((r) => r.project.id),
+            );
+            return (
+              <ServerProjectsTable
+                projects={rows.map((r) => r.project)}
+                me={connection.username}
+                actions={(project) => (
+                  <ServerProjectActions
+                    project={project}
+                    localStates={localStates}
+                    importing={importing.has(project.id)}
+                    unavailable={unavailable}
+                    onImport={(p, how) =>
+                      setDialog({ kind: 'import', project: p, how })
+                    }
+                  />
+                )}
+              />
+            );
+          }}
         </QueryState>
       )}
       <ConnectDialog

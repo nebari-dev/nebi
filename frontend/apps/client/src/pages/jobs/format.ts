@@ -4,6 +4,37 @@
 
 import type { Job } from '@/api/types';
 
+/** An empty cell, as the prototype and the projects list write it: an em dash. */
+export const EMPTY = '\u2014';
+
+/** What the Jobs pages call the project of a job whose project is gone. */
+export const DELETED_PROJECT = 'Deleted project';
+
+/**
+ * The project of a job in words: its name, or "Deleted project" when the
+ * API no longer names it (project_name is set while the project exists).
+ * Never the project's ID.
+ */
+export function jobProjectName(job: Pick<Job, 'project_name'>): string {
+  return job.project_name || DELETED_PROJECT;
+}
+
+/**
+ * A failed job's log as its page shows it: the job's own message, which
+ * the banner leaves to the log, is its last line unless the log has it.
+ */
+export function logWithError(
+  text: string,
+  job: Pick<Job, 'status' | 'error'>,
+): string {
+  const error = job.status === 'failed' ? (job.error ?? '').trim() : '';
+  if (!error || text.includes(error)) return text;
+  const line = `[nebi] ${error}\n`;
+  return text === '' || text.endsWith('\n')
+    ? `${text}${line}`
+    : `${text}\n${line}`;
+}
+
 const MONTHS = [
   'Jan',
   'Feb',

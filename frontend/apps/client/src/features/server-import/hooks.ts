@@ -8,6 +8,7 @@ import { projectKeys } from '@/hooks/useProjects';
 import { serverProjectKeys } from '@/hooks/useServerProjects';
 import { useStartJob } from '@/hooks/useStartJob';
 import type { JobMessages } from '@/store/watchedJobs';
+import { usePendingImports } from './pending';
 
 /**
  * GET /server/projects/{id}: reads the project from the server before an
@@ -27,10 +28,13 @@ export function useCheckServerProject() {
 /**
  * POST /projects/import-from-server, watching the server_import job with
  * the words the toast says. The new project is listed at once, in state
- * creating, so the lists are read again as soon as the call answers.
+ * creating, so the lists are read again as soon as the call answers; the
+ * server's list names it only once the import links it, so the import is
+ * kept as pending for its row until then (./pending.ts).
  */
 export function useImportServerProject(messages: JobMessages) {
   const queryClient = useQueryClient();
+  const addPending = usePendingImports((s) => s.add);
   const start = useStartJob(
     (body: ImportFromServerRequest) => projectsApi.importFromServer(body),
     messages,
@@ -44,6 +48,14 @@ export function useImportServerProject(messages: JobMessages) {
       start.mutate(body, {
         ...options,
         onSuccess: (...args) => {
+          const [answer] = args;
+          if (body.server_project_id && answer?.project?.id && answer.job?.id) {
+            addPending(body.server_project_id, {
+              localId: answer.project.id,
+              name: answer.project.name ?? body.name ?? '',
+              jobId: answer.job.id,
+            });
+          }
           void queryClient.invalidateQueries({ queryKey: projectKeys.all });
           void queryClient.invalidateQueries({
             queryKey: serverProjectKeys.all,

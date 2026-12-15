@@ -27,6 +27,8 @@ interface ServerProjectActionsProps {
   project: ServerProject;
   /** What a copy of the project on this machine is doing, by local ID. */
   localStates: Map<string, string | undefined>;
+  /** An import of it, started here, has not made its copy yet. */
+  importing?: boolean;
   /** Why imports are not possible now, or nothing when they are. */
   unavailable?: string;
   onImport: (project: ServerProject, kind: ImportKind) => void;
@@ -35,6 +37,7 @@ interface ServerProjectActionsProps {
 export function ServerProjectActions({
   project,
   localStates,
+  importing = false,
   unavailable,
   onImport,
 }: ServerProjectActionsProps) {
@@ -42,11 +45,12 @@ export function ServerProjectActions({
   const name = project.name ?? '';
   const copies = project.local_projects ?? [];
   const states = copies.map((copy) => localStates.get(copy.id ?? ''));
-  const progress = states.includes('creating')
-    ? 'Importing…'
-    : states.includes('installing')
-      ? 'Installing…'
-      : null;
+  const progress =
+    importing || states.includes('creating')
+      ? 'Importing…'
+      : states.includes('installing')
+        ? 'Installing…'
+        : null;
   const canPush = project.role === 'owner' || project.role === 'edit';
 
   let first: ReactNode;

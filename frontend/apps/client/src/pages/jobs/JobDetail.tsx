@@ -29,7 +29,7 @@ import { isActiveStatus } from '@/lib/polling';
 import { useWatchedJobs } from '@/store/watchedJobs';
 import { Breadcrumb } from './Breadcrumb';
 import { failureDetails } from './failure';
-import { dateTime, jobDuration } from './format';
+import { dateTime, EMPTY, jobDuration, jobProjectName } from './format';
 import { useNow } from './hooks';
 import { JobLog } from './JobLog';
 import { JobTitle } from './JobTitle';
@@ -131,7 +131,7 @@ function JobPage({ id, initial }: { id: string; initial: Job }) {
       <dl className="flex flex-wrap gap-x-10 gap-y-3 text-sm leading-5">
         <Fact label="Project">
           {projectGone ? (
-            job.project_id
+            jobProjectName(job)
           ) : (
             <Link
               to={`/projects/${job.project_id}`}
@@ -142,13 +142,13 @@ function JobPage({ id, initial }: { id: string; initial: Job }) {
           )}
         </Fact>
         <Fact label="Started">
-          {job.started_at ? dateTime(job.started_at) : '–'}
+          {job.started_at ? dateTime(job.started_at) : EMPTY}
         </Fact>
         <Fact label="Ended">
-          {job.finished_at ? dateTime(job.finished_at) : '–'}
+          {job.finished_at ? dateTime(job.finished_at) : EMPTY}
         </Fact>
         <Fact label="Duration">
-          <span className="tabular-nums">{jobDuration(job, now) ?? '–'}</span>
+          <span className="tabular-nums">{jobDuration(job, now) ?? EMPTY}</span>
         </Fact>
       </dl>
       {cancel.isError ? (
@@ -229,7 +229,8 @@ function CancelJob({
 
 /**
  * "Job failed": the error map's sentence for the job's error_code (or the
- * job's own error), and the facts of its error_details under it.
+ * prototype's sentence that points to the log, where the job's own error
+ * is), and the facts of its error_details under it.
  */
 function JobFailed({ job }: { job: Job }) {
   const details = failureDetails(job);

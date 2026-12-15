@@ -234,7 +234,7 @@ function useFollowUps(
         return;
       }
       case 'uninstall-then-reset': {
-        if (completed) void actions.reset(step.unpushed, true);
+        if (completed) void actions.reset(step.unpushed, true, step.toastId);
         return;
       }
       case 'reset': {

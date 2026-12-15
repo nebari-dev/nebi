@@ -196,10 +196,10 @@ describe('the projects list: states', () => {
     expect(
       screen.getByRole('link', { name: 'Import from server' }),
     ).toHaveAttribute('href', '/server');
-    // Part 6's slot, disabled until it is filled.
+    // Part 6's slot: its button, which opens its dialog.
     expect(
       screen.getByRole('button', { name: 'Import from registry' }),
-    ).toBeDisabled();
+    ).toBeEnabled();
   });
 
   it('keeps the rows on screen while a background refetch fails', async () => {

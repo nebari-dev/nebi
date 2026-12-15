@@ -2704,7 +2704,7 @@ definitions:
     properties:
       client_api_version:
         description: ClientAPIVersion is the version of this API, as major.minor.
-        example: "2.2"
+        example: "3.0"
         type: string
       commit:
         description: Commit is the git commit it was built from, when known.
@@ -2797,7 +2797,7 @@ info:
     route under that path, before /api/v1. Every route except GET /version needs the
     session token, as a bearer token or as the session cookie the sign-in URL sets.
   title: Nebi client API
-  version: "2.2"
+  version: "3.0"
 paths:
   /capabilities:
     get:

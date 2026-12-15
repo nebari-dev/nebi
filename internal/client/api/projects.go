@@ -20,7 +20,8 @@ const (
 	// CodeInvalidPath: the path of a new project cannot be a project
 	// directory: it is not absolute, it is a file, or the directory or its
 	// pixi.toml cannot be created there; with adopt, it is missing, is not
-	// a directory or has no pixi.toml. The message says which.
+	// a directory or has no pixi.toml. Also the file POST /desktop/save-file
+	// was asked to write cannot be written. The message says which.
 	CodeInvalidPath = "invalid_path"
 	// CodeNameTaken: another project has the name, ignoring case.
 	CodeNameTaken = "name_taken"

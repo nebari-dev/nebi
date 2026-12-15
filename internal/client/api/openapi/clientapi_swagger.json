@@ -4,7 +4,7 @@
         "description": "The API of the nebi client process (nebi-web or the desktop app) that owns the client database. It listens on 127.0.0.1 only, and answers 403 forbidden_host to a request whose Host header is neither its own address nor the host of an origin nebi-web allows (--allowed-origin). nebi-web started with --base-path serves every route under that path, before /api/v1. Every route except GET /version needs the session token, as a bearer token or as the session cookie the sign-in URL sets.",
         "title": "Nebi client API",
         "contact": {},
-        "version": "2.2"
+        "version": "3.0"
     },
     "basePath": "/api/v1",
     "paths": {
@@ -8523,7 +8523,7 @@
                 "client_api_version": {
                     "description": "ClientAPIVersion is the version of this API, as major.minor.",
                     "type": "string",
-                    "example": "2.2"
+                    "example": "3.0"
                 },
                 "commit": {
                     "description": "Commit is the git commit it was built from, when known.",

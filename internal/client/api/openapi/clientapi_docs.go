@@ -8530,7 +8530,7 @@ const docTemplateclientapi = `{
                 "client_api_version": {
                     "description": "ClientAPIVersion is the version of this API, as major.minor.",
                     "type": "string",
-                    "example": "2.2"
+                    "example": "3.0"
                 },
                 "commit": {
                     "description": "Commit is the git commit it was built from, when known.",
@@ -8633,7 +8633,7 @@ const docTemplateclientapi = `{
 
 // SwaggerInfoclientapi holds exported Swagger Info so clients can modify it
 var SwaggerInfoclientapi = &swag.Spec{
-	Version:          "2.2",
+	Version:          "3.0",
 	Host:             "",
 	BasePath:         "/api/v1",
 	Schemes:          []string{},

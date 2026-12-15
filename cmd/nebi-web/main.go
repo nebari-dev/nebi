@@ -110,7 +110,11 @@ func embedding(cmd *cobra.Command) (server.Embedding, error) {
 	if !cmd.Flags().Changed("allowed-origin") {
 		e.AllowedOrigins = nil
 		if v := os.Getenv(envAllowedOrigins); v != "" {
-			e.AllowedOrigins = strings.Split(v, ",")
+			for _, o := range strings.Split(v, ",") {
+				// "a, b" is two origins: a space after the comma is not
+				// part of the second.
+				e.AllowedOrigins = append(e.AllowedOrigins, strings.TrimSpace(o))
+			}
 		}
 	}
 	for _, o := range e.AllowedOrigins {

@@ -90,6 +90,14 @@ export default defineConfig({
             const token = fromDevServer(req) ? sessionToken() : undefined;
             if (token) {
               proxyReq.setHeader('Authorization', `Bearer ${token}`);
+              // nebi-web refuses a request whose Origin is not its own or
+              // an allowed one (https://github.com/nebari-dev/nebi/issues/746).
+              // The page is the dev server's own (fromDevServer), so its
+              // requests go on as nebi-web's own pages' would. Any other
+              // page's Origin is passed on as it is, and refused.
+              if (req.headers.origin !== undefined) {
+                proxyReq.setHeader('Origin', `http://127.0.0.1:${backendPort}`);
+              }
             } else {
               proxyReq.removeHeader('Authorization');
             }

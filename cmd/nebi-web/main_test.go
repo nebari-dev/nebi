@@ -446,6 +446,11 @@ func TestEmbeddingSettings(t *testing.T) {
 			origins: []string{"https://hub.example.com", "http://localhost:8888"},
 		},
 		{
+			name:    "environment with spaces after the commas",
+			env:     []string{envBasePath + "=/user/alice/nebi", envAllowedOrigins + "=https://hub.example.com, http://localhost:8888"},
+			origins: []string{"https://hub.example.com", "http://localhost:8888"},
+		},
+		{
 			name:    "flags win over the environment",
 			env:     []string{envBasePath + "=/elsewhere", envAllowedOrigins + "=https://other.example"},
 			args:    []string{"--base-path", "/user/alice/nebi", "--allowed-origin", "https://hub.example.com"},

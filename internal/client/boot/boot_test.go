@@ -393,8 +393,8 @@ func TestEnvironment(t *testing.T) {
 
 	t.Setenv("NEBI_DATA_DIR", "")
 	t.Setenv(EnvProjectsDir, "")
-	// The default is the CLI's (store.DefaultDataDir is datadir.Default),
-	// so the apps and the CLI share the database.
+	// The default is datadir.Default, which the CLI uses too, so the apps
+	// and the CLI share the database.
 	cliDir, err := datadir.Default()
 	if err != nil {
 		t.Fatal(err)

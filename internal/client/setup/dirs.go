@@ -24,9 +24,9 @@ const (
 // DataDir returns the data directory: NEBI_DATA_DIR when it is set, and
 // otherwise the operating system's directory for application data:
 // ~/Library/Application Support/nebi on macOS, %APPDATA%\nebi on Windows
-// and ~/.local/share/nebi elsewhere. It is the CLI's data directory
-// (datadir.Default, which store.DefaultDataDir uses too), so nebi-web, the
-// desktop app and the CLI share the database and with it the owner lock.
+// and ~/.local/share/nebi elsewhere (datadir.Default). nebi-web, the
+// desktop app and the CLI all use it, so they share the database and with
+// it the owner lock.
 func DataDir() (string, error) {
 	dir, err := datadir.Default()
 	if err != nil {

@@ -14,8 +14,8 @@
 // database, and no read returns it. It also publishes versions of local
 // projects to those registries and unpublishes them, in jobs, and keeps a
 // Publication row for each (issue #718). The Service owns its tables in the
-// client database (nebi-client.db) and shares none with the server models
-// in internal/models.
+// client database (nebi-client.db) and shares none with the team server's
+// models in internal/server/core.
 package registry
 
 import (

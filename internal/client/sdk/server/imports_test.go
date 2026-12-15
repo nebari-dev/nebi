@@ -11,9 +11,9 @@ import (
 )
 
 // TestImports checks the package boundary of
-// https://github.com/nebari-dev/nebi/issues/734: sdk/server does not use the
-// old client's packages, nor sdk/registry (the two SDKs share the secret
-// store through internal/client/secrets), and takes nothing from
+// https://github.com/nebari-dev/nebi/issues/734: sdk/server does not use
+// sdk/registry (the two SDKs share the secret store through
+// internal/client/secrets), and takes nothing from
 // internal/server outside its tests. Its calls to a server go through the
 // client generated into serverapi; only tests use the stand-in server in
 // internal/server/api/apitest.
@@ -28,9 +28,6 @@ func TestImports(t *testing.T) {
 		t.Fatalf("go list: %v\n%s", err, out)
 	}
 	forbidden := []string{
-		"github.com/nebari-dev/nebi/internal/store",
-		"github.com/nebari-dev/nebi/internal/models",
-		"github.com/nebari-dev/nebi/internal/cliclient",
 		"github.com/nebari-dev/nebi/internal/client/sdk/registry",
 		"github.com/nebari-dev/nebi/internal/server",
 	}

@@ -84,8 +84,8 @@ func Types() []Type {
 // Valid reports whether t is one of Types.
 func (t Type) Valid() bool { return slices.Contains(Types(), t) }
 
-// Status is where a job is in its life cycle. The values match the job
-// statuses of the server (internal/models.JobStatus).
+// Status is where a job is in its life cycle. The frontend uses the same
+// values.
 type Status string
 
 const (

@@ -10,23 +10,11 @@ import (
 const module = "github.com/nebari-dev/nebi"
 
 // forbiddenForServer are the packages nothing under internal/server may
-// import, directly or not: the client, the old server's packages, and the
-// packages that stay only for cmd/nebi-cli (internal/config and
-// internal/crypto, "What happens to the old packages" in
-// https://github.com/nebari-dev/nebi/issues/737).
+// import, directly or not: the client, and the test identity provider
+// outside the test helpers.
 var forbiddenForServer = []string{
 	module + "/internal/client",
-	module + "/internal/api",
-	module + "/internal/service",
-	module + "/internal/models",
 	module + "/internal/auth",
-	module + "/internal/rbac",
-	module + "/internal/db",
-	module + "/internal/audit",
-	module + "/internal/store",
-	module + "/internal/cliclient",
-	module + "/internal/config",
-	module + "/internal/crypto",
 }
 
 // testIdentityProvider is the in-process identity provider of tests. A
@@ -83,8 +71,8 @@ func matches(dep, pkg string) bool {
 // "Imports") for every package under internal/server, so a package added
 // later is checked without being listed:
 //
-//   - nothing imports internal/client or an old server package, except
-//     that a test-helper package may import the test identity provider;
+//   - nothing imports internal/client or internal/auth, except that a
+//     test-helper package may import the test identity provider;
 //   - internal/server/core does not import net/http;
 //   - internal/server/api/apigen, which is generated, imports nothing else
 //     from nebi.

@@ -29,14 +29,9 @@ func TestImports(t *testing.T) {
 		"github.com/nebari-dev/nebi/internal/client/ui",
 		"github.com/wailsapp/",
 		// The server SDK reaches a nebi server through its generated
-		// client: nothing links the team server, its stand-in, or the
-		// old client's packages
+		// client: nothing links the team server or its stand-in
 		// (https://github.com/nebari-dev/nebi/issues/734).
 		"github.com/nebari-dev/nebi/internal/server",
-		"github.com/nebari-dev/nebi/internal/api",
-		"github.com/nebari-dev/nebi/internal/store",
-		"github.com/nebari-dev/nebi/internal/cliclient",
-		"github.com/nebari-dev/nebi/internal/models",
 	}
 	for _, dep := range strings.Fields(string(out)) {
 		for _, f := range forbidden {

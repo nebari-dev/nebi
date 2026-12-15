@@ -86,40 +86,18 @@ func TestHelpNamesNoWorker(t *testing.T) {
 }
 
 // TestNoOldServerPackage checks the acceptance criterion "Removal" of
-// https://github.com/nebari-dev/nebi/issues/737: nebi-server depends on
-// none of the old server's packages, on none of the packages that stay
-// only for cmd/nebi-cli, and on none of the modules only they used.
+// https://github.com/nebari-dev/nebi/issues/737 for what is left after the
+// old server's packages were deleted: nebi-server does not link the test
+// identity provider, serves no UI and no Swagger UI, and does not use gin.
 func TestNoOldServerPackage(t *testing.T) {
 	out, err := osexec.Command(goTool(t), "list", "-deps", ".").CombinedOutput()
 	if err != nil {
 		t.Fatalf("go list: %v\n%s", err, out)
 	}
 	forbidden := []string{
-		// Removed in part 4.
-		module + "/internal/api",
-		module + "/internal/service",
-		module + "/internal/db",
-		module + "/internal/queue",
-		module + "/internal/worker",
-		module + "/internal/executor",
-		module + "/internal/logstream",
-		module + "/internal/metrics",
-		module + "/internal/utils",
-		module + "/internal/logger",
-		module + "/internal/netguard",
-		module + "/internal/swagger",
-		// Kept for cmd/nebi-cli until part 5.
 		module + "/internal/auth",
-		module + "/internal/rbac",
-		module + "/internal/models",
-		module + "/internal/audit",
-		module + "/internal/store",
-		module + "/internal/cliclient",
-		module + "/internal/config",
-		module + "/internal/crypto",
 		// No UI is served until the server UI issue.
 		module + "/internal/frontend",
-		"github.com/casbin/casbin",
 		"github.com/swaggo",
 		"github.com/gin-gonic/gin",
 	}

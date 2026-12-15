@@ -143,9 +143,8 @@ func counts(t *testing.T, m *Memory, ids []uuid.UUID) (running, pending int) {
 
 // --- Status names -------------------------------------------------------
 
-// TestStatusNames pins the status values to those of the server's job
-// model (internal/models.JobStatus) and the frontend. internal/client must
-// not import internal/models, so the values are spelled out here.
+// TestStatusNames pins the status values to those the frontend uses, which
+// are spelled out here.
 func TestStatusNames(t *testing.T) {
 	for status, want := range map[Status]string{
 		StatusPending:   "pending",

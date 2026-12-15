@@ -27,9 +27,6 @@ func TestImports(t *testing.T) {
 		"github.com/nebari-dev/nebi/internal/client/cli",
 		"github.com/nebari-dev/nebi/internal/client/setup",
 		"github.com/nebari-dev/nebi/internal/client/jobs",
-		"github.com/nebari-dev/nebi/internal/store",
-		"github.com/nebari-dev/nebi/internal/db",
-		"github.com/nebari-dev/nebi/internal/models",
 		"gorm.io",
 	}
 	for _, dep := range strings.Fields(string(out)) {

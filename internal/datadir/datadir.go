@@ -1,7 +1,7 @@
-// Package datadir finds nebi's data directory on this machine. The CLI
-// (internal/store) and the client apps (internal/client/boot) both use it,
-// so they share one database and owner lock. It imports nothing from nebi,
-// so internal/client can use it without depending on server packages.
+// Package datadir finds nebi's data directory on this machine. The CLI,
+// nebi-web and the desktop app all use it (through
+// internal/client/setup), so they share one database and owner lock. It
+// imports nothing from nebi.
 package datadir
 
 import (

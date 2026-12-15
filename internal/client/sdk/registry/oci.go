@@ -31,9 +31,7 @@ import (
 // bundle and whose layers are pixi.toml and pixi.lock, told apart by media
 // type (#718). Bundles published by older clients may also carry asset
 // layers, which are not read: a bundle is its pixi.toml and pixi.lock
-// (#719). The values are the
-// ones today's publish uses (internal/oci/publisher.go), so today's
-// `nebi import` and older releases read what this implementation stores.
+// (#719). The values are the ones older releases published with.
 const (
 	mediaTypePixiConfig = "application/vnd.pixi.config.v1+toml"
 	mediaTypePixiToml   = "application/vnd.pixi.toml.v1+toml"

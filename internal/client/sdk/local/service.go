@@ -7,7 +7,7 @@
 // contacted, and a project exists on a server only after it is pushed.
 //
 // The SDK owns its tables in the client database (nebi-client.db) and
-// shares none with the server models in internal/models.
+// shares none with the team server's models in internal/server/core.
 //
 // Work that belongs to other parts of the client is reached through small
 // interfaces, so each part can be built and tested on its own:

@@ -1,4 +1,4 @@
-// Package ui serves the client UI app (frontend.ClientApp()) for the
+// Package ui serves the client UI app (clientapp.Assets()) for the
 // process that owns the client database, with the static-file and SPA
 // fallback handler of internal/frontend, and holds the caching and header
 // policy for serving it on loopback.
@@ -18,14 +18,9 @@ import (
 	"github.com/nebari-dev/nebi/internal/frontend"
 )
 
-const (
-	scriptNonceKey = "cspScriptNonce"
-	styleNonceKey  = "cspStyleNonce"
-)
-
 // Options configures the UI handler.
 type Options struct {
-	// Assets is the built client app, usually frontend.ClientApp().
+	// Assets is the built client app, usually clientapp.Assets().
 	// Required.
 	Assets fs.FS
 	// Guard, when set, makes the handler accept the sign-in URL: it swaps
@@ -60,12 +55,17 @@ func New(opts Options) (http.Handler, error) {
 	}
 	engine := gin.New()
 	engine.Use(gin.Recovery(), p.headers)
-	static := frontend.Handler(opts.Assets, frontend.HandlerOptions{
-		BasePath:       p.basePath,
-		ScriptNonceKey: scriptNonceKey,
-		StyleNonceKey:  styleNonceKey,
-	}, logger)
-	engine.NoRoute(static)
+	static := frontend.Handler(opts.Assets, frontend.Options{BasePath: p.basePath, Logger: logger})
+	engine.NoRoute(func(c *gin.Context) {
+		// The client API and its docs are not the UI's: a path under them
+		// that reaches the UI is a 404, not the app.
+		rel := strings.TrimPrefix(c.Request.URL.Path, p.basePath)
+		if strings.HasPrefix(rel, "/api") || strings.HasPrefix(rel, "/docs") {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Not found"})
+			return
+		}
+		static.ServeHTTP(c.Writer, c.Request)
+	})
 
 	var h http.Handler = engine
 	if opts.Guard != nil {
@@ -92,8 +92,7 @@ type policy struct {
 // picked up on the next load.
 func (p policy) headers(c *gin.Context) {
 	scriptNonce, styleNonce := nonce(), nonce()
-	c.Set(scriptNonceKey, scriptNonce)
-	c.Set(styleNonceKey, styleNonce)
+	c.Request = c.Request.WithContext(frontend.WithNonces(c.Request.Context(), scriptNonce, styleNonce))
 
 	h := c.Writer.Header()
 	h.Set("Content-Security-Policy", p.contentSecurityPolicy(scriptNonce, styleNonce))

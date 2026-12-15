@@ -32,11 +32,14 @@ RUN apk add --no-cache make && \
 # Copy source code
 COPY . .
 
-# Copy frontend build
-COPY --from=frontend-builder /app/frontend/dist ./internal/frontend/dist
+# Copy each app's build to the embed of its binary: nebi-web embeds the
+# client app, nebi-server the server app.
+COPY --from=frontend-builder /app/frontend/dist/client ./internal/frontend/clientapp/dist
+COPY --from=frontend-builder /app/frontend/dist/server ./internal/frontend/serverapp/dist
 
-# Generate swagger docs
-RUN make swagger
+# Generate the Go API code. This stage has no Node: the server UI's
+# TypeScript types (make swagger-ts) are committed and built in stage 1.
+RUN make swagger-go
 
 # Build pure Go binaries with CGO disabled. TARGETOS/TARGETARCH are set by
 # BuildKit to the build target platform; CI builds each platform on a native

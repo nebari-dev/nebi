@@ -3,10 +3,10 @@ version: 2
 
 before:
   hooks:
-    # Build frontend before creating release
-    - sh -c "cd frontend && npm ci && npm run build"
-    # Copy frontend dist to internal/frontend/dist for embedding
-    - sh -c "rm -rf internal/frontend/dist && cp -r frontend/dist internal/frontend/dist"
+    # Build both frontend apps and copy each into the embed of its binary:
+    # internal/frontend/clientapp/dist (nebi-web) and serverapp/dist
+    # (nebi-server)
+    - sh -c "cd frontend && npm ci && npm run build:embed"
 
 builds:
   - id: nebi-cli

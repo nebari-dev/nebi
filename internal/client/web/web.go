@@ -33,7 +33,7 @@ type Options struct {
 	PixiPath string
 	// Version is the build's version.
 	Version server.VersionInfo
-	// Assets is the built client UI, frontend.ClientApp().
+	// Assets is the built client UI, clientapp.Assets().
 	Assets fs.FS
 	// Embedding is the base path and the allowed origins, for a host that
 	// embeds nebi-web behind its own reverse proxy

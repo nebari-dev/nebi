@@ -22,26 +22,26 @@ This will start the client, as `nebi-web` and the desktop app run it:
 
 > **Tip**: Access the app at http://localhost:8461 for the best development experience with instant hot reload of frontend changes!
 
-To work on the team server, run its API with hot reload (it serves no UI until the server UI is rebuilt):
+To work on the team server, run it and its UI with hot reload:
 
 ```bash
 make dev-server
 ```
 
-It listens at http://localhost:8460/api/v1, with its OpenAPI spec at `/api/v1/openapi.yaml`.
+The server UI is at http://localhost:8461, from Vite, which proxies `/api` to `nebi-server`. The API listens at http://localhost:8460/api/v1, with its OpenAPI spec at `/api/v1/openapi.yaml`. A built `nebi-server` serves the UI itself, at every path outside `/api/v1`.
 
 **Authentication:**
-The checked-in `config.yaml` runs the dev server with `auth.type: dummy`: a request carries any JWT with a `user` claim, and the server believes it without verifying anything. Connect as any user with `nebi server connect http://localhost:8460 --user <name>`, and add `--group admin` to be an admin (the `admin` group is in `auth.oidc_admin_groups`). Anyone who can reach such a server can act as any user, so `dummy` is for development and testing only, never for a deployment. To develop against a real identity provider, start the Keycloak stack from `docker-compose.yml` (see [Server Setup](docs/src/content/docs/server-setup.md#docker-compose-deployment)) and point the dev server at it with the `NEBI_AUTH_*` variables in `.env.example`. The server needs a new, empty database: delete a `nebi.db` an earlier server left in the repository root.
+The checked-in `config.yaml` runs the dev server with `auth.type: dummy`: a request carries any JWT with a `user` claim, and the server believes it without verifying anything. Connect as any user with `nebi server connect http://localhost:8460 --user <name>`, and add `--group admin` to be an admin (the `admin` group is in `auth.oidc_admin_groups`). The server UI's sign-in screen asks for the same: a username, and group names. Anyone who can reach such a server can act as any user, so `dummy` is for development and testing only, never for a deployment. To develop against a real identity provider, start the Keycloak stack from `docker-compose.yml` (see [Server Setup](docs/src/content/docs/server-setup.md#docker-compose-deployment)) and point the dev server at it with the `NEBI_AUTH_*` variables in `.env.example`. The server needs a new, empty database: delete a `nebi.db` an earlier server left in the repository root.
 
 ### Make Targets
 
 ```bash
 make help           # Show all targets
 make dev            # Run the client UI and nebi-web with hot reload
-make dev-server     # Run the team server's API with hot reload
+make dev-server     # Run the server UI and nebi-server with hot reload
 make build          # Build CLI, server, and local web binaries
 make test           # Run tests
-make swagger        # Generate the client API spec and the server API code
+make swagger        # Generate the client API spec, and the server API code and UI types
 ```
 
 ### Desktop App

@@ -12,12 +12,14 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"gorm.io/gorm"
@@ -47,6 +49,13 @@ type options struct {
 	// env are the NEBI_ variables Run sees. No other variable is seen.
 	env             map[string]string
 	shutdownTimeout time.Duration
+}
+
+// testUI is the server UI app the tests serve, in place of the embedded
+// build, which is an empty file when the frontend was not built.
+var testUI = fstest.MapFS{
+	"index.html":        {Data: []byte(`<html><head></head><body><script type="module" src="/assets/index-t.js"></script></body></html>`)},
+	"assets/index-t.js": {Data: []byte(`console.log("ui")`)},
 }
 
 // configFile writes a configuration file for d with extra after its
@@ -87,6 +96,7 @@ func start(t *testing.T, d coretest.Database, base string, o options) *instance 
 		Listener:        ln,
 		LogOutput:       in.logs,
 		ShutdownTimeout: o.shutdownTimeout,
+		UIAssets:        testUI,
 	}
 	go func() { in.done <- server.Run(ctx, cfg) }()
 	t.Cleanup(func() {
@@ -261,12 +271,45 @@ func TestRunServesTheAPI(t *testing.T) {
 			t.Errorf("audit log as a user who is not an admin: %d %s", r.status, r.body)
 		}
 
-		// Nothing outside /api/v1 is served, in the error format.
-		for _, path := range []string{"/", "/index.html", "/docs/index.html", "/api/v2/health", "/api/v1"} {
+		// Under /api/v1, a path that is not a route is a JSON 404.
+		for _, path := range []string{"/api/v1", "/api/v1/", "/api/v1/nothing", "/api/v1/projects/x/y/z"} {
 			r := do(t, http.MethodGet, in.URL+path, "", nil)
 			if r.status != http.StatusNotFound || r.errorCode(t) != "not_found" {
 				t.Errorf("GET %s: %d %s", path, r.status, r.body)
 			}
+		}
+		// Any other path gets the server UI: the app for a route of its
+		// own, with its headers, and its hashed bundles. The page may talk
+		// to the identity provider's origin and no other.
+		issuer, err := url.Parse(idp.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		idpOrigin := issuer.Scheme + "://" + issuer.Host
+		for _, path := range []string{"/", "/projects", "/projects/deep/link", "/login", "/auth/callback", "/index.html", "/docs/index.html", "/api/v2/health", "/api"} {
+			r := do(t, http.MethodGet, in.URL+path, "", nil)
+			if r.status != http.StatusOK || !strings.HasPrefix(r.header.Get("Content-Type"), "text/html") || !bytes.Contains(r.body, []byte("index-t.js")) {
+				t.Errorf("GET %s: %d %q %s", path, r.status, r.header.Get("Content-Type"), r.body)
+				continue
+			}
+			policy := r.header.Get("Content-Security-Policy")
+			if !strings.Contains(policy, "connect-src 'self' "+idpOrigin+";") || !strings.Contains(policy, "frame-ancestors 'none'") {
+				t.Errorf("GET %s: Content-Security-Policy %q", path, policy)
+			}
+			if r.header.Get("Cache-Control") != "no-store" || r.header.Get("X-Frame-Options") != "DENY" {
+				t.Errorf("GET %s: headers %v", path, r.header)
+			}
+		}
+		if r := do(t, http.MethodGet, in.URL+"/assets/index-t.js", "", nil); r.status != http.StatusOK || r.header.Get("Cache-Control") != "public, max-age=31536000, immutable" {
+			t.Errorf("GET a hashed bundle: %d %v", r.status, r.header)
+		}
+		// The API's responses have none of the page's headers, and the UI
+		// takes no write.
+		if r := do(t, http.MethodGet, api+"/health", "", nil); r.header.Get("Content-Security-Policy") != "" {
+			t.Errorf("health has the UI's headers: %v", r.header)
+		}
+		if r := do(t, http.MethodPost, in.URL+"/projects", "", nil); r.status != http.StatusMethodNotAllowed {
+			t.Errorf("POST /projects: %d %s", r.status, r.body)
 		}
 		// No CORS header for anyone.
 		req, _ := http.NewRequest(http.MethodGet, api+"/health", nil)
@@ -293,10 +336,28 @@ func TestRunBasePath(t *testing.T) {
 	if r := do(t, http.MethodGet, in.URL+"/nebi/api/v1/version", "", nil); r.status != http.StatusOK {
 		t.Errorf("version under the base path: %d %s", r.status, r.body)
 	}
-	for _, path := range []string{"/api/v1/health", "/nebi", "/nebi/", "/other/api/v1/health"} {
-		if r := do(t, http.MethodGet, in.URL+path, "", nil); r.status != http.StatusNotFound {
+	// Outside the base path nothing is served, in the API's error format.
+	for _, path := range []string{"/api/v1/health", "/", "/projects", "/nebix/projects", "/other/api/v1/health"} {
+		if r := do(t, http.MethodGet, in.URL+path, "", nil); r.status != http.StatusNotFound || r.errorCode(t) != "not_found" {
 			t.Errorf("GET %s: %d %s", path, r.status, r.body)
 		}
+	}
+	if r := do(t, http.MethodGet, in.URL+"/nebi/api/v1/nothing", "", nil); r.status != http.StatusNotFound || r.errorCode(t) != "not_found" {
+		t.Errorf("GET an unknown API path under the base path: %d %s", r.status, r.body)
+	}
+	// Under it, the UI, which knows the base path, and on a dummy server
+	// talks to its own origin only.
+	for _, path := range []string{"/nebi", "/nebi/", "/nebi/projects", "/nebi/login"} {
+		r := do(t, http.MethodGet, in.URL+path, "", nil)
+		if r.status != http.StatusOK || !bytes.Contains(r.body, []byte(`window.__NEBI_BASE_PATH__="/nebi"`)) || !bytes.Contains(r.body, []byte(`src="/nebi/assets/index-t.js"`)) {
+			t.Errorf("GET %s: %d %s", path, r.status, r.body)
+		}
+		if policy := r.header.Get("Content-Security-Policy"); !strings.Contains(policy, "connect-src 'self';") {
+			t.Errorf("GET %s: Content-Security-Policy %q", path, policy)
+		}
+	}
+	if r := do(t, http.MethodGet, in.URL+"/nebi/assets/index-t.js", "", nil); r.status != http.StatusOK {
+		t.Errorf("GET a bundle under the base path: %d", r.status)
 	}
 }
 

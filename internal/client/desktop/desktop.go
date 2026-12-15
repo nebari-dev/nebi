@@ -50,7 +50,7 @@ type Options struct {
 	ProjectsDir string
 	// Version is the build's version.
 	Version server.VersionInfo
-	// Assets is the built client UI, frontend.ClientApp().
+	// Assets is the built client UI, clientapp.Assets().
 	Assets fs.FS
 	// Logger receives progress and errors. Nil means slog.Default().
 	Logger *slog.Logger

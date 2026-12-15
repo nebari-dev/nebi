@@ -88,7 +88,8 @@ func TestHelpNamesNoWorker(t *testing.T) {
 // TestNoOldServerPackage checks the acceptance criterion "Removal" of
 // https://github.com/nebari-dev/nebi/issues/737 for what is left after the
 // old server's packages were deleted: nebi-server does not link the test
-// identity provider, serves no UI and no Swagger UI, and does not use gin.
+// identity provider, the client or the client app, serves no Swagger UI,
+// and does not use gin.
 func TestNoOldServerPackage(t *testing.T) {
 	out, err := osexec.Command(goTool(t), "list", "-deps", ".").CombinedOutput()
 	if err != nil {
@@ -96,8 +97,10 @@ func TestNoOldServerPackage(t *testing.T) {
 	}
 	forbidden := []string{
 		module + "/internal/auth",
-		// No UI is served until the server UI issue.
-		module + "/internal/frontend",
+		// The server UI's half of the embed only: never the client app
+		// (https://github.com/nebari-dev/nebi/issues/742, assumption 28).
+		module + "/internal/frontend/clientapp",
+		module + "/internal/client",
 		"github.com/swaggo",
 		"github.com/gin-gonic/gin",
 	}
@@ -107,6 +110,101 @@ func TestNoOldServerPackage(t *testing.T) {
 			if dep == f || strings.HasPrefix(dep, f+"/") {
 				t.Errorf("nebi-server depends on %s", dep)
 			}
+		}
+	}
+}
+
+// deps returns the packages pkg depends on, itself included.
+func deps(t *testing.T, pkg string) map[string]bool {
+	t.Helper()
+	out, err := osexec.Command(goTool(t), "list", "-deps", pkg).CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list %s: %v\n%s", pkg, err, out)
+	}
+	set := map[string]bool{}
+	for dep := range strings.Lines(string(out)) {
+		set[strings.TrimSpace(dep)] = true
+	}
+	return set
+}
+
+// TestEachBinaryEmbedsItsOwnApp checks assumption 27 of
+// https://github.com/nebari-dev/nebi/issues/742 from the import graph:
+// nebi-server embeds the server UI app and not the client app, and the
+// client binaries, nebi-web and the desktop app, the client app and not
+// the server UI app.
+func TestEachBinaryEmbedsItsOwnApp(t *testing.T) {
+	clientApp, serverApp := module+"/internal/frontend/clientapp", module+"/internal/frontend/serverapp"
+	server := deps(t, ".")
+	if !server[serverApp] || server[clientApp] {
+		t.Errorf("nebi-server: serverapp %v, clientapp %v; want only serverapp", server[serverApp], server[clientApp])
+	}
+	for _, pkg := range []string{module + "/cmd/nebi-web", module} {
+		client := deps(t, pkg)
+		if !client[clientApp] || client[serverApp] {
+			t.Errorf("%s: clientapp %v, serverapp %v; want only clientapp", pkg, client[clientApp], client[serverApp])
+		}
+	}
+}
+
+// assetNames returns the names of the files under dir/assets, Vite's
+// files named with a hash of their content.
+func assetNames(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(dir, "assets"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		if !e.IsDir() {
+			names = append(names, e.Name())
+		}
+	}
+	return names
+}
+
+// TestBinaryHasNoClientApp checks the built nebi-server: it has the
+// hashed files of the server UI app and none of those only the client app
+// has. Both apps have the same font files, from @nebi/ui, so those tell
+// nothing apart. It needs the real builds in the embed directories (npm
+// run build:embed in frontend/, which make build runs); with the empty
+// files of make prepare-frontend-embed there is nothing to tell apart, and
+// it skips.
+func TestBinaryHasNoClientApp(t *testing.T) {
+	clientAssets := assetNames(t, "../../internal/frontend/clientapp/dist")
+	serverAssets := assetNames(t, "../../internal/frontend/serverapp/dist")
+	if len(clientAssets) == 0 || len(serverAssets) == 0 {
+		t.Skip("the frontend is not built into internal/frontend/*/dist (run npm run build:embed in frontend/)")
+	}
+	shared := map[string]bool{}
+	for _, name := range serverAssets {
+		shared[name] = true
+	}
+	var clientOnly []string
+	for _, name := range clientAssets {
+		if !shared[name] {
+			clientOnly = append(clientOnly, name)
+		}
+	}
+	if len(clientOnly) == 0 {
+		t.Fatal("the client app has no file of its own: its bundle should differ from the server UI app's")
+	}
+	binary, err := os.ReadFile(build(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range clientOnly {
+		if bytes.Contains(binary, []byte(name)) {
+			t.Errorf("nebi-server contains the client app's %s", name)
+		}
+	}
+	for _, name := range serverAssets {
+		if !bytes.Contains(binary, []byte(name)) {
+			t.Errorf("nebi-server does not contain the server UI app's %s", name)
 		}
 	}
 }

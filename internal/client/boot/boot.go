@@ -120,7 +120,7 @@ type Options struct {
 	// Version is published in owner.json and served by GET /version.
 	// NebiVersion is required.
 	Version server.VersionInfo
-	// Assets is the built client UI, usually frontend.ClientApp().
+	// Assets is the built client UI, usually clientapp.Assets().
 	// Required.
 	Assets fs.FS
 	// FolderPicker, FileSaver and Window are the desktop app's; nebi-web

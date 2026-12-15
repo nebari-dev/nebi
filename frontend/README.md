@@ -9,9 +9,11 @@ Modern React frontend for the Nebi environment management system.
 - **Tailwind CSS v4** - Utility-first CSS framework
 - **shadcn/ui** - Beautiful, accessible component library
 - **TanStack Query (React Query)** - Powerful server state management
-- **Zustand** - Lightweight client state (auth session, app mode)
+- **Zustand** - Lightweight client state (client app: auth session, app mode)
 - **React Router v7** - Client-side routing
-- **Axios** - HTTP client
+- **Axios** - HTTP client (client app)
+- **oidc-client-ts** and **openapi-typescript** - The server app's sign-in and
+  API types
 - **Lucide React** - Icon library
 
 ## Features
@@ -34,7 +36,8 @@ frontend/
 ├── packages/
 │   └── ui/               # Presentational components, theme, and styles
 ├── public/               # Assets shared by both builds
-├── e2e/                  # Browser and accessibility tests
+├── e2e/                  # Browser and accessibility tests (Vite, API mocked)
+├── e2e-server/           # Server app against a real nebi-server
 ├── package.json          # npm workspaces and root commands
 └── package-lock.json     # One dependency lockfile
 ```
@@ -43,18 +46,27 @@ Each app owns its routing, API clients, data hooks, stores, and domain types
 under `src/`. `@nebi/ui` takes props and emits events; it
 must not import either app, fetch application data, or depend on app stores.
 
-The Go entry point selects the client or server bundle. Both apps retain the
-original `modeStore`, mode-dependent branches, and local/remote workflows.
-`/version` loads runtime mode, features, and the gateway logout URL before
-routing, including the existing desktop fallback when the request fails.
-Local mode bypasses login and uses `networkMode: 'always'` for its loopback API;
-team mode authenticates and uses `'online'`.
+The client app retains the original `modeStore`, mode-dependent branches, and
+local/remote workflows. `/version` loads runtime mode, features, and the
+gateway logout URL before routing, including the existing desktop fallback
+when the request fails. It uses `networkMode: 'always'` for its loopback API.
+
+The server app was rebuilt for the reworked server
+(https://github.com/nebari-dev/nebi/issues/742): a shell with sign-in, the
+frame and the routes. Its API types are generated from
+`internal/server/api/openapi.yaml` into `apps/server/src/api/schema.gen.ts`
+(`npm run generate:server-types`, which `make swagger` runs; never edit the
+file). Each resource has one module in `apps/server/src/api/` built on
+`request()` in `api/http.ts`, which sends the access token and throws one
+`ApiError` (`status`, `code`, `message`, `details`); no component calls
+`fetch`. It uses `networkMode: 'online'`.
 
 `make build-frontend` and the Wails build hook use `npm run build:embed` to
-build both apps and replace the copies in `internal/frontend/dist`.
-`internal/frontend.ClientApp()` and `ServerApp()` expose the appropriate assets;
-the same package handles static files and SPA fallback. Wails uses the client
-bundle. Runtime branding, CSP nonces, and proxy base paths are preserved.
+build both apps and copy each into the embed of its binary:
+`internal/frontend/clientapp/dist` (`nebi-web`, the desktop app) and
+`internal/frontend/serverapp/dist` (`nebi-server`). `internal/frontend`
+holds the static file handler both use, with the SPA fallback and the base
+path; each binary adds its own CSP with nonces.
 
 ## Getting Started
 
@@ -88,8 +100,8 @@ npm run dev:server
 Both commands use http://localhost:8461 and should be run separately.
 From the repository root, `make dev` starts the client UI and the local web
 backend (`nebi-web`). It prepares empty embed files when needed; Vite serves the
-UI while Go hot reloads. `make dev-server` runs only the server's API: the
-server UI calls the old server API and is not served.
+UI while Go hot reloads. `make dev-server` does the same for the server UI and
+`nebi-server`, from the checked-in `config.yaml` (`auth.type: dummy`).
 
 On the UX rework branch, `nebi-web` serves the new client API (#680), which
 needs the session token and refuses requests for any host but its own
@@ -137,6 +149,10 @@ npm run test:e2e
 
 # Run only the accessibility-tagged Playwright flow
 npm run test:a11y
+
+# Build the server app and nebi-server, then run the server app against it
+# (needs Go; Chromium only)
+npm run test:e2e:server
 ```
 
 Playwright starts separate client and server Vite instances automatically and
@@ -163,14 +179,13 @@ Open http://localhost:8461 while the corresponding Vite server is running.
 - **Client:** `/login` redirects to `/projects`; local access does not require
   signing in. Use **Settings** to connect to a remote team server, then switch
   between local and remote views.
-- **Server:** With `auth.type: oidc`, `/login` sends you to the identity provider,
-  which redirects back to `/auth/callback` once you have signed in. With
-  `auth.type: dummy`, for development and testing only, the server believes
-  any JWT with a `user` claim. See
+- **Server:** Every page needs a signed-in user. With `auth.type: oidc`, a
+  page sends you to the identity provider, which redirects back to
+  `/auth/callback` and then to the page. With `auth.type: dummy`, for
+  development and testing only, `/login` asks for a username and groups and
+  the page makes the unsigned token the server believes. See
   [Server Setup](../docs/src/content/docs/server-setup.md#authentication) for the
   provider configuration.
-  Both apps retain `/settings` and `/remote/projects/:id` routes, although their
-  remote connection workflows require the local backend's `/remote/*` endpoints.
 
 ### Managing Projects
 
@@ -206,14 +221,18 @@ Both apps communicate with their backend through REST APIs:
   queries and mutations running while the OS reports offline. Remote-view
   requests go through that local backend to the connected team server.
 - **Server:** The SPA is a public OIDC client (`oidc-client-ts`, authorization
-  code + PKCE). Access tokens come from the identity provider and are renewed
-  silently. Queries and mutations pause while the browser reports offline.
+  code + PKCE). Tokens are kept in memory only, never in web storage or a
+  cookie; the refresh token renews the access token while the tab is open,
+  and a reload signs in again through the identity provider. Only the state
+  of a sign-in in progress (PKCE verifier, state, nonce) is in
+  `sessionStorage`, and it is removed when the provider redirects back.
+  Queries and mutations pause while the browser reports offline.
 - **Updates:** Project, package, and job hooks poll for progress. Client remote
   queries use their own retry and polling policies to recover from outages.
 
-Both apps use Axios interceptors to attach the access token as a Bearer header
-and redirect to login on authentication failures. Authentication-error redirects
-are bypassed in local mode.
+The server app's `request()` sends the access token as a Bearer header; on a
+401 it renews the token once and retries, and otherwise sends the user to
+sign in, coming back to the page afterwards.
 
 ## Styling
 
@@ -234,10 +253,9 @@ Jobs, environments, and packages automatically refresh every 2 seconds using Rea
 
 ### Protected Routes
 
-The server app protects its main routes and redirects unauthenticated users to
-`/login`. The client app bypasses the login gate. Both apps check access before
-showing administrator routes; the backend enforces permissions according to its
-runtime mode.
+Every route of the server app but `/login` and `/auth/callback` sits under
+`RequireCaller`, which sends a page without a signed-in user to sign in. The
+client app bypasses the login gate.
 
 ### Status Badges
 
@@ -258,13 +276,17 @@ Visual indicators for:
 ### Adding a New Page
 
 1. Create component in `apps/<client|server>/src/pages/`
-2. Add route in `apps/<client|server>/src/App.tsx`
-3. Add navigation link in `apps/<client|server>/src/components/layout/Layout.tsx`
+2. Add route in `apps/<client|server>/src/App.tsx` (server: inside the
+   `AppFrame` route, so it has the frame and a signed-in user)
+3. Add navigation link: client `src/components/layout/Layout.tsx`, server
+   `src/components/layout/AppHeader.tsx`
 
 ### Adding a New API Endpoint
 
-1. Add function to appropriate file in `apps/<client|server>/src/api/`
-2. Create custom hook in `apps/<client|server>/src/hooks/` if needed
+1. Client: add a function to the file in `apps/client/src/api/`. Server: add
+   it to the resource's module in `apps/server/src/api/`, typed with
+   `components` and `operations` from `schema.gen.ts`, calling `request()`
+2. Wrap it in a TanStack Query hook if needed
 3. Use the hook in your component
 
 ### Adding a shadcn Component

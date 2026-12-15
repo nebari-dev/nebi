@@ -11,7 +11,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/boot"
 	"github.com/nebari-dev/nebi/internal/client/server"
 	"github.com/nebari-dev/nebi/internal/client/web"
-	"github.com/nebari-dev/nebi/internal/frontend"
+	"github.com/nebari-dev/nebi/internal/frontend/clientapp"
 	"github.com/spf13/cobra"
 )
 
@@ -136,7 +136,7 @@ func run(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	assets, err := frontend.ClientApp()
+	assets, err := clientapp.Assets()
 	if err != nil {
 		return fmt.Errorf("loading the client UI: %w", err)
 	}

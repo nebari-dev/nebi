@@ -12,6 +12,7 @@ dist
 dist-ssr
 playwright-report
 test-results
+.e2e
 *.local
 
 # Editor directories and files

@@ -1,14 +1,16 @@
 // Package server is the composition root of the team server
 // (https://github.com/nebari-dev/nebi/issues/737): Run reads the
 // configuration, opens the database, migrates it, builds
-// internal/server/core and internal/server/api over it and serves. It
-// holds no rule of its own.
+// internal/server/core and internal/server/api over it, and serves the API
+// and, next to it, the server UI of internal/server/ui. It holds no rule
+// of its own.
 package server
 
 import (
 	"context"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -53,6 +55,9 @@ type Config struct {
 	// ShutdownTimeout is how long the requests in flight may take to
 	// finish once ctx is done. Zero means DefaultShutdownTimeout.
 	ShutdownTimeout time.Duration
+	// UIAssets is the server UI app to serve. Nil means the app embedded
+	// in the binary (serverapp.Assets()).
+	UIAssets fs.FS
 }
 
 // Run runs the team server until ctx is done, then stops taking requests
@@ -92,6 +97,11 @@ func Run(ctx context.Context, cfg Config) error {
 		if listener, err = net.Listen("tcp", addr); err != nil {
 			return fmt.Errorf("listening on %s: %w", addr, err)
 		}
+	}
+
+	uiHandler, err := newUI(cfg.UIAssets, s, logger)
+	if err != nil {
+		return err
 	}
 
 	db, err := core.Open(s.databaseOptions())
@@ -153,7 +163,7 @@ func Run(ctx context.Context, cfg Config) error {
 		writeTimeout = readTimeout + writeTimeoutGrace
 	}
 	srv := &http.Server{
-		Handler:           handler,
+		Handler:           route(s.Server.BasePath, handler, uiHandler),
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
 		WriteTimeout:      writeTimeout,
@@ -166,6 +176,7 @@ func Run(ctx context.Context, cfg Config) error {
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(listener) }()
 	logger.Info("nebi-server listening", "address", listener.Addr().String(),
+		"ui", "http://"+listener.Addr().String()+s.Server.BasePath+"/",
 		"api", "http://"+listener.Addr().String()+s.Server.BasePath+api.Prefix)
 
 	select {

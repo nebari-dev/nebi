@@ -3,10 +3,10 @@
 // clipboard, and the archive download (assumption 42 of
 // https://github.com/nebari-dev/nebi/issues/740).
 import { toast } from '@nebi/ui/components/ui/toast';
-import { versionName } from '@nebi/ui/lib/version-name';
+import { type NamedVersion, versionName } from '@nebi/ui/lib/version-name';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRef } from 'react';
-import { projectsApi } from '@/api/projects';
+import { type ProjectList, projectsApi } from '@/api/projects';
 import { systemApi } from '@/api/system';
 import type { Job } from '@/api/types';
 import { versionsApi } from '@/api/versions';
@@ -71,7 +71,7 @@ export function useInstallVersion(projectId: string, version?: PageVersion) {
 /** POST /projects/{id}/uninstall, watched: "Version uninstalled". */
 export function useUninstallVersion(
   projectId: string,
-  version?: PageVersion,
+  version?: NamedVersion,
   freed?: string | null,
 ) {
   const name = version ? versionName(version) : '';
@@ -161,10 +161,13 @@ export function useTagWrites(projectId: string) {
 }
 
 /**
- * DELETE /projects/{id}: the records only (204), or with the folder too,
- * in a delete_files job that is watched.
+ * DELETE /projects/{id}, from the project page or the projects list: the
+ * records only (204), or with the folder too, in a delete_files job that
+ * is watched. The project leaves the cached list at once; the rest is
+ * marked stale, not refetched: the project page still shows the project,
+ * which is gone, until it leaves for the list.
  */
-export function useDeleteProjectFromPage(projectId: string, name: string) {
+export function useDeleteProject(projectId: string, name: string) {
   const queryClient = useQueryClient();
   return useStartJob(
     async (deleteFiles: boolean) => {
@@ -175,13 +178,19 @@ export function useDeleteProjectFromPage(projectId: string, name: string) {
           title: `${name} deleted`,
           description: 'Its folder stays on this machine.',
         });
-        // Marked stale, not refetched: this page still shows the project,
-        // which is gone, until it leaves for the list.
-        await queryClient.invalidateQueries({
-          queryKey: projectKeys.all,
-          refetchType: 'none',
-        });
       }
+      queryClient.setQueryData<ProjectList>(
+        projectKeys.list(),
+        (old) =>
+          old && {
+            ...old,
+            projects: old.projects?.filter((p) => p.id !== projectId),
+          },
+      );
+      await queryClient.invalidateQueries({
+        queryKey: projectKeys.all,
+        refetchType: 'none',
+      });
       return answer;
     },
     {
@@ -190,6 +199,7 @@ export function useDeleteProjectFromPage(projectId: string, name: string) {
         title: `${name} deleted`,
         description: 'Its folder was removed from this machine.',
       }),
+      failed: `Couldn’t delete the folder of ${name}`,
     },
   );
 }

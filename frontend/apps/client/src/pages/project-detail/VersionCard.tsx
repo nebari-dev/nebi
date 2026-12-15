@@ -1,15 +1,22 @@
 import { shortId } from '@nebi/ui/lib/version-name';
-import { isYours, type PageVersion, rowDate } from './model';
+import type { Version } from '@/api/types';
+import { isYours, rowDate } from './model';
+
+/** What a version card shows: the fields of the API's version it reads. */
+export type CardVersion = Pick<
+  Version,
+  'description' | 'created_at' | 'author' | 'pushed_by' | 'origin'
+> & { id: string };
 
 /**
- * A version as the confirmation dialogs show it (screens/c21, c59, x43):
- * a bordered line with the description on the left and "You · 15 Dec"
- * and the short ID on the right.
+ * A version as the confirmation dialogs show it (screens/c21, c59, x43,
+ * x02): a bordered line with the description on the left and "You · 15
+ * Dec" and the short ID on the right.
  */
-export function VersionCard({ version }: { version: PageVersion }) {
+export function VersionCard({ version }: { version: CardVersion }) {
   const who = isYours(version) ? 'You' : version.author || version.pushed_by;
   return (
-    <div className="flex items-center gap-3 rounded-md border border-border-strong px-3 py-2.5">
+    <div className="flex min-w-0 items-center gap-3 rounded-md border border-border-strong px-3 py-2.5">
       <span className="min-w-0 flex-1 truncate text-foreground text-sm">
         {version.description}
       </span>

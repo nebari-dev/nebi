@@ -575,11 +575,13 @@ describe('delete project', () => {
     );
     await user.click(screen.getByRole('button', { name: 'Delete project' }));
     const dialog = await screen.findByRole('dialog', {
-      name: 'Delete Project_1?',
+      name: 'Delete this project?',
     });
     expect(dialog).toHaveTextContent(
       'Nothing is removed from the server or a registry.',
     );
+    // The one dialog of the page and the list names the project in a card.
+    expect(within(dialog).getByText('Project_1')).toBeInTheDocument();
     await user.click(
       within(dialog).getByRole('button', { name: 'Delete project' }),
     );
@@ -611,7 +613,7 @@ describe('delete project', () => {
     );
     await user.click(screen.getByRole('button', { name: 'Delete project' }));
     const dialog = await screen.findByRole('dialog', {
-      name: 'Delete Project_1?',
+      name: 'Delete this project?',
     });
     await user.click(
       within(dialog).getByRole('checkbox', {
@@ -650,7 +652,7 @@ describe('delete project', () => {
       );
       await user.click(screen.getByRole('button', { name: 'Delete project' }));
       const dialog = await screen.findByRole('dialog', {
-        name: 'Delete Project_1?',
+        name: 'Delete this project?',
       });
       await user.click(
         within(dialog).getByRole('checkbox', { name: /Also delete/ }),
@@ -693,7 +695,7 @@ describe('delete project', () => {
     );
     await user.click(screen.getByRole('button', { name: 'Delete project' }));
     const dialog = await screen.findByRole('dialog', {
-      name: 'Delete Project_1?',
+      name: 'Delete this project?',
     });
     await user.click(
       within(dialog).getByRole('button', { name: 'Delete project' }),

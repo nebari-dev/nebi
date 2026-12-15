@@ -102,7 +102,8 @@ test('the project page: header, versions, details, files, tags and delete', asyn
 
   // Delete the project, keeping its folder.
   await page.getByRole('button', { name: 'Delete project' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Delete e2e-detail?' });
+  const dialog = page.getByRole('dialog', { name: 'Delete this project?' });
+  await expect(dialog).toContainText('e2e-detail');
   await dialog.getByRole('button', { name: 'Delete project' }).click();
   await expect(page).toHaveURL(/\/projects$/);
   await expect(page.getByRole('link', { name: 'e2e-detail' })).toHaveCount(0);

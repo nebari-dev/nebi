@@ -424,7 +424,8 @@ describe('import from registry', () => {
         'The project wasn’t imported',
       );
     } else {
-      expect(message.tagName).toBe('P');
+      // The error of a field, under it (FormField of @nebi/ui).
+      expect(message).toHaveAttribute('data-slot', 'field-error');
       expect(within(dialog).queryByRole('alert')).toBeNull();
     }
     expect(

@@ -14,6 +14,7 @@
 // checks. Several saved registries for one host (ambiguous_registry) are
 // offered to choose from.
 import { Banner } from '@nebi/ui/components/banner';
+import { FormField } from '@nebi/ui/components/form-field';
 import { Button } from '@nebi/ui/components/ui/button';
 import {
   Dialog,
@@ -46,7 +47,6 @@ import {
   useRepositoryTags,
 } from '@/hooks/useRegistries';
 import { errorText, fieldError } from '@/lib/errors';
-import { Field } from './Field';
 import { useImportProject } from './hooks';
 import { useDebounced } from './useDebounced';
 
@@ -181,7 +181,7 @@ function ImportForm({ onDone }: { onDone: () => void }) {
         if (canImport) start(true);
       }}
     >
-      <Field label="Registry">
+      <FormField label="Registry">
         {(control) => (
           <RegistrySelect
             control={control}
@@ -195,7 +195,7 @@ function ImportForm({ onDone }: { onDone: () => void }) {
             }}
           />
         )}
-      </Field>
+      </FormField>
       {registry ? (
         <BrowsedAddress
           key={registry.id}
@@ -204,9 +204,9 @@ function ImportForm({ onDone }: { onDone: () => void }) {
           onChange={changeAddress}
         />
       ) : (
-        <Field
+        <FormField
           label="Address"
-          hint="The whole reference, such as ghcr.io/nebari-dev/my-env:a3f9c1b."
+          description="The whole reference, such as ghcr.io/nebari-dev/my-env:a3f9c1b."
           error={addressError}
         >
           {(control) => (
@@ -224,12 +224,12 @@ function ImportForm({ onDone }: { onDone: () => void }) {
               spellCheck={false}
             />
           )}
-        </Field>
+        </FormField>
       )}
       {candidates.length > 0 ? (
-        <Field
+        <FormField
           label="Read with"
-          hint="More than one saved registry has this host. Choose which one signs in."
+          description="More than one saved registry has this host. Choose which one signs in."
         >
           {(control) => (
             <RegistrySelect
@@ -239,7 +239,7 @@ function ImportForm({ onDone }: { onDone: () => void }) {
               onChange={setPicked}
             />
           )}
-        </Field>
+        </FormField>
       ) : null}
       {address.ready && inspect.isFetching && !bundle ? (
         <p className="flex items-center gap-2 text-muted-foreground text-sm">
@@ -249,7 +249,7 @@ function ImportForm({ onDone }: { onDone: () => void }) {
       ) : null}
       {bundle ? <BundleCard bundle={bundle} /> : null}
       {bundle ? (
-        <Field label="Project name" error={nameError}>
+        <FormField label="Project name" error={nameError}>
           {(control) => (
             <Input
               {...control}
@@ -263,7 +263,7 @@ function ImportForm({ onDone }: { onDone: () => void }) {
               spellCheck={false}
             />
           )}
-        </Field>
+        </FormField>
       ) : null}
       {otherError ? (
         <Banner
@@ -397,7 +397,11 @@ function BrowsedAddress({
 
   return (
     <>
-      <Field label="Repository" hint={repositoryHint} error={repositoryError}>
+      <FormField
+        label="Repository"
+        description={repositoryHint}
+        error={repositoryError}
+      >
         {(control) =>
           typedRepository ? (
             <Input
@@ -432,8 +436,8 @@ function BrowsedAddress({
             />
           )
         }
-      </Field>
-      <Field
+      </FormField>
+      <FormField
         label="Tag"
         error={
           error ??
@@ -467,7 +471,7 @@ function BrowsedAddress({
             />
           )
         }
-      </Field>
+      </FormField>
     </>
   );
 }

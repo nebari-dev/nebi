@@ -8,7 +8,7 @@ import { InstallFailedBadge } from '@nebi/ui/components/state-badges';
 import { Button } from '@nebi/ui/components/ui/button';
 import { Copy, Trash2 } from 'lucide-react';
 import { useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import type { ProjectDetail } from '@/api/types';
 import { DeleteProjectDialog } from './DeleteProjectDialog';
 import { copyWithToast } from './hooks';
@@ -22,6 +22,7 @@ export function ProjectHeader({ project }: { project: ProjectDetail }) {
   const name = project.name ?? '';
   const path = project.path ?? '';
   const [deleting, setDeleting] = useState(false);
+  const navigate = useNavigate();
   const deleteButton = useRef<HTMLButtonElement>(null);
   return (
     <div className="flex flex-col gap-1.5">
@@ -80,6 +81,7 @@ export function ProjectHeader({ project }: { project: ProjectDetail }) {
         project={project}
         open={deleting}
         onOpenChange={setDeleting}
+        onDeleted={() => navigate('/projects')}
         finalFocus={deleteButton}
       />
     </div>

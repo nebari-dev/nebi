@@ -21,6 +21,7 @@
 //   would hold a change of the URL as a navigation.
 
 import { Banner } from '@nebi/ui/components/banner';
+import { FormField } from '@nebi/ui/components/form-field';
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -49,7 +50,7 @@ import { useCapabilities, usePickFolder } from '@/hooks/useSystem';
 import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard';
 import { ERROR_TEXT, errorText, fieldError } from '@/lib/errors';
 import { type EditorMode, EditorModeSwitch } from './form/EditorModeSwitch';
-import { FORM_WIDTH, FormField, FormSection } from './form/layout';
+import { FORM_WIDTH, FormSection } from './form/layout';
 import { PackagesEditor } from './form/PackagesEditor';
 import { PlatformsField } from './form/PlatformsField';
 import { TagsField } from './form/TagsField';

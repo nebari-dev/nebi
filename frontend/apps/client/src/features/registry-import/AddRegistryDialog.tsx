@@ -7,6 +7,7 @@
 // projects list's empty state (AddRegistryButton).
 
 import { Banner } from '@nebi/ui/components/banner';
+import { FormField } from '@nebi/ui/components/form-field';
 import { Button } from '@nebi/ui/components/ui/button';
 import {
   Dialog,
@@ -25,7 +26,6 @@ import { type FormEvent, type ReactElement, useState } from 'react';
 import { ApiError } from '@/api/errors';
 import { useAddRegistry, useRegistries } from '@/hooks/useRegistries';
 import { errorText } from '@/lib/errors';
-import { Field } from './Field';
 import { registryFieldError } from './registryErrors';
 import { SECRET_HINT } from './secretStore';
 
@@ -106,7 +106,7 @@ function AddRegistryForm({ onDone }: { onDone: () => void }) {
 
   return (
     <form className="flex flex-col gap-4" onSubmit={submit} noValidate>
-      <Field
+      <FormField
         label="Name"
         error={missing.name ? 'Enter a name.' : errorFor(add.error, 'name')}
       >
@@ -119,10 +119,10 @@ function AddRegistryForm({ onDone }: { onDone: () => void }) {
             autoComplete="off"
           />
         )}
-      </Field>
-      <Field
+      </FormField>
+      <FormField
         label="Address"
-        hint="A host and an optional namespace, such as ghcr.io/nebari-dev. Start with http:// for a registry without TLS."
+        description="A host and an optional namespace, such as ghcr.io/nebari-dev. Start with http:// for a registry without TLS."
         error={
           missing.url
             ? 'Enter the registry’s address.'
@@ -139,8 +139,11 @@ function AddRegistryForm({ onDone }: { onDone: () => void }) {
             spellCheck={false}
           />
         )}
-      </Field>
-      <Field label="Username" hint="Optional. Leave empty to read anonymously.">
+      </FormField>
+      <FormField
+        label="Username"
+        description="Optional. Leave empty to read anonymously."
+      >
         {(control) => (
           <Input
             {...control}
@@ -150,10 +153,10 @@ function AddRegistryForm({ onDone }: { onDone: () => void }) {
             spellCheck={false}
           />
         )}
-      </Field>
-      <Field
+      </FormField>
+      <FormField
         label="Password or token"
-        hint={store ? SECRET_HINT[store] : undefined}
+        description={store ? SECRET_HINT[store] : undefined}
         error={errorFor(add.error, 'secret')}
       >
         {(control) => (
@@ -166,7 +169,7 @@ function AddRegistryForm({ onDone }: { onDone: () => void }) {
             autoComplete="new-password"
           />
         )}
-      </Field>
+      </FormField>
       {add.error && !onAnyField(add.error) ? (
         <Banner
           variant="destructive"

@@ -3,6 +3,14 @@
 // gets no pointer events, so the tooltip sits on a focusable wrapper, as
 // the prototype's "Delete version" does), and the avatar of a user.
 
+import {
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+  Breadcrumb as BreadcrumbTrail,
+} from '@nebi/ui/components/ui/breadcrumb';
 import { Input } from '@nebi/ui/components/ui/input';
 import {
   Tooltip,
@@ -10,7 +18,7 @@ import {
   TooltipTrigger,
 } from '@nebi/ui/components/ui/tooltip';
 import { cn } from '@nebi/ui/lib/utils';
-import { ChevronRight, Search } from 'lucide-react';
+import { Search } from 'lucide-react';
 import { Fragment, type ReactElement, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { initials } from './model';
@@ -18,42 +26,28 @@ import { initials } from './model';
 /**
  * The breadcrumb of a project's pages, as the prototype's: links, then
  * the current page. Each item is [label, href]; the last has no href.
+ * Built on the Breadcrumb parts of @nebi/ui.
  */
 export function Breadcrumb({ items }: { items: [string, string?][] }) {
   return (
-    <nav aria-label="breadcrumb">
-      <ol className="flex min-w-0 flex-nowrap items-center gap-1.5 whitespace-nowrap text-muted-foreground text-sm leading-5 sm:gap-2.5">
+    <BreadcrumbTrail>
+      <BreadcrumbList>
         {items.map(([label, href], i) => (
           <Fragment key={`${label}-${href ?? ''}`}>
-            {i > 0 ? (
-              <li
-                aria-hidden="true"
-                className="flex items-center text-muted-foreground [&>svg]:size-4 [&>svg]:shrink-0"
-              >
-                <ChevronRight aria-hidden="true" />
-              </li>
-            ) : null}
-            <li className="inline-flex min-w-0 items-center gap-1.5">
+            {i > 0 ? <BreadcrumbSeparator /> : null}
+            <BreadcrumbItem className="min-w-0">
               {href ? (
-                <Link
-                  to={href}
-                  className="rounded-[4px] underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-                >
+                <BreadcrumbLink render={<Link to={href} />}>
                   {label}
-                </Link>
+                </BreadcrumbLink>
               ) : (
-                <span
-                  aria-current="page"
-                  className="truncate font-normal text-foreground"
-                >
-                  {label}
-                </span>
+                <BreadcrumbPage className="truncate">{label}</BreadcrumbPage>
               )}
-            </li>
+            </BreadcrumbItem>
           </Fragment>
         ))}
-      </ol>
-    </nav>
+      </BreadcrumbList>
+    </BreadcrumbTrail>
   );
 }
 

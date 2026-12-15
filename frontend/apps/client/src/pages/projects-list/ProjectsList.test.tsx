@@ -605,6 +605,25 @@ describe('the projects list: uninstall', () => {
     await waitFor(() => expect(uninstall).toHaveFocus());
   });
 
+  it('names a version made on this machine “You”, as the project page does', async () => {
+    const { user } = renderApp('/projects', [
+      listing([forecasting]),
+      http.get(api('/projects/id-forecasting/versions/:version'), () =>
+        HttpResponse.json({
+          ...version('7', 'Added scipy for the new solver', ['latest']),
+          author: 'sam.garcia',
+          origin: 'created',
+        }),
+      ),
+    ]);
+    await user.click(await screen.findByRole('button', { name: 'Uninstall' }));
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Uninstall this version?',
+    });
+    expect(await within(dialog).findByText(/^You · /)).toBeInTheDocument();
+    expect(dialog).not.toHaveTextContent('sam.garcia');
+  });
+
   it('Uninstall starts the job and closes the dialog', async () => {
     let calls = 0;
     const { user } = renderApp('/projects', [
@@ -710,8 +729,9 @@ describe('the projects list: delete', () => {
       }),
     ]);
     const first = await openDelete(user, 'forecasting');
+    // The project page's wording: the one Delete project dialog.
     expect(first.dialog).toHaveTextContent(
-      'Its versions on this machine are deleted and can’t be recovered. The project on the server stays.',
+      'The project and all its versions are removed from Nebi on this machine. Nothing is removed from the server or a registry.',
     );
     expect(first.dialog).toHaveTextContent(
       '/home/me/nebi-projects/forecasting',
@@ -738,8 +758,25 @@ describe('the projects list: delete', () => {
     expect(query).toBe('');
     const notifications = screen.getByRole('region', { name: 'Notifications' });
     expect(
-      await within(notifications).findByText('Project deleted'),
+      await within(notifications).findByText('forecasting deleted'),
     ).toBeInTheDocument();
+  });
+
+  it('keeps a long name and path inside the dialog', async () => {
+    const long = {
+      ...sandbox,
+      name: `sandbox-${'x'.repeat(120)}`,
+      path: `/home/me/${'deep/'.repeat(40)}sandbox`,
+    };
+    const { user } = renderApp('/projects', [listing([long])]);
+    const { dialog } = await openDelete(user, long.name);
+    // The grid's one column may shrink below its content (jsdom has no
+    // layout; the end-to-end spec measures it).
+    expect(dialog).toHaveClass('grid-cols-[minmax(0,1fr)]');
+    expect(within(dialog).getByText(long.name)).toHaveClass('truncate');
+    const path = within(dialog).getByText(long.path);
+    expect(path).toHaveClass('break-all');
+    expect(path.tagName).toBe('CODE');
   });
 
   it('with the folder option, deletes the folder in a watched job', async () => {
@@ -775,10 +812,16 @@ describe('the projects list: delete', () => {
   it.each([
     ['protected_path', 'Nebi won’t use that folder.'],
     ['path_taken', 'That folder holds another project, or is inside one.'],
-  ])('shows %s at the folder option', async (code, text) => {
+  ])('shows %s and offers to keep the folder', async (code, text) => {
+    const urls: string[] = [];
     const { user } = renderApp('/projects', [
       listing([sandbox]),
-      http.delete(api('/projects/id-sandbox'), () => refusal(409, code)),
+      http.delete(api('/projects/id-sandbox'), ({ request }) => {
+        urls.push(request.url);
+        return request.url.includes('delete_files')
+          ? refusal(409, code)
+          : new HttpResponse(null, { status: 204 });
+      }),
     ]);
     const { dialog } = await openDelete(user, 'sandbox');
     const option = within(dialog).getByRole('checkbox', {
@@ -788,11 +831,15 @@ describe('the projects list: delete', () => {
     await user.click(
       within(dialog).getByRole('button', { name: 'Delete project' }),
     );
-    expect(await within(dialog).findByText(text)).toBeInTheDocument();
-    expect(option).toHaveAttribute('aria-invalid', 'true');
-    expect(
-      within(dialog).queryByText('Couldn’t delete the project'),
-    ).not.toBeInTheDocument();
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveTextContent('Couldn’t delete the project');
+    expect(alert).toHaveTextContent(text);
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: 'Delete and keep the folder',
+      }),
+    );
+    await waitFor(() => expect(urls[1]).not.toContain('delete_files'));
   });
 
   it('says a busy project has a job, and links to it', async () => {

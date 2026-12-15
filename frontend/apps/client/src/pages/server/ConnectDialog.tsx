@@ -17,6 +17,8 @@
 //
 // Closing the dialog cancels a pending sign-in. The pasted token lives in
 // this component's state until it is sent, and nowhere else.
+
+import { FormField } from '@nebi/ui/components/form-field';
 import { LoadingState } from '@nebi/ui/components/state-blocks';
 import { Button } from '@nebi/ui/components/ui/button';
 import {
@@ -47,7 +49,6 @@ import {
 } from 'react';
 import { isApiError } from '@/api/errors';
 import type { SignIn } from '@/api/server';
-import { Field } from '@/features/server-import/Field';
 import { hostOf, typedHost } from '@/features/server-import/format';
 import {
   useCancelSignIn,
@@ -231,7 +232,7 @@ function ConnectSteps({
             sign in.
           </DialogDescription>
         </DialogHeader>
-        <Field label="Server URL" error={urlError}>
+        <FormField label="Server URL" error={urlError}>
           {(control) => (
             <Input
               {...control}
@@ -246,7 +247,7 @@ function ConnectSteps({
               autoComplete="url"
             />
           )}
-        </Field>
+        </FormField>
         <DialogFooter>
           <DialogClose render={<Button variant="secondary" />}>
             Cancel
@@ -393,7 +394,7 @@ function SignInStep({
       <p className="text-foreground text-sm">
         Paste an API token from your organization’s sign-in provider.
       </p>
-      <Field
+      <FormField
         label="API token"
         description="Tokens expire quickly."
         error={tokenError}
@@ -433,7 +434,7 @@ function SignInStep({
             ) : null}
           </div>
         )}
-      </Field>
+      </FormField>
     </>
   );
 

@@ -3,21 +3,18 @@
 // and write the platforms and [dependencies] back into the text, keeping
 // every other line as it is. The API's own reading (GET .../spec) is what
 // the form starts from; this is for switching between the form and the
-// pixi.toml editor. Tested in toml.test.ts.
+// pixi.toml editor. A package is the create form's PackageRow, and the
+// operators, platforms and names are the create form's too
+// (../project-create/manifest.ts). Tested in toml.test.ts.
 
-/** A package of [dependencies] as the form edits it: its name and its spec. */
-export interface FormPackage {
-  name: string;
-  /** The version spec as written: ">=2.0", "3.12.*", or "*" for any. */
-  spec: string;
-}
+import type { PackageRow } from '../project-create/manifest';
 
 export interface ReadManifest {
   /** Whether there is a [workspace] or [project] table. */
   hasWorkspace: boolean;
   platforms: string[];
   channels: string[];
-  dependencies: FormPackage[];
+  dependencies: PackageRow[];
   /** Dependencies the form can't show: with a build, a channel, a path... */
   unsupported: string[];
 }
@@ -104,14 +101,17 @@ export function readManifest(text: string): ReadManifest {
         const version = /\bversion\s*=\s*"([^"]*)"/.exec(value);
         const keys = [...value.matchAll(/([A-Za-z_-]+)\s*=/g)].map((m) => m[1]);
         if (version && keys.every((k) => k === 'version')) {
-          out.dependencies.push({ name: key, spec: version[1] || '*' });
+          out.dependencies.push({
+            name: key,
+            constraint: version[1] || '*',
+          });
         } else {
           out.unsupported.push(key);
         }
       } else {
         const [spec] = strings(value);
         if (spec === undefined) out.unsupported.push(key);
-        else out.dependencies.push({ name: key, spec: spec || '*' });
+        else out.dependencies.push({ name: key, constraint: spec || '*' });
       }
     }
   }
@@ -128,12 +128,12 @@ const bareKey = (s: string) => (/^[A-Za-z0-9_-]+$/.test(s) ? s : quote(s));
  */
 export function patchManifest(
   text: string,
-  change: { platforms: string[]; dependencies: FormPackage[] },
+  change: { platforms: string[]; dependencies: PackageRow[] },
 ): string {
   const lines = text.split('\n');
   const platformsLine = `platforms = [${change.platforms.map(quote).join(', ')}]`;
   const depLines = change.dependencies.map(
-    (d) => `${bareKey(d.name)} = ${quote(d.spec || '*')}`,
+    (d) => `${bareKey(d.name)} = ${quote(d.constraint || '*')}`,
   );
   const out: string[] = [];
   let table: string | null = null;
@@ -183,36 +183,6 @@ export function patchManifest(
   return out.join('\n');
 }
 
-/** The operators of the form's version select, with their meaning. */
-export const OPERATORS: [string, string][] = [
-  ['none', 'the version as written'],
-  ['>=', 'at least'],
-  ['==', 'exactly'],
-  ['<=', 'at most'],
-  ['>', 'newer than'],
-  ['<', 'older than'],
-  ['!=', 'anything but'],
-  ['~=', 'compatible with'],
-];
-
-/** "None" for the operator that uses the version as written. */
-export const operatorLabel = (op: string) => (op === 'none' ? 'None' : op);
-
-/** A spec split into the form's operator and version: ">=2.0" gives [">=", "2.0"]. */
-export function splitSpec(spec: string): [string, string] {
-  if (!spec || spec === '*') return ['none', ''];
-  const op = OPERATORS.find(([o]) => o !== 'none' && spec.startsWith(o))?.[0];
-  return op ? [op, spec.slice(op.length)] : ['none', spec];
-}
-
-/** The spec of an operator and a version: blank is any version, "*". */
-export function joinSpec(op: string, version: string): string {
-  const v = version.trim();
-  if (!v) return '*';
-  if (op === 'none' || /^[<>=!~]/.test(v)) return v;
-  return `${op}${v}`;
-}
-
 const list = (names: string[]) =>
   names.length <= 2
     ? names.join(' and ')
@@ -223,15 +193,15 @@ const list = (names: string[]) =>
  * "Added scipy and removed rich". Null when no package changed.
  */
 export function describeChanges(
-  before: FormPackage[],
-  after: FormPackage[],
+  before: PackageRow[],
+  after: PackageRow[],
 ): string | null {
-  const was = new Map(before.map((p) => [p.name, p.spec]));
-  const now = new Map(after.map((p) => [p.name, p.spec]));
+  const was = new Map(before.map((p) => [p.name, p.constraint]));
+  const now = new Map(after.map((p) => [p.name, p.constraint]));
   const added = after.filter((p) => !was.has(p.name)).map((p) => p.name);
   const removed = before.filter((p) => !now.has(p.name)).map((p) => p.name);
   const changed = after
-    .filter((p) => was.has(p.name) && was.get(p.name) !== p.spec)
+    .filter((p) => was.has(p.name) && was.get(p.name) !== p.constraint)
     .map((p) => p.name);
   const parts = [
     added.length ? `added ${list(added)}` : null,
@@ -242,22 +212,3 @@ export function describeChanges(
   const text = parts.join(', ');
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
-
-/** The names of the common platforms, as the prototype's list shows them. */
-export const PLATFORM_NAMES: Record<string, string> = {
-  'linux-64': 'Linux',
-  'linux-aarch64': 'Linux ARM',
-  'osx-64': 'macOS Intel',
-  'osx-arm64': 'macOS Apple silicon',
-  'win-64': 'Windows',
-};
-
-/** "linux-64 · Linux", or the name alone for an uncommon platform. */
-export const platformLabel = (p: string) =>
-  PLATFORM_NAMES[p] ? `${p} · ${PLATFORM_NAMES[p]}` : p;
-
-/** Whether a typed name looks like one of pixi's platforms: linux-ppc64le. */
-export const isPlatformName = (s: string) => /^[a-z0-9]+(-[a-z0-9]+)+$/.test(s);
-
-/** Package names: letters, numbers, hyphens, underscores or dots. */
-export const isPackageName = (s: string) => /^[A-Za-z0-9_.-]+$/.test(s);

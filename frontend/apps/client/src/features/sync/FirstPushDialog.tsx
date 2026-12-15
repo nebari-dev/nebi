@@ -7,6 +7,7 @@
 // machine knows is refused before anything is sent, and a name the push
 // job is refused for (server_name_taken) opens the dialog again with it.
 import { Banner } from '@nebi/ui/components/banner';
+import { FormField } from '@nebi/ui/components/form-field';
 import { Button } from '@nebi/ui/components/ui/button';
 import {
   Dialog,
@@ -20,7 +21,6 @@ import { Input } from '@nebi/ui/components/ui/input';
 import { TriangleAlert } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import { isApiError } from '@/api/errors';
-import { Field } from '@/features/server-import/Field';
 import { errorText } from '@/lib/errors';
 
 const TAKEN = 'This name is already taken on the server.';
@@ -100,7 +100,7 @@ function Form({
       <DialogHeader>
         <DialogTitle>Create this project on the server?</DialogTitle>
       </DialogHeader>
-      <Field
+      <FormField
         label="Name on the server"
         description="The name on this machine doesn’t change."
         error={fieldError}
@@ -119,7 +119,7 @@ function Form({
             autoComplete="off"
           />
         )}
-      </Field>
+      </FormField>
       <p className="text-foreground text-sm">
         This creates the project on the server with all its versions. You’ll be
         the owner. Only you and server admins can see it until you share it.

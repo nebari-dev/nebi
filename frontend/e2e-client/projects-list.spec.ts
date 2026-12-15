@@ -198,7 +198,7 @@ test('the list: search, sort, install, Install latest, uninstall, the server col
   await expect(row(page, alphaName)).toHaveCount(0);
   await expect(
     page.getByRole('region', { name: 'Notifications' }).getByText(
-      'Project deleted',
+      `${alphaName} deleted`,
     ),
   ).toBeVisible();
 
@@ -207,7 +207,10 @@ test('the list: search, sort, install, Install latest, uninstall, the server col
     .getByRole('button', { name: `More actions for ${betaName}` })
     .click();
   await page.getByRole('menuitem', { name: 'Delete project…' }).click();
-  await expect(remove).toContainText('The project on the server stays.');
+  // The project page's wording, linked to a server or not.
+  await expect(remove).toContainText(
+    'Nothing is removed from the server or a registry.',
+  );
   await remove
     .getByRole('checkbox', { name: 'Also delete the project folder' })
     .check();

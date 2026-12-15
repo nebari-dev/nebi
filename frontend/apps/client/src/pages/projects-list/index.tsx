@@ -26,13 +26,13 @@ import { ListPage, PageHeading } from '@/components/layout/PageHeading';
 import { QueryState } from '@/components/QueryState';
 import { useProjects } from '@/hooks/useProjects';
 import { useServerStatus } from '@/hooks/useServer';
-import { DeleteProjectDialog } from './DeleteProjectDialog';
+import { DeleteProjectDialog } from '../project-detail/DeleteProjectDialog';
 import { useProjectsListState } from './hooks';
 import { type SortColumn, visibleProjects } from './listModel';
 import { NewProjectButton } from './NewProjectButton';
 import { ProjectRow } from './ProjectRow';
 import { ImportFromRegistryButton } from './slots/registry/ImportFromRegistryButton';
-import { UninstallDialog } from './UninstallDialog';
+import { RowUninstallDialog } from './UninstallDialog';
 
 const heading = (
   <PageHeading
@@ -171,7 +171,7 @@ function ProjectsList({ projects }: { projects: ProjectSummary[] }) {
         </TableBody>
       </Table>
       {uninstallProject ? (
-        <UninstallDialog
+        <RowUninstallDialog
           project={uninstallProject}
           onClose={() => setUninstalling(null)}
         />
@@ -179,7 +179,10 @@ function ProjectsList({ projects }: { projects: ProjectSummary[] }) {
       {deleteProject ? (
         <DeleteProjectDialog
           project={deleteProject}
-          onClose={() => setDeleting(null)}
+          open
+          onOpenChange={(open) => {
+            if (!open) setDeleting(null);
+          }}
         />
       ) : null}
     </>

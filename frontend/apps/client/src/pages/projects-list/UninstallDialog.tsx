@@ -1,115 +1,43 @@
-// "Uninstall this version?", opened by Uninstall in a row, as the
-// prototype has it (the same dialog as on the project page): how much it
-// frees, the installed version's row, what stays, Cancel and Uninstall.
-// A refusal of POST /projects/{id}/uninstall shows in the dialog.
-
-import { Banner } from '@nebi/ui/components/banner';
-import { Button } from '@nebi/ui/components/ui/button';
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@nebi/ui/components/ui/dialog';
+// Uninstall from a row: the project page's "Uninstall this version?", as
+// the prototype opens the same dialog from both places (screens/x02). The
+// list's row carries the installed version without its author and origin,
+// so they are read from GET /projects/{id}/versions/{version}: the card
+// then names the author by the page's rule ("You" for a version made on
+// this machine).
 import { formatBytes } from '@nebi/ui/lib/format-bytes';
-import { shortId } from '@nebi/ui/lib/version-name';
-import { TriangleAlert } from 'lucide-react';
-import type { ProjectSummary, VersionBrief } from '@/api/types';
+import { useState } from 'react';
+import type { ProjectSummary } from '@/api/types';
 import { useVersion } from '@/hooks/useVersions';
-import { errorText } from '@/lib/errors';
-import { formatWhen } from './format';
-import { useUninstallFromList } from './hooks';
-import { versionText } from './listModel';
+import { UninstallDialog } from '../project-detail/UninstallDialog';
+import { installedVersion } from './listModel';
 
-interface UninstallDialogProps {
+interface RowUninstallDialogProps {
   project: ProjectSummary;
   onClose: () => void;
 }
 
-export function UninstallDialog({ project, onClose }: UninstallDialogProps) {
-  const uninstall = useUninstallFromList(project);
-  const size = formatBytes(project.size_bytes);
-  const installed = project.installed_version?.id
-    ? project.installed_version
+export function RowUninstallDialog({
+  project,
+  onClose,
+}: RowUninstallDialogProps) {
+  const projectId = project.id ?? '';
+  // The version and size when the dialog opened: the uninstall clears
+  // them from the row as soon as it starts.
+  const [installed] = useState(() => installedVersion(project));
+  const [size] = useState(() => formatBytes(project.size_bytes));
+  const detail = useVersion(projectId, installed?.id ?? '');
+  const version = installed?.id
+    ? { ...installed, ...detail.data, id: installed.id }
     : null;
   return (
-    <Dialog
+    <UninstallDialog
+      projectId={projectId}
+      version={version}
+      size={size}
       open
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-    >
-      <DialogContent className="max-w-[520px]">
-        <DialogHeader>
-          <DialogTitle>Uninstall this version?</DialogTitle>
-          {size ? (
-            <DialogDescription>Frees {size} on this machine.</DialogDescription>
-          ) : null}
-        </DialogHeader>
-        {installed ? (
-          <VersionRow projectId={project.id ?? ''} version={installed} />
-        ) : null}
-        <p className="text-foreground text-sm">
-          The environment is removed from disk. The project and all its versions
-          stay, and Nebi remembers this version so you can install it again.
-        </p>
-        {uninstall.isError ? (
-          <Banner
-            variant="destructive"
-            icon={<TriangleAlert aria-hidden="true" />}
-            title="Couldn’t uninstall"
-            description={errorText(uninstall.error)}
-          />
-        ) : null}
-        <DialogFooter>
-          <DialogClose render={<Button variant="secondary" />}>
-            Cancel
-          </DialogClose>
-          <Button
-            loading={uninstall.isPending}
-            onClick={() =>
-              uninstall.mutate(undefined, { onSuccess: () => onClose() })
-            }
-          >
-            Uninstall
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-/**
- * The version as the prototype's dialogs list it: the description, who
- * made it and when, and the short ID in code font. Who made it is read
- * from GET /projects/{id}/versions/{version}; the list does not carry it.
- */
-function VersionRow({
-  projectId,
-  version,
-}: {
-  projectId: string;
-  version: VersionBrief;
-}) {
-  const detail = useVersion(projectId, version.id ?? '');
-  const author = detail.data?.author;
-  const when = formatWhen(version.created_at);
-  return (
-    <ul className="divide-y divide-border rounded-md border border-border">
-      <li className="flex items-center gap-3 px-3 py-2.5">
-        <span className="min-w-0 flex-1 truncate font-medium text-foreground text-sm">
-          {versionText(version)}
-        </span>
-        <span className="shrink-0 text-muted-foreground text-xs">
-          {[author, when].filter(Boolean).join(' · ')}
-        </span>
-        <code className="shrink-0 font-mono text-muted-foreground text-xs">
-          {shortId(version.id ?? '')}
-        </code>
-      </li>
-    </ul>
+    />
   );
 }

@@ -6,6 +6,7 @@
 // pixi.toml text changed. Packages the form can't show (a build, a
 // channel, a path, extras) open the editor instead, so nothing is lost.
 import { Banner } from '@nebi/ui/components/banner';
+import { FormField } from '@nebi/ui/components/form-field';
 import { Button } from '@nebi/ui/components/ui/button';
 import {
   Dialog,
@@ -22,7 +23,7 @@ import { VersionName } from '@nebi/ui/components/version-name';
 import { cn } from '@nebi/ui/lib/utils';
 import { versionName } from '@nebi/ui/lib/version-name';
 import { CodeXml, SquarePen } from 'lucide-react';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ApiError } from '@/api/errors';
 import type { ProjectDetail } from '@/api/types';
@@ -30,69 +31,39 @@ import type { CreateVersionRequest, VersionSpec } from '@/api/versions';
 import { UnsavedChangesDialog } from '@/components/UnsavedChangesDialog';
 import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard';
 import { codeText, errorText, fieldError } from '@/lib/errors';
+import {
+  FormSection as Section,
+  FORM_WIDTH as WIDTH,
+} from '../project-create/form/layout';
+import { PackagesEditor } from '../project-create/form/PackagesEditor';
+import { PlatformsField } from '../project-create/form/PlatformsField';
+import { TagsField } from '../project-create/form/TagsField';
+import { TomlEditor } from '../project-create/form/TomlEditor';
+import {
+  LATEST_TAG,
+  machinePlatform,
+  type PackageRow,
+  splitConstraint,
+} from '../project-create/manifest';
 import { editableTags, type PageVersion } from '../project-detail/model';
 import { Breadcrumb } from '../project-detail/ui';
-import { ChipsField } from './ChipsField';
 import { useCreateVersionFromPage } from './hooks';
-import { PackagesEditor } from './PackagesEditor';
-import { TomlEditor } from './TomlEditor';
-import {
-  describeChanges,
-  type FormPackage,
-  isPlatformName,
-  PLATFORM_NAMES,
-  patchManifest,
-  platformLabel,
-  readManifest,
-  splitSpec,
-} from './toml';
-
-const WIDTH = 'mx-auto w-full max-w-[1080px]';
-
-function Section({
-  id,
-  title,
-  intro,
-  children,
-}: {
-  id: string;
-  title: string;
-  intro: string;
-  children: ReactNode;
-}) {
-  return (
-    <section
-      aria-labelledby={`${id}-heading`}
-      className="grid grid-cols-[280px_minmax(0,1fr)] gap-12 border-border border-t py-6 first:border-t-0 max-[900px]:grid-cols-1 max-[900px]:gap-4"
-    >
-      <div className="flex flex-col gap-1">
-        <h2
-          id={`${id}-heading`}
-          className="font-semibold text-base text-foreground"
-        >
-          {title}
-        </h2>
-        <p className="text-muted-foreground text-sm">{intro}</p>
-      </div>
-      <div className="flex min-w-0 flex-col gap-6">{children}</div>
-    </section>
-  );
-}
+import { describeChanges, patchManifest, readManifest } from './toml';
 
 const same = (a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b);
 
 /** The conda packages of a specification the form can show, and the rest. */
 function formPackages(spec: VersionSpec): {
-  packages: FormPackage[];
+  packages: PackageRow[];
   unsupported: string[];
 } {
-  const packages: FormPackage[] = [];
+  const packages: PackageRow[] = [];
   const unsupported: string[] = [];
   for (const d of spec.dependencies ?? []) {
     if (d.kind === 'pypi' || !d.name) continue;
     if (d.build || d.channel || d.source || d.other) unsupported.push(d.name);
-    else packages.push({ name: d.name, spec: d.version || '*' });
+    else packages.push({ name: d.name, constraint: d.version || '*' });
   }
   return { packages, unsupported };
 }
@@ -114,6 +85,7 @@ export function NewVersionForm({
 }: NewVersionFormProps) {
   const projectId = project.id ?? '';
   const navigate = useNavigate();
+  const machine = useMemo(() => machinePlatform(), []);
   const original = formPackages(spec);
   const originalPlatforms = spec.platforms ?? [];
   const originalChannels = (spec.channels ?? [])
@@ -127,7 +99,11 @@ export function NewVersionForm({
   const [packages, setPackages] = useState(original.packages);
   const [toml, setToml] = useState(manifest);
   const [description, setDescription] = useState<string | null>(null);
-  const [tags, setTags] = useState<string[]>([]);
+  // latest is shown, as the prototype has it, and never sent: the API
+  // sets it itself and refuses it (assumption 35 of
+  // https://github.com/nebari-dev/nebi/issues/740).
+  const [tags, setTags] = useState<string[]>([LATEST_TAG]);
+  const sentTags = tags.filter((t) => t !== LATEST_TAG);
   const [submitted, setSubmitted] = useState(false);
   const [olderBase, setOlderBase] = useState<{ install: boolean } | null>(null);
   const [leaveTo, setLeaveTo] = useState<string | null>(null);
@@ -145,7 +121,7 @@ export function NewVersionForm({
   const tomlChanged = toml.trim() !== manifest.trim();
   const dirty =
     leaveTo === null &&
-    (guiChanged || tomlChanged || tags.length > 0 || description !== null);
+    (guiChanged || tomlChanged || sentTags.length > 0 || description !== null);
 
   const create = useCreateVersionFromPage(projectId, trimmed, source);
   const guard = useUnsavedChangesGuard(dirty);
@@ -221,7 +197,7 @@ export function NewVersionForm({
     const out: CreateVersionRequest = {
       from_version_id: source.id,
       description: trimmed,
-      tags: tags.length ? tags : undefined,
+      tags: sentTags.length ? sentTags : undefined,
       install: install || undefined,
       allow_older_base: allowOlderBase || undefined,
     };
@@ -234,7 +210,7 @@ export function NewVersionForm({
         platforms,
         channels,
         packages: packages.map((p) => {
-          const [op, constraint] = splitSpec(p.spec);
+          const [op, constraint] = splitConstraint(p.constraint);
           return {
             name: p.name,
             operator: op === 'none' ? '' : op,
@@ -339,19 +315,10 @@ export function NewVersionForm({
                 title="Environment"
                 intro="The platforms pixi solves this version for."
               >
-                <ChipsField
-                  id="platforms"
-                  label="Platforms"
-                  values={platforms}
+                <PlatformsField
+                  machine={machine}
+                  value={platforms}
                   onChange={setPlatforms}
-                  options={Object.keys(PLATFORM_NAMES)}
-                  labelOf={platformLabel}
-                  custom={(typed) => {
-                    const t = typed.toLowerCase();
-                    return t && isPlatformName(t) ? t : null;
-                  }}
-                  placeholder="Add a platform"
-                  emptyText="No match. Type pixi’s name for it, e.g. linux-ppc64le."
                   description="Starts with that version’s platforms. For uncommon platforms, type pixi’s name (e.g. linux-ppc64le)."
                   error={platformError}
                 />
@@ -365,6 +332,7 @@ export function NewVersionForm({
                   packages={packages}
                   onChange={setPackages}
                   labelledBy="packages-heading"
+                  emptyText="No packages. The new version would be an empty environment."
                 />
               </Section>
             </>
@@ -403,49 +371,27 @@ export function NewVersionForm({
             title="About this version"
             intro="Shown in the version list and on the version’s page."
           >
-            <div className="flex w-full min-w-0 flex-col gap-1">
-              <label
-                htmlFor="version-description"
-                className="font-medium text-foreground text-sm"
-              >
-                Description
-              </label>
+            <FormField
+              label="Description"
+              error={descriptionError}
+              description={
+                description === null && suggestion
+                  ? 'Suggested from your changes.'
+                  : undefined
+              }
+            >
               <Input
-                id="version-description"
                 ref={descriptionInput}
                 value={text}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="e.g., Swapped tensorflow for scikit-learn"
                 autoComplete="off"
-                aria-invalid={descriptionError ? true : undefined}
-                aria-describedby="version-description-help"
               />
-              {descriptionError ? (
-                <p
-                  id="version-description-help"
-                  className="text-destructive-foreground text-xs"
-                >
-                  {descriptionError}
-                </p>
-              ) : description === null && suggestion ? (
-                <p
-                  id="version-description-help"
-                  className="text-muted-foreground text-sm"
-                >
-                  Suggested from your changes.
-                </p>
-              ) : null}
-            </div>
-            <ChipsField
-              id="version-tags"
-              label="Tags (optional)"
-              values={tags}
+            </FormField>
+            <TagsField
+              value={tags}
               onChange={setTags}
-              options={suggestions}
-              custom={(typed) => (typed && typed !== 'latest' ? typed : null)}
-              placeholder="Add a tag"
-              emptyText="Type a name and press Enter."
-              description="A tag stays with this version until a newer version uses the same tag. latest does this automatically."
+              suggestions={suggestions}
               error={tagError}
             />
           </Section>

@@ -48,7 +48,7 @@ describe('the new-version page', () => {
       'Starts from “Added scipy for the new solver” (7f3d2b1). That version stays as it is, and the new one goes on top of the newest.',
     );
     expect(
-      screen.getByRole('button', { name: 'Remove linux-64 · Linux' }),
+      screen.getByRole('button', { name: 'Remove linux-64 · this machine' }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole('button', { name: 'Remove linux-aarch64 · Linux ARM' }),
@@ -103,6 +103,31 @@ describe('the new-version page', () => {
     expect(
       (await screen.findAllByText('Version created'))[0],
     ).toBeInTheDocument();
+  });
+
+  it('shows latest in Tags, as the create form does, and never sends it', async () => {
+    const body: { current?: unknown } = {};
+    const { user } = await openForm([created(body, { version: newVersion })]);
+    const tags = screen.getByRole('combobox', { name: 'Tags (optional)' });
+    expect(tags.closest('[data-slot="combobox-chips"]')).toHaveTextContent(
+      'latest',
+    );
+    expect(
+      screen.queryByRole('button', { name: 'Remove latest' }),
+    ).not.toBeInTheDocument();
+    await user.type(description(), 'Copy');
+    await user.type(tags, 'stable{Enter}');
+    expect(
+      screen.getByRole('button', { name: 'Remove stable' }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Create version' }));
+    await waitFor(() =>
+      expect(body.current).toEqual({
+        from_version_id: v3.id,
+        description: 'Copy',
+        tags: ['stable'],
+      }),
+    );
   });
 
   it('sends the changed packages, suggests the description, and installs', async () => {
@@ -185,7 +210,7 @@ describe('the new-version page', () => {
   it('needs a platform', async () => {
     const { user } = await openForm();
     await user.click(
-      screen.getByRole('button', { name: 'Remove linux-64 · Linux' }),
+      screen.getByRole('button', { name: 'Remove linux-64 · this machine' }),
     );
     await user.click(
       screen.getByRole('button', { name: 'Remove linux-aarch64 · Linux ARM' }),

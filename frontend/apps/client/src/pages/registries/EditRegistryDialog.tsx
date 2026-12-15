@@ -5,6 +5,7 @@
 // unpublish (reset_unpublish).
 
 import { Banner } from '@nebi/ui/components/banner';
+import { FormField } from '@nebi/ui/components/form-field';
 import { Button } from '@nebi/ui/components/ui/button';
 import {
   DialogClose,
@@ -20,7 +21,6 @@ import { TriangleAlert } from 'lucide-react';
 import { type FormEvent, type RefObject, useId, useState } from 'react';
 import { ApiError } from '@/api/errors';
 import type { Registry, UpdateRegistryRequest } from '@/api/registries';
-import { Field } from '@/features/registry-import/Field';
 import { registryFieldError } from '@/features/registry-import/registryErrors';
 import { SECRET_HINT } from '@/features/registry-import/secretStore';
 import { useRegistries, useUpdateRegistry } from '@/hooks/useRegistries';
@@ -122,7 +122,7 @@ function EditRegistryForm({
 
   return (
     <form className="flex flex-col gap-4" onSubmit={submit} noValidate>
-      <Field
+      <FormField
         label="Name"
         error={missingName ? 'Enter a name.' : errorFor(update.error, 'name')}
       >
@@ -134,10 +134,10 @@ function EditRegistryForm({
             autoComplete="off"
           />
         )}
-      </Field>
-      <Field
+      </FormField>
+      <FormField
         label="Address"
-        hint="The address can’t be changed. To use another, remove this registry and add it again."
+        description="The address can’t be changed. To use another, remove this registry and add it again."
       >
         {(control) => (
           <Input
@@ -147,10 +147,10 @@ function EditRegistryForm({
             className="bg-muted text-muted-foreground-strong"
           />
         )}
-      </Field>
-      <Field
+      </FormField>
+      <FormField
         label="Namespace"
-        hint="Where versions are published by default, such as nebari-dev. Optional."
+        description="Where versions are published by default, such as nebari-dev. Optional."
         error={errorFor(update.error, 'namespace')}
       >
         {(control) => (
@@ -162,8 +162,11 @@ function EditRegistryForm({
             spellCheck={false}
           />
         )}
-      </Field>
-      <Field label="Username" hint="Optional. Leave empty to read anonymously.">
+      </FormField>
+      <FormField
+        label="Username"
+        description="Optional. Leave empty to read anonymously."
+      >
         {(control) => (
           <Input
             {...control}
@@ -173,12 +176,12 @@ function EditRegistryForm({
             spellCheck={false}
           />
         )}
-      </Field>
-      <Field
+      </FormField>
+      <FormField
         label={
           registry.has_secret ? 'New password or token' : 'Password or token'
         }
-        hint={
+        description={
           clearSecret
             ? 'The saved password is removed when you save.'
             : registry.has_secret
@@ -217,7 +220,7 @@ function EditRegistryForm({
             ) : null}
           </div>
         )}
-      </Field>
+      </FormField>
       {registry.unpublish === 'unsupported' ? (
         <div className="flex items-start justify-between gap-4">
           <div className="flex flex-col gap-1">

@@ -6,6 +6,7 @@
 // no longer shared is reported before anything is created; then the
 // server_import job runs, watched by the frame's toasts.
 import { Banner } from '@nebi/ui/components/banner';
+import { FormField } from '@nebi/ui/components/form-field';
 import { Button } from '@nebi/ui/components/ui/button';
 import {
   Dialog,
@@ -28,7 +29,6 @@ import {
 } from '@/hooks/useProjects';
 import { useCapabilities, usePickFolder } from '@/hooks/useSystem';
 import { errorText, fieldError } from '@/lib/errors';
-import { Field } from './Field';
 import { defaultImportName } from './format';
 import { useCheckServerProject, useImportServerProject } from './hooks';
 
@@ -194,7 +194,7 @@ function ImportForm({
             : 'Enter a name for the project on this machine.'}
         </DialogDescription>
       </DialogHeader>
-      <Field label="Project name" error={nameError}>
+      <FormField label="Project name" error={nameError}>
         {(control) => (
           <Input
             {...control}
@@ -210,8 +210,8 @@ function ImportForm({
             autoComplete="off"
           />
         )}
-      </Field>
-      <Field
+      </FormField>
+      <FormField
         label="Path (optional)"
         error={pathError}
         description="Where the project folder is created. Leave blank to use Nebi’s default location."
@@ -247,7 +247,7 @@ function ImportForm({
             ) : null}
           </div>
         )}
-      </Field>
+      </FormField>
       {dialogError ? (
         <Banner
           variant="destructive"

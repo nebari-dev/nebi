@@ -42,7 +42,9 @@ test('a new version from the form, its install, and its delete', async ({
     page.getByRole('heading', { level: 1, name: 'New version of e2e-versions' }),
   ).toBeVisible();
   await expect(
-    page.getByRole('button', { name: 'Remove linux-64 · Linux' }),
+    // "linux-64 · this machine" on a Linux machine, "linux-64 · Linux"
+    // elsewhere.
+    page.getByRole('button', { name: /^Remove linux-64 · (Linux|this machine)$/ }),
   ).toBeVisible();
   await page.getByRole('textbox', { name: 'Package name' }).fill('numpy');
   await page.getByRole('button', { name: 'Add package' }).click();

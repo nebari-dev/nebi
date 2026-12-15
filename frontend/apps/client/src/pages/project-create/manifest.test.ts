@@ -50,6 +50,26 @@ describe('version constraints', () => {
     expect(splitConstraint('*')).toEqual(['none', '']);
   });
 
+  // The cases of the new-version form's own copy, which this replaced.
+  it.each([
+    ['>=2.0', ['>=', '2.0']],
+    ['3.12.*', ['none', '3.12.*']],
+    ['*', ['none', '']],
+    ['~=1.4', ['~=', '1.4']],
+    ['==1', ['==', '1']],
+  ])('splits %s', (spec, parts) => {
+    expect(splitConstraint(spec)).toEqual(parts);
+  });
+
+  it.each([
+    ['>=', '2.0', '>=2.0'],
+    ['none', '3.12.*', '3.12.*'],
+    ['>=', '', '*'],
+    ['>=', '<3', '<3'],
+  ])('joins %s and %s as %s', (op, version, spec) => {
+    expect(joinConstraint(op, version)).toBe(spec);
+  });
+
   it('sends a row as the API’s PackageSpec', () => {
     expect(packageSpec({ name: 'python', constraint: '>=3.11' })).toEqual({
       name: 'python',

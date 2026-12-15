@@ -1,12 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  describeChanges,
-  joinSpec,
-  patchManifest,
-  platformLabel,
-  readManifest,
-  splitSpec,
-} from './toml';
+import { describeChanges, patchManifest, readManifest } from './toml';
 
 const manifest = `# A comment that stays
 [workspace]
@@ -36,9 +29,9 @@ describe('readManifest', () => {
     expect(read.platforms).toEqual(['linux-64', 'osx-arm64']);
     expect(read.channels).toEqual(['conda-forge']);
     expect(read.dependencies).toEqual([
-      { name: 'python', spec: '3.12.*' },
-      { name: 'numpy', spec: '>=2.0' },
-      { name: 'odd.name', spec: '*' },
+      { name: 'python', constraint: '3.12.*' },
+      { name: 'numpy', constraint: '>=2.0' },
+      { name: 'odd.name', constraint: '*' },
     ]);
     expect(read.unsupported).toEqual([]);
   });
@@ -68,9 +61,9 @@ describe('patchManifest', () => {
     const out = patchManifest(manifest, {
       platforms: ['linux-64'],
       dependencies: [
-        { name: 'python', spec: '3.12.*' },
-        { name: 'scipy', spec: '>=1.11' },
-        { name: 'odd.name', spec: '*' },
+        { name: 'python', constraint: '3.12.*' },
+        { name: 'scipy', constraint: '>=1.11' },
+        { name: 'odd.name', constraint: '*' },
       ],
     });
     expect(out).toBe(`# A comment that stays
@@ -101,7 +94,7 @@ start = "python main.py"
   it('adds the platforms and a [dependencies] table when there are none', () => {
     const out = patchManifest('[workspace]\nname = "x"\n', {
       platforms: ['win-64'],
-      dependencies: [{ name: 'python', spec: '*' }],
+      dependencies: [{ name: 'python', constraint: '*' }],
     });
     expect(out).toBe(
       '[workspace]\nplatforms = ["win-64"]\nname = "x"\n\n[dependencies]\npython = "*"\n',
@@ -109,41 +102,20 @@ start = "python main.py"
   });
 });
 
-describe('the version constraint', () => {
-  it.each([
-    ['>=2.0', ['>=', '2.0']],
-    ['3.12.*', ['none', '3.12.*']],
-    ['*', ['none', '']],
-    ['~=1.4', ['~=', '1.4']],
-    ['==1', ['==', '1']],
-  ])('splits %s', (spec, parts) => {
-    expect(splitSpec(spec)).toEqual(parts);
-  });
-
-  it.each([
-    ['>=', '2.0', '>=2.0'],
-    ['none', '3.12.*', '3.12.*'],
-    ['>=', '', '*'],
-    ['>=', '<3', '<3'],
-  ])('joins %s and %s as %s', (op, version, spec) => {
-    expect(joinSpec(op, version)).toBe(spec);
-  });
-});
-
 describe('describeChanges', () => {
   const before = [
-    { name: 'python', spec: '3.12.*' },
-    { name: 'numpy', spec: '>=2.0' },
-    { name: 'rich', spec: '*' },
+    { name: 'python', constraint: '3.12.*' },
+    { name: 'numpy', constraint: '>=2.0' },
+    { name: 'rich', constraint: '*' },
   ];
   it('says what was added, removed and changed', () => {
     expect(
       describeChanges(before, [
-        { name: 'python', spec: '3.13.*' },
-        { name: 'numpy', spec: '>=2.0' },
-        { name: 'scipy', spec: '*' },
-        { name: 'pandas', spec: '*' },
-        { name: 'polars', spec: '*' },
+        { name: 'python', constraint: '3.13.*' },
+        { name: 'numpy', constraint: '>=2.0' },
+        { name: 'scipy', constraint: '*' },
+        { name: 'pandas', constraint: '*' },
+        { name: 'polars', constraint: '*' },
       ]),
     ).toBe('Added scipy, pandas and polars, removed rich, changed python');
   });
@@ -151,9 +123,4 @@ describe('describeChanges', () => {
   it('suggests nothing when nothing changed', () => {
     expect(describeChanges(before, before)).toBeNull();
   });
-});
-
-it('names the common platforms', () => {
-  expect(platformLabel('linux-64')).toBe('linux-64 · Linux');
-  expect(platformLabel('linux-ppc64le')).toBe('linux-ppc64le');
 });

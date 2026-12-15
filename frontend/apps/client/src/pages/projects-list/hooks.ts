@@ -1,9 +1,9 @@
 // The projects list's own hooks: its search and sort in the shared list
-// store, and install, uninstall and delete from a row, each with the words
-// of the prototype's toasts. Built on src/api and the shared key factories,
-// as src/hooks/useProjects.ts describes; the row never calls the API.
+// store, and install from a row, with the words of the prototype's toast.
+// Uninstall and delete from a row use the project page's dialogs and
+// hooks. Built on src/api and the shared key factories, as
+// src/hooks/useProjects.ts describes; the row never calls the API.
 
-import { formatBytes } from '@nebi/ui/lib/format-bytes';
 import { versionName } from '@nebi/ui/lib/version-name';
 import { useQueryClient } from '@tanstack/react-query';
 import { projectsApi } from '@/api/projects';
@@ -74,56 +74,4 @@ export function useInstallFromList(project: ProjectSummary) {
     },
   );
   return start;
-}
-
-/** POST /projects/{id}/uninstall from a row's Uninstall dialog. */
-export function useUninstallFromList(project: ProjectSummary) {
-  const refresh = useRefreshList();
-  const installed = project.installed_version;
-  const size = formatBytes(project.size_bytes);
-  return useStartJob(
-    async () => {
-      const answer = await projectsApi.uninstall(project.id ?? '');
-      void refresh();
-      return answer;
-    },
-    {
-      completed: () => ({
-        title: 'Version uninstalled',
-        description: [
-          installed?.id
-            ? `${versionName({ id: installed.id, description: installed.description })}.`
-            : null,
-          size ? `Freed ${size} on this machine.` : null,
-        ]
-          .filter(Boolean)
-          .join(' '),
-      }),
-    },
-  );
-}
-
-/**
- * DELETE /projects/{id} from a row's menu. Without deleteFiles the records
- * go at once (204); with it the folder is removed by a delete_files job,
- * watched like any other.
- */
-export function useDeleteFromList(project: ProjectSummary) {
-  const queryClient = useQueryClient();
-  const name = project.name ?? '';
-  return useStartJob(
-    async (deleteFiles: boolean) => {
-      const answer = await projectsApi.remove(project.id ?? '', deleteFiles);
-      await queryClient.invalidateQueries({ queryKey: projectKeys.all });
-      return answer;
-    },
-    {
-      running: `Deleting ${name}…`,
-      completed: () => ({
-        title: 'Project deleted',
-        description: `${name} and its folder are gone from this machine.`,
-      }),
-      failed: `Couldn’t delete the folder of ${name}`,
-    },
-  );
 }

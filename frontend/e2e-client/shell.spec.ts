@@ -9,12 +9,20 @@ import { expect, test } from './fixtures';
 const problems: string[] = [];
 test.beforeEach(({ page }) => {
   problems.length = 0;
+  // The stand-in pixi writes an empty pixi.lock, so the project page's
+  // request for the resolved packages is refused (invalid_lock, 422). That
+  // one is expected; any other 422 is a problem.
   page.on('console', (message) => {
-    if (message.type() === 'error') problems.push(message.text());
+    if (message.type() === 'error' && !message.text().includes('status of 422')) {
+      problems.push(message.text());
+    }
   });
   page.on('pageerror', (error) => problems.push(error.message));
   page.on('response', (response) => {
     if (response.status() === 404) problems.push(`404 ${response.url()}`);
+    if (response.status() === 422 && !/\/packages(\?|$)/.test(response.url())) {
+      problems.push(`422 ${response.url()}`);
+    }
   });
 });
 

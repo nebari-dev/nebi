@@ -1,0 +1,247 @@
+// The project page's own hooks, built on the shared API modules and key
+// factories: the writes of this page with the words of its toasts, the
+// clipboard, and the archive download (assumption 42 of
+// https://github.com/nebari-dev/nebi/issues/740).
+import { toast } from '@nebi/ui/components/ui/toast';
+import { versionName } from '@nebi/ui/lib/version-name';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useRef } from 'react';
+import { projectsApi } from '@/api/projects';
+import { systemApi } from '@/api/system';
+import type { Job } from '@/api/types';
+import { versionsApi } from '@/api/versions';
+import { projectKeys } from '@/hooks/useProjects';
+import { useStartJob } from '@/hooks/useStartJob';
+import { syncKeys } from '@/hooks/useSync';
+import { versionKeys } from '@/hooks/useVersions';
+import { errorText } from '@/lib/errors';
+import type { PageVersion } from './model';
+import { useProjectPageState } from './store';
+
+/**
+ * Refetches the project's data. The queries of a version named in `gone`
+ * are left alone: that version was deleted, and they would answer 404.
+ */
+function useInvalidateProject(projectId: string) {
+  const queryClient = useQueryClient();
+  return (gone?: string) =>
+    Promise.all([
+      queryClient.invalidateQueries({
+        queryKey: versionKeys.project(projectId),
+        predicate: (q) => !gone || !q.queryKey.includes(gone),
+      }),
+      queryClient.invalidateQueries({ queryKey: projectKeys.all }),
+      queryClient.invalidateQueries({ queryKey: syncKeys.project(projectId) }),
+    ]);
+}
+
+/**
+ * POST /projects/{id}/install of one version, watched, with the toast of
+ * the prototype: "Version installed" / "“…” (…). Ready to use on this
+ * machine."
+ */
+export function useInstallVersion(projectId: string, version?: PageVersion) {
+  const setInstall = useProjectPageState((s) => s.setInstall);
+  const queryClient = useQueryClient();
+  const name = version ? versionName(version) : '';
+  return useStartJob(
+    async ({ versionId, force }: { versionId: string; force?: boolean }) => {
+      const answer = await projectsApi.install(projectId, {
+        version_id: versionId,
+        force: force || undefined,
+      });
+      setInstall(projectId, { versionId, jobId: answer?.job?.id });
+      // The project is installing now: show it without waiting for a poll.
+      await queryClient.invalidateQueries({ queryKey: projectKeys.all });
+      return answer;
+    },
+    {
+      running: name ? `Installing ${name}…` : undefined,
+      completed: () => ({
+        title: 'Version installed',
+        description: name
+          ? `${name}. Ready to use on this machine.`
+          : 'Ready to use on this machine.',
+      }),
+      failed: 'Version couldn’t install',
+    },
+  );
+}
+
+/** POST /projects/{id}/uninstall, watched: "Version uninstalled". */
+export function useUninstallVersion(
+  projectId: string,
+  version?: PageVersion,
+  freed?: string | null,
+) {
+  const name = version ? versionName(version) : '';
+  const freedText = freed ? `Freed ${freed} on this machine.` : '';
+  const queryClient = useQueryClient();
+  return useStartJob(
+    async () => {
+      const answer = await projectsApi.uninstall(projectId);
+      await queryClient.invalidateQueries({ queryKey: projectKeys.all });
+      return answer;
+    },
+    {
+      running: name ? `Uninstalling ${name}…` : undefined,
+      completed: () => ({
+        title: 'Version uninstalled',
+        description:
+          [name, freedText].filter(Boolean).join('. ') ||
+          'Nothing is installed.',
+      }),
+    },
+  );
+}
+
+/**
+ * DELETE /projects/{id}/versions/{version}, with or without its
+ * publications. `onDeleted` runs first, even if the caller has unmounted:
+ * it leaves the page, whose details read the version that is now gone.
+ * Then the version leaves the cached list, so the page left for doesn't
+ * select it, and the rest is refetched, without the version's own queries.
+ */
+export function useDeleteVersion(
+  projectId: string,
+  onDeleted?: (versionId: string) => void,
+) {
+  const queryClient = useQueryClient();
+  const invalidate = useInvalidateProject(projectId);
+  const deleted = useRef(onDeleted);
+  deleted.current = onDeleted;
+  return useMutation({
+    mutationFn: ({
+      versionId,
+      forgetPublications,
+    }: {
+      versionId: string;
+      forgetPublications?: boolean;
+    }) => versionsApi.remove(projectId, versionId, forgetPublications),
+    onSuccess: (_, { versionId }) => {
+      deleted.current?.(versionId);
+      queryClient.setQueryData<Awaited<ReturnType<typeof versionsApi.list>>>(
+        versionKeys.list(projectId),
+        (old) =>
+          old && {
+            ...old,
+            versions: old.versions?.filter((v) => v.id !== versionId),
+          },
+      );
+      void invalidate(versionId);
+    },
+  });
+}
+
+/** PUT and DELETE /projects/{id}/tags/{tag}: one write each, no job. */
+export function useTagWrites(projectId: string) {
+  const invalidate = useInvalidateProject(projectId);
+  const put = useMutation({
+    mutationFn: ({
+      tag,
+      versionId,
+      move,
+    }: {
+      tag: string;
+      versionId: string;
+      move?: boolean;
+    }) =>
+      versionsApi.setTag(projectId, tag, {
+        version_id: versionId,
+        move: move || undefined,
+      }),
+    onSuccess: () => invalidate(),
+  });
+  const remove = useMutation({
+    mutationFn: ({ tag, versionId }: { tag: string; versionId: string }) =>
+      versionsApi.deleteTag(projectId, tag, versionId),
+    onSuccess: () => invalidate(),
+  });
+  return { put, remove };
+}
+
+/**
+ * DELETE /projects/{id}: the records only (204), or with the folder too,
+ * in a delete_files job that is watched.
+ */
+export function useDeleteProjectFromPage(projectId: string, name: string) {
+  const queryClient = useQueryClient();
+  return useStartJob(
+    async (deleteFiles: boolean) => {
+      const answer = await projectsApi.remove(projectId, deleteFiles);
+      if (!answer) {
+        toast.add({
+          type: 'success',
+          title: `${name} deleted`,
+          description: 'Its folder stays on this machine.',
+        });
+        // Marked stale, not refetched: this page still shows the project,
+        // which is gone, until it leaves for the list.
+        await queryClient.invalidateQueries({
+          queryKey: projectKeys.all,
+          refetchType: 'none',
+        });
+      }
+      return answer;
+    },
+    {
+      running: `Deleting ${name}…`,
+      completed: () => ({
+        title: `${name} deleted`,
+        description: 'Its folder was removed from this machine.',
+      }),
+    },
+  );
+}
+
+/** Copies text and says so in a toast, as the prototype's "Path copied". */
+export async function copyWithToast(
+  text: string,
+  copied: { title: string; description?: string },
+  failed: string,
+): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast.add({ type: 'success', ...copied });
+  } catch {
+    toast.add({
+      type: 'error',
+      title: failed,
+      description: 'Your browser blocked clipboard access.',
+    });
+  }
+}
+
+/**
+ * Saves a version's archive with the desktop app's native dialog
+ * (POST /desktop/save-file); null when the user cancelled. In a browser
+ * the download is a plain link instead.
+ */
+export function useSaveArchive(projectId: string) {
+  return useMutation({
+    mutationFn: (versionId: string) =>
+      systemApi.saveFile({
+        kind: 'version_archive',
+        project_id: projectId,
+        version: versionId,
+      }),
+    onSuccess: (saved) => {
+      if (!saved) return;
+      toast.add({
+        type: 'success',
+        title: 'Archive saved',
+        description: saved.path,
+      });
+    },
+    onError: (error) => {
+      toast.add({
+        type: 'error',
+        title: 'Couldn’t save the archive',
+        description: errorText(error),
+      });
+    },
+  });
+}
+
+/** The job of a started call, for code that waits for it. */
+export type StartedJob = { job?: Job | null } | null | undefined;

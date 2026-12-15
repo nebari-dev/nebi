@@ -97,8 +97,6 @@ describe('the routes', () => {
   const placeholders: [string, string][] = [
     ['/projects', 'Projects'],
     ['/projects/new', 'New project'],
-    ['/projects/p-1/versions/new', 'New version'],
-    ['/projects/p-1/versions/4a2e9f1', 'Version'],
     ['/projects/p-1/compare', 'Compare versions'],
     ['/jobs', 'Jobs'],
     ['/registries', 'Registries'],
@@ -131,6 +129,39 @@ describe('the routes', () => {
     expect(
       await screen.findByRole('heading', { level: 1, name: 'ml-baseline' }),
     ).toBeInTheDocument();
+  });
+
+  // The version pages of part 4 of https://github.com/nebari-dev/nebi/issues/740.
+  it.each([
+    ['/projects/p-1/versions/4a2e9f1', 'ml-baseline'],
+    ['/projects/p-1/versions/new', 'New version of ml-baseline'],
+  ])('%s shows its page inside the frame', async (path, title) => {
+    const version = { id: '4a2e9f1'.padEnd(64, '0'), description: 'First' };
+    renderApp(path, [
+      http.get(api('/projects/p-1'), () =>
+        HttpResponse.json({
+          id: 'p-1',
+          name: 'ml-baseline',
+          latest_version_id: version.id,
+        }),
+      ),
+      http.get(api('/projects/p-1/versions'), () =>
+        HttpResponse.json({ versions: [version] }),
+      ),
+      http.get(api(`/projects/p-1/versions/${version.id}/spec`), () =>
+        HttpResponse.json({ platforms: ['linux-64'], dependencies: [] }),
+      ),
+      http.get(api(`/projects/p-1/versions/${version.id}/pixi.toml`), () =>
+        HttpResponse.text('[workspace]\nplatforms = ["linux-64"]\n'),
+      ),
+      http.get(api(`/projects/p-1/versions/${version.id}/packages`), () =>
+        HttpResponse.json({ packages: [] }),
+      ),
+    ]);
+    expect(
+      await screen.findByRole('heading', { level: 1, name: title }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('banner')).toBeInTheDocument();
   });
 
   it('/jobs/:id shows the job', async () => {

@@ -1,0 +1,200 @@
+import { describe, expect, it } from 'vitest';
+import { buildGraph } from './graph';
+import {
+  dashedTags,
+  defaultVersion,
+  deleteBlockedReason,
+  findVersion,
+  initials,
+  matchesSearch,
+  type PageVersion,
+  rowDate,
+  syncMarker,
+  tagsTooltip,
+  withIds,
+} from './model';
+import { fullId, v1, v2, v3 } from './testing';
+
+const versions = withIds([v3, v2, v1]);
+
+describe('model', () => {
+  it('writes initials', () => {
+    expect(initials('sam.garcia')).toBe('SG');
+    expect(initials('alex')).toBe('AL');
+    expect(initials(undefined)).toBe('?');
+  });
+
+  it('writes a row’s date as the prototype does', () => {
+    const now = new Date('2026-12-15T12:00:00Z');
+    expect(rowDate('2026-12-15T11:59:30Z', now)).toBe('just now');
+    expect(rowDate('2026-12-15T11:40:00Z', now)).toBe('20 min ago');
+    expect(rowDate('2026-12-15T09:00:00Z', now)).toBe('3 h ago');
+    expect(rowDate('2026-12-02T09:00:00Z', now)).toBe('2 Dec');
+    expect(rowDate('2025-08-01T09:00:00Z', now)).toBe('1 Aug 2025');
+  });
+
+  it('picks the installed version, else the latest', () => {
+    expect(defaultVersion(versions, { latest_version_id: v2.id })?.id).toBe(
+      v3.id,
+    );
+    const none = withIds([{ ...v3, installed: false }, v2, v1]);
+    expect(defaultVersion(none, { latest_version_id: v2.id })?.id).toBe(v2.id);
+  });
+
+  it('finds a version by ID, tag or unique prefix', () => {
+    expect(findVersion(versions, v2.id)?.id).toBe(v2.id);
+    expect(findVersion(versions, 'stable')?.id).toBe(v2.id);
+    expect(findVersion(versions, 'c73e')?.id).toBe(v1.id);
+    expect(findVersion(versions, 'c7')).toBeUndefined();
+  });
+
+  it('says why a version can’t be deleted', () => {
+    expect(deleteBlockedReason(versions[0], versions)).toBeNull();
+    expect(deleteBlockedReason(versions[1], versions)).toBe(
+      'Delete the newer versions first.',
+    );
+    expect(
+      deleteBlockedReason({ ...v3, sync_state: 'on_server' }, versions),
+    ).toBe('Versions on the server can’t be deleted.');
+    expect(deleteBlockedReason(versions[0], [versions[0]])).toBe(
+      'A project needs at least one version.',
+    );
+  });
+
+  it('maps the sync states to markers', () => {
+    expect(syncMarker({ sync_state: 'ready_to_push' })).toBe('not-pushed');
+    expect(syncMarker({ sync_state: 'needs_rebase' })).toBe('cannot-push-yet');
+    expect(syncMarker({ sync_state: 'server_only' })).toBe('server-only');
+    expect(syncMarker({ sync_state: 'on_server' })).toBe('on-server');
+    expect(syncMarker({})).toBeNull();
+  });
+
+  it('writes the tags tooltip', () => {
+    expect(tagsTooltip(['stable'])).toBe('Tag: stable');
+    expect(tagsTooltip(['prod', 'gpu'])).toBe('Tags: prod, gpu');
+  });
+
+  it('searches by description, tag, author and ID prefix', () => {
+    const v = versions[1];
+    expect(matchesSearch(v, 'python')).toBe(true);
+    expect(matchesSearch(v, 'STABLE')).toBe(true);
+    expect(matchesSearch(v, 'alex')).toBe(true);
+    expect(matchesSearch(v, 'e1b2')).toBe(true);
+    expect(matchesSearch(v, 'nope')).toBe(false);
+  });
+});
+
+describe('dashedTags', () => {
+  const linked = (tags: object[]) => ({ link: { id: 'l' }, tags }) as never;
+  it('dashes a tag changed here on a version the server has, and a conflict', () => {
+    const vs: PageVersion[] = withIds([
+      { ...v3, sync_state: 'ready_to_push' },
+      { ...v2, sync_state: 'on_server' },
+      { ...v1, sync_state: 'on_server' },
+    ]);
+    const out = dashedTags(
+      linked([
+        {
+          name: 'stable',
+          state: 'changed_here',
+          version_id: v2.id,
+          server_version_id: v1.id,
+        },
+        { name: 'prod', state: 'conflict', version_id: v1.id },
+        { name: 'new', state: 'changed_here', version_id: v3.id },
+        { name: 'same', state: 'in_sync', version_id: v1.id },
+      ]),
+      vs,
+    );
+    expect(out.get('stable')).toBe(
+      'Not pushed. On the server, stable is on “Initial project creation” (c73e19a).',
+    );
+    expect(out.get('prod')).toBe('Tags differ. The server doesn’t have prod.');
+    // A tag on a version that is not pushed looks like any other.
+    expect(out.has('new')).toBe(false);
+    expect(out.has('same')).toBe(false);
+  });
+
+  it('dashes nothing without a link', () => {
+    expect(dashedTags(undefined, versions).size).toBe(0);
+  });
+});
+
+describe('buildGraph', () => {
+  it('draws one lane, dashed below the unpushed versions', () => {
+    const g = buildGraph(
+      withIds([
+        { ...v3, sync_state: 'ready_to_push' },
+        { ...v2, sync_state: 'on_server' },
+        { ...v1, sync_state: 'on_server' },
+      ]),
+    );
+    expect(g.get(v3.id)).toMatchObject({
+      lanes: 1,
+      hollow: true,
+      above: null,
+      below: 'dashed',
+    });
+    expect(g.get(v2.id)).toMatchObject({
+      lanes: 1,
+      hollow: false,
+      above: 'dashed',
+      below: 'solid',
+    });
+    expect(g.get(v1.id)).toMatchObject({ above: 'solid', below: null });
+  });
+
+  it('draws every version hollow with dashed lines in a project with no link', () => {
+    const g = buildGraph(withIds([v3, v2, v1]), false);
+    expect(g.get(v3.id)).toMatchObject({
+      lanes: 1,
+      hollow: true,
+      above: null,
+      below: 'dashed',
+    });
+    expect(g.get(v2.id)).toMatchObject({
+      hollow: true,
+      above: 'dashed',
+      below: 'dashed',
+    });
+    expect(g.get(v1.id)).toMatchObject({
+      hollow: true,
+      above: 'dashed',
+      below: null,
+    });
+  });
+
+  it('splits in two lanes when the server has versions this machine doesn’t', () => {
+    const s = {
+      ...v2,
+      id: fullId('5e5e5e5'),
+      sync_state: 'server_only' as const,
+    };
+    const g = buildGraph(
+      withIds([
+        { ...v3, sync_state: 'needs_rebase' },
+        s,
+        { ...v2, sync_state: 'on_server' },
+        { ...v1, sync_state: 'on_server' },
+      ]),
+    );
+    expect(g.get(v3.id)).toMatchObject({
+      lanes: 2,
+      dotLane: 1,
+      hollow: true,
+      below: 'dashed',
+    });
+    expect(g.get(s.id)).toMatchObject({
+      dotLane: 0,
+      pass: 'dashed',
+      above: null,
+      below: 'solid',
+    });
+    expect(g.get(v2.id)).toMatchObject({
+      dotLane: 0,
+      join: true,
+      above: 'solid',
+    });
+    expect(g.get(v1.id)).toMatchObject({ join: false, below: null });
+  });
+});

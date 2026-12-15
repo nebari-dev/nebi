@@ -24,6 +24,10 @@ npm run build
 
 This generates the static site in `dist/`. The build also validates internal docs links through the Starlight links validator plugin.
 
+## CLI Reference
+
+`src/content/docs/cli-reference.md` is generated from the help texts of the `nebi` commands. Do not edit it: change the help text in `internal/client/cli` and run `make docs-cli` from the repository root. CI fails when the committed page is stale.
+
 ## Preview
 
 ```bash

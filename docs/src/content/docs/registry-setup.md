@@ -74,9 +74,23 @@ nebi registry add \
 
 Replace `your-dockerhub-username` with your Docker Hub username or organization. When prompted for a password, paste the access token.
 
-## Pull from a Public Registry
+## Check a Registry
 
-You do not need a Nebi server, an account, or registry credentials to consume a public environment. If someone publishes their project to a public OCI namespace, you can pull it directly:
+`nebi registry list` lists the registries you added, `nebi registry check <name>` checks that one answers and accepts its credentials, and `nebi registry update` and `nebi registry remove` change and remove one. A registry on your own machine or network that speaks plain HTTP is added with an `http://` URL:
+
+```bash
+nebi registry add --name local --url http://localhost:5000 --namespace nebi
+nebi registry check local
+```
+
+```text title="Output"
+Added registry "local" at http://localhost:5000/nebi
+Registry "local" at http://localhost:5000/nebi answered; it has no stored password, so no credentials were checked
+```
+
+## Import from a Public Registry
+
+You do not need a Nebi server, an account, or registry credentials to consume a public environment. If someone publishes their project to a public OCI namespace, you can import it directly:
 
 ```bash
 nebi import <registry>/<namespace>/<repo>:<tag> --name <project name>
@@ -85,19 +99,33 @@ nebi import <registry>/<namespace>/<repo>:<tag> --name <project name>
 For example:
 
 ```bash
-nebi import quay.io/nebari_environments/data-science-demo:0.1.0 --name data-science-demo
+nebi import ghcr.io/myorg/data-science:v1.0 --name data-science
 ```
 
-This creates the project `data-science-demo` in `~/nebi-projects/data-science-demo`, with the bundle's `pixi.toml` and `pixi.lock` as its first version. Add `--install` to install the environment, ready to run with `pixi run` in that directory.
+This creates the project `data-science` in `~/nebi-projects/data-science`, with the bundle's `pixi.toml` and `pixi.lock` as its first version. Add `--install` to install the environment, ready to run with `pixi run` in that directory. A registry you added supplies its credentials when its host matches the reference; any other is read anonymously, over HTTPS.
 
 :::note Imports do not overwrite existing files
 `--path` sets the project directory. It may be an existing directory, but not one that already holds a `pixi.toml` or a `pixi.lock`, for example:
 
 ```bash
-nebi import quay.io/nebari_environments/data-science-demo:0.1.0 --name demo --path ./demo
+nebi import ghcr.io/myorg/data-science:v1.0 --name demo --path ./demo
 ```
 :::
 
-`nebi registry browse <name>` lists the repositories of a registry you added, and `nebi registry browse <name> <repository>` the tags of one.
+The bundle's `pixi.lock` must match its `pixi.toml` as the installed Pixi reads them: Nebi does not solve an imported bundle again, and refuses one whose lock is out of date.
+
+`nebi registry browse <name>` lists the repositories of a registry you added, and `nebi registry browse <name> <repository>` the tags of one:
+
+```bash
+nebi registry browse local
+nebi registry browse local nebi/my-data-project
+```
+
+```text title="Output"
+REPOSITORY
+nebi/my-data-project
+TAG  DIGEST
+v1   sha256:a44e7afffef3ec0d3551a2fe7fa8dbd050b2d0724d6aff95fb1c92196028ebc7
+```
 
 To discover public environments visually, see [Browse Public Registries](/ui/#browse-public-registries).

@@ -1,6 +1,6 @@
 # Data Science Demo
 
-A sample Pixi environment used in the [Share and Reuse Environments](../../docs/docs/examples/sharing-environments.md) tutorial.
+A sample Pixi environment used in the [Share and Reuse Environments](../../src/content/docs/examples/sharing-environments.md) tutorial.
 
 ## What's included
 

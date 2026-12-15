@@ -42,7 +42,10 @@ make dev-server     # Run the server UI and nebi-server with hot reload
 make build          # Build CLI, server, and local web binaries
 make test           # Run tests
 make swagger        # Generate the client API spec, and the server API code and UI types
+make docs-cli       # Generate the CLI reference page from the commands' help texts
 ```
+
+The CLI reference, `docs/src/content/docs/cli-reference.md`, is generated from the help texts of the `nebi` commands in `internal/client/cli`. After you change a command, a flag or a help text, run `make docs-cli` and commit the page: CI and `go test ./cmd/nebi-cli/gendocs` fail when it is stale. To work on the docs site, run `npm ci` and `npm run dev` in `docs/`; `npm run build` builds it and checks its links.
 
 ### Desktop App
 
@@ -85,18 +88,31 @@ The built application will be in `build/bin/`.
 
 ```
 nebi/
-├── cmd/nebi-cli/         # CLI client entry point
+├── main.go               # Desktop app entry point (Wails)
+├── cmd/nebi-cli/         # CLI entry point: runs internal/client/cli
+│   └── gendocs/          # Writes the CLI reference page (make docs-cli)
 ├── cmd/nebi-server/      # Team server entry point
 ├── cmd/nebi-web/         # Local web entry point
 ├── internal/
-│   ├── client/           # The client: composition roots, client API, SDKs, UI
+│   ├── client/           # The client
+│   │   ├── cli/          # The nebi commands
+│   │   ├── api/, server/ # The client API: its contract and its HTTP server
+│   │   ├── sdk/          # Local projects, registries, the server connection, pixi
+│   │   ├── jobs/         # Background jobs
+│   │   ├── secrets/      # Registry passwords and server tokens
+│   │   ├── ui/           # Serves the client UI
+│   │   └── boot/, setup/, web/, desktop/   # Startup and the composition roots
 │   ├── server/           # The team server: composition root (Run)
 │   │   ├── api/          # Router, middleware, sign-in, openapi.yaml
-│   │   └── core/         # Models, migration, roles, audit log
+│   │   ├── core/         # Models, migration, roles, audit log
+│   │   └── ui/           # Serves the server UI
 │   ├── artifact/         # What the client and the server share
-│   ├── auth/, rbac/, models/, audit/   # Kept only for the old CLI
-│   ├── cliclient/        # The old CLI's HTTP client
-│   ├── store/            # The old CLI's local index, config, and credentials
-│   └── pixi/             # Pixi CLI integration
-└── frontend/             # React web UI
+│   ├── auth/authtest/    # An OIDC provider for tests
+│   ├── oidcclient/       # The client side of the OIDC sign-in
+│   ├── datadir/          # The data directory the CLI and the app share
+│   ├── frontend/         # Embeds the built client and server UIs
+│   ├── pixi/             # Pixi CLI integration
+│   └── contenthash/, limits/, process/   # Small shared helpers
+├── frontend/             # React apps: apps/client, apps/server, packages/ui
+└── docs/                 # The documentation site (Astro Starlight)
 ```

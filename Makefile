@@ -53,6 +53,13 @@ swagger-ts: ## Generate the server UI app's TypeScript types from the server API
 	@cd $(FRONTEND_DIR) && { [ -d node_modules ] || npm ci; } && npm run --silent generate:server-types
 	@echo "Server API types generated at /frontend/apps/server/src/api/schema.gen.ts"
 
+# The CLI reference page is generated from the help texts of the nebi
+# commands (https://github.com/nebari-dev/nebi/issues/743, assumption 23).
+.PHONY: docs-cli
+docs-cli: ## Generate the CLI reference page, docs/src/content/docs/cli-reference.md
+	@go run ./cmd/nebi-cli/gendocs -o docs/src/content/docs/cli-reference.md
+	@echo "CLI reference generated at /docs/src/content/docs/cli-reference.md"
+
 build-frontend: ## Build both frontend apps and copy them into internal/frontend/{clientapp,serverapp}/dist
 	@echo "Building frontend..."
 	@cd $(FRONTEND_DIR) && npm ci && npm run build:embed

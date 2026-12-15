@@ -4,9 +4,7 @@ title: "Nebi Server"
 
 The Nebi server (`nebi-server`) is where a team keeps its Nebi projects: clients push versions to it and pull them from it, and it decides who can see and change each project.
 
-The server has been reworked. It serves its HTTP API only, under `/api/v1`, and no web UI; the endpoints that share a project with other users and groups are still being added. Its API is described by the OpenAPI spec at `/api/v1/openapi.yaml` on any running server.
-
-No released client works with this server yet: the `nebi` CLI of earlier releases, and the commands in [CLI Team Workflows](/cli-team/), only work with the earlier server. Connecting a client to this server, and pushing and pulling with it, are being built in [issue 733](https://github.com/nebari-dev/nebi/issues/733) and [issue 734](https://github.com/nebari-dev/nebi/issues/734).
+The server serves its HTTP API under `/api/v1`, described by the OpenAPI spec at `/api/v1/openapi.yaml` on any running server, and its web UI at every other path. Clients connect with `nebi server connect` and push, pull and share projects as [Team CLI Workflows](/cli-team/) shows. The `nebi` CLI of earlier releases cannot talk to it.
 
 This page covers how to run and configure it.
 
@@ -37,7 +35,7 @@ With `oidc`, the server does not start without an issuer URL and a client ID. It
 The client in the identity provider must:
 
 - be a **public** client (no secret) with the authorization code flow, PKCE (`S256`) and the device authorization grant enabled
-- for the server's web UI, once it is served again: allow the redirect URI `https://<nebi-host>/auth/callback`, the post-logout redirect URI `https://<nebi-host>/login`, and the web origin `https://<nebi-host>` (the browser calls the provider's token endpoint directly)
+- for the server's web UI: allow the redirect URI `https://<nebi-host>/auth/callback`, the post-logout redirect URI `https://<nebi-host>/login`, and the web origin `https://<nebi-host>` (the browser calls the provider's token endpoint directly)
 - issue **JWT access tokens** that carry the client ID in `aud` and the user's groups in a `groups` claim (a list of group names). In Keycloak, add an *Audience* mapper for the client and a *Group Membership* mapper with *Add to access token* enabled.
 - allow the `offline_access` scope, so CLI and desktop logins get a refresh token that outlives the browser session
 
@@ -54,9 +52,31 @@ export NEBI_AUTH_TYPE=dummy
 export NEBI_AUTH_OIDC_ADMIN_GROUPS=admin
 ```
 
-The CLI makes the token: `nebi server connect <url> --user alice` connects as `alice` (the OS user name when `--user` is not given), and `--group admin`, which can be repeated, puts the user in a group. Any other client sends a token such as `eyJhbGciOiJub25lIn0.eyJ1c2VyIjoiYWxpY2UifQ.`, an unsigned JWT whose payload is `{"user": "alice"}`.
+The CLI makes the token: `nebi server connect <url> --user alice` connects as `alice` (the OS user name when `--user` is not given), and `--group admin`, which can be repeated, puts the user in a group. The server's web UI asks for a username and group names instead. Any other client sends a token such as `eyJhbGciOiJub25lIn0.eyJ1c2VyIjoiYWxpY2UifQ.`, an unsigned JWT whose payload is `{"user": "alice"}`.
 
-`none`, which turned authentication off in earlier versions, is no longer a value: a server configured with it does not start.
+To try a dummy server on your machine, put this in a `config.yaml` in an empty directory, run `nebi-server` there, and connect:
+
+```yaml
+server:
+  host: 127.0.0.1
+  port: 8460
+database:
+  driver: sqlite
+  dsn: ./nebi.db
+auth:
+  type: dummy
+  oidc_admin_groups: admin
+```
+
+```bash
+nebi server connect http://127.0.0.1:8460 --user alice --group admin
+```
+
+```text title="Output"
+Connected to http://127.0.0.1:8460, signed in as alice
+```
+
+The value that turned authentication off in earlier versions is gone: a server configured with it does not start.
 
 ## Running the Server
 
@@ -148,7 +168,7 @@ Groups with zero members are kept so existing project shares survive temporary c
 The reworked server keeps nothing of an earlier one:
 
 - It needs a new, empty database, and refuses one an earlier server used. Nothing is migrated: users sign in again and push their projects again.
-- The endpoints of earlier servers are gone, and so are the web UI and the Swagger UI at `/docs`. The `nebi` CLI of earlier versions cannot talk to it.
+- The endpoints of earlier servers are gone, and so is the Swagger UI at `/docs`. The `nebi` CLI of earlier versions cannot talk to it.
 - It runs no background jobs, holds no registry credentials and reads no registries from its configuration: registries are configured in each client.
 - It no longer reads `worker.*`, `storage.*`, `pixi_path`, `registries.*`, `server.mode`, `encryption_key` or any key under `limits` except `request_body_bytes`.
 - It sends no `Access-Control-Allow-Origin` header.
@@ -156,5 +176,6 @@ The reworked server keeps nothing of an earlier one:
 
 ## What's Next
 
+- Connect, push, pull and share projects: [Team CLI Workflows](/cli-team/)
 - Read the server's API in its OpenAPI spec, at `/api/v1/openapi.yaml` on the running server
 - Set up the registries your team publishes to in [Registry Setup](/registry-setup/)

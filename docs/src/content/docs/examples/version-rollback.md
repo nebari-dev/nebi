@@ -130,6 +130,12 @@ nebi project version create -m "Add matplotlib" --tag v4.0
 nebi push ml-pipeline
 ```
 
+Her team can view the project on the server. Alice gave their group the role Can view once, after the first push:
+
+```bash
+nebi server project access set ml-pipeline data-team view --group
+```
+
 ## Step 3: Discover the problem
 
 A teammate who imported the project with `nebi import --from-server ml-pipeline` pulls the new versions, installs the latest and runs the training task in the project directory:
@@ -152,19 +158,44 @@ To figure out which version introduced the broken task, Alice looks at the versi
 nebi project version list ml-pipeline
 ```
 
-It lists the versions newest first, with their descriptions and tags. To narrow it down, Alice compares the `pixi.toml` of each pair of consecutive versions:
-
-```bash
-diff <(nebi project version show v3.0 ml-pipeline --manifest) <(nebi project version show v4.0 ml-pipeline --manifest)
+```text title="Output"
+DESCRIPTION        TAGS         VERSION  ORIGIN    AUTHOR  CREATED              INSTALLED  SYNC               SERVER TAGS
+Add matplotlib     latest,v4.0  019a5ba  resolved  alice   2026-12-15 13:06:36             on server, newest  v4.0
+Train on data.csv  v3.0         01c74e6  resolved  alice   2026-12-15 13:06:34             on server          v3.0
+Add pandas         v2.0         8b379fe  resolved  alice   2026-12-15 13:06:34             on server          v2.0
+First version      v1.0         2ca5a64  created   alice   2026-12-15 13:05:54  yes        on server          v1.0
 ```
 
-No task changes, just a new package. She checks the previous pair:
+It lists the versions newest first, with their descriptions and tags. To narrow it down, Alice compares each pair of consecutive versions. `--requested` keeps the comparison to what `pixi.toml` asks for:
 
 ```bash
-diff <(nebi project version show v2.0 ml-pipeline --manifest) <(nebi project version show v3.0 ml-pipeline --manifest)
+nebi project version compare ml-pipeline v3.0 v4.0 --requested
 ```
 
-There it is: the train task in v3.0 reads from `data.csv` instead of the built-in dataset. Alice now knows to roll back to v2.0.
+```text title="Output"
+Base: 01c74e60e0c81500828f496dd16b3e467b80b65870b26b8ae495d4ca6469717c
+To:   019a5bae5d597dfbadfca53d390b4e8619cd15361030648dfbf0b835cf49053c
+
+Requested packages: 1 added, 0 removed, 0 changed, 3 unchanged
+CHANGE  PACKAGE     KIND   BASE  TO
+added   matplotlib  conda  -     >=3.8
+```
+
+Just a new package. She checks the previous pair:
+
+```bash
+nebi project version compare ml-pipeline v2.0 v3.0 --requested
+```
+
+```text title="Output"
+Base: 8b379fea36d15ddf776e6e2fb1c7ad239746e804df0f626670c618a343b09ac4
+To:   01c74e60e0c81500828f496dd16b3e467b80b65870b26b8ae495d4ca6469717c
+
+Requested packages: 0 added, 0 removed, 0 changed, 3 unchanged
+The pixi.toml files also differ in what is not compared here, such as another feature, an environment, per-platform dependencies, tasks or workspace settings.
+```
+
+No package changed, but something else in `pixi.toml` did. `nebi project version show v3.0 ml-pipeline --manifest` prints that file, and there it is: the train task in v3.0 reads from `data.csv` instead of the built-in dataset. Alice now knows to roll back to v2.0.
 
 ## Step 4: Roll back
 
@@ -172,6 +203,13 @@ Versions are never changed. To roll back, Alice makes a new version that is a co
 
 ```bash
 nebi project version create ml-pipeline --from v2.0 -m "Back to v2.0" --tag v2.1 --install
+```
+
+```text title="Output"
+Created version 49593dd of project "ml-pipeline", a copy of version 8b379fe
+Installing version 49593dd of project "ml-pipeline" in ~/nebi-projects/ml-pipeline
+✔ The default environment has been installed.
+Installed version 49593dd of project "ml-pipeline"
 ```
 
 This writes the `v2.0` `pixi.toml` and `pixi.lock` to the project directory and installs them. To verify that the task works again, Alice runs it:
@@ -209,7 +247,7 @@ Here's the full flow at a glance:
 | Record updates        | `nebi project version create -m "Add pandas" --tag v2.0`, `v3.0`, `v4.0` |
 | Share them            | `nebi push`                                              |
 | View version history  | `nebi project version list`                              |
-| Compare versions      | `nebi project version show <version> --manifest`         |
+| Compare versions      | `nebi project version compare v2.0 v3.0 --requested`     |
 | Roll back             | `nebi project version create --from v2.0 -m "Back to v2.0" --install` |
 | Get the working version | `nebi pull`, then `nebi project install --version latest` |
 

@@ -15,7 +15,8 @@ It has four executables: **nebi**, **nebi-server**, **nebi-web**, and **nebi-des
 - **Same projects as the app**: the CLI, `nebi-web` and the desktop app share one data directory, and with it the projects, registries and server connection. While the app runs, a command sends its work to the app
 - **Versions**: record a project's `pixi.toml` and `pixi.lock` as versions, tag them, install one, and make an older one the latest again
 - **Publish/import - OCI registries**: publish a version's `pixi.toml` and `pixi.lock` to OCI registries, and import them as a project on another machine
-- **Push/pull - Nebi server**: push a project's versions to a Nebi server, and pull or import them on a different machine
+- **Push/pull - Nebi server**: push a project's versions to a Nebi server, pull or import them on a different machine, and give users and groups a role on a server project
+- **Compare**: `nebi project version compare` shows what changed between two versions, in `pixi.toml` and in `pixi.lock`
 
 ## Desktop application
 
@@ -32,9 +33,9 @@ Bundles are packed into an OCI Image Manifest with custom media types for `pixi.
 
 ## Nebi Server
 
-`nebi-server` is the team deployment of Nebi: the server clients push project versions to and pull them from. It is being reworked, and currently serves its HTTP API only, with no web UI.
+`nebi-server` is the team deployment of Nebi: the server clients push project versions to and pull them from. It serves its HTTP API under `/api/v1` and its web UI at every other path.
 
-- **Authentication**: standard OIDC. Users sign in with your identity provider (for example Keycloak) and Nebi only validates the access tokens it issues; authentication can also be turned off entirely for trusted networks
+- **Authentication**: standard OIDC. Users sign in with your identity provider (for example Keycloak) and Nebi only validates the access tokens it issues. For development and testing only, `auth.type: dummy` believes any token that names a user
 - **Roles**: each project has owners, and users and groups can be given Owner, Can edit or Can view on it; admins, from identity-provider groups, can do everything on every project
 - **API**: a REST API under `/api/v1`, described by the OpenAPI spec at `/api/v1/openapi.yaml`
 - **Central database**: SQLite (default) or PostgreSQL. The server stores files and compares IDs: it solves, installs and runs nothing, runs no background jobs and never sees a registry credential
@@ -43,4 +44,4 @@ Learn more: [Nebi server setup](/server-setup/).
 
 ## Local web app
 
-`nebi-web` serves the bundled React frontend for a single-user local workflow. It listens on `127.0.0.1` only and prints a one-time sign-in URL; every API request needs the session token that URL carries. Only one `nebi-web` or desktop app runs for a data directory at a time: a second one prints the running app's URL and exits.
+`nebi-web` serves the bundled React frontend for a single-user local workflow. It listens on `127.0.0.1` only and prints a one-time sign-in URL; every API request needs the session token that URL carries. Only one `nebi-web` or desktop app runs for a data directory at a time: a second one prints the running app's URL and exits. `--port` serves it on another port than `8460`, and `--base-path` with `--allowed-origin` serve it behind the authenticated reverse proxy of another web application, such as JupyterLab: `nebi-web --help` says how.

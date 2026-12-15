@@ -2,7 +2,7 @@
 title: "What is Nebi?"
 ---
 
-Nebi is a multi-user environment management tool. Think of it as git for environments: you can push, pull, diff, and roll back, with access control built in.
+Nebi is a multi-user environment management tool. Think of it as git for environments: you can push, pull, compare, and roll back, with access control built in.
 
 ## The Problem
 
@@ -89,6 +89,9 @@ nebi project create geo-ml -d "First version" --from-file ./pixi.toml --tag v1.0
 nebi project version create geo-ml -m "Add rasterio" --tag v2.0
 nebi project version list geo-ml
 
+# What changed between the two?
+nebi project version compare geo-ml v1.0 v2.0
+
 # Something broke? Make v1.0 the latest again and install it.
 nebi project version create geo-ml --from v1.0 -m "Back to v1.0" --install
 ```
@@ -107,7 +110,7 @@ nebi import quay.io/nebari/my-project:v1.0.0 --name my-project --install
 
 ### Control who can modify production dependencies
 
-Role-based access control and OIDC authentication let you enforce who can push, pull, or modify shared environments. Every change is tracked, so you always know who modified what and when.
+OIDC authentication and three roles on each server project, Owner, Can edit and Can view, given to users or groups, decide who can push, pull, or share an environment. The server records who pushed each version, and when.
 
 ### One list of projects, in the CLI and the app
 
@@ -127,7 +130,7 @@ pixi shell
 | Lockfiles with exact versions | Yes | No | Yes | Yes |
 | Fast dependency resolution | Yes | No | Yes | Yes |
 | PyPI + conda-forge in one tool | No | Limited | Yes | Yes |
-| Environment versioning and diffing | No | No | No | Yes |
+| Environment versioning and comparison | No | No | No | Yes |
 | Team sharing via registries | No | No | No | Yes |
 | Role-based access control | No | No | No | Yes |
 

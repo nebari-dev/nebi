@@ -234,6 +234,16 @@ jobs:
             exit 1
           fi
 
+      # The CLI reference page is generated from the nebi commands' help
+      # texts (https://github.com/nebari-dev/nebi/issues/743, assumption 23).
+      - name: Check the CLI reference is up to date
+        run: |
+          make docs-cli
+          if ! git diff --exit-code docs/src/content/docs/cli-reference.md; then
+            echo "::error::docs/src/content/docs/cli-reference.md is stale. Run: make docs-cli"
+            exit 1
+          fi
+
       - name: golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:

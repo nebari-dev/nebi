@@ -25,14 +25,16 @@ const buttonVariants = cva(
         link: 'text-foreground',
       },
       size: {
-        xs: "h-6 gap-1 rounded-md px-2 text-xs [&_svg:not([class*='size-'])]:size-3.5",
-        sm: "h-7 gap-1.5 rounded-md px-2.5 text-xs [&_svg:not([class*='size-'])]:size-3.5",
+        // Icon sizes as the prototype draws them: 12 px in xs, 14 px in
+        // icon-xs, 18 px in lg and icon-lg, and the base 16 px elsewhere.
+        xs: "h-6 gap-1 rounded-md px-2 text-xs [&_svg:not([class*='size-'])]:size-3",
+        sm: 'h-7 gap-1.5 rounded-md px-2.5 text-xs',
         default: 'h-8 px-3 text-sm',
-        lg: 'h-9 px-4 text-sm',
+        lg: "h-9 px-4 text-sm [&_svg:not([class*='size-'])]:size-[18px]",
         'icon-xs': "size-6 [&_svg:not([class*='size-'])]:size-3.5",
-        'icon-sm': "size-7 [&_svg:not([class*='size-'])]:size-3.5",
+        'icon-sm': 'size-7',
         icon: 'size-8 text-sm',
-        'icon-lg': 'size-9 text-sm',
+        'icon-lg': "size-9 text-sm [&_svg:not([class*='size-'])]:size-[18px]",
       },
     },
     defaultVariants: {

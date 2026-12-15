@@ -9,13 +9,21 @@
 // differ), x43-delete-version-not-installed--selected (tooltip "Pushes
 // this version and the one before it").
 //
-// Until part 8 fills it, it shows disabled where the prototype shows it:
-// on a version that is not pushed, and on any version of a project with no
-// server link (the first push). Not on a version the server has, nor on
-// one that is on the server only.
+// It shows on a version that is not pushed, on any version of a project
+// with no server link (the first push), and on a version the server has
+// while a tag change waits to be pushed. Not on a version on the server
+// only. A click checks the push first (POST /projects/{id}/push/check)
+// and opens the dialog it needs, or pushes; while its push runs it reads
+// "Pushing…". Disabled, with the reason, when the server is unavailable
+// or the server project is gone or no longer shared.
 import { Button } from '@nebi/ui/components/ui/button';
 import { SquareArrowUp } from 'lucide-react';
-import { isUnpushed } from '../../model';
+import { isUnpushed, useSyncActions } from '@/features/sync/hooks';
+import { useSyncState } from '@/features/sync/store';
+import { linkProblem } from '@/features/sync/words';
+import { useServerActions } from '@/hooks/useServerActions';
+import { useProjectSync } from '@/hooks/useSync';
+import { WithTooltip } from '../../ui';
 import { useSlotProject, useSlotVersion } from '../data';
 
 export function PushAction({
@@ -25,14 +33,63 @@ export function PushAction({
   projectId: string;
   versionId: string;
 }) {
-  const { linked } = useSlotProject(projectId);
-  const { version } = useSlotVersion(projectId, versionId);
-  if (!version) return null;
-  if (linked && !isUnpushed(version)) return null;
+  const { linked, project } = useSlotProject(projectId);
+  const { version, versions } = useSlotVersion(projectId, versionId);
+  const sync = useProjectSync(projectId, linked).data;
+  const server = useServerActions();
+  const actions = useSyncActions(projectId);
+  const step = useSyncState((s) => s.steps[projectId]);
+  if (!version || version.sync_state === 'server_only') return null;
+
+  const unpushed = isUnpushed(version);
+  // A tag changed here on a version the server has (or removed) waits for
+  // a push, of any version the server has: the push takes every one.
+  const onServer = new Set(
+    versions.filter((v) => v.sync_state === 'on_server').map((v) => v.id),
+  );
+  const tagChanges = (sync?.tags ?? []).some(
+    (t) =>
+      (t.state === 'changed_here' || t.state === 'conflict') &&
+      (!t.version_id || onServer.has(t.version_id)),
+  );
+  if (linked && !unpushed && !tagChanges) return null;
+
+  const pushingThis =
+    actions.checking || (step?.kind === 'push' && step.versionId === versionId);
+  const reason = !server.available
+    ? server.reason
+    : linked
+      ? linkProblem(sync?.state ?? project?.sync_state)
+      : undefined;
+  const busy = !!step && !pushingThis;
+  // The tooltip says what goes when more than this version does.
+  const goes = unpushed
+    ? versions.filter(isUnpushed).length -
+      versions.filter(isUnpushed).findIndex((v) => v.id === versionId)
+    : 0;
+  const tip =
+    reason ??
+    (!linked
+      ? undefined
+      : !unpushed
+        ? 'Pushes your tag changes'
+        : goes > 1
+          ? `Pushes this version and the ${goes - 1 === 1 ? 'one' : goes - 1} before it`
+          : undefined);
+
   return (
-    <Button variant="secondary" size="sm" disabled>
-      <SquareArrowUp aria-hidden="true" />
-      Push to server
-    </Button>
+    <WithTooltip disabled={!!reason} tip={tip}>
+      <Button
+        variant="secondary"
+        size="sm"
+        disabled={!!reason || busy}
+        loading={pushingThis}
+        loadingText="Pushing…"
+        onClick={() => void actions.requestPush(versionId)}
+      >
+        <SquareArrowUp aria-hidden="true" />
+        Push to server
+      </Button>
+    </WithTooltip>
   );
 }

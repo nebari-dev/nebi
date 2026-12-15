@@ -84,7 +84,7 @@ describe('the project page', () => {
     expect(screen.getByRole('button', { name: 'Share' })).toBeDisabled();
   });
 
-  it('shows Pull and Unlink disabled, and the sync markers, on a linked project', async () => {
+  it('shows Pull (disabled with no server connection), Unlink and the sync markers on a linked project', async () => {
     renderApp('/projects/p-1', [
       http.get(api('/projects/p-1/sync'), () =>
         HttpResponse.json({ link: { id: 'l-1' }, state: 'ahead', tags: [] }),
@@ -111,7 +111,7 @@ describe('the project page', () => {
     expect(screen.getByRole('button', { name: 'Pull' })).toBeDisabled();
     expect(
       screen.getByRole('button', { name: 'Unlink from server' }),
-    ).toBeDisabled();
+    ).toBeEnabled();
     const rows = within(rail()).getAllByRole('link');
     expect(rows[0]).toHaveTextContent('Not pushed');
     expect(rows[1]).not.toHaveTextContent('Not pushed');

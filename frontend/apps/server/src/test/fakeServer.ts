@@ -37,7 +37,7 @@ function claims(token: string): Record<string, unknown> | null {
   }
 }
 
-export interface FakeServerOptions {
+interface FakeServerOptions {
   /** The base path the API is served under. */
   basePath?: string;
   /** dummy, or oidc with the fake provider. */
@@ -58,7 +58,7 @@ export interface FakeShare {
 }
 
 /** A project of the fake server, as a test describes it. */
-export interface FakeProjectInput {
+interface FakeProjectInput {
   name: string;
   shares: FakeShare[];
   /** The latest version's description; left out for none. */

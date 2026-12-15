@@ -8,10 +8,9 @@ import type {
 } from '@/api/registries';
 import { registriesApi } from '@/api/registries';
 
-export const registryKeys = {
+const registryKeys = {
   all: ['registries'] as const,
   list: () => [...registryKeys.all, 'list'] as const,
-  detail: (id: string) => [...registryKeys.all, 'detail', id] as const,
   repositories: (id: string) =>
     [...registryKeys.all, 'repositories', id] as const,
   tags: (id: string, repository: string) =>
@@ -25,14 +24,6 @@ export function useRegistries() {
   return useQuery({
     queryKey: registryKeys.list(),
     queryFn: ({ signal }) => registriesApi.list(signal),
-  });
-}
-
-/** GET /registries/{id}. */
-export function useRegistry(id: string) {
-  return useQuery({
-    queryKey: registryKeys.detail(id),
-    queryFn: ({ signal }) => registriesApi.get(id, signal),
   });
 }
 

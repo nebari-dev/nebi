@@ -33,7 +33,7 @@ export function openApp(fake: FakeServer, path: string) {
 }
 
 /** The page's path and query, as the address bar shows them. */
-export function address(): string {
+function address(): string {
   return `${window.location.pathname}${window.location.search}`;
 }
 

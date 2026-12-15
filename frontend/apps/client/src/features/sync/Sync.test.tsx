@@ -14,11 +14,11 @@ import {
   v3,
 } from '@/pages/project-detail/testing';
 import { api, connection, refusal, renderApp } from '@/test/render';
-import { resetSyncState } from './store';
+import { useSyncState } from './store';
 
 beforeEach(() => {
   resetPageState();
-  resetSyncState();
+  useSyncState.setState({ dialogs: {}, steps: {} });
 });
 
 const toolbar = () => screen.getByRole('toolbar', { name: 'Version actions' });

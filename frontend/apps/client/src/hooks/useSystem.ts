@@ -1,14 +1,13 @@
-// The serving process: capabilities, version and the desktop window's
+// The serving process: its capabilities and the desktop window's
 // dialogs. The pattern is described in useProjects.ts.
 
 import { useMutation, useQuery } from '@tanstack/react-query';
 import type { CapabilitiesResponse, SaveFileRequest } from '@/api/system';
 import { systemApi } from '@/api/system';
 
-export const systemKeys = {
+const systemKeys = {
   all: ['system'] as const,
   capabilities: () => [...systemKeys.all, 'capabilities'] as const,
-  version: () => [...systemKeys.all, 'version'] as const,
 };
 
 /** GET /capabilities: read once, it does not change while the process runs. */
@@ -16,15 +15,6 @@ export function useCapabilities() {
   return useQuery({
     queryKey: systemKeys.capabilities(),
     queryFn: ({ signal }) => systemApi.capabilities(signal),
-    staleTime: Number.POSITIVE_INFINITY,
-  });
-}
-
-/** GET /version: read once. */
-export function useVersionInfo() {
-  return useQuery({
-    queryKey: systemKeys.version(),
-    queryFn: ({ signal }) => systemApi.version(signal),
     staleTime: Number.POSITIVE_INFINITY,
   });
 }
@@ -53,9 +43,4 @@ export function useSaveFile() {
   return useMutation({
     mutationFn: (body: SaveFileRequest) => systemApi.saveFile(body),
   });
-}
-
-/** POST /desktop/show-window. */
-export function useShowWindow() {
-  return useMutation({ mutationFn: () => systemApi.showWindow() });
 }

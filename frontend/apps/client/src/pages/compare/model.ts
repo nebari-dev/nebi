@@ -21,7 +21,7 @@ import {
 export type RequestedComparison = Schemas['api.RequestedComparison'];
 export type PlatformChanges = Schemas['api.PlatformChanges'];
 export type ResolvedPackage = Schemas['api.ResolvedPackage'];
-export type RequestedPackage = Schemas['api.RequestedPackage'];
+type RequestedPackage = Schemas['api.RequestedPackage'];
 export type LockProblem = Schemas['api.LockProblem'];
 export type { VersionComparison };
 
@@ -259,7 +259,7 @@ export function onlyAddedUnknown(pc: PlatformChanges): boolean {
 }
 
 /** A change in bytes with its sign: "+1.2 MB", "−512 B". */
-export function signedBytes(n: number): string {
+function signedBytes(n: number): string {
   return n < 0 ? `−${formatBytes(-n)}` : `+${formatBytes(n)}`;
 }
 

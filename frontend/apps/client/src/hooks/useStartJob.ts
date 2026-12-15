@@ -6,7 +6,9 @@
 // src/lib/jobs.ts JOB_INVALIDATIONS for its type are invalidated. The
 // watching is done by <JobToasts> in the frame, so it survives navigation.
 //
-//   const install = useInstall(project.id);   // built on useStartJob
+//   const install = useStartJob((body: InstallRequest) =>
+//     projectsApi.install(project.id, body),
+//   );
 //   install.mutate({ version_id }, { onSuccess: ({ job }) => … });
 //
 // A screen that has better words for the toast passes messages.

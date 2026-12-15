@@ -28,7 +28,7 @@ frontend/
 │   │   └── src/
 │   │       ├── api/          # One module per resource of the client API, http.ts, errors.ts,
 │   │       │                 # types.ts and schema.gen.ts (generated: never edit)
-│   │       ├── hooks/        # One file per resource: query keys, reads, writes;
+│   │       ├── hooks/        # One file per resource: query keys and shared reads;
 │   │       │                 # useStartJob, useJobLog, useServerActions, useUnsavedChangesGuard
 │   │       ├── lib/          # errors (the error map), polling, jobs, preferences, basePath, queryClient
 │   │       ├── store/        # watchedJobs, listState, session (Zustand)

@@ -84,11 +84,7 @@ function candidatesOf(error: unknown): Candidate[] {
 }
 
 /** The dialog's content, inside a <Dialog> whose trigger opens it. */
-export function ImportFromRegistryDialogContent({
-  onDone,
-}: {
-  onDone: () => void;
-}) {
+function ImportFromRegistryDialogContent({ onDone }: { onDone: () => void }) {
   return (
     <DialogContent className="max-w-[520px]">
       <DialogHeader>

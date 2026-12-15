@@ -6,12 +6,12 @@ import { create } from 'zustand';
 
 export type SortDirection = 'asc' | 'desc';
 
-export interface ProjectsListState {
+interface ProjectsListState {
   search: string;
   sort: { column: string; direction: SortDirection } | null;
 }
 
-export interface JobsListState {
+interface JobsListState {
   search: string;
   status: string[];
   type: string[];

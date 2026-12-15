@@ -4,7 +4,7 @@
 import type { Role } from '@nebi/ui/lib/roles';
 
 /** What a share is given to. */
-export type SubjectKind = 'user' | 'group';
+type SubjectKind = 'user' | 'group';
 
 /** A user or a group, as a share names it. */
 export interface ShareSubject {

@@ -1,5 +1,5 @@
-// SLOT of part 8 of https://github.com/nebari-dev/nebi/issues/740 (sync).
-// "Push to server" in the version toolbar, after "Create new version":
+// The slot of the project page for pushing to the server: "Push to
+// server" in the version toolbar, after "Create new version":
 // the push of a version and the ones before it, the first push and its
 // name dialog, a push of tag changes alone (a dashed tag on a version the
 // server has), and the refused push that opens the tag dialog. Prototype:

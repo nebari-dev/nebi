@@ -46,7 +46,7 @@ function onAnyField(error: unknown): boolean {
 }
 
 /** The dialog's content, inside a <Dialog> whose trigger opens it. */
-export function AddRegistryDialogContent({ onDone }: { onDone: () => void }) {
+function AddRegistryDialogContent({ onDone }: { onDone: () => void }) {
   return (
     <DialogContent>
       <DialogHeader>

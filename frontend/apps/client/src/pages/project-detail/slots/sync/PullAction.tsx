@@ -1,5 +1,5 @@
-// SLOT of part 8 of https://github.com/nebari-dev/nebi/issues/740 (sync).
-// The project header's "Pull", first of the header actions (answer 10 of
+// The slot of the project page for pulling from the server: the project
+// header's "Pull", first of the header actions (answer 10 of
 // https://github.com/nebari-dev/nebi/issues/739). Prototype:
 // screens/c11-project-details-installed-selected, x18-project-pull--*, and
 // disabled with its tooltip in c52-versions-split-banner.

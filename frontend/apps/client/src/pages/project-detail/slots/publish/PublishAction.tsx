@@ -1,5 +1,5 @@
-// SLOT of part 6 of https://github.com/nebari-dev/nebi/issues/740
-// (registries and publishing). "Publish" in the version toolbar, after
+// The slot of the project page for publishing to a registry, filled by
+// features/publish: "Publish" in the version toolbar, after
 // "Compare" and before the delete button: it opens the publish dialog.
 // Nothing on a version that is on the server only (a publish needs the
 // version here). Prototype: screens/c11-project-details-installed-selected,

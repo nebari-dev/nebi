@@ -1,11 +1,10 @@
-// Versions and tags of a project. The pattern is described in useProjects.ts.
+// Versions of a project. The pattern is described in useProjects.ts.
+// Creating and deleting versions and changing tags are in the hooks.ts of
+// src/pages/version-new and src/pages/project-detail.
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { CreateVersionRequest, SetTagRequest } from '@/api/versions';
+import { useQuery } from '@tanstack/react-query';
 import { versionsApi } from '@/api/versions';
 import { pollEvery } from '@/lib/polling';
-import { projectKeys } from './useProjects';
-import { useStartJob } from './useStartJob';
 
 export const versionKeys = {
   all: ['versions'] as const,
@@ -25,8 +24,6 @@ export const versionKeys = {
     [...versionKeys.project(projectId), 'spec', version] as const,
   file: (projectId: string, version: string, name: 'pixi.toml' | 'pixi.lock') =>
     [...versionKeys.project(projectId), 'file', version, name] as const,
-  tag: (projectId: string, tag: string) =>
-    [...versionKeys.project(projectId), 'tag', tag] as const,
 };
 
 /** GET /projects/{id}/versions. */
@@ -81,72 +78,5 @@ export function useVersionFile(
         ? versionsApi.pixiToml(projectId, version, signal)
         : versionsApi.pixiLock(projectId, version, signal),
     enabled,
-  });
-}
-
-/** GET /projects/{id}/tags/{tag}. */
-export function useTag(projectId: string, tag: string) {
-  return useQuery({
-    queryKey: versionKeys.tag(projectId, tag),
-    queryFn: ({ signal }) => versionsApi.getTag(projectId, tag, signal),
-  });
-}
-
-function useInvalidateProject(projectId: string) {
-  const queryClient = useQueryClient();
-  return () =>
-    Promise.all([
-      queryClient.invalidateQueries({
-        queryKey: versionKeys.project(projectId),
-      }),
-      queryClient.invalidateQueries({ queryKey: projectKeys.all }),
-    ]);
-}
-
-/**
- * POST /projects/{id}/versions. A version made at once (201) has no job;
- * one that needs a lock (202) is watched like any job.
- */
-export function useCreateVersion(projectId: string) {
-  const invalidate = useInvalidateProject(projectId);
-  return useStartJob(async (body: CreateVersionRequest) => {
-    const created = await versionsApi.create(projectId, body);
-    if (!created.job) await invalidate();
-    return created;
-  });
-}
-
-/** DELETE /projects/{id}/versions/{version}. */
-export function useDeleteVersion(projectId: string) {
-  const invalidate = useInvalidateProject(projectId);
-  return useMutation({
-    mutationFn: ({
-      version,
-      forgetPublications,
-    }: {
-      version: string;
-      forgetPublications?: boolean;
-    }) => versionsApi.remove(projectId, version, forgetPublications),
-    onSuccess: invalidate,
-  });
-}
-
-/** PUT /projects/{id}/tags/{tag}. */
-export function useSetTag(projectId: string) {
-  const invalidate = useInvalidateProject(projectId);
-  return useMutation({
-    mutationFn: ({ tag, ...body }: SetTagRequest & { tag: string }) =>
-      versionsApi.setTag(projectId, tag, body),
-    onSuccess: invalidate,
-  });
-}
-
-/** DELETE /projects/{id}/tags/{tag}. */
-export function useDeleteTag(projectId: string) {
-  const invalidate = useInvalidateProject(projectId);
-  return useMutation({
-    mutationFn: ({ tag, versionId }: { tag: string; versionId?: string }) =>
-      versionsApi.deleteTag(projectId, tag, versionId),
-    onSuccess: invalidate,
   });
 }

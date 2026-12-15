@@ -1,9 +1,4 @@
-import {
-  compareSizes,
-  formatBytes,
-  formatTotal,
-  totalBytes,
-} from '@nebi/ui/lib/format-bytes';
+import { compareSizes, formatBytes } from '@nebi/ui/lib/format-bytes';
 import { describe, expect, it } from 'vitest';
 
 describe('formatBytes', () => {
@@ -27,41 +22,6 @@ describe('formatBytes', () => {
     expect(formatBytes(null)).toBeNull();
     expect(formatBytes(undefined)).toBeNull();
     expect(formatBytes(Number.NaN)).toBeNull();
-  });
-});
-
-describe('totalBytes and formatTotal', () => {
-  it('gives the total as it is when every size is known', () => {
-    const total = totalBytes([100_000_000, 112_000_000]);
-    expect(total).toEqual({
-      bytes: 212_000_000,
-      unknown: 0,
-      count: 2,
-      lowerBound: false,
-    });
-    expect(formatTotal(total)).toBe('212\u00a0MB');
-  });
-
-  it('gives a lower bound when some sizes are unknown, never counting them as zero', () => {
-    const total = totalBytes([212_000_000, null, undefined, 0]);
-    expect(total).toEqual({
-      bytes: 212_000_000,
-      unknown: 2,
-      count: 4,
-      lowerBound: true,
-    });
-    expect(formatTotal(total)).toBe('At least 212\u00a0MB');
-  });
-
-  it('gives no number when no size is known', () => {
-    const total = totalBytes([null, undefined]);
-    expect(total).toEqual({
-      bytes: null,
-      unknown: 2,
-      count: 2,
-      lowerBound: false,
-    });
-    expect(formatTotal(total)).toBeNull();
   });
 });
 

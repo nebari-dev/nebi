@@ -6,7 +6,7 @@ import { versionIdName } from '@nebi/ui/lib/version-name';
 import type { Project, Subject, VersionRef } from '@/api/projects';
 
 export type SortKey = 'name' | 'latest';
-export type SortDirection = 'asc' | 'desc';
+type SortDirection = 'asc' | 'desc';
 export interface SortState {
   key: SortKey;
   dir: SortDirection;
@@ -25,7 +25,7 @@ export function versionLabel(version: VersionRef): string {
 }
 
 /** The query as it is matched: spaces around it are ignored. */
-export function normalizeQuery(query: string): string {
+function normalizeQuery(query: string): string {
   return query.trim().toLowerCase();
 }
 

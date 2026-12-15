@@ -33,7 +33,7 @@ interface PendingCode {
   redirectUri: string;
 }
 
-export interface FakeProviderOptions {
+interface FakeProviderOptions {
   /** Whether discovery advertises an end-session endpoint. */
   endSession?: boolean;
   /** Whether the provider issues refresh tokens. */

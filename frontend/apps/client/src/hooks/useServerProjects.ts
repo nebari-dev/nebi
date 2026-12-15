@@ -12,7 +12,6 @@ import { pollEvery } from '@/lib/polling';
 export const serverProjectKeys = {
   all: ['server-projects'] as const,
   list: (search = '') => [...serverProjectKeys.all, 'list', search] as const,
-  detail: (id: string) => [...serverProjectKeys.all, 'detail', id] as const,
 };
 
 /** GET /server/projects, searched; keeps the last list while typing. */
@@ -23,14 +22,6 @@ export function useServerProjects(search = '', enabled = true) {
     refetchInterval: pollEvery('server'),
     placeholderData: keepPreviousData,
     enabled,
-  });
-}
-
-/** GET /server/projects/{id}. */
-export function useServerProject(id: string) {
-  return useQuery({
-    queryKey: serverProjectKeys.detail(id),
-    queryFn: ({ signal }) => serverProjectsApi.get(id, signal),
   });
 }
 

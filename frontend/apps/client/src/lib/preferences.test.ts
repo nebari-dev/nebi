@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { resetStorage, tokenWrites, writes } from '@/test/storage';
-import { markTourSeen, resetTours, tourSeen } from './preferences';
+import { markTourSeen, tourSeen } from './preferences';
 
 describe('preferences', () => {
   it('keeps the tours seen in localStorage, and nothing token-shaped', () => {
@@ -11,8 +11,6 @@ describe('preferences', () => {
     expect(tourSeen('server')).toBe(false);
     expect(writes.map((w) => w.area)).toEqual(['localStorage', 'localStorage']);
     expect(tokenWrites()).toEqual([]);
-    resetTours();
-    expect(tourSeen('projects')).toBe(false);
   });
 
   it('keeps a tour seen for the page’s life when storage is off', () => {
@@ -25,8 +23,6 @@ describe('preferences', () => {
     expect(tourSeen('project')).toBe(false);
     markTourSeen('project');
     expect(tourSeen('project')).toBe(true);
-    resetTours();
-    expect(tourSeen('project')).toBe(false);
   });
 });
 

@@ -43,7 +43,7 @@ export type SyncDialog =
   | { kind: 'link' };
 
 /** A job this window started for a project's sync, and what comes after it. */
-export type SyncStep =
+type SyncStep =
   | {
       kind: 'push';
       jobId: string;
@@ -104,8 +104,3 @@ export const useSyncState = create<SyncState>((set) => ({
         : without(s.steps, projectId),
     })),
 }));
-
-/** Clears what the store remembers, for the tests. */
-export function resetSyncState() {
-  useSyncState.setState({ dialogs: {}, steps: {} });
-}

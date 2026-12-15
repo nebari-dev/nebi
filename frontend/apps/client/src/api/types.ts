@@ -35,18 +35,12 @@ export type ResponseOf<P extends ApiPath, M extends Method, S extends number> =
     ? R
     : never;
 
-/** The path parameters of an operation, such as { id: string }. */
-export type PathParamsOf<P extends ApiPath, M extends Method> =
-  Operation<P, M> extends { parameters: { path: infer T } } ? T : never;
-
 // The resources' types, under the names the app uses.
 export type Job = Schemas['api.Job'];
-export type JobStatus = NonNullable<Job['status']>;
 export type JobType = NonNullable<Job['type']>;
+export type JobStatus = NonNullable<Job['status']>;
 export type ProjectSummary = Schemas['api.ProjectSummary'];
 export type ProjectDetail = Schemas['api.ProjectDetail'];
 export type Version = Schemas['api.Version'];
 export type VersionBrief = Schemas['api.VersionBrief'];
-export type ServerStatus = Schemas['api.ServerStatus'];
 export type ServerConnection = Schemas['api.ServerConnection'];
-export type Capabilities = Schemas['api.CapabilitiesResponse'];

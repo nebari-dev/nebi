@@ -1,9 +1,9 @@
 // The server connection. The pattern is described in useProjects.ts.
+// Connecting and following a sign-in are in src/pages/server/hooks.ts.
 // Whether server actions are available, and why not, is
 // useServerActions.ts, built on useServerStatus.
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ConnectServerRequest } from '@/api/server';
 import { serverApi } from '@/api/server';
 import { pollEvery } from '@/lib/polling';
 
@@ -25,19 +25,6 @@ export function useServerStatus() {
   });
 }
 
-/** GET /server/sign-ins/{id}, polled until it is no longer pending. */
-export function useSignIn(id: string | undefined) {
-  return useQuery({
-    queryKey: serverKeys.signIn(id ?? ''),
-    queryFn: ({ signal }) => serverApi.signIn(id as string, false, signal),
-    enabled: !!id,
-    refetchInterval: (query) =>
-      query.state.data?.status === 'pending' || !query.state.data
-        ? pollEvery('jobRunning')
-        : false,
-  });
-}
-
 function useInvalidateEverything() {
   const queryClient = useQueryClient();
   // A connection change changes every project's sync state and links.
@@ -47,15 +34,6 @@ function useInvalidateEverything() {
 /** POST /server/probe. */
 export function useProbeServer() {
   return useMutation({ mutationFn: (url: string) => serverApi.probe(url) });
-}
-
-/** POST /server/connect, with a token or a dummy user name. */
-export function useConnectServer() {
-  const onSuccess = useInvalidateEverything();
-  return useMutation({
-    mutationFn: (body: ConnectServerRequest) => serverApi.connect(body),
-    onSuccess,
-  });
 }
 
 /** POST /server/verify. */

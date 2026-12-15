@@ -1,5 +1,5 @@
-// SLOT of part 9 of https://github.com/nebari-dev/nebi/issues/740
-// (compare). "Compare" in the version toolbar, after "Push to server":
+// The slot of the project page for comparing versions: "Compare" in the
+// version toolbar, after "Push to server". It
 // opens /projects/:id/compare from this version, which is then the base,
 // compared to the installed version or the server's latest. Prototype:
 // screens/c11-project-details-installed-selected, x25-compare-from-toolbar-v5

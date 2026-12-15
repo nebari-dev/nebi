@@ -9,7 +9,6 @@ const backendPort = process.env.NEBI_SERVER_PORT || '8460';
 
 export default defineConfig({
   plugins: [react()],
-  envDir: '../..',
   publicDir: '../../public',
   resolve: { alias: { '@': path.resolve(__dirname, './src') } },
   build: { outDir: '../../dist/server', emptyOutDir: true },

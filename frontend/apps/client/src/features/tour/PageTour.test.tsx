@@ -1,6 +1,6 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { TOUR_SEEN_KEY, tourSeen } from '@/lib/preferences';
+import { tourSeen } from '@/lib/preferences';
 import {
   projectHandlers,
   resetPageState,
@@ -48,7 +48,8 @@ describe('the tour prompt', () => {
         screen.queryByRole('dialog', { name: 'New to Nebi projects?' }),
       ).toBeNull(),
     );
-    expect(window.localStorage.getItem(TOUR_SEEN_KEY)).toBe('project');
+    // The key and format the e2e suites set by hand (e2e-client/fixtures.ts).
+    expect(window.localStorage.getItem('nebi:tourSeen')).toBe('project');
 
     // Seen: the next visit has no prompt.
     view.unmount();

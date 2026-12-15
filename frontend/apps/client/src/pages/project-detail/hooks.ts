@@ -255,9 +255,6 @@ export function useSaveArchive(projectId: string) {
   });
 }
 
-/** The job of a started call, for code that waits for it. */
-export type StartedJob = { job?: Job | null } | null | undefined;
-
 /**
  * The last failed install of a project (state install_failed), and the
  * version it was for: the job's version_id, which an install job carries

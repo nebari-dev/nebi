@@ -75,7 +75,7 @@ const withPublications = (job: Job): QueryKey[] => [
  * What a finished job of each type makes stale. The job lists are stale
  * after every job and are not repeated here.
  */
-export const JOB_INVALIDATIONS: Record<JobType, (job: Job) => QueryKey[]> = {
+const JOB_INVALIDATIONS: Record<JobType, (job: Job) => QueryKey[]> = {
   create: projectAndVersions,
   create_version: projectAndVersions,
   install: projectAndVersions,

@@ -15,7 +15,7 @@ import { Fragment, type ReactNode, useState } from 'react';
  * (it has written nothing yet), streaming (it is still writing), or ended
  * (the log is all there is).
  */
-export type LogProgress = 'waiting' | 'streaming' | 'ended';
+type LogProgress = 'waiting' | 'streaming' | 'ended';
 
 interface LogViewerProps {
   /** The log as read so far. */

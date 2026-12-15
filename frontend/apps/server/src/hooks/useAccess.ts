@@ -26,7 +26,7 @@ import {
 import type { Project, Subject } from '@/api/projects';
 import { dropProject, projectKeys } from './useProjects';
 
-export const accessKeys = {
+const accessKeys = {
   /** Who has access to a project, and the caller's role on it. */
   project: (projectId: string) => ['projects', projectId, 'access'] as const,
   /** The users and the groups whose name holds the search. */
@@ -34,9 +34,9 @@ export const accessKeys = {
 };
 
 /** How long the search waits after the last key before it asks the server. */
-export const SEARCH_DEBOUNCE_MS = 250;
+const SEARCH_DEBOUNCE_MS = 250;
 /** How many users, and how many groups, a search shows. */
-export const SEARCH_LIMIT = 10;
+const SEARCH_LIMIT = 10;
 
 /** Who has access to the project, read while the dialog is open. */
 export function useAccess(projectId: string, enabled = true) {

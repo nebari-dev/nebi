@@ -12,7 +12,7 @@ export function versions(n: number): string {
 }
 
 /** "1 version is still only on this machine.", or that all is in sync. */
-export function stillHere(n: number): string {
+function stillHere(n: number): string {
   if (n === 0) return 'This machine and the server are in sync.';
   return `${n === 1 ? '1 version is' : `${n} versions are`} still only on this machine.`;
 }

@@ -1,5 +1,5 @@
-// SLOT of part 8 of https://github.com/nebari-dev/nebi/issues/740 (sync:
-// link details). The project header's "Unlink from server", after Pull.
+// The slot of the project page for the server link: the project header's
+// "Unlink from server", after Pull.
 // Prototype: screens/c40-project-page-unlink-from-server and
 // c41-unlink-confirm--dialog / --confirmed.
 //

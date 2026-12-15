@@ -15,7 +15,7 @@ export interface NamedVersion {
 }
 
 /** How many characters of a version's ID name it. */
-export const SHORT_ID_LENGTH = 7;
+const SHORT_ID_LENGTH = 7;
 
 /**
  * The short form of a version's ID: its first 7 characters. On a version's

@@ -12,11 +12,11 @@ import { THEME_STORAGE_KEY } from '@nebi/ui/lib/theme';
 export const THEME_KEY = THEME_STORAGE_KEY;
 
 /** The tours seen, as a comma-separated list of tour IDs. */
-export const TOUR_SEEN_KEY = 'nebi:tourSeen';
+const TOUR_SEEN_KEY = 'nebi:tourSeen';
 
 // When storage is off (private browsing, blocked storage) a preference
 // lasts until the page closes.
-const memory = new Map<string, string | null>();
+const memory = new Map<string, string>();
 
 function read(key: string): string | null {
   try {
@@ -26,10 +26,9 @@ function read(key: string): string | null {
   }
 }
 
-function write(key: string, value: string | null): void {
+function write(key: string, value: string): void {
   try {
-    if (value === null) window.localStorage.removeItem(key);
-    else window.localStorage.setItem(key, value);
+    window.localStorage.setItem(key, value);
     memory.delete(key);
   } catch {
     memory.set(key, value);
@@ -51,9 +50,4 @@ export function markTourSeen(tour: string): void {
   if (seen.has(tour)) return;
   seen.add(tour);
   write(TOUR_SEEN_KEY, [...seen].sort().join(','));
-}
-
-/** Forgets every tour seen: each prompt opens again on its page. */
-export function resetTours(): void {
-  write(TOUR_SEEN_KEY, null);
 }

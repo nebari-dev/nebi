@@ -5,7 +5,7 @@ import type { CompareQuery } from '@/api/compare';
 import { compareApi } from '@/api/compare';
 import { versionKeys } from './useVersions';
 
-export const compareKeys = {
+const compareKeys = {
   compare: (projectId: string, query: CompareQuery) =>
     [...versionKeys.project(projectId), 'compare', query] as const,
 };

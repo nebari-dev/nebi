@@ -71,7 +71,7 @@ function nameOf(version: Pick<Version, 'id' | 'description'>): string {
   });
 }
 
-export function publishMessages(
+function publishMessages(
   version: Pick<Version, 'id' | 'description'>,
   hosts: string,
 ): JobMessages {
@@ -85,7 +85,7 @@ export function publishMessages(
   };
 }
 
-export function unpublishMessages(
+function unpublishMessages(
   version: Pick<Version, 'id' | 'description'>,
   host: string,
 ): JobMessages {
@@ -112,7 +112,7 @@ export class PublishStepError extends Error {
 }
 
 /** Resolves when the watched job's query reports it ended. */
-export function whenJobEnds(queryClient: QueryClient, id: string) {
+function whenJobEnds(queryClient: QueryClient, id: string) {
   return new Promise<Job>((resolve) => {
     const ended = () => {
       const job = queryClient.getQueryData<Job>(jobKeys.detail(id));

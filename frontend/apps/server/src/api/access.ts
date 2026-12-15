@@ -2,13 +2,10 @@ import { request } from './http';
 import type { components, operations } from './schema.gen';
 
 export type AccessList = components['schemas']['AccessList'];
-export type Share = components['schemas']['Share'];
 export type SubjectKind = components['schemas']['SubjectKind'];
 export type AccessWriteResult = components['schemas']['AccessWriteResult'];
 export type UserList = components['schemas']['UserList'];
 export type GroupList = components['schemas']['GroupList'];
-export type SubjectNotFoundDetails =
-  components['schemas']['SubjectNotFoundDetails'];
 type SearchQuery = NonNullable<
   operations['searchUsers']['parameters']['query']
 >;

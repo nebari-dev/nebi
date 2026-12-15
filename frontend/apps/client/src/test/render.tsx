@@ -10,8 +10,8 @@ import type { ReactNode } from 'react';
 import { createMemoryRouter } from 'react-router-dom';
 import App from '@/App';
 import type { Schemas } from '@/api/types';
-import { markAllToursSeen } from '@/features/tour/tours';
-import { THEME_KEY } from '@/lib/preferences';
+import { TOURS } from '@/features/tour/tours';
+import { markTourSeen, THEME_KEY } from '@/lib/preferences';
 import { routes } from '@/routes';
 import { server } from './msw';
 
@@ -63,7 +63,7 @@ export function renderApp(
   handlers: RequestHandler[] = [],
   options: { tours?: boolean } = {},
 ) {
-  if (!options.tours) markAllToursSeen();
+  if (!options.tours) for (const tour of TOURS) markTourSeen(tour.id);
   server.use(...handlers, ...defaultHandlers);
   const router = createMemoryRouter(routes, { initialEntries: [path] });
   const queryClient = testQueryClient();

@@ -1,5 +1,5 @@
-// Part 7 of https://github.com/nebari-dev/nebi/issues/742 (Manage access
-// from the client): the project header's "Share", after Pull and Unlink
+// The slot of the project page for managing access on the server: the
+// project header's "Share", after Pull and Unlink
 // from server, before Delete project. Prototype:
 // screens/x19-project-share-from-project-page (opens the share dialog of
 // c46 to c49), and disabled with the tooltip "Push this project to the

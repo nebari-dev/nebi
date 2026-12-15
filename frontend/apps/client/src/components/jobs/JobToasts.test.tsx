@@ -7,8 +7,9 @@ import {
 } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vitest';
+import { projectsApi } from '@/api/projects';
 import type { Job } from '@/api/types';
-import { useInstall } from '@/hooks/useProjects';
+import { useStartJob } from '@/hooks/useStartJob';
 import { type JobMessages, useWatchedJobs } from '@/store/watchedJobs';
 import { server } from '@/test/msw';
 import { api, refusal, renderApp, withQueryClient } from '@/test/render';
@@ -36,10 +37,11 @@ describe('useStartJob', () => {
         HttpResponse.json({ job: running('job-0', 'alpha') }, { status: 202 }),
       ),
     );
-    const { result } = renderHook(() => useInstall('p-1'), {
-      wrapper: withQueryClient(),
-    });
-    await act(() => result.current.mutateAsync({}));
+    const { result } = renderHook(
+      () => useStartJob(() => projectsApi.install('p-1')),
+      { wrapper: withQueryClient() },
+    );
+    await act(() => result.current.mutateAsync());
     expect(Object.keys(useWatchedJobs.getState().jobs)).toEqual(['job-0']);
   });
 });

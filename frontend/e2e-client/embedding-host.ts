@@ -38,7 +38,7 @@ const exe = process.platform === 'win32' ? '.exe' : '';
 export const BASE_PATH = '/nebi';
 export const EMBED_WEB_PORT = Number(process.env.NEBI_E2E_EMBED_WEB_PORT || 18485);
 export const EMBED_HOST_PORT = Number(process.env.NEBI_E2E_EMBED_HOST_PORT || 18486);
-export const EMBED_OTHER_PORT = Number(process.env.NEBI_E2E_EMBED_OTHER_PORT || 18487);
+const EMBED_OTHER_PORT = Number(process.env.NEBI_E2E_EMBED_OTHER_PORT || 18487);
 
 /** The origin of the host page and its proxy: allowed. */
 export const HOST_ORIGIN = `http://localhost:${EMBED_HOST_PORT}`;
@@ -50,7 +50,7 @@ export const OTHER_ORIGIN = `http://127.0.0.1:${EMBED_OTHER_PORT}`;
 export const WEB_ORIGIN = `http://127.0.0.1:${EMBED_WEB_PORT}`;
 
 /** One request the proxy forwarded. */
-export interface Forwarded {
+interface Forwarded {
   method: string;
   path: string;
   origin?: string;

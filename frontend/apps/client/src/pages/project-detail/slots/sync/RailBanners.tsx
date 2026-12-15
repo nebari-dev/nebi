@@ -1,5 +1,5 @@
-// SLOT of part 8 of https://github.com/nebari-dev/nebi/issues/740 (sync).
-// The banners of the versions rail, between the "Versions" heading and
+// The slot of the project page for the sync banners: the banners of the
+// versions rail, between the "Versions" heading and
 // "Search versions": "New versions on the server" with Choose
 // (screens/c52-versions-split-banner, x21-project-churn-model,
 // c51-sync-pricing-model-diverged-many--page), "Tags differ from the

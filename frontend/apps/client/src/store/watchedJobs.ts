@@ -7,7 +7,7 @@ import type { Job } from '@/api/types';
  * in memory only, so after a reload the window watches nothing and running
  * jobs are found on the Jobs page.
  */
-export interface WatchedJob {
+interface WatchedJob {
   /** The job as the call that started it answered. */
   job: Job;
   /** Words a screen gives for the toast; the defaults are in src/lib/jobs.ts. */

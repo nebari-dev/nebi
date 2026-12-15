@@ -16,7 +16,7 @@ import SignIn from '@/pages/SignIn';
 import { ProjectListStateProvider } from '@/state/projectListState';
 
 /** The routes. Every page but the sign-in screen and its callback needs a caller. */
-export function AppRoutes() {
+function AppRoutes() {
   return (
     <Routes>
       <Route path="/login" element={<SignIn />} />

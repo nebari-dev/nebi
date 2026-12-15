@@ -5,7 +5,7 @@
 // DummyToken in internal/server/api makes it.
 
 /** The longest username the server takes, in bytes (core.MaxSubjectBytes). */
-export const MAX_USERNAME_BYTES = 255;
+const MAX_USERNAME_BYTES = 255;
 
 function base64url(text: string): string {
   const bytes = new TextEncoder().encode(text);

@@ -1,8 +1,8 @@
 /**
  * Byte sizes as the prototype writes them ("980 MB", "1.2 GB"), and the
  * rule of https://github.com/nebari-dev/nebi/issues/736 for a size that is
- * not known: unknown is not zero, and a total over sizes some of which are
- * unknown is a lower bound.
+ * not known: unknown is not zero (and a total over sizes some of which are
+ * unknown is a lower bound, which the screen that adds them up says).
  */
 
 /** A size in bytes, or null or undefined when it is not known. */
@@ -11,7 +11,7 @@ export type MaybeBytes = number | null | undefined;
 const UNITS = ['B', 'kB', 'MB', 'GB', 'TB', 'PB'] as const;
 
 /** Whether a size is known: a finite number of bytes, 0 included. */
-export function isKnownSize(bytes: MaybeBytes): bytes is number {
+function isKnownSize(bytes: MaybeBytes): bytes is number {
   return typeof bytes === 'number' && Number.isFinite(bytes) && bytes >= 0;
 }
 
@@ -39,48 +39,6 @@ export function formatBytes(bytes: MaybeBytes): string | null {
     return `1${SPACE}${UNITS[unit + 1]}`;
   }
   return `${rounded}${SPACE}${UNITS[unit]}`;
-}
-
-/** A total of sizes, some of which may be unknown. */
-export interface SizeTotal {
-  /** The sum of the known sizes; null when none is known. */
-  bytes: number | null;
-  /** How many of the sizes are unknown. */
-  unknown: number;
-  /** How many sizes there are. */
-  count: number;
-  /** Whether bytes is a lower bound: at least one size is unknown. */
-  lowerBound: boolean;
-}
-
-/** Sums sizes, never counting an unknown one as zero. */
-export function totalBytes(sizes: readonly MaybeBytes[]): SizeTotal {
-  let sum = 0;
-  let known = 0;
-  for (const size of sizes) {
-    if (isKnownSize(size)) {
-      sum += size;
-      known++;
-    }
-  }
-  const unknown = sizes.length - known;
-  return {
-    bytes: known > 0 ? sum : null,
-    unknown,
-    count: sizes.length,
-    lowerBound: known > 0 && unknown > 0,
-  };
-}
-
-/**
- * A total as words: "212 MB" when every size is known, "At least 212 MB"
- * when some are not, and null when none is (the caller says the size is
- * not recorded).
- */
-export function formatTotal(total: SizeTotal): string | null {
-  const text = formatBytes(total.bytes);
-  if (text === null) return null;
-  return total.lowerBound ? `At least ${text}` : text;
 }
 
 /**

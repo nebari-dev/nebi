@@ -31,9 +31,9 @@ import { syncKeys } from '@/hooks/useSync';
 import { errorText } from '@/lib/errors';
 
 /** How long the search waits after the last key before it asks the server. */
-export const SEARCH_DEBOUNCE_MS = 250;
+const SEARCH_DEBOUNCE_MS = 250;
 /** How many users, and how many groups, a search shows. */
-export const SEARCH_LIMIT = 10;
+const SEARCH_LIMIT = 10;
 
 const ROLES: readonly string[] = ['owner', 'edit', 'view'];
 

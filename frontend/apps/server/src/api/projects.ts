@@ -12,7 +12,7 @@ export type ListProjectsQuery = NonNullable<
 >;
 
 /** The largest page GET /projects gives (its `limit` maximum). */
-export const MAX_PAGE_SIZE = 500;
+const MAX_PAGE_SIZE = 500;
 
 export const projectsApi = {
   /** One page of the projects the caller can view. */

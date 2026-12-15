@@ -5,10 +5,8 @@
 // element with its data-tour attribute; a step whose element is not on the
 // page when the tour starts is left out, and the count says so ("1 of 4").
 
-import { markTourSeen } from '@/lib/preferences';
-
 /** Where a step's card sits against its element. */
-export type TourPlacement = 'right' | 'bottom' | 'bottom-end';
+type TourPlacement = 'right' | 'bottom' | 'bottom-end';
 
 export interface TourStep {
   id: string;
@@ -114,9 +112,4 @@ export function anchorOf(step: TourStep): HTMLElement | null {
     if (element) return element;
   }
   return null;
-}
-
-/** Marks every tour seen, so no prompt opens (for tests of other screens). */
-export function markAllToursSeen(): void {
-  for (const tour of TOURS) markTourSeen(tour.id);
 }

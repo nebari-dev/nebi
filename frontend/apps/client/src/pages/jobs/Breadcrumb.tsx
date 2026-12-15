@@ -1,5 +1,5 @@
 // The breadcrumb over a job's title, "Jobs › Install “…” (c73e19a)", with
-// the prototype's breadcrumb classes. Kept here until @nebi/ui has one.
+// the prototype's breadcrumb classes.
 import { ChevronRight } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';

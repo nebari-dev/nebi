@@ -3,7 +3,7 @@
 import { ApiError } from '@/api/errors';
 import { fieldError } from '@/lib/errors';
 
-export const REGISTRY_NAME_TAKEN = 'A registry with that name already exists.';
+const REGISTRY_NAME_TAKEN = 'A registry with that name already exists.';
 
 /** fieldError, with name_taken said of a registry. */
 export function registryFieldError(

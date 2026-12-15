@@ -27,9 +27,9 @@ import type { Session } from './session';
 export const PENDING_SIGNIN_PREFIX = 'nebi.oidc.';
 
 /** The path the identity provider redirects to after a sign-in. */
-export const CALLBACK_PATH = '/auth/callback';
+const CALLBACK_PATH = '/auth/callback';
 /** The path it redirects to after a sign-out: the sign-in screen. */
-export const SIGNED_OUT_PATH = '/login';
+const SIGNED_OUT_PATH = '/login';
 
 /** The state the page round-trips through the provider. */
 interface SignInState {
@@ -154,7 +154,7 @@ function toSession(response: SigninResponse): Session {
 }
 
 /** Removes every sign-in in progress from sessionStorage. */
-export function clearPendingSignIns(): void {
+function clearPendingSignIns(): void {
   const keys: string[] = [];
   for (let i = 0; i < window.sessionStorage.length; i++) {
     const key = window.sessionStorage.key(i);

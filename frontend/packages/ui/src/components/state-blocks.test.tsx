@@ -1,5 +1,4 @@
 import { Banner } from '@nebi/ui/components/banner';
-import { RoleBadge } from '@nebi/ui/components/sharing/RoleBadge';
 import {
   EmptyState,
   ErrorState,
@@ -86,22 +85,12 @@ describe('Banner', () => {
   });
 });
 
-describe('RoleBadge', () => {
+describe('ROLE_LABELS', () => {
   it('says Owner, Can edit and Can view', () => {
     expect(ROLE_LABELS).toEqual({
       owner: 'Owner',
       edit: 'Can edit',
       view: 'Can view',
     });
-    render(
-      <>
-        <RoleBadge role="owner" />
-        <RoleBadge role="edit" />
-        <RoleBadge role="view" />
-      </>,
-    );
-    expect(screen.getByText('Owner')).toBeInTheDocument();
-    expect(screen.getByText('Can edit')).toBeInTheDocument();
-    expect(screen.getByText('Can view')).toBeInTheDocument();
   });
 });

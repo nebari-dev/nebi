@@ -13,12 +13,7 @@ import type { ReactNode } from 'react';
  * failed job. info: the install progress strip. success and default for
  * the rest.
  */
-export type BannerVariant =
-  | 'default'
-  | 'info'
-  | 'success'
-  | 'warning'
-  | 'destructive';
+type BannerVariant = 'default' | 'info' | 'success' | 'warning' | 'destructive';
 
 interface BannerProps {
   variant?: BannerVariant;

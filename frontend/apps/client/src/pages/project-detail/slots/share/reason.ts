@@ -1,5 +1,4 @@
-// Why the project header's "Share" is disabled (part 7 of
-// https://github.com/nebari-dev/nebi/issues/742). Pure; its cases are
+// Why the project header's "Share" is disabled. Pure; its cases are
 // tested through the page in features/access/ManageAccessDialog.test.tsx.
 import type { ProjectDetail } from '@/api/types';
 import type { ServerActions } from '@/hooks/useServerActions';

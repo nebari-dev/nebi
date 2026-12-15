@@ -17,7 +17,7 @@ import { versionKeys } from '@/hooks/useVersions';
 import { isActiveStatus, pollFasterWhile } from '@/lib/polling';
 
 /** How many jobs a page of GET /jobs asks for. */
-export const JOBS_PAGE_SIZE = 50;
+const JOBS_PAGE_SIZE = 50;
 
 export type JobPagesQuery = Omit<JobListQuery, 'cursor' | 'limit'>;
 

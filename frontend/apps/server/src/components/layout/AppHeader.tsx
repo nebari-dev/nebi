@@ -13,7 +13,7 @@ import { ExternalLink, Server } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link, useHref, useLocation, useNavigate } from 'react-router-dom';
 
-export const DOCS_URL = 'https://github.com/nebari-dev/nebi';
+const DOCS_URL = 'https://github.com/nebari-dev/nebi';
 
 const navLinkClassName = 'h-full rounded-none';
 

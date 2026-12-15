@@ -98,7 +98,7 @@ export function refusalMessage(
  * Whether a `not_found` is about a user or a group the server no longer has
  * (its details are a SubjectNotFoundDetails), not about the project.
  */
-export function isSubjectNotFound(error: unknown): boolean {
+function isSubjectNotFound(error: unknown): boolean {
   return (
     isApiError(error) &&
     error.code === 'not_found' &&
@@ -120,7 +120,7 @@ export function isProjectGone(error: unknown): boolean {
 }
 
 /** Refusals of the access writes: PUT and DELETE /projects/{id}/access/... */
-export const ACCESS_MESSAGES: RefusalMessages = {
+const ACCESS_MESSAGES: RefusalMessages = {
   last_owner:
     'A project needs at least one owner. Give Owner to someone else first.',
   forbidden: 'Only owners and server admins can change who has access.',

@@ -9,14 +9,14 @@ import { type APIRequestContext, expect } from '@playwright/test';
 
 type Role = 'owner' | 'edit' | 'view';
 
-export interface SeedShare {
+interface SeedShare {
   kind: 'user' | 'group';
   /** A username or a group name. */
   name: string;
   role: Role;
 }
 
-export interface SeedProject {
+interface SeedProject {
   /** Follows the project name rule: lowercase letters, digits, `.`, `_`, `-`. */
   name: string;
   /** The first owner, who pushes the first version. */
@@ -29,7 +29,7 @@ export interface SeedProject {
 }
 
 /** The unsigned token of a dummy server, as api.DummyToken makes it. */
-export function dummyToken(user: string, groups: string[] = []): string {
+function dummyToken(user: string, groups: string[] = []): string {
   const part = (value: object) =>
     Buffer.from(JSON.stringify(value)).toString('base64url');
   const claims = groups.length > 0 ? { user, groups } : { user };

@@ -1,10 +1,11 @@
+import { createToastManager, Toaster } from '@nebi/ui/components/ui/toast';
 import { type QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from '@/auth/AuthProvider';
 import { RequireCaller } from '@/auth/RequireCaller';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { AppFrame } from '@/components/layout/AppFrame';
-import { Toaster } from '@/components/ui/toast';
 import { basePath } from '@/lib/basePath';
 import { queryClient as defaultQueryClient } from '@/lib/queryClient';
 import { HOME } from '@/lib/returnTo';
@@ -36,12 +37,14 @@ export default function App({
 }: {
   queryClient?: QueryClient;
 }) {
+  // The page's toasts: one manager per app, so a test's app starts with none.
+  const [toasts] = useState(() => createToastManager());
   return (
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
         <BrowserRouter basename={basePath() || '/'}>
           <AuthProvider>
-            <Toaster>
+            <Toaster toastManager={toasts}>
               <ProjectListStateProvider>
                 <AppRoutes />
               </ProjectListStateProvider>

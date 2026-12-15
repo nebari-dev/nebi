@@ -191,6 +191,49 @@ export class Seeder {
     return found.id;
   }
 
+  /** The ID of the group, which a token has to have listed. */
+  async groupId(name: string): Promise<string> {
+    return this.subjectId(`${name}-member`, {
+      kind: 'group',
+      name,
+      role: 'view',
+    });
+  }
+
+  /** The project's shares as the user reads them: "kind:name=role", in order. */
+  async accessAs(user: string, id: string, groups: string[] = []) {
+    const answer = await this.request.get(`${this.api}/projects/${id}/access`, {
+      headers: this.headers(user, groups),
+    });
+    expect(answer.status(), await answer.text()).toBe(200);
+    const list = await answer.json();
+    return list.shares.map(
+      (s: { subject: { kind: string; name: string }; role: string }) =>
+        `${s.subject.kind}:${s.subject.name}=${s.role}`,
+    ) as string[];
+  }
+
+  /**
+   * PUT, or DELETE when role is null, /projects/{id}/access/{kind}/{subject}
+   * as the user; returns the answer's status and code.
+   */
+  async setAccessAs(
+    user: string,
+    groups: string[],
+    id: string,
+    kind: 'user' | 'group',
+    subjectId: string,
+    role: Role | null,
+  ) {
+    const url = `${this.api}/projects/${id}/access/${kind}/${subjectId}`;
+    const headers = this.headers(user, groups);
+    const answer = role
+      ? await this.request.put(url, { headers, data: { role } })
+      : await this.request.delete(url, { headers });
+    const body = answer.status() === 204 ? null : await answer.json();
+    return { status: answer.status(), code: body?.error?.code as string };
+  }
+
   /** DELETE /projects/{id} as the user; returns the answer's status and code. */
   async deleteAs(user: string, id: string, groups: string[] = []) {
     const answer = await this.request.delete(`${this.api}/projects/${id}`, {

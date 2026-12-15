@@ -94,6 +94,54 @@ export function refusalMessage(
   return 'Something went wrong on the server. Try again.';
 }
 
+/**
+ * Whether a `not_found` is about a user or a group the server no longer has
+ * (its details are a SubjectNotFoundDetails), not about the project.
+ */
+export function isSubjectNotFound(error: unknown): boolean {
+  return (
+    isApiError(error) &&
+    error.code === 'not_found' &&
+    typeof error.details.subject_id === 'string'
+  );
+}
+
+/**
+ * Whether the refusal means the project is gone for the caller: deleted
+ * (`not_found` for the project) or no longer shared with them (`forbidden`
+ * on a read).
+ */
+export function isProjectGone(error: unknown): boolean {
+  return (
+    isApiError(error) &&
+    ((error.code === 'not_found' && !isSubjectNotFound(error)) ||
+      error.code === 'forbidden')
+  );
+}
+
+/** Refusals of the access writes: PUT and DELETE /projects/{id}/access/... */
+export const ACCESS_MESSAGES: RefusalMessages = {
+  last_owner:
+    'A project needs at least one owner. Give Owner to someone else first.',
+  forbidden: 'Only owners and server admins can change who has access.',
+  not_found: 'This project is no longer on the server.',
+  invalid_parameter: 'The server didn’t accept this change. Try again.',
+  invalid_body: 'The server didn’t accept this change. Try again.',
+};
+
+/** Refusals of GET /users and GET /groups. */
+export const SEARCH_MESSAGES: RefusalMessages = {
+  invalid_parameter: 'The server didn’t accept this search.',
+};
+
+/** A refusal of an access write, about the subject the write named. */
+export function accessRefusal(error: unknown, subjectName: string): string {
+  if (isSubjectNotFound(error)) {
+    return `${subjectName} is no longer on this server.`;
+  }
+  return refusalMessage(error, ACCESS_MESSAGES);
+}
+
 /** Refusals of DELETE /projects/{id}. */
 export const DELETE_PROJECT_MESSAGES: RefusalMessages = {
   forbidden:

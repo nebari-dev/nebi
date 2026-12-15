@@ -1,6 +1,10 @@
 import { Menu as MenuPrimitive } from '@base-ui/react/menu';
 import { Button } from '@nebi/ui/components/ui/button';
 import {
+  ButtonGroup,
+  ButtonGroupSeparator,
+} from '@nebi/ui/components/ui/button-group';
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -8,10 +12,6 @@ import {
 } from '@nebi/ui/components/ui/dropdown-menu';
 import { Ellipsis, Trash2, Users } from 'lucide-react';
 import type { Project } from '@/api/projects';
-import {
-  ButtonGroup,
-  ButtonGroupSeparator,
-} from '@/components/ui/button-group';
 
 interface ProjectActionsProps {
   project: Project;

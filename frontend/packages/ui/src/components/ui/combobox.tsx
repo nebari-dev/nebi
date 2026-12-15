@@ -1,33 +1,90 @@
 import { Combobox as ComboboxPrimitive } from '@base-ui/react/combobox';
 import { CheckIcon, ChevronsUpDownIcon, XIcon } from 'lucide-react';
-import { createContext, useContext } from 'react';
+import { type ComponentProps, createContext, useContext } from 'react';
 import { badgeVariants } from '@nebi/ui/components/ui/badge';
 import { cn } from '@nebi/ui/lib/utils';
 
+type ComboboxContentProps = ComboboxPrimitive.Popup.Props &
+  Pick<
+    ComboboxPrimitive.Positioner.Props,
+    'align' | 'alignOffset' | 'side' | 'sideOffset'
+  >;
+
+interface ComboboxFieldProps {
+  /**
+   * Shows an `×` control that resets the selection once the field has a value.
+   * It replaces the trailing chevron rather than sitting beside it.
+   * @default false
+   */
+  clearable?: boolean;
+}
+
+interface ComboboxInputProps
+  extends ComboboxPrimitive.Input.Props,
+    ComboboxFieldProps {
+  /**
+   * Class name for the outer field box. Inside `ComboboxChips` the input is a
+   * bare text control and this prop is ignored.
+   */
+  fieldClassName?: string;
+}
+
+interface ComboboxChipsProps
+  extends ComboboxPrimitive.Chips.Props,
+    ComboboxFieldProps {
+  /** Class name for the outer field box that wraps the chips and controls. */
+  fieldClassName?: string;
+}
+
 /**
- * Combobox: a text input with a list of options (Base UI `Combobox`). With
- * `multiple`, the chosen values show as chips inside the field
- * (`ComboboxChips`, `ComboboxValue`, `ComboboxChip`), as the platform and
- * tag pickers of the create form have them.
+ * Combobox groups the input, popup, and option items: an autocomplete text
+ * field paired with a filterable list. Value, open state, typeahead filtering
+ * (`items` + Base UI's collator-based filter, overridable via `filter`),
+ * multi-select, and Field integration come from Base UI.
  */
 const Combobox = ComboboxPrimitive.Root;
 
-/** The chosen values, for rendering chips: `{(values) => …}`. */
-const ComboboxValue = ComboboxPrimitive.Value;
+/**
+ * Matches items against the typed query using `Intl.Collator`. Pass the result
+ * to `filter` on `Combobox` to customise how typeahead filtering matches.
+ */
+const useComboboxFilter = ComboboxPrimitive.useFilter;
 
-/** Whether the input sits inside a `ComboboxChips` field. */
-const InChipsContext = createContext(false);
+/** Set by `ComboboxChips` so a nested `ComboboxInput` renders without its own field box. */
+const ComboboxChipsContext = createContext(false);
 
-const fieldClassName =
+/**
+ * The 32px field box shared by single and multi mode. State comes from Base
+ * UI's `InputGroup` (`data-popup-open`, `data-disabled`) and from the native
+ * input it wraps (`:focus-visible`, `:disabled`, `aria-invalid`).
+ */
+const comboboxFieldClassName =
   'group/combobox relative flex min-h-8 w-full items-center gap-2 rounded-md border border-input bg-background px-3 py-1.5 text-foreground text-sm shadow-xs outline-none motion-safe:transition-[color,background-color,border-color,box-shadow] motion-safe:duration-(--duration-fast) motion-safe:ease-(--ease-standard) hover:border-border-strong has-focus-visible:border-ring has-focus-visible:ring-2 has-focus-visible:ring-ring has-focus-visible:hover:border-ring data-popup-open:border-ring data-popup-open:ring-2 data-popup-open:ring-ring data-popup-open:hover:border-ring data-disabled:cursor-not-allowed data-disabled:border-border data-disabled:bg-muted data-disabled:text-muted-foreground-strong has-disabled:cursor-not-allowed has-disabled:border-border has-disabled:bg-muted has-disabled:text-muted-foreground-strong has-aria-invalid:border-destructive-foreground has-aria-invalid:ring-2 has-aria-invalid:ring-destructive-foreground has-aria-invalid:hover:border-destructive-foreground has-aria-invalid:has-focus-visible:border-destructive-foreground has-aria-invalid:has-focus-visible:ring-destructive-foreground has-aria-invalid:data-popup-open:border-destructive-foreground has-aria-invalid:data-popup-open:ring-destructive-foreground';
 
-const inputClassName =
+const comboboxInputClassName =
   'min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:text-muted-foreground-strong disabled:placeholder:text-muted-foreground-strong';
 
-const iconButtonClassName =
+const comboboxControlClassName =
   "flex size-[18px] shrink-0 cursor-pointer items-center justify-center rounded-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed group-data-disabled/combobox:text-muted-foreground-strong group-has-disabled/combobox:text-muted-foreground-strong [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-[18px]";
 
-/** The button at the end of the field that opens the list. */
+/** Visual cue inside `ComboboxTrigger` that the field opens a list. */
+function ComboboxIcon({ className, ...props }: ComboboxPrimitive.Icon.Props) {
+  return (
+    <ComboboxPrimitive.Icon
+      data-slot="combobox-icon"
+      className={cn('flex items-center justify-center', className)}
+      {...props}
+    >
+      <ChevronsUpDownIcon />
+    </ComboboxPrimitive.Icon>
+  );
+}
+
+/**
+ * Button that opens the popup. Renders the `chevrons-up-down` icon by default;
+ * pass children to replace it. Kept out of the tab order; the input already
+ * opens the list on click, typing, or arrow keys.
+ */
 function ComboboxTrigger({
   className,
   children,
@@ -38,22 +95,18 @@ function ComboboxTrigger({
       data-slot="combobox-trigger"
       aria-label="Open options"
       tabIndex={-1}
-      className={cn(iconButtonClassName, className)}
+      className={cn(comboboxControlClassName, className)}
       {...props}
     >
-      {children ?? (
-        <ComboboxPrimitive.Icon
-          data-slot="combobox-icon"
-          className="flex items-center justify-center"
-        >
-          <ChevronsUpDownIcon />
-        </ComboboxPrimitive.Icon>
-      )}
+      {children ?? <ComboboxIcon />}
     </ComboboxPrimitive.Trigger>
   );
 }
 
-/** The button that clears the chosen value. */
+/**
+ * Clears the selection. Base UI only mounts it while there is something to
+ * clear, so the empty field shows the chevron alone.
+ */
 function ComboboxClear({
   className,
   children,
@@ -63,7 +116,7 @@ function ComboboxClear({
     <ComboboxPrimitive.Clear
       data-slot="combobox-clear"
       aria-label="Clear selection"
-      className={cn(iconButtonClassName, className)}
+      className={cn(comboboxControlClassName, className)}
       {...props}
     >
       {children ?? <XIcon />}
@@ -71,7 +124,12 @@ function ComboboxClear({
   );
 }
 
-function ComboboxFieldActions({ clearable = false }: { clearable?: boolean }) {
+/**
+ * Trailing controls of the field box. With `clearable`, the chevron hides once
+ * a value is set (`data-placeholder` drops off the trigger) and `ComboboxClear`
+ * mounts in its place.
+ */
+function ComboboxFieldControls({ clearable = false }: ComboboxFieldProps) {
   return (
     <>
       {clearable && <ComboboxClear />}
@@ -82,29 +140,73 @@ function ComboboxFieldActions({ clearable = false }: { clearable?: boolean }) {
   );
 }
 
-type ComboboxFieldProps = {
-  clearable?: boolean;
-  /** Classes of the bordered field around the input. */
-  fieldClassName?: string;
-};
+/**
+ * Typeahead text control. Standalone (single mode) it renders the full field
+ * box (border, ring, chevron, optional clear) around the input; inside
+ * `ComboboxChips` it renders only the input so it sits after the chips.
+ *
+ * Dropped inside a `Field`, the input is named by `FieldLabel` and marked
+ * `aria-invalid` when the field is invalid; standalone, set `aria-invalid`
+ * on it directly.
+ */
+function ComboboxInput({
+  className,
+  clearable,
+  fieldClassName,
+  ...props
+}: ComboboxInputProps) {
+  const insideChips = useContext(ComboboxChipsContext);
+
+  const input = (
+    <ComboboxPrimitive.Input
+      data-slot="combobox-input"
+      className={cn(comboboxInputClassName, className)}
+      {...props}
+    />
+  );
+
+  if (insideChips) {
+    return input;
+  }
+
+  return (
+    <ComboboxPrimitive.InputGroup
+      data-slot="combobox-field"
+      className={cn(comboboxFieldClassName, fieldClassName)}
+    >
+      {input}
+      <ComboboxFieldControls clearable={clearable} />
+    </ComboboxPrimitive.InputGroup>
+  );
+}
+
+/** Displays the selected value. Renders no element of its own. */
+const ComboboxValue = ComboboxPrimitive.Value;
 
 /**
- * The field of a multiple combobox: the chips, then the input, then the
- * trigger. Put `ComboboxValue` (rendering `ComboboxChip`s) and
- * `ComboboxInput` inside.
+ * Maps a render function over a `ComboboxGroup`'s filtered `items`. Use it
+ * inside groups rendered from a `ComboboxList` render function when `items`
+ * on `Combobox` is an array of `{ value, items }` groups.
+ */
+const ComboboxCollection = ComboboxPrimitive.Collection;
+
+/**
+ * Multi-select field box. Render the selected values as `ComboboxChip`s via
+ * `ComboboxValue`, followed by a `ComboboxInput` that stays typeable to the
+ * right of the chips.
  */
 function ComboboxChips({
   className,
   clearable,
-  fieldClassName: outerClassName,
+  fieldClassName,
   children,
   ...props
-}: ComboboxPrimitive.Chips.Props & ComboboxFieldProps) {
+}: ComboboxChipsProps) {
   return (
-    <InChipsContext.Provider value={true}>
+    <ComboboxChipsContext.Provider value={true}>
       <ComboboxPrimitive.InputGroup
         data-slot="combobox-field"
-        className={cn(fieldClassName, 'flex-wrap', outerClassName)}
+        className={cn(comboboxFieldClassName, 'flex-wrap', fieldClassName)}
       >
         <ComboboxPrimitive.Chips
           data-slot="combobox-chips"
@@ -116,22 +218,29 @@ function ComboboxChips({
         >
           {children}
         </ComboboxPrimitive.Chips>
-        <ComboboxFieldActions clearable={clearable} />
+        <ComboboxFieldControls clearable={clearable} />
       </ComboboxPrimitive.InputGroup>
-    </InChipsContext.Provider>
+    </ComboboxChipsContext.Provider>
   );
 }
 
 /**
- * One chosen value, as an outline badge with a remove button. Pass
- * `removable={false}` for a value that cannot be taken out.
+ * A selected value inside `ComboboxChips`, styled like the `outline` `Badge`.
+ * Renders its own `ComboboxChipRemove` after the label; Backspace on a
+ * keyboard-highlighted chip removes it too.
  */
 function ComboboxChip({
   className,
   children,
   removable = true,
   ...props
-}: ComboboxPrimitive.Chip.Props & { removable?: boolean }) {
+}: ComboboxPrimitive.Chip.Props & {
+  /**
+   * Pass `false` for a value that cannot be taken out: the chip has no `×`.
+   * @default true
+   */
+  removable?: boolean;
+}) {
   return (
     <ComboboxPrimitive.Chip
       data-slot="combobox-chip"
@@ -155,6 +264,7 @@ function ComboboxChip({
   );
 }
 
+/** The `×` control that removes its parent chip from the selection. */
 function ComboboxChipRemove({
   className,
   children,
@@ -176,36 +286,10 @@ function ComboboxChipRemove({
 }
 
 /**
- * The text input. Inside `ComboboxChips` it is bare; on its own it gets the
- * bordered field and the trigger.
+ * Portaled popup anchored to the field width. Place a `ComboboxEmpty` and a
+ * `ComboboxList` inside. Enter/exit mirror `Select`: fade + 4px rise on the
+ * `--duration-base` / `--ease-emphasized` tokens, gated behind `motion-safe`.
  */
-function ComboboxInput({
-  className,
-  clearable,
-  fieldClassName: outerClassName,
-  ...props
-}: ComboboxPrimitive.Input.Props & ComboboxFieldProps) {
-  const inChips = useContext(InChipsContext);
-  const input = (
-    <ComboboxPrimitive.Input
-      data-slot="combobox-input"
-      className={cn(inputClassName, className)}
-      {...props}
-    />
-  );
-  if (inChips) return input;
-  return (
-    <ComboboxPrimitive.InputGroup
-      data-slot="combobox-field"
-      className={cn(fieldClassName, outerClassName)}
-    >
-      {input}
-      <ComboboxFieldActions clearable={clearable} />
-    </ComboboxPrimitive.InputGroup>
-  );
-}
-
-/** The popup with the list, positioned under the field. */
 function ComboboxContent({
   className,
   children,
@@ -214,11 +298,7 @@ function ComboboxContent({
   align = 'center',
   alignOffset = 0,
   ...props
-}: ComboboxPrimitive.Popup.Props &
-  Pick<
-    ComboboxPrimitive.Positioner.Props,
-    'side' | 'sideOffset' | 'align' | 'alignOffset'
-  >) {
+}: ComboboxContentProps) {
   return (
     <ComboboxPrimitive.Portal>
       <ComboboxPrimitive.Positioner
@@ -243,7 +323,115 @@ function ComboboxContent({
   );
 }
 
-/** What the list says when nothing matches. */
+/**
+ * The option list. Accepts either `ComboboxItem` children or a render function
+ * `(item) => <ComboboxItem />` that Base UI maps over the filtered `items`.
+ */
+function ComboboxList({ className, ...props }: ComboboxPrimitive.List.Props) {
+  return (
+    <ComboboxPrimitive.List
+      data-slot="combobox-list"
+      className={cn('scroll-py-1 outline-none', className)}
+      {...props}
+    />
+  );
+}
+
+/**
+ * Selectable option row (28px). Highlight uses `bg-muted`; a trailing check
+ * marks the selected value. Disabled items are announced, stay reachable by
+ * keyboard, and cannot be selected; they never get the highlight treatment
+ * from either pointer or keyboard.
+ */
+function ComboboxItem({
+  className,
+  children,
+  ...props
+}: ComboboxPrimitive.Item.Props) {
+  return (
+    <ComboboxPrimitive.Item
+      data-slot="combobox-item"
+      className={cn(
+        "relative flex w-full cursor-default items-center gap-2 rounded-md px-1.5 py-1 text-sm outline-hidden select-none not-data-[disabled]:data-[highlighted]:bg-muted not-data-[disabled]:data-[highlighted]:text-foreground data-[disabled]:cursor-not-allowed data-[disabled]:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        className,
+      )}
+      {...props}
+    >
+      <span className="flex flex-1 min-w-0 truncate">{children}</span>
+      <ComboboxItemIndicator />
+    </ComboboxPrimitive.Item>
+  );
+}
+
+/** Trailing check shown on selected items. */
+function ComboboxItemIndicator({
+  className,
+  children,
+  ...props
+}: ComboboxPrimitive.ItemIndicator.Props) {
+  return (
+    <ComboboxPrimitive.ItemIndicator
+      data-slot="combobox-item-indicator"
+      className={cn(
+        'pointer-events-none flex size-4 shrink-0 items-center justify-center',
+        className,
+      )}
+      {...props}
+    >
+      {children ?? <CheckIcon />}
+    </ComboboxPrimitive.ItemIndicator>
+  );
+}
+
+/** Groups related options under a `ComboboxGroupLabel`. */
+function ComboboxGroup({ className, ...props }: ComboboxPrimitive.Group.Props) {
+  return (
+    <ComboboxPrimitive.Group
+      data-slot="combobox-group"
+      className={cn('scroll-my-1', className)}
+      {...props}
+    />
+  );
+}
+
+/** Non-interactive uppercase label for a `ComboboxGroup`. */
+function ComboboxGroupLabel({
+  className,
+  ...props
+}: ComboboxPrimitive.GroupLabel.Props) {
+  return (
+    <ComboboxPrimitive.GroupLabel
+      data-slot="combobox-group-label"
+      className={cn(
+        'px-1.5 py-1.5 font-medium text-muted-foreground text-xs uppercase tracking-[0.8px]',
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+/**
+ * Visual separator between option groups. Purely decorative: a `separator`
+ * role is not a permitted child of the `listbox`, and the groups are already
+ * announced through their labels, so this renders a plain `div`.
+ */
+function ComboboxSeparator({ className, ...props }: ComponentProps<'div'>) {
+  return (
+    <div
+      aria-hidden
+      data-slot="combobox-separator"
+      className={cn('pointer-events-none -mx-1 my-1 h-px bg-border', className)}
+      {...props}
+    />
+  );
+}
+
+/**
+ * Centered message shown when filtering yields nothing. Base UI keeps the
+ * element mounted as a live region and only renders the children while the
+ * list is empty, so the padding is dropped while it has no content.
+ */
 function ComboboxEmpty({
   className,
   children = 'No results found.',
@@ -263,54 +451,46 @@ function ComboboxEmpty({
   );
 }
 
-/** The list of options: `{(item) => <ComboboxItem …/>}`. */
-function ComboboxList({ className, ...props }: ComboboxPrimitive.List.Props) {
+/**
+ * Politely announced status line for async lists (loading, error). Stays
+ * mounted like `ComboboxEmpty`; render children only while there is a message.
+ */
+function ComboboxStatus({
+  className,
+  ...props
+}: ComboboxPrimitive.Status.Props) {
   return (
-    <ComboboxPrimitive.List
-      data-slot="combobox-list"
-      className={cn('scroll-py-1 outline-none', className)}
+    <ComboboxPrimitive.Status
+      data-slot="combobox-status"
+      className={cn(
+        'px-1.5 py-1 text-muted-foreground text-xs empty:p-0',
+        className,
+      )}
       {...props}
     />
   );
 }
 
-/** One option, with a check when chosen. */
-function ComboboxItem({
-  className,
-  children,
-  ...props
-}: ComboboxPrimitive.Item.Props) {
-  return (
-    <ComboboxPrimitive.Item
-      data-slot="combobox-item"
-      className={cn(
-        "relative flex w-full cursor-default items-center gap-2 rounded-md px-1.5 py-1 text-sm outline-hidden select-none not-data-[disabled]:data-[highlighted]:bg-muted not-data-[disabled]:data-[highlighted]:text-foreground data-[disabled]:cursor-not-allowed data-[disabled]:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
-        className,
-      )}
-      {...props}
-    >
-      <span className="flex min-w-0 flex-1 truncate">{children}</span>
-      <ComboboxPrimitive.ItemIndicator
-        data-slot="combobox-item-indicator"
-        className="pointer-events-none flex size-4 shrink-0 items-center justify-center"
-      >
-        <CheckIcon />
-      </ComboboxPrimitive.ItemIndicator>
-    </ComboboxPrimitive.Item>
-  );
-}
-
+export type { ComboboxChipsProps, ComboboxContentProps, ComboboxInputProps };
 export {
   Combobox,
   ComboboxChip,
   ComboboxChipRemove,
   ComboboxChips,
   ComboboxClear,
+  ComboboxCollection,
   ComboboxContent,
   ComboboxEmpty,
+  ComboboxGroup,
+  ComboboxGroupLabel,
+  ComboboxIcon,
   ComboboxInput,
   ComboboxItem,
+  ComboboxItemIndicator,
   ComboboxList,
+  ComboboxSeparator,
+  ComboboxStatus,
   ComboboxTrigger,
   ComboboxValue,
+  useComboboxFilter,
 };

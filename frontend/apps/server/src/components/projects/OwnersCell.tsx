@@ -1,9 +1,9 @@
-import type { Subject } from '@/api/projects';
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
-} from '@/components/ui/tooltip';
+} from '@nebi/ui/components/ui/tooltip';
+import type { Subject } from '@/api/projects';
 import { OWNERS_SHOWN, ownerLabel } from '@/lib/projectList';
 
 /**

@@ -1,14 +1,14 @@
-import { Button } from '@nebi/ui/components/ui/button';
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@nebi/ui/components/ui/dialog';
+import { ShareDialog as ShareDialogView } from '@nebi/ui/components/sharing/ShareDialog';
+import { useEffect, useRef, useState } from 'react';
+import { isProjectGone, refusalMessage } from '@/api/errors';
 import type { Project } from '@/api/projects';
+import { useCurrentUser } from '@/auth/useCurrentUser';
+import {
+  shareEntries,
+  useAccess,
+  useAccessWrites,
+  useSubjectSearch,
+} from '@/hooks/useAccess';
 
 export interface ShareDialogProps {
   /** The project whose access the dialog shows and changes. */
@@ -19,32 +19,53 @@ export interface ShareDialogProps {
 
 /**
  * The share dialog of a project on the server, opened by "Share" and by
- * "Manage access" in a row of the project list.
- *
- * A placeholder: part 6 of https://github.com/nebari-dev/nebi/issues/742
- * builds the dialog (the shared one in packages/ui, wired to the access
- * endpoints) and replaces this file's body. The list opens it through this
- * one component and these props. `project.role` is the caller's role
- * (`owner` for a server admin), which decides whether the dialog can change
- * access. On `not_found` or `forbidden` the dialog closes and calls
- * `dropProject` (src/hooks/useProjects.ts) so the row leaves the list.
+ * "Manage access" in a row of the project list: the shared dialog of
+ * packages/ui, driven by the access endpoints
+ * (https://github.com/nebari-dev/nebi/issues/742, part 6). Owners and
+ * admins (`role` is `owner` for an admin) change access; anyone else sees
+ * it read-only and may remove their own share. When the project is deleted
+ * or no longer shared with the caller, the dialog closes and its row leaves
+ * the list.
  */
 export function ShareDialog({ project, open, onOpenChange }: ShareDialogProps) {
+  const me = useCurrentUser();
+  const access = useAccess(project.id, open);
+  const [typed, setTyped] = useState('');
+  const search = useSubjectSearch(typed);
+  const writes = useAccessWrites({
+    project,
+    viewerId: me.data?.id,
+    close: () => onOpenChange(false),
+  });
+
+  // Opened on a project that is gone for the caller: close, and drop its row.
+  const goneOnOpen = access.isError && isProjectGone(access.error);
+  const { gone } = writes;
+  const handled = useRef(false);
+  useEffect(() => {
+    if (!goneOnOpen || handled.current) return;
+    handled.current = true;
+    gone(access.error);
+  }, [goneOnOpen, gone, access.error]);
+
+  const loadError =
+    access.isError && !goneOnOpen ? refusalMessage(access.error) : null;
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-[520px]">
-        <DialogHeader>
-          <DialogTitle>Share {project.name}</DialogTitle>
-          <DialogDescription>
-            People and groups you add can open this project on the server.
-          </DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <DialogClose render={<Button variant="secondary" />}>
-            Done
-          </DialogClose>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <ShareDialogView
+      open={open}
+      onOpenChange={onOpenChange}
+      projectName={project.name}
+      shares={shareEntries(access.data)}
+      loadError={loadError}
+      onRetry={() => void access.refetch()}
+      canManage={(access.data?.role ?? project.role) === 'owner'}
+      viewerId={me.data?.id}
+      onSearchChange={setTyped}
+      search={search}
+      onGive={writes.give}
+      onChangeRole={writes.change}
+      onRemove={writes.remove}
+    />
   );
 }

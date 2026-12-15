@@ -1,9 +1,11 @@
 // A stand-in for nebi-server's API on MSW: GET /auth/config, GET /auth/me
-// answering for a dummy token or an access token of the fake provider, and
-// the projects (GET /projects in pages, DELETE /projects/{id}) with the
-// roles of the real server: a caller sees the projects shared with them or
-// their groups, an admin sees all of them as an owner, and only an owner or
-// an admin may delete.
+// answering for a dummy token or an access token of the fake provider, the
+// projects (GET /projects in pages, DELETE /projects/{id}) and their access
+// (GET, PUT and DELETE /projects/{id}/access..., GET /users and GET
+// /groups) with the rules of the real server: a caller sees the projects
+// shared with them or their groups, an admin sees all of them as an owner,
+// only an owner or an admin may delete or change access, anyone who can
+// view may remove their own share, and the last owner stays.
 import { HttpResponse, http } from 'msw';
 import type { AuthConfig, CurrentUser } from '@/api/auth';
 import type { Project, Role, Subject, VersionRef } from '@/api/projects';
@@ -93,9 +95,17 @@ export class FakeServer {
   readonly listRequests: { limit: string | null; cursor: string | null }[] = [];
   /** The ID of every project a DELETE removed. */
   readonly deleted: string[] = [];
+  /** Every access write: "PUT kind:name role" or "DELETE kind:name". */
+  readonly accessWrites: string[] = [];
+  /** The `search` of every request to GET /users and GET /groups. */
+  readonly searches: string[] = [];
   private projects: FakeProject[] = [];
   private userIds = new Map<string, string>();
   private groupIds = new Map<string, string>();
+  // The users and the groups the search endpoints find: those that signed
+  // in or that a token listed, and those a share names.
+  private seenUsers = new Set<string>();
+  private seenGroups = new Set<string>();
 
   constructor(options: FakeServerOptions = {}) {
     this.options = { adminGroups: ['admin'], ...options };
@@ -127,9 +137,14 @@ export class FakeServer {
     const n = this.projects.length + 1;
     const project: FakeProject = {
       ...input,
+      shares: [...input.shares],
       id: uuid('22222222', n),
       versionId: versionId(n),
     };
+    for (const share of input.shares) {
+      if (share.kind === 'user') this.addUser(share.name);
+      else this.addGroup(share.name);
+    }
     this.projects.push(project);
     return project.id;
   }
@@ -142,6 +157,89 @@ export class FakeServer {
   /** The names of the projects the server holds. */
   get projectNames(): string[] {
     return this.projects.map((p) => p.name);
+  }
+
+  /** Makes the user exist, as their first sign-in does; returns their ID. */
+  addUser(username: string): string {
+    this.seenUsers.add(username);
+    return this.userId(username);
+  }
+
+  /** Makes the group exist, as a token that lists it does; returns its ID. */
+  addGroup(name: string): string {
+    this.seenGroups.add(name);
+    return this.groupId(name);
+  }
+
+  /** The shares of the project with the name, as kind:name=role, in order. */
+  sharesOf(name: string): string[] {
+    const project = this.projects.find((p) => p.name === name);
+    return (project?.shares ?? []).map((s) => `${s.kind}:${s.name}=${s.role}`);
+  }
+
+  /** Sets a share of a project, as a change by someone else does. */
+  setShare(projectName: string, share: FakeShare): void {
+    const project = this.projects.find((p) => p.name === projectName);
+    if (!project) throw new Error(`no project ${projectName}`);
+    project.shares = project.shares.filter(
+      (s) => !(s.kind === share.kind && s.name === share.name),
+    );
+    project.shares.push(share);
+  }
+
+  /** Removes a share of a project, as a change by someone else does. */
+  removeShare(projectName: string, kind: FakeShare['kind'], name: string) {
+    const project = this.projects.find((p) => p.name === projectName);
+    if (!project) throw new Error(`no project ${projectName}`);
+    project.shares = project.shares.filter(
+      (s) => !(s.kind === kind && s.name === name),
+    );
+  }
+
+  private subjectOf(kind: string): FakeShare['kind'] | null {
+    return kind === 'user' || kind === 'group' ? kind : null;
+  }
+
+  /** The name of the user or the group with the ID, or null. */
+  private nameOf(kind: 'user' | 'group', id: string): string | null {
+    const ids = kind === 'user' ? this.userIds : this.groupIds;
+    for (const [name, known] of ids) {
+      if (known === id) return name;
+    }
+    return null;
+  }
+
+  /** The shares as GET /projects/{id}/access lists them. */
+  private accessList(project: FakeProject, role: Role) {
+    const shares = [...project.shares]
+      .sort((a, b) =>
+        a.kind !== b.kind
+          ? a.kind === 'user'
+            ? -1
+            : 1
+          : a.name.localeCompare(b.name),
+      )
+      .map((s) => ({
+        subject: {
+          kind: s.kind,
+          id: s.kind === 'user' ? this.userId(s.name) : this.groupId(s.name),
+          name: s.name,
+        },
+        role: s.role,
+        given_by: { id: this.userId('someone'), username: 'someone' },
+        given_at: new Date(0).toISOString(),
+      }));
+    return { role, shares };
+  }
+
+  /** What the search endpoints find: names the server has seen. */
+  private search(names: Iterable<string>, url: URL) {
+    const needle = (url.searchParams.get('search') ?? '').toLowerCase();
+    const limit = Number(url.searchParams.get('limit') ?? 100);
+    return [...names]
+      .filter((name) => name.toLowerCase().includes(needle))
+      .sort((a, b) => a.localeCompare(b))
+      .slice(0, limit);
   }
 
   private roleOf(
@@ -246,6 +344,8 @@ export class FakeServer {
     const groups = Array.isArray(found.groups)
       ? (found.groups as string[])
       : [];
+    this.seenUsers.add(found.user);
+    for (const group of groups) this.addGroup(group);
     return {
       id: this.userId(found.user),
       username: found.user,
@@ -320,6 +420,152 @@ export class FakeServer {
         this.projects = this.projects.filter((p) => p !== project);
         this.deleted.push(project.id);
         return new HttpResponse(null, { status: 204 });
+      }),
+      http.get(`${api}/projects/:id/access`, ({ request, params }) => {
+        const who = this.who(request.headers.get('Authorization'));
+        if (!who) return unauthorized();
+        const project = this.projects.find((p) => p.id === params.id);
+        if (!project) {
+          return refusal(404, 'not_found', 'no project has that ID');
+        }
+        const role = this.roleOf(
+          project,
+          who.user.username,
+          who.groups,
+          who.user.admin,
+        );
+        if (!role) {
+          return refusal(403, 'forbidden', 'the caller cannot view it');
+        }
+        return HttpResponse.json(this.accessList(project, role));
+      }),
+      http.put(
+        `${api}/projects/:id/access/:kind/:subject`,
+        async ({ request, params }) => {
+          const who = this.who(request.headers.get('Authorization'));
+          if (!who) return unauthorized();
+          const project = this.projects.find((p) => p.id === params.id);
+          if (!project) {
+            return refusal(404, 'not_found', 'no project has that ID');
+          }
+          const kind = this.subjectOf(String(params.kind));
+          if (!kind) {
+            return refusal(422, 'invalid_parameter', 'kind is not valid');
+          }
+          const role = this.roleOf(
+            project,
+            who.user.username,
+            who.groups,
+            who.user.admin,
+          );
+          if (role !== 'owner') {
+            return refusal(403, 'forbidden', 'the caller is not an owner');
+          }
+          const body = (await request.json()) as { role?: Role };
+          if (!body.role || !(body.role in ROLE_RANK)) {
+            return refusal(400, 'invalid_body', 'role is not valid');
+          }
+          const name = this.nameOf(kind, String(params.subject));
+          if (!name) {
+            return HttpResponse.json(
+              {
+                error: {
+                  code: 'not_found',
+                  message: 'the server has no such subject',
+                  details: {
+                    subject_kind: kind,
+                    subject_id: String(params.subject),
+                  },
+                },
+              },
+              { status: 404 },
+            );
+          }
+          const before = project.shares.find(
+            (s) => s.kind === kind && s.name === name,
+          );
+          const owners = project.shares.filter((s) => s.role === 'owner');
+          if (
+            before?.role === 'owner' &&
+            body.role !== 'owner' &&
+            owners.length === 1
+          ) {
+            return refusal(409, 'last_owner', 'the last owner');
+          }
+          this.accessWrites.push(`PUT ${kind}:${name} ${body.role}`);
+          this.setShare(project.name, { kind, name, role: body.role });
+          return HttpResponse.json({
+            subject: { kind, id: String(params.subject), name },
+            role: body.role,
+            given_by: { id: who.user.id, username: who.user.username },
+            given_at: new Date().toISOString(),
+            changed: before?.role !== body.role,
+            ...(before ? { previous_role: before.role } : {}),
+          });
+        },
+      ),
+      http.delete(
+        `${api}/projects/:id/access/:kind/:subject`,
+        ({ request, params }) => {
+          const who = this.who(request.headers.get('Authorization'));
+          if (!who) return unauthorized();
+          const project = this.projects.find((p) => p.id === params.id);
+          if (!project) {
+            return refusal(404, 'not_found', 'no project has that ID');
+          }
+          const kind = this.subjectOf(String(params.kind));
+          if (!kind) {
+            return refusal(422, 'invalid_parameter', 'kind is not valid');
+          }
+          const role = this.roleOf(
+            project,
+            who.user.username,
+            who.groups,
+            who.user.admin,
+          );
+          const own = kind === 'user' && params.subject === who.user.id;
+          if (!role || (role !== 'owner' && !own)) {
+            return refusal(403, 'forbidden', 'the caller is not an owner');
+          }
+          const name = this.nameOf(kind, String(params.subject));
+          const before = project.shares.find(
+            (s) => s.kind === kind && s.name === name,
+          );
+          if (!name || !before) return new HttpResponse(null, { status: 204 });
+          const owners = project.shares.filter((s) => s.role === 'owner');
+          if (before.role === 'owner' && owners.length === 1) {
+            return refusal(409, 'last_owner', 'the last owner');
+          }
+          this.accessWrites.push(`DELETE ${kind}:${name}`);
+          this.removeShare(project.name, kind, name);
+          return new HttpResponse(null, { status: 204 });
+        },
+      ),
+      http.get(`${api}/users`, ({ request }) => {
+        const who = this.who(request.headers.get('Authorization'));
+        if (!who) return unauthorized();
+        const url = new URL(request.url);
+        this.searches.push(`users:${url.searchParams.get('search') ?? ''}`);
+        return HttpResponse.json({
+          users: this.search(this.seenUsers, url).map((username) => ({
+            id: this.userId(username),
+            username,
+          })),
+          next_cursor: '',
+        });
+      }),
+      http.get(`${api}/groups`, ({ request }) => {
+        const who = this.who(request.headers.get('Authorization'));
+        if (!who) return unauthorized();
+        const url = new URL(request.url);
+        this.searches.push(`groups:${url.searchParams.get('search') ?? ''}`);
+        return HttpResponse.json({
+          groups: this.search(this.seenGroups, url).map((name) => ({
+            id: this.groupId(name),
+            name,
+          })),
+          next_cursor: '',
+        });
       }),
       ...(this.options.provider?.handlers() ?? []),
     ];

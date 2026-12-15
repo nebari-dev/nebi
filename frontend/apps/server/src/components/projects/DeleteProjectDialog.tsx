@@ -11,6 +11,7 @@ import {
   DialogTitle,
 } from '@nebi/ui/components/ui/dialog';
 import { Input } from '@nebi/ui/components/ui/input';
+import { useToastManager } from '@nebi/ui/components/ui/toast';
 import { CircleAlert } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import {
@@ -19,7 +20,6 @@ import {
   refusalMessage,
 } from '@/api/errors';
 import type { Project } from '@/api/projects';
-import { useToast } from '@/components/ui/use-toast';
 import { useDeleteProject } from '@/hooks/useProjects';
 
 interface DeleteProjectDialogProps {
@@ -48,7 +48,7 @@ export function DeleteProjectDialog({
 }: DeleteProjectDialogProps) {
   const [typed, setTyped] = useState('');
   const remove = useDeleteProject();
-  const toast = useToast();
+  const toasts = useToastManager();
   const confirmed = typed.trim() === project.name;
 
   const close = (next: boolean) => {
@@ -66,7 +66,7 @@ export function DeleteProjectDialog({
     remove.mutate(project, {
       onSuccess: () => {
         close(false);
-        toast({
+        toasts.add({
           type: 'success',
           title: 'Project deleted',
           description: `${project.name} was deleted from the server.`,
@@ -75,7 +75,7 @@ export function DeleteProjectDialog({
       onError: (error) => {
         if (isApiError(error) && error.code === 'not_found') {
           close(false);
-          toast({
+          toasts.add({
             type: 'info',
             title: 'Project already deleted',
             description: `${project.name} is no longer on the server.`,

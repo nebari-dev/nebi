@@ -86,6 +86,8 @@ export function PushAction({
         loading={pushingThis}
         loadingText="Pushing…"
         onClick={() => void actions.requestPush(versionId)}
+        // The page tour's Push step.
+        data-tour="push"
       >
         <SquareArrowUp aria-hidden="true" />
         Push to server

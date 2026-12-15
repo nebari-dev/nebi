@@ -108,6 +108,18 @@ async function record(
 
 const short = (v: Version) => v.id.slice(0, 7);
 
+/**
+ * Picks an option of one of the screen's pickers, and waits until its list
+ * has closed. A closed list stays in the page, hidden, with the same
+ * options as the next picker's: a click sent while it closes can settle on
+ * its option and wait for it forever.
+ */
+async function choose(page: Page, picker: string, option: string | RegExp) {
+  await page.getByRole('combobox', { name: picker }).click();
+  await page.getByRole('option', { name: option }).click();
+  await expect(page.getByRole('listbox')).toHaveCount(0);
+}
+
 test('compare from a version, pick versions and a platform, and exit', async ({
   page,
   nebi,
@@ -160,8 +172,7 @@ test('compare from a version, pick versions and a platform, and exit', async ({
   ).toHaveText('\u2014+numpy2.0.0 · 2.3 MB');
 
   // Another platform; the URL keeps it.
-  await page.getByRole('combobox', { name: 'Platform' }).click();
-  await page.getByRole('option', { name: 'osx-arm64' }).click();
+  await choose(page, 'Platform', 'osx-arm64');
   await expect(
     page.getByRole('region', {
       name: 'Resolved packages on osx-arm64',
@@ -171,18 +182,15 @@ test('compare from a version, pick versions and a platform, and exit', async ({
   await expect(page).toHaveURL(/platform=osx-arm64/);
 
   // The other way round: numpy removed.
-  await page.getByRole('combobox', { name: 'Base' }).click();
-  await page.getByRole('option', { name: /Added numpy/ }).click();
-  await page.getByRole('combobox', { name: 'Compare to' }).click();
-  await page.getByRole('option', { name: /First version/ }).click();
+  await choose(page, 'Base', /Added numpy/);
+  await choose(page, 'Compare to', /First version/);
   await expect(
     page.getByRole('group', { name: 'Summary of changes' }),
   ).toHaveText('+0−1~1');
   await expect(page).toHaveURL(new RegExp(`base=${second.id}&to=${first.id}`));
 
   // The same version on both sides: no changes.
-  await page.getByRole('combobox', { name: 'Compare to' }).click();
-  await page.getByRole('option', { name: /Added numpy/ }).click();
+  await choose(page, 'Compare to', /Added numpy/);
   await expect(
     page.getByRole('group', { name: 'Summary of changes' }),
   ).toHaveText('No changes');

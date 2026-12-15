@@ -87,13 +87,15 @@ describe('the project page tour', () => {
       within(prompt).getByRole('button', { name: 'Start tour' }),
     );
 
-    // Push and Share are not on this page (not linked), so 4 steps count.
+    // Share is not on offer on this page (the project is not linked), so
+    // its step is left out and 5 steps count.
     const seen: string[] = [];
     for (const [title, counter] of [
-      ['Every change is a new version', '1 of 4'],
-      ['One version is installed at a time', '2 of 4'],
-      ['Change packages with a new version', '3 of 4'],
-      ['Publish sends a version to a registry', '4 of 4'],
+      ['Every change is a new version', '1 of 5'],
+      ['One version is installed at a time', '2 of 5'],
+      ['Change packages with a new version', '3 of 5'],
+      ['Push sends your versions to the server', '4 of 5'],
+      ['Publish sends a version to a registry', '5 of 5'],
     ]) {
       const step = await screen.findByRole('dialog', { name: title });
       expect(step).toHaveTextContent(counter);
@@ -111,7 +113,7 @@ describe('the project page tour', () => {
     expect(last).toHaveTextContent(
       'Restart this tour from Help whenever you need it.',
     );
-    expect(last).not.toHaveTextContent(/of 4/);
+    expect(last).not.toHaveTextContent(/of 5/);
     expect(
       within(last).getByRole('button', { name: 'End tour' }),
     ).toBeInTheDocument();
@@ -121,7 +123,7 @@ describe('the project page tour', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(tourSeen('project')).toBe(true);
     expect(screen.getByRole('button', { name: 'Help' })).toHaveFocus();
-    expect(seen).not.toContain('Push sends your versions to the server');
+    expect(seen).not.toContain('Share gives teammates access');
   });
 
   it('goes back and forth with Back and the arrow keys, and Escape ends it', async () => {
@@ -207,7 +209,7 @@ describe('the Help menu', () => {
       await screen.findByRole('dialog', {
         name: 'Every change is a new version',
       }),
-    ).toHaveTextContent('1 of 4');
+    ).toHaveTextContent('1 of 5');
     expect(card()).toHaveAttribute('aria-modal', 'true');
   });
 });

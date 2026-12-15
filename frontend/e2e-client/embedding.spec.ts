@@ -34,7 +34,7 @@ test.afterAll(async () => {
 // Every console error and uncaught error of the page, and every 404, fails
 // a test, except the refusals a test makes on purpose (allowed()).
 const problems: string[] = [];
-test.beforeEach(({ page }) => {
+test.beforeEach(async ({ page }) => {
   problems.length = 0;
   page.on('console', (message) => {
     if (message.type() === 'error') problems.push(message.text());
@@ -42,6 +42,15 @@ test.beforeEach(({ page }) => {
   page.on('pageerror', (error) => problems.push(error.message));
   page.on('response', (response) => {
     if (response.status() === 404) problems.push(`404 ${response.url()}`);
+  });
+  // The page tour counts as seen in every document, framed or not, so its
+  // prompt covers no page (TOUR_SEEN_KEY of apps/client/src/lib/preferences.ts).
+  await page.addInitScript(() => {
+    try {
+      window.localStorage.setItem('nebi:tourSeen', 'project');
+    } catch {
+      // A page with no storage, such as a refused frame's error page.
+    }
   });
 });
 

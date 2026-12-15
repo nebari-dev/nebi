@@ -86,12 +86,13 @@ test('the project page tour: the prompt, each step, and Help', async ({
   await prompt.getByRole('button', { name: 'Start tour' }).click();
 
   // The steps whose element is on the page. Not linked to a server, the
-  // project has no Push and no Share button with an anchor yet; not
-  // installed, step 2 points at Install.
+  // project offers no Share, so that step is left out; not installed,
+  // step 2 points at Install.
   const steps = [
     'Every change is a new version',
     'One version is installed at a time',
     'Change packages with a new version',
+    'Push sends your versions to the server',
     'Publish sends a version to a registry',
   ];
   for (const [i, title] of steps.entries()) {

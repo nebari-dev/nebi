@@ -136,10 +136,11 @@ python = ">=3.12"
   const id = page.url().split('/').pop();
   const project = (await (await client.get(`projects/${id}`)).json()) as {
     installed_version_id?: string | null;
+    state?: string;
   };
-  // The version was installed. (The state stays not_installed: the pixi
-  // stand-in makes no .pixi/envs, which "installed" also needs.)
+  // The version was installed.
   expect(project.installed_version_id).toBeTruthy();
+  expect(project.state).toBe('installed');
   const tag = await client.get(`projects/${id}/tags/stable`);
   expect(tag.ok()).toBe(true);
   expect(problems).toEqual([]);

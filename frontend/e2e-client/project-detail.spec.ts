@@ -7,20 +7,12 @@ import { expect, test } from './fixtures';
 const problems: string[] = [];
 test.beforeEach(({ page }) => {
   problems.length = 0;
-  // The stand-in pixi writes an empty pixi.lock, so the project page's
-  // request for the resolved packages is refused (invalid_lock, 422). That
-  // one is expected; any other 422 is a problem.
   page.on('console', (message) => {
-    if (message.type() === 'error' && !message.text().includes('status of 422')) {
-      problems.push(message.text());
-    }
+    if (message.type() === 'error') problems.push(message.text());
   });
   page.on('pageerror', (error) => problems.push(error.message));
   page.on('response', (response) => {
     if (response.status() === 404) problems.push(`404 ${response.url()}`);
-    if (response.status() === 422 && !/\/packages(\?|$)/.test(response.url())) {
-      problems.push(`422 ${response.url()}`);
-    }
   });
 });
 
@@ -65,12 +57,13 @@ test('the project page: header, versions, details, files, tags and delete', asyn
   await expect(details.getByRole('tab', { name: 'Specified (1)' })).toBeVisible();
   await expect(details.getByRole('cell', { name: 'python' })).toBeVisible();
   await expect(details.getByRole('cell', { name: '>=3.11' })).toBeVisible();
-  // The stand-in pixi writes a pixi.lock that is not a real lock, so the
-  // resolved packages are refused (422): the tab says so, with Try again.
-  await details.getByRole('tab', { name: /^All Resolved/ }).click();
-  const refused = details.getByRole('alert');
-  await expect(refused).toContainText('Couldn’t load the resolved packages');
-  await expect(refused.getByRole('button', { name: 'Try again' })).toBeVisible();
+  // The resolved packages, from the lock the stand-in pixi makes up:
+  // python at the version its constraint names, and two packages nobody
+  // asked for.
+  await expect(details.getByRole('cell', { name: '3.11.0' })).toBeVisible();
+  await details.getByRole('tab', { name: 'All Resolved (3)' }).click();
+  await expect(details.getByRole('cell', { name: 'libfake' })).toBeVisible();
+  await expect(details.getByRole('cell', { name: 'openssl' })).toBeVisible();
   await details.getByRole('tab', { name: /^Specified/ }).click();
 
   // pixi.toml in its dialog.

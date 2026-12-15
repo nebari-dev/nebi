@@ -3,8 +3,6 @@
 // nebi-web, its stand-in pixi and the team server. Every project here is
 // named with PREFIX and deleted at the end, and the connection is removed,
 // so the other specs find nebi-web as they expect it.
-import { mkdirSync } from 'node:fs';
-import path from 'node:path';
 import type { APIRequestContext, Locator, Page } from '@playwright/test';
 import { expectNoCriticalOrSeriousA11yViolations } from '../e2e/helpers';
 import { expect, test } from './fixtures';
@@ -108,14 +106,9 @@ test('the list: search, sort, install, Install latest, uninstall, the server col
   expect(await names(page)).toEqual([betaName, alphaName]);
 
   // Install from the row: the job's toast, then Uninstall and the version.
-  // The stand-in pixi installs nothing, and nebi reads a project as
-  // installed only with its environment on disk: the test makes the
-  // directory pixi would. Uninstall removes it, as it would pixi's.
+  // The stand-in pixi makes the environment directory pixi would, which
+  // nebi needs to read a project as installed.
   const client = await nebi.api();
-  mkdirSync(
-    path.join((await readProject(client, alpha.project.id)).path, '.pixi', 'envs'),
-    { recursive: true },
-  );
   await row(page, alphaName).getByRole('button', { name: 'Install' }).click();
   await expect(
     row(page, alphaName).getByRole('button', { name: 'Uninstall' }),

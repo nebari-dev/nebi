@@ -71,6 +71,10 @@ type Caller struct {
 	// Admin is worked out on each request, from the user's group rows and
 	// Options.AdminGroups. It is not stored.
 	Admin bool
+	// Groups are the names of the user's groups, in the form of
+	// NormalizeGroups: those SignIn applied, or the group rows LoadCaller
+	// read. Nil for none.
+	Groups []string
 }
 
 // UserRef is a user as a response names one: an ID and a username, never
@@ -120,7 +124,7 @@ func (s *Service) SignIn(ctx context.Context, claims Claims) (Caller, error) {
 	}
 	// The group rows equalled c.Groups when the transaction committed: it
 	// held the user's row, so no other sign-in changed them in between.
-	return Caller{User: user, Admin: s.isAdmin(c.Groups)}, nil
+	return Caller{User: user, Admin: s.isAdmin(c.Groups), Groups: c.Groups}, nil
 }
 
 // LoadCaller returns the caller with the user's ID, with Admin worked out
@@ -140,11 +144,14 @@ func (s *Service) LoadCaller(ctx context.Context, userID uuid.UUID) (Caller, err
 	if err != nil {
 		return Caller{}, err
 	}
-	names := make([]string, len(groups))
-	for i, g := range groups {
-		names[i] = g.Name
+	var names []string
+	for _, g := range groups {
+		names = append(names, g.Name)
 	}
-	return Caller{User: u, Admin: s.isAdmin(names)}, nil
+	// Bytewise, as NormalizeGroups sorts: the database's collation may
+	// order names otherwise.
+	slices.Sort(names)
+	return Caller{User: u, Admin: s.isAdmin(names), Groups: names}, nil
 }
 
 // isAdmin says whether a user in the named groups is an admin.
@@ -178,14 +185,23 @@ func normalizeClaims(c Claims) Claims {
 			out.Email = fitOrDrop(strings.ToLower(email), MaxEmailBytes)
 		}
 	}
-	for _, g := range c.Groups {
+	out.Groups = NormalizeGroups(c.Groups)
+	return out
+}
+
+// NormalizeGroups returns the group names of a token's groups claim as
+// SignIn applies them: each normalized, without the ones that are empty
+// or longer than MaxGroupNameBytes, sorted bytewise and deduplicated. It
+// is nil when none is left. Caller.Groups is in the same form.
+func NormalizeGroups(groups []string) []string {
+	var out []string
+	for _, g := range groups {
 		if g = normalizeGroupName(g); g != "" && fitOrDrop(g, MaxGroupNameBytes) != "" {
-			out.Groups = append(out.Groups, g)
+			out = append(out, g)
 		}
 	}
-	slices.Sort(out.Groups)
-	out.Groups = slices.Compact(out.Groups)
-	return out
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // storable says whether both drivers store s as it is: it is valid UTF-8

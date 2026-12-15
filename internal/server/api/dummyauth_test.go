@@ -78,6 +78,9 @@ func TestDummyAccepts(t *testing.T) {
 		if !strings.Contains(srv.Logs(), "auth.type is dummy") {
 			t.Error("no warning at start")
 		}
+		if got := srv.API.TokenEndpoint(); got != "" {
+			t.Errorf("a dummy server names a token endpoint: %q", got)
+		}
 	})
 }
 
@@ -261,8 +264,61 @@ func TestDummyTokenCache(t *testing.T) {
 			t.Error("the raw token is in the cache")
 		}
 		// A new token with other groups is applied at once.
-		if c := mustAuthenticate(t, srv, servertest.DummyToken("alice", "admins")); !c.Admin {
+		admin := servertest.DummyToken("alice", "admins")
+		if c := mustAuthenticate(t, srv, admin); !c.Admin {
 			t.Error("alice with the admin group is not an admin")
+		}
+		// Both tokens are cached now. Each is answered with its own
+		// groups, whichever was applied last (assumption 14), and is
+		// applied again only when the user's groups are not its own.
+		applied := srv.API.AppliedClaims()
+		for i, step := range []struct {
+			token   string
+			admin   bool
+			applied int64
+		}{
+			{token, false, 1},
+			{token, false, 0},
+			{admin, true, 1},
+			{admin, true, 0},
+			{token, false, 1},
+		} {
+			c := mustAuthenticate(t, srv, step.token)
+			if c.Admin != step.admin {
+				t.Errorf("step %d: admin = %v, want %v", i, c.Admin, step.admin)
+			}
+			// Over HTTP too, which also runs the role checks on the
+			// group rows.
+			if got := me(t, srv, step.token); got.Admin != step.admin {
+				t.Errorf("step %d: GET /auth/me admin = %v, want %v", i, got.Admin, step.admin)
+			}
+			now := srv.API.AppliedClaims()
+			if now-applied != step.applied {
+				t.Errorf("step %d: claims applied %d times, want %d", i, now-applied, step.applied)
+			}
+			applied = now
+		}
+		// The group rows are the last request's.
+		var n int64
+		if err := srv.DB.Model(&core.GroupMember{}).Count(&n).Error; err != nil || n != 0 {
+			t.Errorf("%d group rows after a token with no groups, %v", n, err)
+		}
+		// Groups are compared as core.SignIn applies them: a cached token
+		// whose groups name the user's rows in another order, with a
+		// leading "/" or a repeat, is not applied again.
+		staff := servertest.DummyToken("alice", "Staff", "/data")
+		mustAuthenticate(t, srv, staff)
+		applied = srv.API.AppliedClaims()
+		if c := mustAuthenticate(t, srv, servertest.DummyToken("alice", "/data", "Staff", "data")); c.Admin {
+			t.Error("alice in staff and data is an admin")
+		}
+		if got := srv.API.AppliedClaims() - applied; got != 1 {
+			t.Errorf("a new token with the same groups: applied %d times, want 1 (it is new to the cache)", got)
+		}
+		applied = srv.API.AppliedClaims()
+		mustAuthenticate(t, srv, staff)
+		if got := srv.API.AppliedClaims() - applied; got != 0 {
+			t.Errorf("a cached token whose groups are the user's: applied %d times, want 0", got)
 		}
 	})
 }

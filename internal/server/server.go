@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/nebari-dev/nebi/internal/server/api"
@@ -99,7 +100,18 @@ func Run(ctx context.Context, cfg Config) error {
 		}
 	}
 
-	uiHandler, err := newUI(cfg.UIAssets, s, logger)
+	// The UI is built here, so a configuration it refuses is refused
+	// before the database is opened. The token endpoint it needs comes
+	// from the API, built below, once that has read the identity
+	// provider's discovery document.
+	var apiServer atomic.Pointer[api.Server]
+	tokenEndpoint := func() string {
+		if h := apiServer.Load(); h != nil {
+			return h.TokenEndpoint()
+		}
+		return ""
+	}
+	uiHandler, err := newUI(cfg.UIAssets, s, tokenEndpoint, logger)
 	if err != nil {
 		return err
 	}
@@ -136,6 +148,7 @@ func Run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return err
 	}
+	apiServer.Store(handler)
 
 	// The HTTP layer's background work, the identity provider's discovery
 	// and key fetches, must outlive ctx: requests still in flight after a

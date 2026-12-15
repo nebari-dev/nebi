@@ -162,6 +162,10 @@ type oidcAuth struct {
 
 	// verifier is nil until discovery has succeeded once.
 	verifier atomic.Pointer[oidc.IDTokenVerifier]
+	// tokenEndpoint is the token_endpoint of the discovery document, nil
+	// until discovery has succeeded once. Discovery runs once, so it does
+	// not change after that.
+	tokenEndpoint atomic.Pointer[string]
 }
 
 func newOIDCAuth(opts AuthOptions, svc *core.Service, now func() time.Time, logger *slog.Logger) *oidcAuth {
@@ -312,6 +316,9 @@ func (a *oidcAuth) discover(ctx context.Context) error {
 	}
 	algs := signingAlgs(doc.Algorithms)
 	keys := newKeySet(ctx, doc.JWKSURL, client, algs, a.now, a.logger)
+	// Before the verifier, so a server that is Ready knows it.
+	tokenEndpoint := provider.Endpoint().TokenURL
+	a.tokenEndpoint.Store(&tokenEndpoint)
 	a.verifier.Store(oidc.NewVerifier(a.opts.IssuerURL, keys, &oidc.Config{
 		ClientID:             a.opts.ClientID,
 		SupportedSigningAlgs: algs,

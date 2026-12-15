@@ -9,7 +9,9 @@
 // (assumption 41), so the content security policy is what keeps a script
 // injected into the page from reaching them: scripts and styles need the
 // response's nonce, the page talks to its own origin and the identity
-// provider's and no other, and nothing may frame it.
+// provider's (its issuer's, and its token endpoint's once the server has
+// read the provider's discovery document) and no other, and nothing may
+// frame it.
 //
 // It holds no rule and calls nothing in internal/server/core: what the
 // signed-in user may do is the API's to decide.
@@ -24,6 +26,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/nebari-dev/nebi/internal/frontend"
@@ -38,11 +41,19 @@ type Options struct {
 	// "/" and no trailing one. The app is served under it.
 	BasePath string
 	// ConnectOrigins are the origins, besides its own, that the page may
-	// send requests to: the identity provider's, for its discovery
-	// document and its token endpoint. Each is an origin as Origin returns
-	// it. Empty means the page talks to its own origin only, as on a dummy
-	// server.
+	// send requests to from the start: the identity provider's issuer's,
+	// for its discovery document. Each is an origin as Origin returns it.
+	// Empty, with LateConnectOrigins nil, means the page talks to its own
+	// origin only, as on a dummy server.
 	ConnectOrigins []string
+	// LateConnectOrigins, when set, returns more origins the page may
+	// send requests to, which are known only once the server is running:
+	// the origin of the identity provider's token endpoint, once the
+	// server has read the provider's discovery document. It is called for
+	// each response, so a page loaded before it returns them does not get
+	// them. A value that is not an origin as Origin returns it is left
+	// out, as is one that ConnectOrigins already has.
+	LateConnectOrigins func() []string
 	// Logger receives errors reading the assets. Nil means slog.Default().
 	Logger *slog.Logger
 }
@@ -63,8 +74,9 @@ func New(opts Options) (http.Handler, error) {
 		}
 	}
 	return &handler{
-		static:         frontend.Handler(opts.Assets, frontend.Options{BasePath: opts.BasePath, Logger: opts.Logger}),
-		connectOrigins: opts.ConnectOrigins,
+		static:             frontend.Handler(opts.Assets, frontend.Options{BasePath: opts.BasePath, Logger: opts.Logger}),
+		connectOrigins:     opts.ConnectOrigins,
+		lateConnectOrigins: opts.LateConnectOrigins,
 	}, nil
 }
 
@@ -95,8 +107,9 @@ func Origin(rawURL string) (string, error) {
 }
 
 type handler struct {
-	static         http.Handler
-	connectOrigins []string
+	static             http.Handler
+	connectOrigins     []string
+	lateConnectOrigins func() []string
 }
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -123,12 +136,13 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // contentSecurityPolicy is the policy of one response. Only the page's own
 // scripts and styles, which carry the response's nonce or come from its
 // origin, run; style attributes do not apply; the page sends requests to
-// its own origin and the identity provider's; forms post to its own
+// its own origin and the identity provider's issuer and token endpoint;
+// forms post to its own
 // origin; and nothing frames it.
 func (h *handler) contentSecurityPolicy(scriptNonce, styleNonce string) string {
 	connect := "connect-src 'self'"
-	if len(h.connectOrigins) > 0 {
-		connect += " " + strings.Join(h.connectOrigins, " ")
+	if origins := h.connectSources(); len(origins) > 0 {
+		connect += " " + strings.Join(origins, " ")
 	}
 	return strings.Join([]string{
 		"default-src 'self'",
@@ -145,6 +159,26 @@ func (h *handler) contentSecurityPolicy(scriptNonce, styleNonce string) string {
 		"manifest-src 'self'",
 		"form-action 'self'",
 	}, "; ")
+}
+
+// connectSources are the origins of connect-src besides 'self':
+// ConnectOrigins, then each of LateConnectOrigins that is an origin and
+// not already there.
+func (h *handler) connectSources() []string {
+	if h.lateConnectOrigins == nil {
+		return h.connectOrigins
+	}
+	late := h.lateConnectOrigins()
+	if len(late) == 0 {
+		return h.connectOrigins
+	}
+	origins := slices.Clone(h.connectOrigins)
+	for _, o := range late {
+		if got, err := Origin(o); err == nil && got == o && !slices.Contains(origins, o) {
+			origins = append(origins, o)
+		}
+	}
+	return origins
 }
 
 // nonce returns 128 random bits, base64 encoded, for one response.

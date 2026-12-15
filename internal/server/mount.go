@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 
 	"github.com/nebari-dev/nebi/internal/frontend/serverapp"
 	"github.com/nebari-dev/nebi/internal/server/api"
@@ -13,11 +14,20 @@ import (
 )
 
 // newUI builds the server UI's handler from the app in assets, or the one
-// embedded in the binary when assets is nil. On an oidc server the page
-// may send requests to the identity provider's origin, the issuer's, which
-// it signs in at (https://github.com/nebari-dev/nebi/issues/742,
-// assumption 41); on a dummy server it talks to its own origin only.
-func newUI(assets fs.FS, s settings, logger *slog.Logger) (http.Handler, error) {
+// embedded in the binary when assets is nil.
+//
+// On an oidc server the page signs in at the identity provider
+// (https://github.com/nebari-dev/nebi/issues/742, assumption 41) with
+// oidc-client-ts, which sends requests to two places: the issuer, for the
+// discovery document, and the document's token_endpoint, for the code
+// and the refresh token. It is set up to call nothing else (no userinfo,
+// no revocation, and the end of a session is a navigation). So the page
+// may send requests to the issuer's origin from the start, and to the
+// token endpoint's once the server has read the provider's discovery
+// document, which tokenEndpoint returns, empty until then. A provider
+// such as Google has its token endpoint on another origin than its
+// issuer. On a dummy server the page talks to its own origin only.
+func newUI(assets fs.FS, s settings, tokenEndpoint func() string, logger *slog.Logger) (http.Handler, error) {
 	if assets == nil {
 		var err error
 		if assets, err = serverapp.Assets(); err != nil {
@@ -25,19 +35,50 @@ func newUI(assets fs.FS, s settings, logger *slog.Logger) (http.Handler, error) 
 		}
 	}
 	var connect []string
+	var late func() []string
 	if auth := s.authOptions(); auth.Type == api.AuthOIDC {
 		origin, err := ui.Origin(auth.IssuerURL)
 		if err != nil {
 			return nil, fmt.Errorf("auth.oidc_issuer_url: %w", err)
 		}
 		connect = append(connect, origin)
+		late = tokenEndpointOrigin(tokenEndpoint, logger)
 	}
 	return ui.New(ui.Options{
-		Assets:         assets,
-		BasePath:       s.Server.BasePath,
-		ConnectOrigins: connect,
-		Logger:         logger,
+		Assets:             assets,
+		BasePath:           s.Server.BasePath,
+		ConnectOrigins:     connect,
+		LateConnectOrigins: late,
+		Logger:             logger,
 	})
+}
+
+// tokenEndpointOrigin returns, for ui.Options.LateConnectOrigins, the
+// origin of the token endpoint that endpoint returns, or nothing while it
+// returns "". The endpoint does not change once known, so its origin is
+// worked out once; one that is not an http or https URL is left out, with
+// a warning, as the page cannot sign in.
+func tokenEndpointOrigin(endpoint func() string, logger *slog.Logger) func() []string {
+	var (
+		once    sync.Once
+		origins []string
+	)
+	return func() []string {
+		e := endpoint()
+		if e == "" {
+			return nil
+		}
+		once.Do(func() {
+			o, err := ui.Origin(e)
+			if err != nil {
+				logger.Warn("the server UI cannot sign in: the identity provider's token_endpoint is not an http or https URL",
+					"token_endpoint", e, "error", err)
+				return
+			}
+			origins = []string{o}
+		})
+		return origins
+	}
 }
 
 // route sends a request under <basePath>/api/v1, and any request outside

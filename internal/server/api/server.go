@@ -243,12 +243,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // or Stop is called: with AuthOIDC, the identity provider's discovery,
 // retried until it succeeds; ctx must live as long as the server, as the
 // provider's keys are fetched with it later. With AuthDummy it logs a
-// warning that the server believes any token. Calls after the first do
-// nothing.
+// warning that the server believes any token, at the error level, so that
+// no log.level hides it: it is the only sign of a dummy server
+// (https://github.com/nebari-dev/nebi/issues/744, assumption 13). Calls
+// after the first do nothing.
 func (s *Server) Start(ctx context.Context) {
 	s.startOnce.Do(func() {
 		if s.authType == AuthDummy {
-			s.logger.Warn("auth.type is dummy: tokens are not verified, so anyone who can reach the server " +
+			s.logger.Log(ctx, slog.LevelError, "auth.type is dummy: tokens are not verified, so anyone who can reach the server "+
 				"can act as any user, admins included; use it for development and testing only, never for a deployment")
 		}
 		ctx, s.cancel = context.WithCancel(ctx)
@@ -268,6 +270,20 @@ func (s *Server) Stop() {
 		s.cancel()
 		<-s.done
 	}
+}
+
+// TokenEndpoint is the token_endpoint of the identity provider's
+// discovery document, which the server UI's page sends its sign-in code
+// and refresh token to: empty with AuthDummy, and with AuthOIDC until
+// discovery has succeeded, after which it does not change. The document
+// read is the one at DiscoveryURL when that is set.
+func (s *Server) TokenEndpoint() string {
+	if a, ok := s.auth.(*oidcAuth); ok {
+		if e := a.tokenEndpoint.Load(); e != nil {
+			return *e
+		}
+	}
+	return ""
 }
 
 // Ready says whether the server can authenticate requests: always with

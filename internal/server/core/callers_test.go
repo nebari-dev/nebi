@@ -268,6 +268,28 @@ func TestSignInGroups(t *testing.T) {
 			t.Errorf("the same groups wrote %d entries", got-n)
 		}
 
+		// The caller's groups are in the form of NormalizeGroups, from
+		// SignIn and from LoadCaller alike, whatever order the database's
+		// collation gives the rows: "Z" sorts before "a" bytewise only.
+		raw := []string{"b", "/Z", "a", "/a", "Z", ""}
+		wantGroups := []string{"Z", "a", "b"}
+		if got := core.NormalizeGroups(raw); !slices.Equal(got, wantGroups) {
+			t.Errorf("NormalizeGroups(%q) = %q, want %q", raw, got, wantGroups)
+		}
+		if got := core.NormalizeGroups([]string{"/", ""}); got != nil {
+			t.Errorf("NormalizeGroups of no usable name = %q, want nil", got)
+		}
+		clock.Advance(5 * time.Minute)
+		if got := signIn(t, svc, claims("s-1", "ada", raw...)).Groups; !slices.Equal(got, wantGroups) {
+			t.Errorf("SignIn's caller groups %q, want %q", got, wantGroups)
+		}
+		if lc, err := svc.LoadCaller(ctx, u.ID); err != nil || !slices.Equal(lc.Groups, wantGroups) {
+			t.Errorf("LoadCaller's groups %q, %v, want %q", lc.Groups, err, wantGroups)
+		}
+		clock.Advance(5 * time.Minute)
+		signIn(t, svc, claims("s-1", "ada", "b", "/c", "admins"))
+		n = len(entries(t, db))
+
 		// A second user joins existing groups: no group.create.
 		clock.Advance(time.Minute)
 		bob := signIn(t, svc, claims("s-2", "bob", "ops", "b"))
@@ -286,7 +308,7 @@ func TestSignInGroups(t *testing.T) {
 		if got := groupsOf(t, db, u.ID); len(got) != 0 {
 			t.Errorf("groups %v", got)
 		}
-		if lc, err := svc.LoadCaller(ctx, u.ID); err != nil || lc.Admin {
+		if lc, err := svc.LoadCaller(ctx, u.ID); err != nil || lc.Admin || lc.Groups != nil {
 			t.Errorf("LoadCaller: %+v, %v", lc, err)
 		}
 		if _, err := svc.LoadCaller(ctx, uuid.New()); !errors.Is(err, core.ErrNotFound) {

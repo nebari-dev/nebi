@@ -6,7 +6,10 @@ services:
     container_name: nebi-team-dev
     stop_grace_period: 45s
     ports:
-      - "8470:8460"
+      # The host's loopback only, as the server believes any token. Inside
+      # the container it listens on every interface, which the published
+      # port needs.
+      - "127.0.0.1:8470:8460"
     environment:
       NEBI_DATABASE_DSN: /app/data/nebi-team.db
       # Development and testing only: any JWT with a "user" claim is

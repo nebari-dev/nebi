@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -63,6 +64,24 @@ func TestSignInRefusals(t *testing.T) {
 		t.Cleanup(other.Close)
 		now := srv.Clock.Now()
 
+		// Tokens a dummy server takes, or that look like the provider's
+		// with no valid signature: an oidc server refuses each
+		// (https://github.com/nebari-dev/nebi/issues/744). forged carries
+		// every claim the server checks, with an admin group.
+		forged := fmt.Sprintf(`{"iss":%q,"aud":%q,"sub":"root","preferred_username":"root","exp":%d,"groups":["admins"],"user":"root"}`,
+			srv.IdP.URL, servertest.ClientID, now.Add(time.Hour).Unix())
+		realParts := strings.Split(srv.IdP.Token(id), ".")
+		realHeader, err := base64.RawURLEncoding.DecodeString(realParts[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var kid struct {
+			KID string `json:"kid"`
+		}
+		if err := json.Unmarshal(realHeader, &kid); err != nil || kid.KID == "" {
+			t.Fatalf("the provider's token has no kid: %s, %v", realHeader, err)
+		}
+
 		headers := map[string]string{
 			"no header":           "",
 			"another scheme":      "Basic ZGF2ZTpzZWNyZXQ=",
@@ -80,6 +99,15 @@ func TestSignInRefusals(t *testing.T) {
 				parts[1] = base64.RawURLEncoding.EncodeToString([]byte(`{"iss":"` + srv.IdP.URL + `","aud":"nebi","sub":"root","exp":9999999999}`))
 				return strings.Join(parts, ".")
 			}(),
+			"a dummy token naming an admin group": "Bearer " + api.DummyToken("root", []string{"admins"}),
+			"alg none with the server's claims":   "Bearer " + jwt(`{"alg":"none","typ":"JWT"}`, forged, ""),
+			"alg none with the provider's kid":    "Bearer " + jwt(fmt.Sprintf(`{"alg":"none","typ":"JWT","kid":%q}`, kid.KID), forged, ""),
+			"HS256 with an empty signature":       "Bearer " + jwt(`{"alg":"HS256","typ":"JWT"}`, forged, ""),
+			"the provider's header over a forged payload, unsigned": "Bearer " + realParts[0] + "." +
+				base64.RawURLEncoding.EncodeToString([]byte(forged)) + ".",
+			"unsigned, issuer dummy": "Bearer " + jwt(`{"alg":"none","typ":"JWT"}`,
+				fmt.Sprintf(`{"iss":%q,"aud":%q,"sub":"root","exp":%d,"user":"root","groups":["admins"]}`, api.DummyIssuer, servertest.ClientID, now.Add(time.Hour).Unix()), ""),
+			"signed by the provider, issuer dummy": "Bearer " + srv.IdP.TokenWithClaims(id, map[string]any{"iss": api.DummyIssuer}),
 		}
 		for name, header := range headers {
 			req := newRequest(t, http.MethodGet, srv.BaseURL+"/auth/me", "", nil)
@@ -298,6 +326,9 @@ func TestIdentityProviderDownAtStart(t *testing.T) {
 		if srv.API.Ready() {
 			t.Fatal("ready before the identity provider is reached")
 		}
+		if got := srv.API.TokenEndpoint(); got != "" {
+			t.Errorf("a token endpoint before the identity provider is reached: %q", got)
+		}
 		for _, tok := range []string{token, ""} {
 			for _, path := range []string{"/auth/me", "/admin/audit-log", "/projects"} {
 				wantError(t, "GET "+path+" while the identity provider is down", call(t, srv, http.MethodGet, path, tok),
@@ -315,6 +346,11 @@ func TestIdentityProviderDownAtStart(t *testing.T) {
 				t.Fatalf("discovery did not succeed after the provider came back:\n%s", srv.Logs())
 			}
 			time.Sleep(5 * time.Millisecond)
+		}
+		// The token endpoint is the discovery document's, as the server
+		// read it.
+		if got, want := srv.API.TokenEndpoint(), srv.IdP.URL+"/token"; got != want {
+			t.Errorf("token endpoint once ready = %q, want %q", got, want)
 		}
 		if r := call(t, srv, http.MethodGet, "/auth/me", token); !passed(r) {
 			t.Fatalf("after the provider came back: %d %s", r.status, r.body)

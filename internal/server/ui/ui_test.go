@@ -182,6 +182,49 @@ func TestDummyServerConnectsToItselfOnly(t *testing.T) {
 	}
 }
 
+// TestLateConnectOrigins checks the origins known only once the server
+// runs, such as the identity provider's token endpoint's: each response
+// asks for them, an origin is added once, and anything that is not an
+// origin is left out, so they cannot widen the policy in any other way.
+func TestLateConnectOrigins(t *testing.T) {
+	var late []string
+	h := newHandler(t, Options{
+		ConnectOrigins:     []string{"https://idp.example.com"},
+		LateConnectOrigins: func() []string { return late },
+	})
+	connectSrc := func() string {
+		t.Helper()
+		return csp(t, do(h, http.MethodGet, "/").Header().Get("Content-Security-Policy"))["connect-src"]
+	}
+	if got := connectSrc(); got != "'self' https://idp.example.com" {
+		t.Errorf("before the late origins are known: connect-src = %q", got)
+	}
+	late = []string{"https://tokens.example.net"}
+	if got := connectSrc(); got != "'self' https://idp.example.com https://tokens.example.net" {
+		t.Errorf("with a token endpoint on another origin: connect-src = %q", got)
+	}
+	late = []string{
+		"https://idp.example.com",
+		"https://tokens.example.net",
+		"https://tokens.example.net",
+		"*",
+		"https:",
+		"'unsafe-inline'",
+		"https://other.example.org/token",
+		"https://other.example.org; script-src *",
+		"HTTPS://Upper.Example.org",
+		"",
+	}
+	if got := connectSrc(); got != "'self' https://idp.example.com https://tokens.example.net" {
+		t.Errorf("with values that are not new origins: connect-src = %q", got)
+	}
+	// A dummy server's page, with late origins and no others.
+	h = newHandler(t, Options{LateConnectOrigins: func() []string { return []string{"https://tokens.example.net"} }})
+	if got := csp(t, do(h, http.MethodGet, "/").Header().Get("Content-Security-Policy"))["connect-src"]; got != "'self' https://tokens.example.net" {
+		t.Errorf("late origins only: connect-src = %q", got)
+	}
+}
+
 func TestMethods(t *testing.T) {
 	h := newHandler(t, Options{})
 	// net/http drops the body of a HEAD response; a recorder keeps it.

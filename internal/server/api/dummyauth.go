@@ -2,12 +2,14 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,7 +26,9 @@ const DummyIssuer = "dummy"
 // carries a JWT, and the caller is the user its user claim names. Nothing
 // in the token is verified: not the signature, the algorithm, the issuer,
 // the audience or the expiry. It uses the token cache of oidcAuth, so a
-// token seen in the last five minutes is not applied again.
+// token seen in the last five minutes is not applied again, unless the
+// user's groups have changed since, as another token of the user was
+// applied: then it is applied again, so that its own groups count.
 type dummyAuth struct {
 	tokenSignIn
 }
@@ -39,14 +43,30 @@ func (a *dummyAuth) authenticate(r *http.Request) (core.Caller, error) {
 		a.logger.Debug("request not authenticated", "reason", err)
 		return core.Caller{}, errUnauthorized
 	}
-	return a.caller(r.Context(), raw, func(context.Context) (core.Claims, time.Time, error) {
-		claims, err := DummyClaims(raw)
-		if err != nil {
-			a.logger.Debug("request not authenticated", "reason", err)
-			return core.Claims{}, time.Time{}, errUnauthorized
-		}
+	// The claims are read on every request, the token cache's hits too:
+	// reading them costs nothing, as nothing is verified.
+	claims, err := DummyClaims(raw)
+	if err != nil {
+		a.logger.Debug("request not authenticated", "reason", err)
+		return core.Caller{}, errUnauthorized
+	}
+	c, err := a.caller(r.Context(), raw, func(context.Context) (core.Claims, time.Time, error) {
 		return claims, time.Time{}, nil
 	})
+	if err != nil {
+		return core.Caller{}, err
+	}
+	// A token the cache knows is answered with the user's group rows as
+	// they are now, which a later token of the same user may have
+	// rewritten. Its own groups are in it, so when they differ it is
+	// applied again: a request runs with the groups its token names
+	// (https://github.com/nebari-dev/nebi/issues/744, assumption 14), and
+	// a token with no groups claim is never an admin. An oidc server keeps
+	// the rows, as reading a token's claims there means verifying it.
+	if slices.Equal(c.Groups, core.NormalizeGroups(claims.Groups)) {
+		return c, nil
+	}
+	return a.signIn(context.WithoutCancel(r.Context()), claims, time.Time{}, sha256.Sum256([]byte(raw)))
 }
 
 // start has nothing to run. Server.Start warns that the server believes

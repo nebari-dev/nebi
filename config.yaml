@@ -2,6 +2,10 @@
 # See config.yaml.example for every key.
 
 server:
+  # Loopback only: the dummy authenticator below lets anyone who can reach
+  # the server act as any user. nebi-server itself does not restrict where
+  # it listens; its default is every interface.
+  host: 127.0.0.1
   port: 8460
 
 database:

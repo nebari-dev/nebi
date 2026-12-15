@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -49,6 +50,9 @@ type options struct {
 	// env are the NEBI_ variables Run sees. No other variable is seen.
 	env             map[string]string
 	shutdownTimeout time.Duration
+	// idpDown: start does not wait for the server to reach its identity
+	// provider, only for it to answer.
+	idpDown bool
 }
 
 // testUI is the server UI app the tests serve, in place of the embedded
@@ -114,6 +118,9 @@ func start(t *testing.T, d coretest.Database, base string, o options) *instance 
 	for {
 		health, err := tryDo(http.MethodGet, in.URL+base+"/api/v1/health", "", nil)
 		if err == nil && health.status == http.StatusOK {
+			if o.idpDown {
+				return in
+			}
 			me, err := tryDo(http.MethodGet, in.URL+base+"/api/v1/auth/me", "", nil)
 			if err == nil && me.status != http.StatusServiceUnavailable {
 				return in
@@ -361,6 +368,97 @@ func TestRunBasePath(t *testing.T) {
 	}
 }
 
+// TestRunServerUIReachesTheTokenEndpoint starts an oidc server whose
+// identity provider has its token endpoint on another origin than its
+// issuer, as Google does, and cannot be reached at first. The server
+// starts and serves its UI all the same, with a policy that lets the page
+// reach the issuer only; once the server has read the provider's discovery
+// document, the policy also names the token endpoint's origin, and no
+// other endpoint's (https://github.com/nebari-dev/nebi/issues/742,
+// assumptions 32 and 41).
+func TestRunServerUIReachesTheTokenEndpoint(t *testing.T) {
+	t.Parallel()
+	var up atomic.Bool
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !up.Load() {
+			http.Error(w, "down", http.StatusBadGateway)
+			return
+		}
+		if r.URL.Path != "/.well-known/openid-configuration" {
+			http.NotFound(w, r)
+			return
+		}
+		self := "http://" + r.Host
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"issuer":                                self,
+			"authorization_endpoint":                "https://login.example.net/authorize",
+			"token_endpoint":                        "https://tokens.example.net/oauth2/token",
+			"userinfo_endpoint":                     "https://userinfo.example.org/me",
+			"revocation_endpoint":                   "https://revoke.example.org/revoke",
+			"end_session_endpoint":                  "https://logout.example.org/logout",
+			"jwks_uri":                              "https://keys.example.org/certs",
+			"response_types_supported":              []string{"code"},
+			"subject_types_supported":               []string{"public"},
+			"id_token_signing_alg_values_supported": []string{"RS256"},
+		})
+	}))
+	t.Cleanup(provider.Close)
+	issuer, err := url.Parse(provider.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuerOrigin := issuer.Scheme + "://" + issuer.Host
+
+	in := start(t, sqliteDatabase(t), "", options{
+		yaml:    fmt.Sprintf("auth:\n  type: oidc\n  oidc_issuer_url: %s\n  oidc_client_id: %s\n", provider.URL, clientID),
+		idpDown: true,
+	})
+	connectSrc := func(path string) string {
+		t.Helper()
+		r := do(t, http.MethodGet, in.URL+path, "", nil)
+		if r.status != http.StatusOK || !bytes.Contains(r.body, []byte("index-t.js")) {
+			t.Fatalf("GET %s: %d %s", path, r.status, r.body)
+		}
+		for d := range strings.SplitSeq(r.header.Get("Content-Security-Policy"), ";") {
+			if v, ok := strings.CutPrefix(strings.TrimSpace(d), "connect-src "); ok {
+				return v
+			}
+		}
+		t.Fatalf("GET %s: no connect-src in %q", path, r.header.Get("Content-Security-Policy"))
+		return ""
+	}
+
+	// The provider cannot be reached: the UI is served, and the page may
+	// reach the issuer, for the discovery document, and nothing else.
+	if r := do(t, http.MethodGet, in.URL+"/api/v1/auth/me", "", nil); r.status != http.StatusServiceUnavailable {
+		t.Fatalf("auth/me before the provider is reached: %d %s", r.status, r.body)
+	}
+	for _, path := range []string{"/", "/login"} {
+		if got := connectSrc(path); got != "'self' "+issuerOrigin {
+			t.Errorf("GET %s while the provider is down: connect-src %q", path, got)
+		}
+	}
+
+	up.Store(true)
+	want := "'self' " + issuerOrigin + " https://tokens.example.net"
+	deadline := time.Now().Add(20 * time.Second)
+	for connectSrc("/") != want {
+		if time.Now().After(deadline) {
+			t.Fatalf("connect-src is %q after the provider came back, want %q\nlogs:\n%s", connectSrc("/"), want, in.logs)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	for _, path := range []string{"/login", "/auth/callback", "/projects"} {
+		if got := connectSrc(path); got != want {
+			t.Errorf("GET %s: connect-src %q, want %q", path, got, want)
+		}
+	}
+	if strings.Contains(in.logs.String(), "token_endpoint is not an http or https URL") {
+		t.Errorf("a warning about the token endpoint:\n%s", in.logs)
+	}
+}
+
 func TestRunBodyLimit(t *testing.T) {
 	d := sqliteDatabase(t)
 	in := start(t, d, "", options{yaml: "auth:\n  type: dummy\nlimits:\n  request_body_bytes: 1024\n"})
@@ -404,6 +502,29 @@ func TestRunDummy(t *testing.T) {
 		}
 		if !strings.Contains(in.logs.String(), "auth.type is dummy") {
 			t.Errorf("no warning that the server believes any token; logs:\n%s", in.logs)
+		}
+	})
+	// The warning is the only sign of a dummy server, so no log.level
+	// hides it (assumption 13).
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		t.Parallel()
+		for _, o := range []options{
+			{yaml: "auth:\n  type: dummy\nlog:\n  level: error\n"},
+			{yaml: "auth:\n  type: dummy\nlog:\n  level: error\n  format: json\n"},
+			{env: map[string]string{"NEBI_AUTH_TYPE": "dummy", "NEBI_LOG_LEVEL": "error"}},
+		} {
+			in := start(t, d, "", o)
+			if r := do(t, http.MethodGet, in.URL+"/api/v1/auth/config", "", nil); strings.TrimSpace(string(r.body)) != `{"type":"dummy"}` {
+				t.Errorf("auth/config with %+v: %d %s", o, r.status, r.body)
+			}
+			logs := in.logs.String()
+			if !strings.Contains(logs, "auth.type is dummy: tokens are not verified") {
+				t.Errorf("no warning that the server believes any token at log.level error, %+v; logs:\n%s", o, logs)
+			}
+			// Nothing else gets through at that level.
+			if strings.Contains(logs, "starting nebi-server") {
+				t.Errorf("log.level error, %+v, lets an info line through; logs:\n%s", o, logs)
+			}
 		}
 	})
 }

@@ -8560,7 +8560,7 @@ const docTemplateclientapi = `{
                     }
                 },
                 "dependencies": {
-                    "description": "Dependencies are the requested packages of the default feature, the\ntop-level [dependencies] (conda) and [pypi-dependencies] tables:\nconda packages first, then PyPI packages, each by name.",
+                    "description": "Dependencies are the requested packages of the default feature, the\ntop-level [dependencies] (conda) and [pypi-dependencies] tables:\nconda packages first, then PyPI packages, each in the order pixi.toml\nlists them. Packages of other features and per-platform packages are\nnot here: unread_tables names them.",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/api.RequestedPackage"

@@ -115,6 +115,31 @@ numpy = ">=2"
 	}
 }
 
+// TestCompareRequestedSortsByName checks that the requested packages that
+// differ are sorted by normalized name, conda first, whatever order the
+// files list them in, and that a reorder alone is no change, not even an
+// other change.
+func TestCompareRequestedSortsByName(t *testing.T) {
+	base := "[workspace]\n[pypi-dependencies]\nzz-old = \"*\"\nAA_old = \"*\"\n[dependencies]\nzlib = \"1\"\nbzip2 = \"1\"\nold-b = \"*\"\nold-a = \"*\"\n"
+	next := "[workspace]\n[pypi-dependencies]\nzz-new = \"*\"\nAA_new = \"*\"\n[dependencies]\nnew-b = \"*\"\nbzip2 = \"2\"\nzlib = \"2\"\nnew-a = \"*\"\n"
+	r := mustCompare(t, Side{Manifest: base}, Side{Manifest: next}).Requested
+	if got, want := specs(r.Added), []string{"new-a conda - -> *", "new-b conda - -> *", "AA_new pypi - -> *", "zz-new pypi - -> *"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("added %q, want %q", got, want)
+	}
+	if got, want := specs(r.Removed), []string{"old-a conda * -> -", "old-b conda * -> -", "AA_old pypi * -> -", "zz-old pypi * -> -"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("removed %q, want %q", got, want)
+	}
+	if got, want := specs(r.Changed), []string{"bzip2 conda 1 -> 2", "zlib conda 1 -> 2"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("changed %q, want %q", got, want)
+	}
+
+	reordered := "[workspace]\n[dependencies]\nold-a = \"*\"\nold-b = \"*\"\nbzip2 = \"1\"\nzlib = \"1\"\n[pypi-dependencies]\nAA_old = \"*\"\nzz-old = \"*\"\n"
+	same := mustCompare(t, Side{Manifest: base}, Side{Manifest: reordered}).Requested
+	if want := (ChangeCounts{Unchanged: 6}); same.Counts != want || same.OtherChanges {
+		t.Errorf("a reorder alone: counts %+v, other changes %v; want %+v and none", same.Counts, same.OtherChanges, want)
+	}
+}
+
 // TestCompareRequestedMatchesDiffRequirements checks that the lines of a
 // refused push (DiffRequirements, pinned in TestDiffRequirements) and the
 // structured diff name the same packages.

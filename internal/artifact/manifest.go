@@ -198,9 +198,14 @@ type Manifest struct {
 	Channels []Channel `json:"channels"`
 	// Dependencies are the requested packages of the default feature: the
 	// top-level [dependencies] (conda) and [pypi-dependencies] tables.
-	// Conda packages come first, then PyPI packages, each sorted by
-	// normalized name (lower case; for PyPI also with runs of '-', '_'
-	// and '.' as one '-').
+	// Conda packages come first, then PyPI packages, each in the order
+	// pixi.toml lists them: the order their keys first appear in the file,
+	// whether as a key under the table's header, a dotted key, a key of an
+	// inline table or a [dependencies.<name>] header (see
+	// dependencyOrder). Packages of other features ([feature.<name>]) and
+	// per-platform packages ([target.<platform>]) are not here: they are
+	// named in UnreadTables, so they have no place in this order.
+	// Comparisons that need the packages by name sort them themselves.
 	Dependencies []Requirement `json:"dependencies"`
 	// UnreadTables names, as sorted dotted TOML paths, what ParseManifest
 	// did not read, so a screen can say what it does not show. See
@@ -301,9 +306,13 @@ func parseManifest(content string) (*Manifest, parsedManifest, error) {
 	if m.Platforms, err = readPlatforms(table["platforms"]); err != nil {
 		return nil, parsedManifest{}, err
 	}
+	order, err := dependencyOrder(content)
+	if err != nil {
+		return nil, parsedManifest{}, err
+	}
 	unread := newPathSet()
 	m.Channels = readChannels(table, tableKey, unread)
-	m.Dependencies = readDependencies(doc, unread)
+	m.Dependencies = readDependencies(doc, order, unread)
 	m.UnreadTables = unreadTables(doc, tableKey, table, unread)
 	return m, parsedManifest{doc: doc, tableKey: tableKey}, nil
 }

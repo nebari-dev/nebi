@@ -9,7 +9,8 @@ import "fmt"
 //
 // Each entry is one line of display text. Conda and PyPI packages share
 // the lists, conda packages first, then PyPI packages, each sorted by
-// normalized name as in Manifest.Dependencies:
+// normalized name (not in the order of the pixi.toml, which
+// Manifest.Dependencies keeps):
 //
 //   - Added and Removed: the name, then the Spec when it is not empty,
 //     as "seaborn" or "numpy >=2".
@@ -86,8 +87,9 @@ type RequirementChange struct {
 }
 
 // requirementDiff is the structured difference of two lists of requested
-// packages, each sorted as Manifest.Dependencies is: what RequestedDiff
-// and DiffRequirements report. The lists are never nil.
+// packages: what RequestedDiff and DiffRequirements report. Each list is
+// sorted by normalized name, conda packages first (sortedByName). The
+// lists are never nil.
 type requirementDiff struct {
 	Added, Removed, Changed []RequirementChange
 	Unchanged               int
@@ -96,10 +98,13 @@ type requirementDiff struct {
 // diffRequirements compares the requested packages of a base (before) and
 // a "to" side (after). A package is the same on both sides when its kind
 // and its normalized name match (requirementKey); it has changed when its
-// Spec differs. Added and Changed follow the order of after, Removed the
-// order of before: both are sorted the same way (sortRequirements), so the
-// result is too.
+// Spec differs. Both sides are sorted by normalized name first
+// (sortedByName), whatever order the caller passes them in, as
+// Manifest.Dependencies keeps the order of the pixi.toml: Added and
+// Changed then follow the sorted after, Removed the sorted before, so
+// each list is sorted the same way.
 func diffRequirements(before, after []Requirement) requirementDiff {
+	before, after = sortedByName(before), sortedByName(after)
 	d := requirementDiff{Added: []RequirementChange{}, Removed: []RequirementChange{}, Changed: []RequirementChange{}}
 	old := make(map[requirementKey]Requirement, len(before))
 	for _, r := range before {

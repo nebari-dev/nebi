@@ -46,7 +46,9 @@ type VersionSpec struct {
 	Channels []SpecChannel `json:"channels"`
 	// Dependencies are the requested packages of the default feature, the
 	// top-level [dependencies] (conda) and [pypi-dependencies] tables:
-	// conda packages first, then PyPI packages, each by name.
+	// conda packages first, then PyPI packages, each in the order pixi.toml
+	// lists them. Packages of other features and per-platform packages are
+	// not here: unread_tables names them.
 	Dependencies []RequestedPackage `json:"dependencies"`
 	// UnreadTables names, as sorted dotted TOML paths, what the
 	// specification leaves out, such as other features, per-platform

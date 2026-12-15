@@ -36,7 +36,8 @@ type Comparison struct {
 type RequestedDiff struct {
 	// Added, Removed and Changed are the requested packages that differ,
 	// conda packages first, then PyPI packages, each sorted by normalized
-	// name, as Manifest.Dependencies is. A package is the same on both
+	// name, whatever order the pixi.toml files list them in (which
+	// Manifest.Dependencies keeps). A package is the same on both
 	// sides when its kind and its normalized name match (PyPI names as PEP
 	// 503 normalizes them), so a conda package and a PyPI package of the
 	// same name are two packages. It has changed when its Spec differs.

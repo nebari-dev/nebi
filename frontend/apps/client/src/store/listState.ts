@@ -12,6 +12,7 @@ export interface ProjectsListState {
 }
 
 export interface JobsListState {
+  search: string;
   status: string[];
   type: string[];
   projectId: string | null;
@@ -34,7 +35,7 @@ interface ListState {
 
 const initial = {
   projects: { search: '', sort: null },
-  jobs: { status: [], type: [], projectId: null, sort: 'newest' },
+  jobs: { search: '', status: [], type: [], projectId: null, sort: 'newest' },
   serverProjects: { search: '' },
 } satisfies Pick<ListState, 'projects' | 'jobs' | 'serverProjects'>;
 

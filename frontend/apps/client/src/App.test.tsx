@@ -1,7 +1,20 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { api, connection, refusal, renderApp } from '@/test/render';
+
+// The job page follows its log stream (740 part 5); jsdom has no
+// EventSource, so these tests get one that never sends anything.
+vi.stubGlobal(
+  'EventSource',
+  class {
+    static CLOSED = 2;
+    readyState = 0;
+    onerror = null;
+    addEventListener() {}
+    close() {}
+  },
+);
 
 const job = {
   id: 'job-1',
@@ -130,15 +143,18 @@ describe('the routes', () => {
   });
 
   it('a page whose data fails shows what failed, why, and Try again', async () => {
+    // An unknown job has the prototype's own "Job not found" page
+    // (740 part 5), so the shared failed state shows on another refusal.
     renderApp('/jobs/gone', [
       http.get(api('/jobs/gone'), () =>
-        refusal(404, 'unknown_job', 'no job gone'),
+        refusal(500, 'internal_error', 'database is locked'),
       ),
     ]);
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('Couldn’t load the job');
-    expect(alert).toHaveTextContent('That job isn’t on this machine any more.');
-    expect(alert).not.toHaveTextContent('404');
+    expect(alert).toHaveTextContent('Something went wrong in Nebi. Try again.');
+    expect(alert).not.toHaveTextContent('500');
+    expect(alert).not.toHaveTextContent('database is locked');
     expect(
       within(alert).getByRole('button', { name: 'Try again' }),
     ).toBeInTheDocument();

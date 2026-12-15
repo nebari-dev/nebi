@@ -3,8 +3,9 @@
 //   - the client app, copied into nebi-web's embed (dist/client and
 //     internal/frontend/clientapp/dist);
 //   - .e2e/nebi-web, the real local web app;
-//   - .e2e/fakepixi, the stand-in for pixi of the nebi binary tests
-//     (cmd/nebi-cli/testdata/fakepixi), at pixi's minimum version;
+//   - .e2e/fakepixi, the stand-in for pixi (fakepixi/), at pixi's
+//     minimum version: the nebi binary tests' stand-in, with an install a
+//     test can hold running;
 //   - .e2e/teamserver, a real team server in-process (teamserver/).
 //
 // npm run test:e2e:client runs this, then Playwright.
@@ -36,7 +37,7 @@ run(
     `-X main.version=${pixiVersion}`,
     '-o',
     `frontend/.e2e/fakepixi${exe}`,
-    './cmd/nebi-cli/testdata/fakepixi',
+    './frontend/e2e-client/fakepixi',
   ],
   repo,
 );

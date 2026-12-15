@@ -78,11 +78,17 @@ API or reads an app's store.
 
 ### The server app
 
-A shell with sign-in, the frame and the routes, rebuilt for the reworked
-server (https://github.com/nebari-dev/nebi/issues/742). Its API types are
-generated from `internal/server/api/openapi.yaml` into
+The server UI of https://github.com/nebari-dev/nebi/issues/742: sign-in
+(`/login`, `/auth/callback`) and one page, `/projects`, the server's
+projects with search and sort in the browser, the share dialog and delete.
+The page signs in at the identity provider itself (authorization code with
+PKCE, `src/auth/oidc.ts`) and keeps the tokens in memory only; on a server
+with `auth.type: dummy` it asks for a username and groups and makes the
+unsigned token itself (`src/auth/dummy.ts`). Its API types are generated
+from `internal/server/api/openapi.yaml` into
 `apps/server/src/api/schema.gen.ts` (`npm run generate:server-types`, which
-`make swagger` runs). It uses `networkMode: 'online'`.
+`make swagger` runs). It uses `networkMode: 'online'`: the API is across the
+network.
 
 ### Embedding
 
@@ -134,12 +140,12 @@ npx playwright install    # once
 npm run test:e2e          # the server UI on Vite with the API mocked, three browsers
 npm run test:e2e:server   # the server UI against a real nebi-server (needs Go)
 npm run test:e2e:client   # the client UI against a real nebi-web and team server (needs Go)
-npm run test:a11y         # the @a11y tests of both
+npm run test:a11y         # the @a11y tests of e2e/ and e2e-client/
 ```
 
 `npm run test:e2e:client` runs `e2e-client/build.mjs`, which builds the
 client app into `nebi-web`'s embed and `.e2e/nebi-web`, a stand-in for pixi
-(`.e2e/fakepixi`, from `cmd/nebi-cli/testdata/fakepixi`) and a team server
+(`.e2e/fakepixi`, from `e2e-client/fakepixi`) and a team server
 (`.e2e/teamserver`, from `e2e-client/teamserver`, which starts
 `internal/server/servertest` with dummy sign-in). The global setup starts the
 team server and `nebi-web` on an empty data directory and reads the one-time

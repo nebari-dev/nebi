@@ -128,4 +128,4 @@ TAG  DIGEST
 v1   sha256:a44e7afffef3ec0d3551a2fe7fa8dbd050b2d0724d6aff95fb1c92196028ebc7
 ```
 
-To discover public environments visually, see [Browse Public Registries](/ui/#browse-public-registries).
+The client UI does the same on its Registries page: see [Registries and publishing](/ui/#registries-and-publishing).

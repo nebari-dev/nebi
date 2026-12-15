@@ -44,6 +44,7 @@ export default defineConfig({
           items: ['cli-local', 'cli-team', 'cli-reference'],
         },
         'ui',
+        'embedding',
         'registry-setup',
         'server-setup',
         {

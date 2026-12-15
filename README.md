@@ -30,9 +30,7 @@
 
 > **⚠️ Alpha Software**: Nebi is currently in alpha. APIs, UI, CLI and available features may change without notice. Not recommended for production use.
 
-![Nebi Demo](https://raw.githubusercontent.com/nebari-dev/nebi-video-demo-automation/25e0139cf70cc0e9f8a2cf938fddd85ecd83adee/assets/demo.gif)
-
-![Nebi CLI Demo](assets/nebi-demo.gif)
+![A project in the Nebi client UI](docs/public/img/ui-project-page.png)
 
 ## What is Nebi?
 
@@ -136,6 +134,8 @@ nebi status myproject
 - [Local CLI Workflows](https://nebi.nebari.dev/cli-local/): projects, versions and registries on your machine
 - [Team CLI Workflows](https://nebi.nebari.dev/cli-team/): push, pull, rebase and sharing with a Nebi server
 - [CLI Reference](https://nebi.nebari.dev/cli-reference/): every command and flag, generated from the CLI with `make docs-cli`
+- [Nebi UI](https://nebi.nebari.dev/ui/): the client UI of the desktop app and `nebi-web`, and the server UI
+- [Embedding Nebi](https://nebi.nebari.dev/embedding/): `nebi-web` inside another web application, such as JupyterLab
 - [Server Setup](https://nebi.nebari.dev/server-setup/): configuration and environment variables
 - [Nebi Components](https://nebi.nebari.dev/nebi-components/): how the CLI, server, and OCI registries fit together
 

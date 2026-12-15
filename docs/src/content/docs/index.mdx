@@ -36,15 +36,25 @@ role-based access control, through a CLI, a web UI, and a desktop app.
 
   <Tabs>
     <TabItem label="CLI">
-      <figure>
-        <img src="/nebi-demo.gif" alt="Nebi CLI demo" loading="lazy" />
-        <figcaption>Importing an environment from a public OCI registry and inspecting it locally.</figcaption>
-      </figure>
+
+```bash
+nebi project create demo -d "Python and numpy" --platform linux-64 --platform osx-arm64 --channel conda-forge --package python --package numpy --tag v1
+cd ~/nebi-projects/demo && pixi add pandas
+nebi project version create -m "Add pandas" --tag v2
+nebi project version compare v1 v2 --requested
+```
+
+```text title="Output (trimmed)"
+Requested packages: 1 added, 0 removed, 0 changed, 2 unchanged
+CHANGE  PACKAGE  KIND   BASE  TO
+added   pandas   conda  -     >=3.1.2,<4
+```
+
     </TabItem>
     <TabItem label="Web UI">
       <figure>
-        <img src="https://raw.githubusercontent.com/nebari-dev/nebi-video-demo-automation/25e0139cf70cc0e9f8a2cf938fddd85ecd83adee/assets/demo.gif" alt="Nebi web UI demo" loading="lazy" />
-        <figcaption>Browsing projects, versions, and access controls from the Nebi web UI.</figcaption>
+        <img src="/img/ui-project-page.png" alt="A project page of the Nebi client UI, with its versions" loading="lazy" />
+        <figcaption>A project's versions, the installed one and its packages, in the client UI.</figcaption>
       </figure>
     </TabItem>
   </Tabs>

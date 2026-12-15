@@ -35,7 +35,7 @@ With `oidc`, the server does not start without an issuer URL and a client ID. It
 The client in the identity provider must:
 
 - be a **public** client (no secret) with the authorization code flow, PKCE (`S256`) and the device authorization grant enabled
-- for the server's web UI: allow the redirect URI `https://<nebi-host>/auth/callback`, the post-logout redirect URI `https://<nebi-host>/login`, and the web origin `https://<nebi-host>` (the browser calls the provider's token endpoint directly)
+- for the server's web UI: allow the redirect URI `https://<nebi-host>/auth/callback`, the post-logout redirect URI `https://<nebi-host>/login`, and the web origin `https://<nebi-host>`, each with `server.base_path` after the host when one is set. The browser signs in at the provider itself and calls its token endpoint directly, which must be on the issuer URL's origin: the UI's content security policy allows no other. The page keeps its tokens in memory only
 - issue **JWT access tokens** that carry the client ID in `aud` and the user's groups in a `groups` claim (a list of group names). In Keycloak, add an *Audience* mapper for the client and a *Group Membership* mapper with *Add to access token* enabled.
 - allow the `offline_access` scope, so CLI and desktop logins get a refresh token that outlives the browser session
 
@@ -110,7 +110,7 @@ The server reads `config.yaml` from its working directory, or else `/etc/nebi/co
 | --- | --- | --- |
 | `server.host` | every interface | Address to listen on |
 | `server.port` | `8460` | Port to listen on |
-| `server.base_path` | none | Prefix of every route, for a server behind a proxy: the API is then under `<base_path>/api/v1` |
+| `server.base_path` | none | Prefix of every route, for a server behind a proxy: the API is then under `<base_path>/api/v1` and the web UI under `<base_path>/` |
 | `server.read_timeout_seconds` | derived | Time to read a whole request; derived from `limits.request_body_bytes` (at least 30 seconds) when not set, `0` turns it off |
 | `database.driver` | `sqlite` | `sqlite` or `postgres` |
 | `database.dsn` | `./nebi.db` | For SQLite the path of the database file, for Postgres a connection string |

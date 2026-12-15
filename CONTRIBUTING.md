@@ -41,7 +41,7 @@ make dev            # Run the client UI and nebi-web with hot reload
 make dev-server     # Run the server UI and nebi-server with hot reload
 make build          # Build CLI, server, and local web binaries
 make test           # Run tests
-make swagger        # Generate the client API spec, and the server API code and UI types
+make swagger        # Generate the client API spec, the server API code, and both UIs' API types (needs npm ci in frontend/)
 make docs-cli       # Generate the CLI reference page from the commands' help texts
 ```
 
@@ -97,14 +97,16 @@ nebi/
 │   ├── client/           # The client
 │   │   ├── cli/          # The nebi commands
 │   │   ├── api/, server/ # The client API: its contract and its HTTP server
-│   │   ├── sdk/          # Local projects, registries, the server connection, pixi
+│   │   ├── apiconv/      # Converts the SDK's types to the client API's
+│   │   ├── sdk/          # local/ projects, registry/, server/ connection, exec/ runs pixi
 │   │   ├── jobs/         # Background jobs
 │   │   ├── secrets/      # Registry passwords and server tokens
 │   │   ├── ui/           # Serves the client UI
 │   │   └── boot/, setup/, web/, desktop/   # Startup and the composition roots
 │   ├── server/           # The team server: composition root (Run)
-│   │   ├── api/          # Router, middleware, sign-in, openapi.yaml
-│   │   ├── core/         # Models, migration, roles, audit log
+│   │   ├── api/          # Router, middleware, token checks, openapi.yaml; apigen/ is generated
+│   │   ├── core/         # Models, migration, roles and sharing, audit log
+│   │   ├── servertest/   # Starts the real server in-process for tests
 │   │   └── ui/           # Serves the server UI
 │   ├── artifact/         # What the client and the server share
 │   ├── auth/authtest/    # An OIDC provider for tests

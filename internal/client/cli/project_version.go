@@ -20,8 +20,8 @@ import (
 func newProjectVersionCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "version",
-		Short: "List, show, create, tag, delete and download the versions of a project",
-		Long: `List, show, create, tag, delete and download the versions of a project.
+		Short: "List, show, create, tag, delete, download and compare the versions of a project",
+		Long: `List, show, create, tag, delete, download and compare the versions of a project.
 
 A version is an immutable snapshot of a project's pixi.toml and pixi.lock. The
 versions of a project are one chain: every new version is recorded on the
@@ -38,6 +38,7 @@ characters of a version ID.`,
 	cmd.AddCommand(newProjectVersionTagCmd())
 	cmd.AddCommand(newProjectVersionDownloadCmd())
 	cmd.AddCommand(newProjectVersionDeleteCmd())
+	cmd.AddCommand(newProjectVersionCompareCmd())
 
 	return cmd
 }

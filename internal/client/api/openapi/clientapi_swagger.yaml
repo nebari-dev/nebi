@@ -73,6 +73,21 @@ definitions:
         example: true
         type: boolean
     type: object
+  api.ChangeCounts:
+    properties:
+      added:
+        example: 1
+        type: integer
+      changed:
+        example: 2
+        type: integer
+      removed:
+        example: 0
+        type: integer
+      unchanged:
+        example: 40
+        type: integer
+    type: object
   api.ConnectServerRequest:
     properties:
       token:
@@ -426,6 +441,41 @@ definitions:
         example: data-science
         type: string
     type: object
+  api.LockProblem:
+    properties:
+      code:
+        enum:
+        - missing_lock
+        - invalid_lock
+        - unsupported_lock_version
+        example: unsupported_lock_version
+        type: string
+      lock_version:
+        description: |-
+          LockVersion and SupportedLockVersions are set for
+          unsupported_lock_version: the format of the file and the formats
+          nebi reads.
+        example: 5
+        type: integer
+      message:
+        description: Message says what is wrong, for a person.
+        example: 'unsupported pixi.lock version 5: nebi reads versions 6 and 7'
+        type: string
+      supported_lock_versions:
+        example:
+        - 6
+        - 7
+        items:
+          type: integer
+        type: array
+    type: object
+  api.LockProblems:
+    properties:
+      base:
+        $ref: '#/definitions/api.LockProblem'
+      to:
+        $ref: '#/definitions/api.LockProblem'
+    type: object
   api.MissingVersion:
     properties:
       added:
@@ -530,6 +580,68 @@ definitions:
         description: Path is the absolute path of the chosen folder.
         example: /home/me/nebi-projects/data-science
         type: string
+    type: object
+  api.PlatformChanges:
+    properties:
+      added:
+        description: |-
+          Added and Removed are the packages only one side has, sorted as the
+          packages of GET /projects/{id}/versions/{version}/packages are. A
+          package is matched by its kind and its normalized name.
+        items:
+          $ref: '#/definitions/api.ResolvedPackage'
+        type: array
+      changed:
+        description: |-
+          Changed are the packages both sides have with another version or
+          build, sorted by the "to" side's package.
+        items:
+          $ref: '#/definitions/api.ResolvedChange'
+        type: array
+      counts:
+        allOf:
+        - $ref: '#/definitions/api.ChangeCounts'
+        description: |-
+          Counts counts the packages added, removed, changed and unchanged. A
+          package with the same version and build on both sides is unchanged.
+      download_size_change:
+        description: |-
+          DownloadSizeChange is how many more bytes the "to" side downloads
+          than the base, negative when it downloads fewer: the sizes of the
+          added packages, less those of the removed packages, plus the change
+          in size of each changed package whose size both locks record.
+        example: 1048576
+        type: integer
+      download_size_change_is_lower_bound:
+        description: |-
+          DownloadSizeChangeIsLowerBound is true when UnknownSizes is not 0:
+          DownloadSizeChange leaves packages out, and a screen must say so.
+        example: true
+        type: boolean
+      environment:
+        example: default
+        type: string
+      platform:
+        example: linux-64
+        type: string
+      removed:
+        items:
+          $ref: '#/definitions/api.ResolvedPackage'
+        type: array
+      status:
+        enum:
+        - both
+        - added
+        - removed
+        example: both
+        type: string
+      unknown_sizes:
+        description: |-
+          UnknownSizes counts the added, removed and changed packages left out
+          of DownloadSizeChange because a lock records no size for them (PyPI
+          packages, and the odd conda package).
+        example: 1
+        type: integer
     type: object
   api.PlatformPackages:
     properties:
@@ -1237,6 +1349,74 @@ definitions:
         example: false
         type: boolean
     type: object
+  api.RequestedComparison:
+    properties:
+      added:
+        description: |-
+          Added, Removed and Changed are the requested packages that differ,
+          conda packages first, then PyPI packages, each by name. A package is
+          the same on both sides when its kind and its normalized name match,
+          so a conda package and a PyPI package of the same name are two
+          packages. It has changed when its spec differs.
+        items:
+          $ref: '#/definitions/api.RequirementChange'
+        type: array
+      changed:
+        items:
+          $ref: '#/definitions/api.RequirementChange'
+        type: array
+      channels_added:
+        description: |-
+          ChannelsAdded and ChannelsRemoved are the channels only one side
+          has: added in the order the "to" side writes them, removed in the
+          order the base writes them.
+        example:
+        - bioconda
+        items:
+          type: string
+        type: array
+      channels_removed:
+        example:
+        - ""
+        items:
+          type: string
+        type: array
+      counts:
+        allOf:
+        - $ref: '#/definitions/api.ChangeCounts'
+        description: |-
+          Counts counts the requested packages added, removed, changed and
+          unchanged.
+      other_changes:
+        description: |-
+          OtherChanges is true when the two pixi.toml files differ in
+          something the lists above do not show, such as another feature, an
+          environment, per-platform dependencies, tasks, the workspace name or
+          the order of the channels. It does not say which, and a screen must
+          say that the files differ there. Formatting, comments and the order
+          of keys are not changes.
+        example: false
+        type: boolean
+      platforms_added:
+        description: |-
+          PlatformsAdded and PlatformsRemoved are the workspace platforms only
+          one side has, in the same orders.
+        example:
+        - win-64
+        items:
+          type: string
+        type: array
+      platforms_removed:
+        example:
+        - ""
+        items:
+          type: string
+        type: array
+      removed:
+        items:
+          $ref: '#/definitions/api.RequirementChange'
+        type: array
+    type: object
   api.RequestedPackage:
     properties:
       build:
@@ -1292,6 +1472,29 @@ definitions:
         example: '>=2'
         type: string
     type: object
+  api.RequirementChange:
+    properties:
+      base:
+        allOf:
+        - $ref: '#/definitions/api.RequestedPackage'
+        description: |-
+          Base and To are the requirement on each side, null on the side that
+          does not request the package. Their spec is the one-line form.
+      kind:
+        enum:
+        - conda
+        - pypi
+        example: conda
+        type: string
+      name:
+        description: |-
+          Name is the package name as the "to" side writes it, or as the base
+          writes it when the package was removed.
+        example: numpy
+        type: string
+      to:
+        $ref: '#/definitions/api.RequestedPackage'
+    type: object
   api.ResetToServerRequest:
     properties:
       forget_publications:
@@ -1315,6 +1518,49 @@ definitions:
         items:
           type: string
         type: array
+    type: object
+  api.ResolvedChange:
+    properties:
+      base:
+        allOf:
+        - $ref: '#/definitions/api.ResolvedPackage'
+        description: Base and To are the package as each lock records it.
+      build_only:
+        description: |-
+          BuildOnly is true when the version is the same and only the build
+          changed.
+        example: false
+        type: boolean
+      kind:
+        enum:
+        - conda
+        - pypi
+        example: conda
+        type: string
+      name:
+        example: numpy
+        type: string
+      to:
+        $ref: '#/definitions/api.ResolvedPackage'
+    type: object
+  api.ResolvedComparison:
+    properties:
+      platforms:
+        description: |-
+          Platforms holds one entry per environment and platform that either
+          lock holds, ordered by environment (the default environment first,
+          then by name) and platform. With the platform parameter, only that
+          platform's entries: empty when neither lock holds it.
+        items:
+          $ref: '#/definitions/api.PlatformChanges'
+        type: array
+      problems:
+        allOf:
+        - $ref: '#/definitions/api.LockProblems'
+        description: |-
+          Problems says which side's lock could not be read, and why. When
+          either side has a problem, Platforms is empty: there is nothing to
+          compare with.
     type: object
   api.ResolvedPackage:
     properties:
@@ -2008,6 +2254,26 @@ definitions:
         items:
           type: string
         type: array
+    type: object
+  api.VersionComparison:
+    properties:
+      base_version_id:
+        description: |-
+          BaseVersionID and ToVersionID are the full IDs of the versions base
+          and to named.
+        example: 4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4
+        type: string
+      requested:
+        allOf:
+        - $ref: '#/definitions/api.RequestedComparison'
+        description: Requested compares what the two pixi.toml files ask for.
+      resolved:
+        allOf:
+        - $ref: '#/definitions/api.ResolvedComparison'
+        description: Resolved compares what the two pixi.lock files pin.
+      to_version_id:
+        example: 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
+        type: string
     type: object
   api.VersionList:
     properties:
@@ -2710,6 +2976,72 @@ paths:
       summary: Rename a project
       tags:
       - projects
+  /projects/{id}/compare:
+    get:
+      description: |-
+        Returns what the version to has that the version base does not, in two parts. requested compares what the two pixi.toml files request, as GET /projects/{id}/versions/{version}/spec reads them: the requested packages of the default feature added, removed and changed, each with its kind and the requirement on each side, the channels and platforms added and removed, the counts, and other_changes, true when the files also differ in what is not compared (other features, environments, per-platform dependencies, tasks and so on). resolved compares what the two pixi.lock files pin, per environment and platform: the packages added, removed and changed (version, or build only), the counts of added, removed, changed and unchanged, and the change in download size, with download_size_change_is_lower_bound when a lock records no size for some of them.
+
+        base and to each name a version as for GET /projects/{id}/versions/{version}/spec: latest, a tag, a full version ID or a unique prefix of one, and on a project linked to the connected server also a version on the server only, whose files are read from this machine's copy of the server's line. The body names the full ID of each. The two can be any versions of the project, in either order, or the same version, which reports no change. Nothing contacts the server.
+
+        A pixi.lock that is missing, cannot be read or is in a format nebi does not read is not a refusal: resolved.problems names the side and why, resolved.platforms is then empty, and the requested part is still compared. With platform, resolved.platforms keeps that platform's entries only; a platform that one side's lock does not hold is not a refusal: its entry has status added or removed and no packages, and a platform neither holds leaves no entry.
+      parameters:
+      - description: Project ID
+        format: uuid
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 'The version compared from: latest, a tag, a server tag, a full
+          version ID or a unique prefix of at least 4 characters'
+        in: query
+        name: base
+        required: true
+        type: string
+      - description: The version compared to, named as base
+        in: query
+        name: to
+        required: true
+        type: string
+      - description: Only this platform in resolved, such as linux-64
+        in: query
+        name: platform
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.VersionComparison'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: 'not_found: the project, or no version or tag matches base
+            or to'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: 'ambiguous_version: a prefix matches several versions; files_not_fetched:
+            a version is on the server only and no refresh has fetched its files yet'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: 'invalid_parameter: base or to is missing; invalid_request:
+            a prefix is shorter than 4 characters; invalid_manifest: a version''s
+            pixi.toml cannot be read'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Compare two versions of a project
+      tags:
+      - versions
   /projects/{id}/install:
     post:
       consumes:

@@ -37,6 +37,7 @@ func (s *server) routes(r *router) {
 	r.handle(http.MethodGet, "/projects/{id}/versions/{version}/spec", s.versionSpec)
 	r.handle(http.MethodGet, "/projects/{id}/versions/{version}/packages", s.versionPackages)
 	r.handle(http.MethodGet, "/projects/{id}/versions/{version}/archive", s.versionArchive)
+	r.handle(http.MethodGet, "/projects/{id}/compare", s.versionCompare)
 	r.handle(http.MethodGet, "/projects/{id}/working-copy", s.workingCopyStatus)
 	// Recording the project directory is not under /versions/: a literal
 	// there, such as /versions/resolved, would take the place of

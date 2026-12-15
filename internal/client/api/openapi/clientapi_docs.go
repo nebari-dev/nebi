@@ -1061,6 +1061,91 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "/projects/{id}/compare": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Returns what the version to has that the version base does not, in two parts. requested compares what the two pixi.toml files request, as GET /projects/{id}/versions/{version}/spec reads them: the requested packages of the default feature added, removed and changed, each with its kind and the requirement on each side, the channels and platforms added and removed, the counts, and other_changes, true when the files also differ in what is not compared (other features, environments, per-platform dependencies, tasks and so on). resolved compares what the two pixi.lock files pin, per environment and platform: the packages added, removed and changed (version, or build only), the counts of added, removed, changed and unchanged, and the change in download size, with download_size_change_is_lower_bound when a lock records no size for some of them.\n\nbase and to each name a version as for GET /projects/{id}/versions/{version}/spec: latest, a tag, a full version ID or a unique prefix of one, and on a project linked to the connected server also a version on the server only, whose files are read from this machine's copy of the server's line. The body names the full ID of each. The two can be any versions of the project, in either order, or the same version, which reports no change. Nothing contacts the server.\n\nA pixi.lock that is missing, cannot be read or is in a format nebi does not read is not a refusal: resolved.problems names the side and why, resolved.platforms is then empty, and the requested part is still compared. With platform, resolved.platforms keeps that platform's entries only; a platform that one side's lock does not hold is not a refusal: its entry has status added or removed and no packages, and a platform neither holds leaves no entry.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "versions"
+                ],
+                "summary": "Compare two versions of a project",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "The version compared from: latest, a tag, a server tag, a full version ID or a unique prefix of at least 4 characters",
+                        "name": "base",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "The version compared to, named as base",
+                        "name": "to",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only this platform in resolved, such as linux-64",
+                        "name": "platform",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.VersionComparison"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: the project, or no version or tag matches base or to",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "ambiguous_version: a prefix matches several versions; files_not_fetched: a version is on the server only and no refresh has fetched its files yet",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_parameter: base or to is missing; invalid_request: a prefix is shorter than 4 characters; invalid_manifest: a version's pixi.toml cannot be read",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/projects/{id}/install": {
             "post": {
                 "security": [
@@ -4737,6 +4822,27 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "api.ChangeCounts": {
+            "type": "object",
+            "properties": {
+                "added": {
+                    "type": "integer",
+                    "example": 1
+                },
+                "changed": {
+                    "type": "integer",
+                    "example": 2
+                },
+                "removed": {
+                    "type": "integer",
+                    "example": 0
+                },
+                "unchanged": {
+                    "type": "integer",
+                    "example": 40
+                }
+            }
+        },
         "api.ConnectServerRequest": {
             "type": "object",
             "properties": {
@@ -5105,6 +5211,51 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "api.LockProblem": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string",
+                    "enum": [
+                        "missing_lock",
+                        "invalid_lock",
+                        "unsupported_lock_version"
+                    ],
+                    "example": "unsupported_lock_version"
+                },
+                "lock_version": {
+                    "description": "LockVersion and SupportedLockVersions are set for\nunsupported_lock_version: the format of the file and the formats\nnebi reads.",
+                    "type": "integer",
+                    "example": 5
+                },
+                "message": {
+                    "description": "Message says what is wrong, for a person.",
+                    "type": "string",
+                    "example": "unsupported pixi.lock version 5: nebi reads versions 6 and 7"
+                },
+                "supported_lock_versions": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    },
+                    "example": [
+                        6,
+                        7
+                    ]
+                }
+            }
+        },
+        "api.LockProblems": {
+            "type": "object",
+            "properties": {
+                "base": {
+                    "$ref": "#/definitions/api.LockProblem"
+                },
+                "to": {
+                    "$ref": "#/definitions/api.LockProblem"
+                }
+            }
+        },
         "api.MissingVersion": {
             "type": "object",
             "properties": {
@@ -5236,6 +5387,71 @@ const docTemplateclientapi = `{
                     "description": "Path is the absolute path of the chosen folder.",
                     "type": "string",
                     "example": "/home/me/nebi-projects/data-science"
+                }
+            }
+        },
+        "api.PlatformChanges": {
+            "type": "object",
+            "properties": {
+                "added": {
+                    "description": "Added and Removed are the packages only one side has, sorted as the\npackages of GET /projects/{id}/versions/{version}/packages are. A\npackage is matched by its kind and its normalized name.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.ResolvedPackage"
+                    }
+                },
+                "changed": {
+                    "description": "Changed are the packages both sides have with another version or\nbuild, sorted by the \"to\" side's package.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.ResolvedChange"
+                    }
+                },
+                "counts": {
+                    "description": "Counts counts the packages added, removed, changed and unchanged. A\npackage with the same version and build on both sides is unchanged.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.ChangeCounts"
+                        }
+                    ]
+                },
+                "download_size_change": {
+                    "description": "DownloadSizeChange is how many more bytes the \"to\" side downloads\nthan the base, negative when it downloads fewer: the sizes of the\nadded packages, less those of the removed packages, plus the change\nin size of each changed package whose size both locks record.",
+                    "type": "integer",
+                    "example": 1048576
+                },
+                "download_size_change_is_lower_bound": {
+                    "description": "DownloadSizeChangeIsLowerBound is true when UnknownSizes is not 0:\nDownloadSizeChange leaves packages out, and a screen must say so.",
+                    "type": "boolean",
+                    "example": true
+                },
+                "environment": {
+                    "type": "string",
+                    "example": "default"
+                },
+                "platform": {
+                    "type": "string",
+                    "example": "linux-64"
+                },
+                "removed": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.ResolvedPackage"
+                    }
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "both",
+                        "added",
+                        "removed"
+                    ],
+                    "example": "both"
+                },
+                "unknown_sizes": {
+                    "description": "UnknownSizes counts the added, removed and changed packages left out\nof DownloadSizeChange because a lock records no size for them (PyPI\npackages, and the odd conda package).",
+                    "type": "integer",
+                    "example": 1
                 }
             }
         },
@@ -6003,6 +6219,81 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "api.RequestedComparison": {
+            "type": "object",
+            "properties": {
+                "added": {
+                    "description": "Added, Removed and Changed are the requested packages that differ,\nconda packages first, then PyPI packages, each by name. A package is\nthe same on both sides when its kind and its normalized name match,\nso a conda package and a PyPI package of the same name are two\npackages. It has changed when its spec differs.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.RequirementChange"
+                    }
+                },
+                "changed": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.RequirementChange"
+                    }
+                },
+                "channels_added": {
+                    "description": "ChannelsAdded and ChannelsRemoved are the channels only one side\nhas: added in the order the \"to\" side writes them, removed in the\norder the base writes them.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "bioconda"
+                    ]
+                },
+                "channels_removed": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        ""
+                    ]
+                },
+                "counts": {
+                    "description": "Counts counts the requested packages added, removed, changed and\nunchanged.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.ChangeCounts"
+                        }
+                    ]
+                },
+                "other_changes": {
+                    "description": "OtherChanges is true when the two pixi.toml files differ in\nsomething the lists above do not show, such as another feature, an\nenvironment, per-platform dependencies, tasks, the workspace name or\nthe order of the channels. It does not say which, and a screen must\nsay that the files differ there. Formatting, comments and the order\nof keys are not changes.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "platforms_added": {
+                    "description": "PlatformsAdded and PlatformsRemoved are the workspace platforms only\none side has, in the same orders.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "win-64"
+                    ]
+                },
+                "platforms_removed": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        ""
+                    ]
+                },
+                "removed": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.RequirementChange"
+                    }
+                }
+            }
+        },
         "api.RequestedPackage": {
             "type": "object",
             "properties": {
@@ -6062,6 +6353,35 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "api.RequirementChange": {
+            "type": "object",
+            "properties": {
+                "base": {
+                    "description": "Base and To are the requirement on each side, null on the side that\ndoes not request the package. Their spec is the one-line form.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.RequestedPackage"
+                        }
+                    ]
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "conda",
+                        "pypi"
+                    ],
+                    "example": "conda"
+                },
+                "name": {
+                    "description": "Name is the package name as the \"to\" side writes it, or as the base\nwrites it when the package was removed.",
+                    "type": "string",
+                    "example": "numpy"
+                },
+                "to": {
+                    "$ref": "#/definitions/api.RequestedPackage"
+                }
+            }
+        },
         "api.ResetToServerRequest": {
             "type": "object",
             "properties": {
@@ -6078,6 +6398,59 @@ const docTemplateclientapi = `{
                     },
                     "example": [
                         "4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4"
+                    ]
+                }
+            }
+        },
+        "api.ResolvedChange": {
+            "type": "object",
+            "properties": {
+                "base": {
+                    "description": "Base and To are the package as each lock records it.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.ResolvedPackage"
+                        }
+                    ]
+                },
+                "build_only": {
+                    "description": "BuildOnly is true when the version is the same and only the build\nchanged.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "conda",
+                        "pypi"
+                    ],
+                    "example": "conda"
+                },
+                "name": {
+                    "type": "string",
+                    "example": "numpy"
+                },
+                "to": {
+                    "$ref": "#/definitions/api.ResolvedPackage"
+                }
+            }
+        },
+        "api.ResolvedComparison": {
+            "type": "object",
+            "properties": {
+                "platforms": {
+                    "description": "Platforms holds one entry per environment and platform that either\nlock holds, ordered by environment (the default environment first,\nthen by name) and platform. With the platform parameter, only that\nplatform's entries: empty when neither lock holds it.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.PlatformChanges"
+                    }
+                },
+                "problems": {
+                    "description": "Problems says which side's lock could not be read, and why. When\neither side has a problem, Platforms is empty: there is nothing to\ncompare with.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.LockProblems"
+                        }
                     ]
                 }
             }
@@ -6854,6 +7227,36 @@ const docTemplateclientapi = `{
                         "latest",
                         "v1"
                     ]
+                }
+            }
+        },
+        "api.VersionComparison": {
+            "type": "object",
+            "properties": {
+                "base_version_id": {
+                    "description": "BaseVersionID and ToVersionID are the full IDs of the versions base\nand to named.",
+                    "type": "string",
+                    "example": "4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4"
+                },
+                "requested": {
+                    "description": "Requested compares what the two pixi.toml files ask for.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.RequestedComparison"
+                        }
+                    ]
+                },
+                "resolved": {
+                    "description": "Resolved compares what the two pixi.lock files pin.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.ResolvedComparison"
+                        }
+                    ]
+                },
+                "to_version_id": {
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 }
             }
         },

@@ -34,18 +34,25 @@ func VersionSpec(f *sdkserver.VersionFiles) (api.VersionSpec, error) {
 		out.Channels[i] = api.SpecChannel{Name: c.Name, Priority: c.Priority}
 	}
 	for i, r := range m.Dependencies {
-		out.Dependencies[i] = api.RequestedPackage{
-			Name: r.Name, Kind: string(r.Kind), Version: r.Version, Build: r.Build, Channel: r.Channel,
-			Extras: r.Extras, Index: r.Index, Other: r.Other, Spec: r.Spec,
-		}
-		if s := r.Source; s != nil {
-			out.Dependencies[i].Source = &api.PackageSource{
-				Kind: string(s.Kind), Location: s.Location, Branch: s.Branch, Tag: s.Tag, Rev: s.Rev,
-				Subdirectory: s.Subdirectory, Editable: s.Editable,
-			}
-		}
+		out.Dependencies[i] = requestedPackage(r)
 	}
 	return out, nil
+}
+
+// requestedPackage is a requested package of a pixi.toml as the client API
+// returns it.
+func requestedPackage(r artifact.Requirement) api.RequestedPackage {
+	out := api.RequestedPackage{
+		Name: r.Name, Kind: string(r.Kind), Version: r.Version, Build: r.Build, Channel: r.Channel,
+		Extras: r.Extras, Index: r.Index, Other: r.Other, Spec: r.Spec,
+	}
+	if s := r.Source; s != nil {
+		out.Source = &api.PackageSource{
+			Kind: string(s.Kind), Location: s.Location, Branch: s.Branch, Tag: s.Tag, Rev: s.Rev,
+			Subdirectory: s.Subdirectory, Editable: s.Editable,
+		}
+	}
+	return out
 }
 
 // VersionPackages reads the resolved packages of a version from its
@@ -79,10 +86,7 @@ func VersionPackages(f *sdkserver.VersionFiles, platform string) (api.VersionPac
 	for i, pp := range lock.Packages {
 		pkgs := make([]api.ResolvedPackage, len(pp.Packages))
 		for j, p := range pp.Packages {
-			pkgs[j] = api.ResolvedPackage{
-				Name: p.Name, Version: p.Version, Build: p.Build, Kind: string(p.Kind),
-				Channel: p.Channel, Index: p.Index, Location: p.Location, Size: p.Size,
-			}
+			pkgs[j] = resolvedPackage(p)
 		}
 		out.Packages[i] = api.PlatformPackages{
 			Environment: pp.Environment, Platform: pp.Platform, Packages: pkgs,
@@ -91,6 +95,15 @@ func VersionPackages(f *sdkserver.VersionFiles, platform string) (api.VersionPac
 		}
 	}
 	return out, nil
+}
+
+// resolvedPackage is a resolved package of a pixi.lock as the client API
+// returns it.
+func resolvedPackage(p artifact.ResolvedPackage) api.ResolvedPackage {
+	return api.ResolvedPackage{
+		Name: p.Name, Version: p.Version, Build: p.Build, Kind: string(p.Kind),
+		Channel: p.Channel, Index: p.Index, Location: p.Location, Size: p.Size,
+	}
 }
 
 // VersionArchiveName is the file name of a version's download archive,

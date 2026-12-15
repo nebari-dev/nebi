@@ -39,6 +39,7 @@ type handle interface {
 	installs
 	versions
 	versionEnvironment
+	versionComparisons
 	syncs
 	serverProjects
 	// jobSource is where the jobs the actions start run, for Wait.

@@ -7,6 +7,7 @@ import {
 } from 'react-router-dom';
 import { onSessionEnded } from '@/api/http';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { HostBridge } from '@/features/embedding/HostBridge';
 import { basePath } from '@/lib/basePath';
 import { createQueryClient } from '@/lib/queryClient';
 import { SessionOver } from '@/pages/session-over';
@@ -33,6 +34,7 @@ export default function App({ queryClient, router }: AppProps) {
   return (
     <ErrorBoundary>
       <QueryClientProvider client={client}>
+        <HostBridge />
         <RouterProvider router={appRouter} />
       </QueryClientProvider>
     </ErrorBoundary>

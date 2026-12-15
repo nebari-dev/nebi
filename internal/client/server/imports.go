@@ -71,7 +71,7 @@ func (s *server) bundleInspect(w http.ResponseWriter, r *http.Request) error {
 //	@Success		202		{object}	api.CreatedProject
 //	@Failure		400		{object}	api.ErrorResponse	"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse	"unauthorized: the session token, never the registry's credentials"
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found when registry_id names no registry"
 //	@Failure		409		{object}	api.ErrorResponse	"ambiguous_registry, whose details carry candidates, a list of {id, name}; name_taken, path_taken, path_not_empty (the directory holds a pixi.toml or a pixi.lock) or protected_path; secret_key_invalid"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"

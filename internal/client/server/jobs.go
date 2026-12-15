@@ -182,7 +182,7 @@ func (s *server) getJob(w http.ResponseWriter, r *http.Request) error {
 //	@Param			id	path		string	true	"Job ID"	format(uuid)
 //	@Success		200	{object}	api.Job
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"unknown_job"
 //	@Failure		409	{object}	api.ErrorResponse	"not_cancellable; details carry job_id and type"
 //	@Router			/jobs/{id}/cancel [post]

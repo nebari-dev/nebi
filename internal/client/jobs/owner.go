@@ -129,6 +129,12 @@ type OwnerInfo struct {
 	// "127.0.0.1:port" or "[::1]:port". Empty for an owner that serves no
 	// API, or that is not listening yet.
 	Address string `json:"address"`
+	// BasePath is the path prefix the owner serves its client API and UI
+	// under, such as "/user/alice/nebi", or empty for none: the API is at
+	// "http://" + Address + BasePath + "/api/v1". Only nebi-web started
+	// with a base path sets it, and only together with Address. See
+	// CheckBasePath for its form.
+	BasePath string `json:"base_path,omitempty"`
 	// Token authenticates requests to the owner's client API. Empty exactly
 	// when Address is empty. String, GoString and LogValue never print it.
 	Token string `json:"token"`
@@ -147,14 +153,14 @@ func (info OwnerInfo) redactedToken() string {
 // String formats info with the token redacted. It is also what %v and %+v
 // print.
 func (info OwnerInfo) String() string {
-	return fmt.Sprintf("{PID:%d Kind:%s Hostname:%s MachineID:%s NebiVersion:%s ClientAPIVersion:%s Address:%s Token:%s}",
-		info.PID, info.Kind, info.Hostname, info.MachineID, info.NebiVersion, info.ClientAPIVersion, info.Address, info.redactedToken())
+	return fmt.Sprintf("{PID:%d Kind:%s Hostname:%s MachineID:%s NebiVersion:%s ClientAPIVersion:%s Address:%s BasePath:%s Token:%s}",
+		info.PID, info.Kind, info.Hostname, info.MachineID, info.NebiVersion, info.ClientAPIVersion, info.Address, info.BasePath, info.redactedToken())
 }
 
 // GoString formats info for %#v with the token redacted.
 func (info OwnerInfo) GoString() string {
-	return fmt.Sprintf("jobs.OwnerInfo{PID:%d, Kind:%q, Hostname:%q, MachineID:%q, NebiVersion:%q, ClientAPIVersion:%q, Address:%q, Token:%q}",
-		info.PID, info.Kind, info.Hostname, info.MachineID, info.NebiVersion, info.ClientAPIVersion, info.Address, info.redactedToken())
+	return fmt.Sprintf("jobs.OwnerInfo{PID:%d, Kind:%q, Hostname:%q, MachineID:%q, NebiVersion:%q, ClientAPIVersion:%q, Address:%q, BasePath:%q, Token:%q}",
+		info.PID, info.Kind, info.Hostname, info.MachineID, info.NebiVersion, info.ClientAPIVersion, info.Address, info.BasePath, info.redactedToken())
 }
 
 // LogValue implements slog.LogValuer with the token redacted.
@@ -167,6 +173,7 @@ func (info OwnerInfo) LogValue() slog.Value {
 		slog.String("nebi_version", info.NebiVersion),
 		slog.String("client_api_version", info.ClientAPIVersion),
 		slog.String("address", info.Address),
+		slog.String("base_path", info.BasePath),
 		slog.String("token", info.redactedToken()),
 	)
 }
@@ -414,16 +421,16 @@ func ReadOwner(dir string) (OwnerInfo, error) {
 		return OwnerInfo{}, fmt.Errorf("decoding owner info: %w", err)
 	}
 	if err := info.validate(); err != nil {
-		info.Address, info.Token = "", ""
+		info.Address, info.BasePath, info.Token = "", "", ""
 		return info, fmt.Errorf("%w: %w", ErrInvalidOwnerInfo, err)
 	}
 	host, err := localHostname()
 	if err != nil {
-		info.Address, info.Token = "", ""
+		info.Address, info.BasePath, info.Token = "", "", ""
 		return info, err
 	}
 	if !sameMachine(info, host, machineID()) {
-		info.Address, info.Token = "", ""
+		info.Address, info.BasePath, info.Token = "", "", ""
 		return info, fmt.Errorf("%w: process %d on host %q owns the data directory %s, and this is host %q; "+
 			"stop nebi on %q or use a data directory that is not shared between machines",
 			ErrOwnerOnOtherHost, info.PID, info.Hostname, dir, host, info.Hostname)
@@ -479,10 +486,47 @@ func (info OwnerInfo) validate() error {
 	if (info.Address == "") != (info.Token == "") {
 		return errors.New("owner address and token must be set together")
 	}
-	if info.Address != "" {
-		return validateLoopbackAddress(info.Address)
+	if info.Address == "" {
+		if info.BasePath != "" {
+			return errors.New("owner base path is set without an address")
+		}
+		return nil
+	}
+	if err := CheckBasePath(info.BasePath); err != nil {
+		return fmt.Errorf("owner %w", err)
+	}
+	return validateLoopbackAddress(info.Address)
+}
+
+// CheckBasePath reports whether p is a base path nebi-web can serve under,
+// as published in owner.json: empty for none, or "/" followed by one or
+// more segments separated by "/", with no trailing "/". A segment is not
+// empty, ".", or "..", and holds only letters, digits and "-", ".", "_",
+// "~" and "@": characters a URL never escapes (and "@", which JupyterHub
+// leaves in a user name), so the path reads the same escaped and not, and
+// is safe to put in HTML, CSS, a cookie and a URL as it is.
+func CheckBasePath(p string) error {
+	if p == "" {
+		return nil
+	}
+	if !strings.HasPrefix(p, "/") || strings.HasSuffix(p, "/") {
+		return fmt.Errorf("base path %q must start with / and not end with /", p)
+	}
+	for seg := range strings.SplitSeq(p[1:], "/") {
+		if seg == "" || seg == "." || seg == ".." || strings.IndexFunc(seg, notBasePathChar) >= 0 {
+			return fmt.Errorf("base path %q is not a plain path: each segment must be letters, digits, '-', '.', '_', '~' or '@', and not empty, '.' or '..'", p)
+		}
 	}
 	return nil
+}
+
+// notBasePathChar says whether r may not be in a segment of a base path.
+func notBasePathChar(r rune) bool {
+	switch {
+	case 'a' <= r && r <= 'z', 'A' <= r && r <= 'Z', '0' <= r && r <= '9':
+		return false
+	}
+	return !strings.ContainsRune("-._~@", r)
 }
 
 // validateLoopbackAddress accepts only a loopback IP literal and a non-zero

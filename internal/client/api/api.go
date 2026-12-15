@@ -20,12 +20,12 @@
 //
 //	@title						Nebi client API
 //	@version					2.2
-//	@description				The API of the nebi client process (nebi-web or the desktop app) that owns the client database. It listens on 127.0.0.1 only, and answers 403 forbidden_host to a request whose Host header is not its own address. Every route except GET /version needs the session token, as a bearer token or as the session cookie the sign-in URL sets.
+//	@description				The API of the nebi client process (nebi-web or the desktop app) that owns the client database. It listens on 127.0.0.1 only, and answers 403 forbidden_host to a request whose Host header is neither its own address nor the host of an origin nebi-web allows (--allowed-origin). nebi-web started with --base-path serves every route under that path, before /api/v1. Every route except GET /version needs the session token, as a bearer token or as the session cookie the sign-in URL sets.
 //	@BasePath					/api/v1
 //	@securityDefinitions.apikey	SessionToken
 //	@in							header
 //	@name						Authorization
-//	@description				"Bearer " followed by the session token from owner.json. A browser sends the token instead as the session cookie nebi_session_<port>, which the sign-in URL sets (OpenAPI 2.0 cannot describe a cookie scheme). A request authenticated by that cookie gets 403 forbidden_origin when it comes from another page (Sec-Fetch-Site other than same-origin or none), or when it changes state without the server's own Origin.
+//	@description				"Bearer " followed by the session token from owner.json. A browser sends the token instead as the session cookie nebi_session_<port>, which the sign-in URL sets (OpenAPI 2.0 cannot describe a cookie scheme). Whatever its credential, a request gets 403 forbidden_origin when it carries an Origin other than the server's own or an allowed one, or a Sec-Fetch-Site other than same-origin or none. A request authenticated by the cookie also gets it when it changes state without such an Origin.
 package api
 
 // Prefix is the path every client API route is under.
@@ -62,6 +62,12 @@ type CapabilitiesResponse struct {
 	// FolderPicker reports whether POST /desktop/pick-folder can show a
 	// native folder dialog. Only the desktop app has one.
 	FolderPicker bool `json:"folder_picker" example:"true"`
+	// AllowedOrigins are the origins whose pages may frame the client UI
+	// and call this API, through the reverse proxy of a host that embeds
+	// nebi-web, such as "https://hub.example.com". The framed UI posts its
+	// messages to the host page with these as the target origin. Empty,
+	// never null, when embedding is off, and always in the desktop app.
+	AllowedOrigins []string `json:"allowed_origins" example:"https://hub.example.com"`
 }
 
 // PickFolderResponse is the body of a POST /desktop/pick-folder that chose

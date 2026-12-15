@@ -763,8 +763,21 @@ func TestOwnerInfoFile(t *testing.T) {
 		t.Fatalf("Publish with an IPv6 loopback address: %v", err)
 	}
 	check(ipv6)
+	// nebi-web started with a base path publishes it with its address.
+	withBase := helperAPI
+	withBase.BasePath = "/user/alice@example.com/nebi"
+	if err := o.Publish(withBase); err != nil {
+		t.Fatalf("Publish with a base path: %v", err)
+	}
+	check(withBase)
+	if data, err := os.ReadFile(path); err != nil || !strings.Contains(string(data), `"base_path": "/user/alice@example.com/nebi"`) {
+		t.Fatalf("owner.json with a base path: %s, %v", data, err)
+	}
 	if err := o.Publish(helperAPI); err != nil {
 		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(path); err != nil || strings.Contains(string(data), "base_path") {
+		t.Fatalf("owner.json without a base path names one: %s, %v", data, err)
 	}
 
 	for name, edit := range map[string]func(*OwnerInfo){
@@ -780,6 +793,13 @@ func TestOwnerInfoFile(t *testing.T) {
 		"no port":               func(i *OwnerInfo) { i.Address = "127.0.0.1" },
 		"port zero":             func(i *OwnerInfo) { i.Address = "127.0.0.1:0" },
 		"port out of range":     func(i *OwnerInfo) { i.Address = "127.0.0.1:65536" },
+		"base path, no address": func(i *OwnerInfo) { i.Address, i.Token, i.BasePath = "", "", "/nebi" },
+		"relative base path":    func(i *OwnerInfo) { i.BasePath = "nebi" },
+		"base path of a host":   func(i *OwnerInfo) { i.BasePath = "@evil.example" },
+		"base path with slash":  func(i *OwnerInfo) { i.BasePath = "/nebi/" },
+		"root base path":        func(i *OwnerInfo) { i.BasePath = "/" },
+		"base path with ..":     func(i *OwnerInfo) { i.BasePath = "/a/../b" },
+		"base path with query":  func(i *OwnerInfo) { i.BasePath = "/nebi?x=1" },
 	} {
 		bad := helperAPI
 		edit(&bad)
@@ -990,6 +1010,11 @@ func TestReadOwnerRejectsInvalidInfo(t *testing.T) {
 		content string
 		want    OwnerInfo
 	}{
+		// A base path that could make the reader's URL name another host.
+		"base path of another host": {
+			`{` + kh + `"pid":1,"nebi_version":"1","client_api_version":"v1","address":"127.0.0.1:80","base_path":"@evil.example","token":"t"}`,
+			with(OwnerInfo{PID: 1, NebiVersion: "1", ClientAPIVersion: "v1"}),
+		},
 		"private address": {
 			`{` + kh + `"pid":1,"nebi_version":"1","client_api_version":"v1","address":"10.0.0.1:80","token":"t"}`,
 			with(OwnerInfo{PID: 1, NebiVersion: "1", ClientAPIVersion: "v1"}),

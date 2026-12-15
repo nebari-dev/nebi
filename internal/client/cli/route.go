@@ -125,7 +125,9 @@ func openHandle(ctx context.Context, status io.Writer) (handle, error) {
 			}
 
 			if info.Address != "" {
-				c := NewClient("http://"+info.Address, info.Token, nil)
+				// nebi-web started with a base path serves the API
+				// under it, and nothing outside it.
+				c := NewClient("http://"+info.Address+info.BasePath, info.Token, nil)
 				ok, err := probeOwner(ctx, c)
 				if err != nil {
 					return nil, err

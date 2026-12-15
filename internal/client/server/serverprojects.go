@@ -50,7 +50,7 @@ func (s *server) serverProjectList(w http.ResponseWriter, r *http.Request) error
 //	@Security		SessionToken
 //	@Success		200	{object}	api.ServerProjectList
 //	@Failure		401	{object}	api.ErrorResponse	"unauthorized: the session token, never the server's credentials"
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		409	{object}	api.ErrorResponse	"not_connected, server_auth_expired or secret_key_invalid"
 //	@Failure		500	{object}	api.ErrorResponse	"secret_store_unavailable"
 //	@Failure		502	{object}	api.ErrorResponse	"server_unreachable, or unsupported_server, also for an error answer of the server"
@@ -101,7 +101,7 @@ func (s *server) serverProjectGet(w http.ResponseWriter, r *http.Request) error 
 //	@Success		202		{object}	api.CreatedProject
 //	@Failure		400		{object}	api.ErrorResponse	"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse	"unauthorized: the session token, never the server's credentials"
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404		{object}	api.ErrorResponse	"server_project_not_found: server_project_id is not a server project ID"
 //	@Failure		409		{object}	api.ErrorResponse	"not_connected; name_taken, path_taken, path_not_empty (the directory holds a pixi.toml or a pixi.lock) or protected_path; secret_key_invalid"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
@@ -165,7 +165,7 @@ func (s *server) serverLinkList(w http.ResponseWriter, r *http.Request) error {
 //	@Param			link_id	path	string	true	"Link ID"		format(uuid)
 //	@Success		204
 //	@Failure		401	{object}	api.ErrorResponse	"unauthorized: the session token"
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found: no project has that ID, or it has no link with that ID"
 //	@Failure		409	{object}	api.ErrorResponse	"project_busy, whose details carry project_id and job_ids"
 //	@Router			/projects/{id}/server-links/{link_id} [delete]

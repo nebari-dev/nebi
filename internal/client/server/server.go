@@ -7,8 +7,9 @@
 // internal/client/boot) own those. The app passes in what only it has
 // through Options: its VersionInfo, and, for the desktop app, a
 // FolderPicker and a Window. Guard protects the handler on a loopback
-// listener: it checks the Host header, the session token and, for requests
-// authenticated by cookie, the Origin.
+// listener: it checks the Host header, the session token, Origin and
+// Sec-Fetch-Site, and, for nebi-web embedded behind a host's proxy, serves
+// under a base path (Embedding).
 //
 // Every route is listed in routes, and every SDK error the handlers return
 // in errorTable, both in routes.go. Every error response has the body
@@ -58,6 +59,10 @@ type Options struct {
 	// Window is the desktop app's window. Only the desktop app has one; nil
 	// means POST /desktop/show-window answers 404.
 	Window Window
+	// AllowedOrigins are the allowed origins of nebi-web's Embedding, as
+	// Guard.AllowedOrigins returns them, for GET /capabilities. Empty for
+	// the desktop app and for nebi-web without embedding.
+	AllowedOrigins []string
 }
 
 // New returns the client API handler. It serves /api/v1 and answers every

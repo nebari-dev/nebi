@@ -64,7 +64,7 @@ func localSpec(spec *api.ProjectSpec) *artifact.Spec {
 //	@Success		202		{object}	api.CreatedProject
 //	@Failure		400		{object}	api.ErrorResponse	"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		409		{object}	api.ErrorResponse	"name_taken, path_taken, path_not_empty or protected_path"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
 //	@Failure		422		{object}	api.ErrorResponse	"invalid_name, no_platform, invalid_manifest or invalid_tag; or invalid_path when path is not absolute, is a file, or the directory or its pixi.toml cannot be created there"
@@ -171,7 +171,7 @@ func (s *server) projectGet(w http.ResponseWriter, r *http.Request) error {
 //	@Success		200		{object}	api.Project
 //	@Failure		400		{object}	api.ErrorResponse	"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found"
 //	@Failure		409		{object}	api.ErrorResponse	"name_taken"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
@@ -206,7 +206,7 @@ func (s *server) projectRename(w http.ResponseWriter, r *http.Request) error {
 //	@Success		202				{object}	api.JobResponse
 //	@Success		204
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found"
 //	@Failure		409	{object}	api.ErrorResponse	"project_busy, with details project_id and job_ids; protected_path; or path_taken when the directory holds another project"
 //	@Failure		422	{object}	api.ErrorResponse	"invalid_parameter"

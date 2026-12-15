@@ -28,15 +28,16 @@ func (s *server) getVersion(w http.ResponseWriter, _ *http.Request) error {
 // getCapabilities godoc
 //
 //	@Summary		Get the capabilities of the serving process
-//	@Description	Reports what this process can do beyond the common API, such as showing a native folder dialog, so a client knows which controls to show.
+//	@Description	Reports what this process can do beyond the common API, such as showing a native folder dialog, so a client knows which controls to show, and the origins allowed to frame the client UI when nebi-web is embedded behind a host's proxy.
 //	@Tags			system
 //	@Produce		json
 //	@Security		SessionToken
 //	@Success		200	{object}	api.CapabilitiesResponse
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another page"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Router			/capabilities [get]
 func (s *server) getCapabilities(w http.ResponseWriter, _ *http.Request) error {
-	writeJSON(w, http.StatusOK, api.CapabilitiesResponse{FolderPicker: s.opts.FolderPicker != nil})
+	origins := append([]string{}, s.opts.AllowedOrigins...)
+	writeJSON(w, http.StatusOK, api.CapabilitiesResponse{FolderPicker: s.opts.FolderPicker != nil, AllowedOrigins: origins})
 	return nil
 }

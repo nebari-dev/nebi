@@ -22,7 +22,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Reports what this process can do beyond the common API, such as showing a native folder dialog, so a client knows which controls to show.",
+                "description": "Reports what this process can do beyond the common API, such as showing a native folder dialog, so a client knows which controls to show, and the origins allowed to frame the client UI when nebi-web is embedded behind a host's proxy.",
                 "produces": [
                     "application/json"
                 ],
@@ -44,7 +44,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another page",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -84,7 +84,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another page",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -127,7 +127,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another page",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -310,7 +310,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -532,7 +532,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -659,7 +659,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -746,7 +746,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -948,7 +948,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -1029,7 +1029,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -1118,7 +1118,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -1260,7 +1260,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -1349,7 +1349,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -1444,7 +1444,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -1521,7 +1521,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -1604,7 +1604,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -1733,7 +1733,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -1845,7 +1845,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -2011,7 +2011,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -2090,7 +2090,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -2149,7 +2149,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -2289,7 +2289,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -2391,7 +2391,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -2614,7 +2614,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -3126,7 +3126,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -3200,7 +3200,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -3259,7 +3259,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -3375,7 +3375,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -3506,7 +3506,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -3587,7 +3587,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -3661,7 +3661,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -3992,7 +3992,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -4061,7 +4061,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -4148,7 +4148,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -4254,7 +4254,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -4400,7 +4400,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -4556,7 +4556,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -4605,7 +4605,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -4720,6 +4720,16 @@ const docTemplateclientapi = `{
         "api.CapabilitiesResponse": {
             "type": "object",
             "properties": {
+                "allowed_origins": {
+                    "description": "AllowedOrigins are the origins whose pages may frame the client UI\nand call this API, through the reverse proxy of a host that embeds\nnebi-web, such as \"https://hub.example.com\". The framed UI posts its\nmessages to the host page with these as the target origin. Empty,\nnever null, when embedding is off, and always in the desktop app.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "https://hub.example.com"
+                    ]
+                },
                 "folder_picker": {
                     "description": "FolderPicker reports whether POST /desktop/pick-folder can show a\nnative folder dialog. Only the desktop app has one.",
                     "type": "boolean",
@@ -7001,7 +7011,7 @@ const docTemplateclientapi = `{
     },
     "securityDefinitions": {
         "SessionToken": {
-            "description": "\"Bearer \" followed by the session token from owner.json. A browser sends the token instead as the session cookie nebi_session_\u003cport\u003e, which the sign-in URL sets (OpenAPI 2.0 cannot describe a cookie scheme). A request authenticated by that cookie gets 403 forbidden_origin when it comes from another page (Sec-Fetch-Site other than same-origin or none), or when it changes state without the server's own Origin.",
+            "description": "\"Bearer \" followed by the session token from owner.json. A browser sends the token instead as the session cookie nebi_session_\u003cport\u003e, which the sign-in URL sets (OpenAPI 2.0 cannot describe a cookie scheme). Whatever its credential, a request gets 403 forbidden_origin when it carries an Origin other than the server's own or an allowed one, or a Sec-Fetch-Site other than same-origin or none. A request authenticated by the cookie also gets it when it changes state without such an Origin.",
             "type": "apiKey",
             "name": "Authorization",
             "in": "header"
@@ -7016,7 +7026,7 @@ var SwaggerInfoclientapi = &swag.Spec{
 	BasePath:         "/api/v1",
 	Schemes:          []string{},
 	Title:            "Nebi client API",
-	Description:      "The API of the nebi client process (nebi-web or the desktop app) that owns the client database. It listens on 127.0.0.1 only, and answers 403 forbidden_host to a request whose Host header is not its own address. Every route except GET /version needs the session token, as a bearer token or as the session cookie the sign-in URL sets.",
+	Description:      "The API of the nebi client process (nebi-web or the desktop app) that owns the client database. It listens on 127.0.0.1 only, and answers 403 forbidden_host to a request whose Host header is neither its own address nor the host of an origin nebi-web allows (--allowed-origin). nebi-web started with --base-path serves every route under that path, before /api/v1. Every route except GET /version needs the session token, as a bearer token or as the session cookie the sign-in URL sets.",
 	InfoInstanceName: "clientapi",
 	SwaggerTemplate:  docTemplateclientapi,
 	LeftDelim:        "{{",

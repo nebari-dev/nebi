@@ -44,6 +44,8 @@ func TestHandler(t *testing.T) {
 		{"/nebi/api/missing", 404, "application/json", []string{`Not found`}},
 		{"/nebi/docs/missing", 404, "application/json", []string{`Not found`}},
 		{"/outside", 404, "application/json", []string{`Not found`}},
+		// A path that only starts with the same letters is outside.
+		{"/nebix/projects", 404, "application/json", []string{`Not found`}},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			response := httptest.NewRecorder()

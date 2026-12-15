@@ -78,7 +78,7 @@ func (s *server) publishDefaults(w http.ResponseWriter, r *http.Request) error {
 //	@Success		202		{object}	api.JobResponse
 //	@Failure		400		{object}	api.ErrorResponse	"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found: the project, the version or a target's registry"
 //	@Failure		409		{object}	api.ErrorResponse	"ambiguous_version; reference_taken when another version's publication holds a target's reference; already_published when the version is published to a target's registry under another reference; project_busy, with the project_id and job_ids in details, while a job for the project is pending or running; version_server_only when the version is on the server only, so pull it first"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
@@ -145,7 +145,7 @@ func (s *server) publicationList(w http.ResponseWriter, r *http.Request) error {
 //	@Param			id	path		string	true	"Publication ID"	format(uuid)
 //	@Success		202	{object}	api.JobResponse
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found"
 //	@Failure		409	{object}	api.ErrorResponse	"not_published when the publication is not published; registry_removed when it has no saved registry (its registry was removed, or it was imported without one); unpublish_unsupported when the registry is known not to delete; project_busy, with the project_id and job_ids in details"
 //	@Router			/publications/{id}/unpublish [post]
@@ -172,7 +172,7 @@ func (s *server) unpublish(w http.ResponseWriter, r *http.Request) error {
 //	@Param			id	path	string	true	"Publication ID"	format(uuid)
 //	@Success		204
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found"
 //	@Failure		409	{object}	api.ErrorResponse	"project_busy, with the project_id and job_ids in details"
 //	@Router			/publications/{id} [delete]

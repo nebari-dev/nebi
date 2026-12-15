@@ -113,7 +113,7 @@ func (s *server) syncGet(w http.ResponseWriter, r *http.Request) error {
 //	@Param			id	path		string	true	"Project ID"	format(uuid)
 //	@Success		200	{object}	api.ProjectSync
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found"
 //	@Failure		409	{object}	api.ErrorResponse	"not_connected, not_linked, server_auth_expired, server_project_gone, server_denied, or concurrent_change when another write changed the copy meanwhile"
 //	@Failure		422	{object}	api.ErrorResponse	"version_rejected: a server version does not match its ID; details carry version_id and reason"
@@ -151,7 +151,7 @@ func pushRequest(id uuid.UUID, req api.PushRequest) sdkserver.PushRequest {
 //	@Success		200		{object}	api.PushCheck
 //	@Failure		400		{object}	api.ErrorResponse	"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found: the project or the version"
 //	@Failure		409		{object}	api.ErrorResponse	"not_connected, server_auth_expired, ambiguous_version, no_versions, version_server_only, server_project_gone, server_denied or concurrent_change"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
@@ -188,7 +188,7 @@ func (s *server) pushCheck(w http.ResponseWriter, r *http.Request) error {
 //	@Success		202		{object}	api.JobResponse		"The push job"
 //	@Failure		400		{object}	api.ErrorResponse	"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found: the project or the version"
 //	@Failure		409		{object}	api.ErrorResponse	"not_connected, server_auth_expired, ambiguous_version, version_server_only, project_retired, or project_busy, with project_id and job_ids in details, while a push, pull, rebase or reset of the project is pending or running"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
@@ -225,7 +225,7 @@ func (s *server) push(w http.ResponseWriter, r *http.Request) error {
 //	@Success		202		{object}	api.JobResponse		"The pull job"
 //	@Failure		400		{object}	api.ErrorResponse	"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found"
 //	@Failure		409		{object}	api.ErrorResponse	"not_connected, not_linked, server_auth_expired, project_retired, or project_busy while a push, pull, rebase or reset of the project is pending or running"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
@@ -260,7 +260,7 @@ func (s *server) pull(w http.ResponseWriter, r *http.Request) error {
 //	@Param			id	path		string				true	"Project ID"	format(uuid)
 //	@Success		202	{object}	api.JobResponse		"The rebase job"
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found"
 //	@Failure		409	{object}	api.ErrorResponse	"not_connected, not_linked, server_auth_expired, project_retired, or project_busy while a push, pull, rebase or reset of the project is pending or running"
 //	@Failure		503	{object}	api.ErrorResponse	"runner_closed"
@@ -291,7 +291,7 @@ func (s *server) rebase(w http.ResponseWriter, r *http.Request) error {
 //	@Success		202		{object}	api.JobResponse				"The reset_to_server job"
 //	@Failure		400		{object}	api.ErrorResponse			"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found"
 //	@Failure		409		{object}	api.ErrorResponse	"not_connected, not_linked, server_auth_expired, project_retired, or project_busy while a push, pull, rebase or reset of the project is pending or running"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
@@ -328,7 +328,7 @@ func (s *server) resetToServer(w http.ResponseWriter, r *http.Request) error {
 //	@Param			forget_publications	query	bool	false	"Delete a published version, and its publication records with it"
 //	@Success		204
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found: the project, or no version or tag matches version"
 //	@Failure		409	{object}	api.ErrorResponse	"version_not_head, version_installed, only_version, version_on_server, version_published, version_server_only, ambiguous_version, or project_busy while a job of the project is pending or running"
 //	@Failure		422	{object}	api.ErrorResponse	"invalid_request: the prefix is shorter than 4 characters; invalid_parameter: forget_publications is not a boolean"

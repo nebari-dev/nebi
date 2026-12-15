@@ -146,7 +146,7 @@ func (s *server) versionFile(w http.ResponseWriter, r *http.Request, file local.
 //	@Success		202		{object}	api.CreatedVersion			"A job solves the version, or installs the recorded version"
 //	@Failure		400		{object}	api.ErrorResponse			"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found: the project or the from version"
 //	@Failure		409		{object}	api.ErrorResponse	"older_base when the from version is not the latest, the new pixi.toml changes it and allow_older_base is false; tag_exists when a tag is on another version; working_copy_modified, with the files in details when they are known, when pixi.toml or pixi.lock hold changes that are in no version; working_copy_missing when the project directory or its pixi.toml is gone; project_retired when the project is being deleted; version_server_only when the from version is on the server only, so pull it first"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
@@ -187,7 +187,7 @@ func (s *server) versionCreate(w http.ResponseWriter, r *http.Request) error {
 //	@Success		201		{object}	api.CreatedVersion				"The recorded version"
 //	@Failure		400		{object}	api.ErrorResponse				"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found"
 //	@Failure		409		{object}	api.ErrorResponse	"lock_stale when pixi.lock is missing or does not match pixi.toml; working_copy_missing when there is no pixi.toml; project_busy, with project_id and job_ids in details, while a job for the project is pending or running; tag_exists when a tag is on another version; working_copy_changed when pixi.toml or pixi.lock changed while they were checked, which is safe to try again"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
@@ -296,7 +296,7 @@ func (s *server) tagGet(w http.ResponseWriter, r *http.Request) error {
 //	@Success		200		{object}	api.ProjectTag
 //	@Failure		400		{object}	api.ErrorResponse	"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found: the project or the version"
 //	@Failure		409		{object}	api.ErrorResponse	"tag_exists: the tag is on another version and move is false; version_server_only: the version is on the server only, so pull it first"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
@@ -335,7 +335,7 @@ func (s *server) tagSet(w http.ResponseWriter, r *http.Request) error {
 //	@Param			version_id	query	string	false	"Full ID of the version the tag must be on"
 //	@Success		204
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found: the project or the tag, or with version_id, the tag is not on that version"
 //	@Failure		422	{object}	api.ErrorResponse	"invalid_tag: latest"
 //	@Router			/projects/{id}/tags/{tag} [delete]

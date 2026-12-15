@@ -61,7 +61,7 @@ func signInWait(r *http.Request) (time.Duration, error) {
 //	@Success		200		{object}	api.ServerInfo
 //	@Failure		400		{object}	api.ErrorResponse	"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse	"unauthorized: the session token"
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
 //	@Failure		422		{object}	api.ErrorResponse	"invalid_server_url"
 //	@Failure		502		{object}	api.ErrorResponse	"server_unreachable, unsupported_server, or server_error for an error answer the client does not know"
@@ -91,7 +91,7 @@ func (s *server) serverProbe(w http.ResponseWriter, r *http.Request) error {
 //	@Success		200		{object}	api.ServerConnection
 //	@Failure		400		{object}	api.ErrorResponse	"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse	"unauthorized: the session token, never the server's credentials"
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		409		{object}	api.ErrorResponse	"server_auth_required (no token, and the server needs one), server_auth_not_supported (a token, and the server has authentication disabled), server_auth_failed (the server refused the token), secret_store_not_configured (a token, and there is no OS keyring and no NEBI_SECRETS_KEY), or secret_key_invalid"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
 //	@Failure		422		{object}	api.ErrorResponse	"invalid_server_url"
@@ -123,7 +123,7 @@ func (s *server) serverConnect(w http.ResponseWriter, r *http.Request) error {
 //	@Success		201		{object}	api.SignIn
 //	@Failure		400		{object}	api.ErrorResponse	"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse	"unauthorized: the session token"
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		409		{object}	api.ErrorResponse	"server_auth_not_supported (the server has authentication disabled: connect without a token), secret_store_not_configured (there is no OS keyring and no NEBI_SECRETS_KEY to keep the tokens in), or secret_key_invalid"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
 //	@Failure		422		{object}	api.ErrorResponse	"invalid_server_url"
@@ -215,7 +215,7 @@ func (s *server) signInGet(w http.ResponseWriter, r *http.Request) error {
 //	@Param			id	path	string	true	"Sign-in ID"	format(uuid)
 //	@Success		204
 //	@Failure		401	{object}	api.ErrorResponse	"unauthorized: the session token"
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"sign_in_not_found"
 //	@Failure		409	{object}	api.ErrorResponse	"sign_in_approved: the sign-in was approved before the cancel, and its connection is stored"
 //	@Router			/server/sign-ins/{id} [delete]
@@ -272,7 +272,7 @@ func (s *server) serverGet(w http.ResponseWriter, r *http.Request) error {
 //	@Security		SessionToken
 //	@Success		200	{object}	api.ServerConnection
 //	@Failure		401	{object}	api.ErrorResponse	"unauthorized: the session token, never the server's credentials"
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		409	{object}	api.ErrorResponse	"not_connected, server_auth_expired, or secret_key_invalid"
 //	@Failure		500	{object}	api.ErrorResponse	"secret_store_unavailable"
 //	@Failure		502	{object}	api.ErrorResponse	"server_unreachable, unsupported_server, or server_error"
@@ -295,7 +295,7 @@ func (s *server) serverVerify(w http.ResponseWriter, r *http.Request) error {
 //	@Security		SessionToken
 //	@Success		204
 //	@Failure		401	{object}	api.ErrorResponse	"unauthorized: the session token"
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		409	{object}	api.ErrorResponse	"not_connected, or secret_key_invalid"
 //	@Failure		500	{object}	api.ErrorResponse	"secret_store_unavailable"
 //	@Router			/server [delete]

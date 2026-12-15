@@ -18,7 +18,7 @@ const testAddr = "127.0.0.1:8460"
 func newTestGuard(t *testing.T) (*Guard, *Session) {
 	t.Helper()
 	s := NewSession()
-	g, err := NewGuard(s, testAddr)
+	g, err := NewGuard(s, testAddr, Embedding{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,9 +223,15 @@ func TestCookieRequestFromAnotherPage(t *testing.T) {
 	if rec := do(h, http.MethodPost, "/api/v1/desktop/show-window", onHost, withCookie, own, header("Sec-Fetch-Site", "same-origin")); rec.Code != http.StatusNoContent {
 		t.Errorf("POST with the cookie from the UI = %d %s, want 204", rec.Code, rec.Body)
 	}
-	// The bearer token is not a browser's: no Sec-Fetch-Site check.
-	if rec := do(h, http.MethodGet, "/api/v1/capabilities", onHost, bearer(s.Token()), header("Sec-Fetch-Site", "cross-site")); rec.Code != http.StatusOK {
-		t.Errorf("GET with the bearer token and cross-site = %d %s, want 200", rec.Code, rec.Body)
+	// A bearer token can come from a host's proxy, which adds it to every
+	// request from any page, so Sec-Fetch-Site is checked for it too
+	// (https://github.com/nebari-dev/nebi/issues/746, assumption 15). The
+	// CLI sends none.
+	if rec := do(h, http.MethodGet, "/api/v1/capabilities", onHost, bearer(s.Token()), header("Sec-Fetch-Site", "cross-site")); rec.Code != http.StatusForbidden {
+		t.Errorf("GET with the bearer token and cross-site = %d %s, want 403", rec.Code, rec.Body)
+	}
+	if rec := do(h, http.MethodGet, "/api/v1/capabilities", onHost, bearer(s.Token())); rec.Code != http.StatusOK {
+		t.Errorf("GET with the bearer token and no Sec-Fetch-Site = %d %s, want 200", rec.Code, rec.Body)
 	}
 }
 
@@ -274,7 +280,7 @@ func TestSignIn(t *testing.T) {
 	ui := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ui")) })
 	h := g.SignIn(ui)
 
-	if g.SignInURL() != "http://"+testAddr+"/?token="+s.Token() {
+	if g.SignInURL() != "http://"+testAddr+"/?token="+s.Token() || g.BasePath() != "" || len(g.AllowedOrigins()) != 0 {
 		t.Fatalf("SignInURL = %q", g.SignInURL())
 	}
 
@@ -340,11 +346,11 @@ func TestSignIn(t *testing.T) {
 func TestNewGuardRequiresLoopback(t *testing.T) {
 	s := NewSession()
 	for _, addr := range []string{"0.0.0.0:8460", "192.168.1.2:8460", "localhost:8460", "127.0.0.1", ""} {
-		if _, err := NewGuard(s, addr); err == nil {
+		if _, err := NewGuard(s, addr, Embedding{}); err == nil {
 			t.Errorf("NewGuard(%q) succeeded", addr)
 		}
 	}
-	g, err := NewGuard(s, "127.0.0.1:43210")
+	g, err := NewGuard(s, "127.0.0.1:43210", Embedding{})
 	if err != nil {
 		t.Fatal(err)
 	}

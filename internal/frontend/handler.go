@@ -31,7 +31,7 @@ func Handler(embedFS fs.FS, options HandlerOptions, logger *slog.Logger) gin.Han
 		// Strip base path prefix to get the relative path
 		relPath := path
 		if basePath != "" {
-			if !strings.HasPrefix(path, basePath) {
+			if path != basePath && !strings.HasPrefix(path, basePath+"/") {
 				c.JSON(http.StatusNotFound, gin.H{"error": "Not found"})
 				return
 			}

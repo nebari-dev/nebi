@@ -31,9 +31,11 @@
 //     them too (internal/client/cli), RecoverPublications only once it
 //     builds the registry SDK, which every publication command does first;
 //     nothing runs them without the lock.
-//  8. It publishes owner.json again, with the address and the session
-//     token.
-//  9. It serves the client API, behind the token, and the client UI.
+//  8. It publishes owner.json again, with the address, the session token
+//     and, for nebi-web with a base path (Options.Embedding), the base
+//     path.
+//  9. It serves the client API, behind the token, and the client UI, under
+//     the base path when there is one (server.Guard.Handler).
 //  10. It starts the server SDK's background work (startSync): when a
 //     connection is stored, it refreshes the copy of the server project
 //     list (https://github.com/nebari-dev/nebi/issues/734, "When the list
@@ -124,6 +126,11 @@ type Options struct {
 	// FolderPicker and Window are the desktop app's; nebi-web has neither.
 	FolderPicker server.FolderPicker
 	Window       server.Window
+	// Embedding is nebi-web's base path and allowed origins, for a host
+	// that embeds it behind its proxy. The zero value turns it off. The
+	// desktop app is never embedded: Start refuses it with Kind
+	// jobs.OwnerDesktop.
+	Embedding server.Embedding
 	// Logger receives progress and errors. It never receives the token.
 	// Nil means slog.Default().
 	Logger *slog.Logger
@@ -240,6 +247,13 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 		return nil, errors.New("boot: Options.Assets is required")
 	case opts.Port < 0 || opts.Port > 65535:
 		return nil, fmt.Errorf("boot: port %d is out of range", opts.Port)
+	case opts.Kind == jobs.OwnerDesktop && (opts.Embedding.BasePath != "" || len(opts.Embedding.AllowedOrigins) > 0):
+		return nil, errors.New("boot: the desktop app is never embedded; Options.Embedding is for nebi-web")
+	}
+	// The embedding is checked before the lock is taken: a setting that is
+	// wrong touches nothing.
+	if err := opts.Embedding.Check(); err != nil {
+		return nil, fmt.Errorf("boot: %w", err)
 	}
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
@@ -364,15 +378,22 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 	inst.recover(ctx)
 	step("recovered")
 
+	// The guard holds the session token, the base path and the allowed
+	// origins, which GET /capabilities reports.
+	session := server.NewSession()
+	if inst.guard, err = server.NewGuard(session, inst.listener.Addr().String(), opts.Embedding); err != nil {
+		return nil, err
+	}
 	apiHandler, err := server.New(server.Options{
-		Service:      inst.svc,
-		Jobs:         inst.runner,
-		Registries:   inst.regs,
-		Server:       inst.conn,
-		Logger:       opts.Logger,
-		Version:      opts.Version,
-		FolderPicker: opts.FolderPicker,
-		Window:       opts.Window,
+		Service:        inst.svc,
+		Jobs:           inst.runner,
+		Registries:     inst.regs,
+		Server:         inst.conn,
+		Logger:         opts.Logger,
+		Version:        opts.Version,
+		FolderPicker:   opts.FolderPicker,
+		Window:         opts.Window,
+		AllowedOrigins: inst.guard.AllowedOrigins(),
 	})
 	if err != nil {
 		return nil, err
@@ -383,16 +404,13 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 	}
 	inst.inProcess = mount(apiHandler, uiInProcess)
 
-	// 8. Publish the address and token.
-	session := server.NewSession()
-	if inst.guard, err = server.NewGuard(session, inst.listener.Addr().String()); err != nil {
-		return nil, err
-	}
+	// 8. Publish the address, the base path and the token.
 	uiNetwork, err := ui.New(ui.Options{Assets: opts.Assets, Guard: inst.guard, Logger: opts.Logger})
 	if err != nil {
 		return nil, err
 	}
 	info.Address = inst.listener.Addr().String()
+	info.BasePath = inst.guard.BasePath()
 	info.Token = session.Token()
 	if err := owner.Publish(info); err != nil {
 		return nil, fmt.Errorf("publishing owner info: %w", err)
@@ -404,7 +422,7 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 	requestCtx, cancelRequests := context.WithCancel(context.Background())
 	inst.cancelRequests = cancelRequests
 	inst.server = &http.Server{
-		Handler:           inst.guard.RequireHost(mount(inst.guard.RequireToken(apiHandler), uiNetwork)),
+		Handler:           inst.guard.Handler(apiHandler, uiNetwork),
 		BaseContext:       func(net.Listener) context.Context { return requestCtx },
 		ReadHeaderTimeout: readHeaderTimeout,
 		IdleTimeout:       idleTimeout,
@@ -419,7 +437,7 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 	}()
 	// 10. The background work with the server.
 	inst.startSync()
-	opts.Logger.Info("nebi client started", "kind", opts.Kind, "address", inst.Addr(),
+	opts.Logger.Info("nebi client started", "kind", opts.Kind, "address", inst.Addr(), "base_path", inst.guard.BasePath(),
 		"data_dir", owner.Dir(), "pid", os.Getpid())
 	return inst, nil
 }
@@ -455,7 +473,9 @@ func (i *Instance) startSync() {
 	}()
 }
 
-// mount serves the API under /api/ and the UI everywhere else.
+// mount serves the API under /api/ and the UI everywhere else, for the
+// desktop app's window in-process. The listener's handler is
+// server.Guard.Handler.
 func mount(apiHandler, uiHandler http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/api/", apiHandler)
@@ -548,7 +568,7 @@ func (i *Instance) release(ctx context.Context) error {
 
 	if i.info.Address != "" {
 		stopping := i.info
-		stopping.Address, stopping.Token = "", ""
+		stopping.Address, stopping.BasePath, stopping.Token = "", "", ""
 		if err := i.owner.Publish(stopping); err != nil {
 			errs = append(errs, fmt.Errorf("publishing owner info: %w", err))
 		}

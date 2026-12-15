@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/google/uuid"
 
@@ -112,4 +113,29 @@ func (s *Service) ProjectState(ctx context.Context, projectID uuid.UUID) (Projec
 		return "", err
 	}
 	return v.projectState(), nil
+}
+
+// ProjectStatus is what a list of projects shows of a project's place
+// relative to the connected server.
+type ProjectStatus struct {
+	State ProjectState
+	// TagConflict is true when a tag of the project is in the conflict
+	// state: changed here and on the server, to different versions, since
+	// the two last agreed (TagConflict). A tag changed only here is not a
+	// conflict.
+	TagConflict bool
+}
+
+// ProjectStatus returns the project's state, as ProjectState does, and
+// whether one of its tags conflicts with the server, both from one read of
+// this machine's copy of the server's line
+// (https://github.com/nebari-dev/nebi/issues/740 backend change 3). It never
+// contacts the server. It returns local.ErrNotFound for an unknown project.
+func (s *Service) ProjectStatus(ctx context.Context, projectID uuid.UUID) (ProjectStatus, error) {
+	v, err := s.loadView(ctx, projectID)
+	if err != nil {
+		return ProjectStatus{}, err
+	}
+	conflict := slices.ContainsFunc(v.tagStates(), func(t TagSync) bool { return t.State == TagConflict })
+	return ProjectStatus{State: v.projectState(), TagConflict: conflict}, nil
 }

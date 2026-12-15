@@ -91,7 +91,7 @@ func (s *server) projectCreate(w http.ResponseWriter, r *http.Request) error {
 // projectList godoc
 //
 //	@Summary		List projects
-//	@Description	Returns every local project, ordered by name, with its links to projects on nebi servers. Sizes come from a cache that is refreshed in the background, so a project's first listing has no size. Each project carries its sync_state relative to the connected server, read from this machine's copy of the server's line: the list makes no server call.
+//	@Description	Returns every local project, ordered by name, with its links to projects on nebi servers. Sizes come from a cache that is refreshed in the background, so a project's first listing has no size. Each project carries its sync_state relative to the connected server and its tag_conflict, read from this machine's copy of the server's line: the list makes no server call.
 //	@Tags			projects
 //	@Produce		json
 //	@Security		SessionToken
@@ -113,8 +113,8 @@ func (s *server) projectList(w http.ResponseWriter, r *http.Request) error {
 	refs := make([]*api.ProjectSummary, len(projects))
 	for i, p := range projects {
 		out.Projects[i] = apiconv.ProjectSummary(p)
-		if state, ok := states[p.ID]; ok {
-			out.Projects[i].SyncState = state
+		if ps, ok := states[p.ID]; ok {
+			ps.set(&out.Projects[i])
 		}
 		refs[i] = &out.Projects[i]
 	}
@@ -148,9 +148,11 @@ func (s *server) projectGet(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	out := apiconv.ProjectDetail(p)
-	if out.SyncState, err = s.syncState(r, id); err != nil {
+	ps, err := s.syncState(r, id)
+	if err != nil {
 		return err
 	}
+	ps.set(&out.ProjectSummary)
 	if err := s.withServerLinks(r, &out.ProjectSummary); err != nil {
 		return err
 	}

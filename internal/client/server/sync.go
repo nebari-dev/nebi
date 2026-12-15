@@ -46,35 +46,49 @@ func (s *server) idHere(r *http.Request, projectID uuid.UUID, versionID string, 
 	return err
 }
 
+// projectSync is the sync_state and tag_conflict of a project in GET
+// /projects and GET /projects/{id}.
+type projectSync struct {
+	state       string
+	tagConflict bool
+}
+
+// set writes the two fields on a project.
+func (ps projectSync) set(p *api.ProjectSummary) {
+	p.SyncState, p.TagConflict = ps.state, ps.tagConflict
+}
+
 // syncStates returns the sync state of each project, read from this
 // machine's copy of the server's line. A project deleted since the list
 // was read is left out; any other error fails the request.
-func (s *server) syncStates(r *http.Request, ids []uuid.UUID) map[uuid.UUID]string {
-	out := make(map[uuid.UUID]string, len(ids))
+func (s *server) syncStates(r *http.Request, ids []uuid.UUID) map[uuid.UUID]projectSync {
+	out := make(map[uuid.UUID]projectSync, len(ids))
 	for _, id := range ids {
-		state, err := s.syncState(r, id)
+		ps, err := s.syncState(r, id)
 		if errors.Is(err, local.ErrNotFound) {
 			continue
 		}
-		out[id] = state
+		out[id] = ps
 	}
 	return out
 }
 
-// syncState is the sync_state of a project in GET /projects and GET
-// /projects/{id}: unknown, with the reason logged, when it cannot be read,
-// so one project's broken copy of the server's line fails neither answer.
-// It returns local.ErrNotFound for a project deleted meanwhile.
-func (s *server) syncState(r *http.Request, id uuid.UUID) (string, error) {
-	state, err := s.opts.Server.ProjectState(r.Context(), id)
+// syncState is the sync_state and tag_conflict of a project in GET
+// /projects and GET /projects/{id}, from one read of this machine's copy of
+// the server's line: unknown and no conflict, with the reason logged, when
+// it cannot be read, so one project's broken copy of the server's line
+// fails neither answer. It returns local.ErrNotFound for a project deleted
+// meanwhile.
+func (s *server) syncState(r *http.Request, id uuid.UUID) (projectSync, error) {
+	st, err := s.opts.Server.ProjectStatus(r.Context(), id)
 	switch {
 	case errors.Is(err, local.ErrNotFound):
-		return "", err
+		return projectSync{}, err
 	case err != nil:
 		s.opts.Logger.Warn("reading a project's sync state", "project_id", id, "error", err)
-		return api.StateUnknown, nil
+		return projectSync{state: api.StateUnknown}, nil
 	}
-	return string(state), nil
+	return projectSync{state: string(st.State), tagConflict: st.TagConflict}, nil
 }
 
 // syncGet godoc

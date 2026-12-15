@@ -452,6 +452,8 @@ func runProjectShow(ctx context.Context, s projects, name string, outputJson boo
 	fmt.Fprintf(w, "Install latest offered:\t%s\n", yesNo(p.OfferInstallLatest))
 	fmt.Fprintf(w, "Last installed version:\t%s\n", versionText(p.LastInstalledVersionID))
 	fmt.Fprintf(w, "Server links:\t%s\n", serverLinksText(p.ServerLinks))
+	// As of the last refresh: 'nebi status --refresh' reads the server.
+	fmt.Fprintf(w, "Tag conflict:\t%s\n", yesNo(p.TagConflict))
 	fmt.Fprintf(w, "Created:\t%s\n", p.CreatedAt.Local().Format(time.DateTime))
 
 	if err := w.Flush(); err != nil {

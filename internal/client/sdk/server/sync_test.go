@@ -2,6 +2,7 @@ package server
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
@@ -199,6 +200,15 @@ func TestTagStates(t *testing.T) {
 		}
 		if ps.State != StateInSync {
 			t.Fatalf("%s: tags changed the project's state: %s", when, ps.State)
+		}
+		// ProjectStatus says a tag conflicts only in the conflict state,
+		// not when a tag was changed here only.
+		conflict := false
+		for _, l := range lines {
+			conflict = conflict || strings.Fields(l)[1] == string(TagConflict)
+		}
+		if st, err := h.svc.ProjectStatus(ctx, p.ID); err != nil || st.State != StateInSync || st.TagConflict != conflict {
+			t.Fatalf("%s: ProjectStatus %+v %v, want in_sync and tag conflict %v", when, st, err, conflict)
 		}
 	}
 

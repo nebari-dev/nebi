@@ -407,10 +407,13 @@ func syncStory(k *syncKit) []kitStep {
 		cmdStep("bob moves stable", "b", "project", "version", "tag", "seaborn", "demo", "--add", "stable", "--move"),
 		cmdStep("bob pushes stable", "b", "push", "demo"),
 		cmdStep("alice moves stable", "a", "project", "version", "tag", "first", "demo", "--add", "stable", "--move"),
+		cmdStep("show tag changed here", "a", "project", "show", "demo"),
 		cmdStep("status tags", "a", "status", "demo", "--refresh"),
+		cmdStep("show tag conflict", "a", "project", "show", "demo"),
 		cmdStep("tag conflict", "a", "push", "demo"),
 		askStep("tag conflict no", "a", "n\n", "push", "demo"),
 		askStep("tag conflict yes", "a", "y\n", "push", "demo"),
+		cmdStep("show tag conflict settled", "a", "project", "show", "demo"),
 		cmdStep("bob moves stable again", "b", "project", "version", "tag", "latest", "demo", "--add", "stable", "--move"),
 		cmdStep("bob pull leaves tags", "b", "pull", "demo"),
 		askStep("bob pull asked no", "b", "n\n", "pull", "demo"),
@@ -628,6 +631,11 @@ func checkStory(t *testing.T, r map[string]commandResult) {
 		"nothing was pushed: tag stable stays as it is here and on the server; 'nebi project version tag <version> demo --add stable --move' puts it here where the server has it",
 		"'nebi pull demo --reset-tags' does that for every tag changed here")
 	want("tag conflict yes", 0, "Put tag stable on version <version> on the server")
+	// A tag changed here only is no tag conflict; changed on both sides,
+	// as of the refresh, it is, until the push settles it.
+	want("show tag changed here", 0, "Tag conflict:            no")
+	want("show tag conflict", 0, "Tag conflict:            yes")
+	want("show tag conflict settled", 0, "Tag conflict:            no")
 	if n := strings.Count(r["tag conflict yes"].stderr, "Put tag stable"); n != 1 {
 		t.Errorf("tag conflict yes: %d lines say the tag was put, want 1", n)
 	}

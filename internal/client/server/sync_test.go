@@ -228,6 +228,22 @@ func (m *machine) projectState(projectID uuid.UUID) string {
 	return detail.SyncState
 }
 
+// tagConflict returns the project's tag_conflict, and checks that the list
+// says the same.
+func (m *machine) tagConflict(projectID uuid.UUID) bool {
+	m.t.Helper()
+	var detail api.ProjectDetail
+	m.decode("project", m.send(http.MethodGet, "/projects/"+projectID.String(), ""), &detail)
+	var list api.ProjectList
+	m.decode("projects", m.send(http.MethodGet, "/projects", ""), &list)
+	for _, p := range list.Projects {
+		if p.ID == projectID.String() && p.TagConflict != detail.TagConflict {
+			m.t.Fatalf("the list says tag_conflict %v, the project %v", p.TagConflict, detail.TagConflict)
+		}
+	}
+	return detail.TagConflict
+}
+
 // importFrom imports the server project as a new project called name.
 func (m *machine) importFrom(serverProjectID, name string) uuid.UUID {
 	m.t.Helper()
@@ -456,6 +472,9 @@ func TestSyncRoutesRealServer(t *testing.T) {
 		// A tag moved on both sides conflicts on push; the check names it,
 		// and overwrite_tags settles it.
 		alice.setTag(id, "stable", v1)
+		if alice.tagConflict(id) {
+			t.Fatal("a tag changed here only is a tag conflict")
+		}
 		alice.jobOK("push a tag", http.MethodPost, p+"/push", "{}")
 		bob.jobOK("bob pulls the tag", http.MethodPost, "/projects/"+bid.String()+"/pull", "{}")
 		bob.setTag(bid, "stable", a2)
@@ -464,6 +483,9 @@ func TestSyncRoutesRealServer(t *testing.T) {
 		ps = alice.refresh(id)
 		if len(ps.Tags) != 1 || ps.Tags[0].Name != "stable" || ps.Tags[0].State != api.TagConflict || !ps.TagsDiverged {
 			t.Fatalf("tags %+v", ps.Tags)
+		}
+		if !alice.tagConflict(id) || alice.projectState(id) != api.StateInSync {
+			t.Fatal("a tag in the conflict state is no tag conflict on the project")
 		}
 		alice.decode("check conflict", alice.send(http.MethodPost, p+"/push/check", "{}"), &check)
 		if len(check.TagConflicts) != 1 || check.TagConflicts[0].Name != "stable" {
@@ -475,6 +497,9 @@ func TestSyncRoutesRealServer(t *testing.T) {
 			t.Fatalf("tag_conflict details %v", j.ErrorDetails)
 		}
 		alice.jobOK("overwrite", http.MethodPost, p+"/push", `{"overwrite_tags":true}`)
+		if alice.tagConflict(id) {
+			t.Fatal("the tag conflict stayed after overwrite_tags")
+		}
 
 		// A tag changed here is left by a pull and reset with reset_tags.
 		bob.jobOK("bob pulls the overwritten tag", http.MethodPost, "/projects/"+bid.String()+"/pull", "{}")

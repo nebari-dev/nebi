@@ -186,6 +186,15 @@ type ProjectSummary struct {
 	// for a broken copy: the list and the project are still answered, and
 	// GET /projects/{id}/sync answers with the error.
 	SyncState string `json:"sync_state" enums:"not_linked,in_sync,ahead,behind,diverged,gone,denied,unknown" example:"not_linked"`
+	// TagConflict is true when a tag of the project is in the conflict
+	// state on the connected server: changed here and on the server, to
+	// different versions, since the two last agreed (state conflict in GET
+	// /projects/{id}/sync). A tag changed here only (changed_here) is not a
+	// conflict. It is read with sync_state, from this machine's copy of
+	// the server's line, with no server call, so it is as old as the last
+	// refresh. False when the project is not linked, or when sync_state is
+	// unknown.
+	TagConflict bool `json:"tag_conflict" example:"false"`
 }
 
 // VersionBrief is a version as the projects list shows it.

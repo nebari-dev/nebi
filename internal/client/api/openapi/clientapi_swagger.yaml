@@ -854,6 +854,18 @@ definitions:
         - unknown
         example: not_linked
         type: string
+      tag_conflict:
+        description: |-
+          TagConflict is true when a tag of the project is in the conflict
+          state on the connected server: changed here and on the server, to
+          different versions, since the two last agreed (state conflict in GET
+          /projects/{id}/sync). A tag changed here only (changed_here) is not a
+          conflict. It is read with sync_state, from this machine's copy of
+          the server's line, with no server call, so it is as old as the last
+          refresh. False when the project is not linked, or when sync_state is
+          unknown.
+        example: false
+        type: boolean
       version_count:
         example: 4
         type: integer
@@ -1048,6 +1060,18 @@ definitions:
         - unknown
         example: not_linked
         type: string
+      tag_conflict:
+        description: |-
+          TagConflict is true when a tag of the project is in the conflict
+          state on the connected server: changed here and on the server, to
+          different versions, since the two last agreed (state conflict in GET
+          /projects/{id}/sync). A tag changed here only (changed_here) is not a
+          conflict. It is read with sync_state, from this machine's copy of
+          the server's line, with no server call, so it is as old as the last
+          refresh. False when the project is not linked, or when sync_state is
+          unknown.
+        example: false
+        type: boolean
     type: object
   api.ProjectSync:
     properties:
@@ -3004,8 +3028,9 @@ paths:
       description: 'Returns every local project, ordered by name, with its links to
         projects on nebi servers. Sizes come from a cache that is refreshed in the
         background, so a project''s first listing has no size. Each project carries
-        its sync_state relative to the connected server, read from this machine''s
-        copy of the server''s line: the list makes no server call.'
+        its sync_state relative to the connected server and its tag_conflict, read
+        from this machine''s copy of the server''s line: the list makes no server
+        call.'
       produces:
       - application/json
       responses:

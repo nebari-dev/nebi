@@ -162,12 +162,12 @@ func (s *service) ListProjects(ctx context.Context) ([]api.ProjectSummary, error
 		refs[i] = &out[i]
 		// A project deleted since the list was read keeps not_linked, as
 		// in the client API.
-		state, err := s.syncState(ctx, p.ID)
+		state, conflict, err := s.syncState(ctx, p.ID)
 		if err != nil && !errors.Is(err, local.ErrNotFound) {
 			return nil, err
 		}
 		if err == nil {
-			out[i].SyncState = state
+			out[i].SyncState, out[i].TagConflict = state, conflict
 		}
 	}
 
@@ -185,7 +185,7 @@ func (s *service) GetProject(ctx context.Context, id uuid.UUID) (api.ProjectDeta
 	}
 
 	out := apiconv.ProjectDetail(p)
-	if out.SyncState, err = s.syncState(ctx, id); err != nil {
+	if out.SyncState, out.TagConflict, err = s.syncState(ctx, id); err != nil {
 		return api.ProjectDetail{}, err
 	}
 

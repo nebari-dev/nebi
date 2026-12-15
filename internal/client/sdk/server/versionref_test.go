@@ -28,6 +28,9 @@ func TestGetVersionResolveHereProjectState(t *testing.T) {
 	if state, err := h.svc.ProjectState(ctxT(t), plain.ID); err != nil || state != StateNotLinked {
 		t.Errorf("not linked state %q %v", state, err)
 	}
+	if st, err := h.svc.ProjectStatus(ctxT(t), plain.ID); err != nil || st != (ProjectStatus{State: StateNotLinked}) {
+		t.Errorf("not linked status %+v %v", st, err)
+	}
 	if _, err := h.svc.ResolveHere(ctxT(t), plain.ID, "nosuch"); !errors.Is(err, local.ErrNotFound) {
 		t.Errorf("ResolveHere of an unknown ref: %v", err)
 	}
@@ -72,6 +75,12 @@ func TestGetVersionResolveHereProjectState(t *testing.T) {
 		t.Errorf("state %q %v, want behind", state, err)
 	}
 	if _, err := h.svc.ProjectState(ctxT(t), uuid.New()); !errors.Is(err, local.ErrNotFound) {
+		t.Errorf("unknown project: %v", err)
+	}
+	if st, err := h.svc.ProjectStatus(ctxT(t), p.ID); err != nil || st != (ProjectStatus{State: StateBehind}) {
+		t.Errorf("status %+v %v, want behind with no tag conflict", st, err)
+	}
+	if _, err := h.svc.ProjectStatus(ctxT(t), uuid.New()); !errors.Is(err, local.ErrNotFound) {
 		t.Errorf("unknown project: %v", err)
 	}
 }

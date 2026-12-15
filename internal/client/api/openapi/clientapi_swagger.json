@@ -563,7 +563,7 @@
                         "SessionToken": []
                     }
                 ],
-                "description": "Returns every local project, ordered by name, with its links to projects on nebi servers. Sizes come from a cache that is refreshed in the background, so a project's first listing has no size. Each project carries its sync_state relative to the connected server, read from this machine's copy of the server's line: the list makes no server call.",
+                "description": "Returns every local project, ordered by name, with its links to projects on nebi servers. Sizes come from a cache that is refreshed in the background, so a project's first listing has no size. Each project carries its sync_state relative to the connected server and its tag_conflict, read from this machine's copy of the server's line: the list makes no server call.",
                 "produces": [
                     "application/json"
                 ],
@@ -5759,6 +5759,11 @@
                     ],
                     "example": "not_linked"
                 },
+                "tag_conflict": {
+                    "description": "TagConflict is true when a tag of the project is in the conflict\nstate on the connected server: changed here and on the server, to\ndifferent versions, since the two last agreed (state conflict in GET\n/projects/{id}/sync). A tag changed here only (changed_here) is not a\nconflict. It is read with sync_state, from this machine's copy of\nthe server's line, with no server call, so it is as old as the last\nrefresh. False when the project is not linked, or when sync_state is\nunknown.",
+                    "type": "boolean",
+                    "example": false
+                },
                 "version_count": {
                     "type": "integer",
                     "example": 4
@@ -5969,6 +5974,11 @@
                         "unknown"
                     ],
                     "example": "not_linked"
+                },
+                "tag_conflict": {
+                    "description": "TagConflict is true when a tag of the project is in the conflict\nstate on the connected server: changed here and on the server, to\ndifferent versions, since the two last agreed (state conflict in GET\n/projects/{id}/sync). A tag changed here only (changed_here) is not a\nconflict. It is read with sync_state, from this machine's copy of\nthe server's line, with no server call, so it is as old as the last\nrefresh. False when the project is not linked, or when sync_state is\nunknown.",
+                    "type": "boolean",
+                    "example": false
                 }
             }
         },

@@ -29,7 +29,7 @@ type fakeProjectList struct {
 	// roles and owners override the caller's role (owner) and the owners
 	// (fs.user) of a project, by ID.
 	roles  map[string]apigen.Role
-	owners map[string][]apigen.UserRef
+	owners map[string][]apigen.Subject
 	// answer, when set, answers listProjects in place of the list, for a
 	// server that does not keep the spec. ok false falls back to the list.
 	answer func(cursor *string) (apigen.ListProjectsResponseObject, bool)
@@ -41,7 +41,7 @@ type fakeProjectList struct {
 
 // installProjectList puts a fakeProjectList over fs behind ts's stub.
 func installProjectList(ts *testServer, fs *fakeServer) *fakeProjectList {
-	pl := &fakeProjectList{fs: fs, roles: map[string]apigen.Role{}, owners: map[string][]apigen.UserRef{}}
+	pl := &fakeProjectList{fs: fs, roles: map[string]apigen.Role{}, owners: map[string][]apigen.Subject{}}
 	ts.stub.ListProjectsFunc = pl.listProjects
 	ts.stub.GetProjectFunc = pl.getProject
 	return pl
@@ -53,10 +53,15 @@ func (pl *fakeProjectList) setRole(id string, role apigen.Role) {
 	pl.roles[id] = role
 }
 
-func (pl *fakeProjectList) setOwners(id string, owners ...apigen.UserRef) {
+func (pl *fakeProjectList) setOwners(id string, owners ...apigen.Subject) {
 	pl.mu.Lock()
 	defer pl.mu.Unlock()
 	pl.owners[id] = owners
+}
+
+// userOwner is the user as an owner of a project names it.
+func userOwner(u apigen.UserRef) apigen.Subject {
+	return apigen.Subject{Kind: apigen.SubjectKindUser, ID: u.ID, Name: u.Username}
 }
 
 func (pl *fakeProjectList) setAnswer(f func(cursor *string) (apigen.ListProjectsResponseObject, bool)) {

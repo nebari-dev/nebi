@@ -228,7 +228,7 @@ func TestCreateProjectEndpoint(t *testing.T) {
 
 		// The project as the first push answered it.
 		want := apigen.Project{
-			ID: f.project.ID, Name: "demo", Owners: []apigen.UserRef{f.ref("ada")}, Role: apigen.RoleOwner,
+			ID: f.project.ID, Name: "demo", Owners: []apigen.Subject{{Kind: apigen.SubjectKindUser, ID: f.ref("ada").ID, Name: "ada"}}, Role: apigen.RoleOwner,
 			LatestVersion: apigen.VersionRef{ID: first.ID, Description: first.Description, PushedBy: f.ref("ada"), PushedAt: f.line[0].PushedAt},
 			VersionCount:  1, CreatedAt: f.project.CreatedAt,
 		}

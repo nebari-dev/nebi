@@ -131,28 +131,39 @@ func scanShares(q *gorm.DB) ([]Share, error) {
 	return out, nil
 }
 
+// AccessList is the answer to ListAccess.
+type AccessList struct {
+	// Role is the caller's role on the project, as GetProject gives it:
+	// RoleOwner for an admin. Only RoleOwner can change access.
+	Role Role
+	// Shares are the project's shares.
+	Shares []Share
+}
+
 // ListAccess returns every share of the project: its subject, its role,
 // who gave it and when, users first, then groups, each by name, byte by
-// byte. It needs Can view (assumption 15 of
+// byte, with the caller's own role, so a client knows whether the caller
+// can change them. It needs Can view (assumption 15 of
 // https://github.com/nebari-dev/nebi/issues/742): ErrNotFound when no
 // project has that ID, ErrForbidden when the caller cannot view it. A
 // group is one entry: its members are not listed (assumption 17). It is
 // not paged: a project has few shares. It reads one snapshot, so the
-// check and the shares agree.
-func (s *Service) ListAccess(ctx context.Context, caller Caller, projectID uuid.UUID) ([]Share, error) {
-	var out []Share
+// check, the role and the shares agree.
+func (s *Service) ListAccess(ctx context.Context, caller Caller, projectID uuid.UUID) (*AccessList, error) {
+	var out AccessList
 	err := s.snapshot(ctx, func(db *gorm.DB) error {
-		if _, _, err := authorize(db, caller, projectID, RoleView); err != nil {
+		_, role, err := authorize(db, caller, projectID, RoleView)
+		if err != nil {
 			return err
 		}
-		var err error
-		out, err = scanShares(shareQuery(db, projectID))
+		out.Role = role
+		out.Shares, err = scanShares(shareQuery(db, projectID))
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	return out, nil
+	return &out, nil
 }
 
 // SetAccess gives a user or a group a role on the project, or changes the

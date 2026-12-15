@@ -617,7 +617,7 @@ func emptyReferencePart(host, repository, tag, digest string) string {
 func (fs *fakeServer) projectOf(p *fakeProject) apigen.Project {
 	latest := p.line[len(p.line)-1]
 	return apigen.Project{
-		ID: p.id, Name: p.name, Owners: []apigen.UserRef{fs.user}, Role: apigen.RoleOwner,
+		ID: p.id, Name: p.name, Owners: []apigen.Subject{userOwner(fs.user)}, Role: apigen.RoleOwner,
 		LatestVersion: apigen.VersionRef{ID: latest.ID, Description: latest.Description, PushedBy: latest.PushedBy, PushedAt: latest.PushedAt},
 		VersionCount:  len(p.line), CreatedAt: p.line[0].PushedAt,
 	}

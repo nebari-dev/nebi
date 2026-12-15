@@ -79,9 +79,9 @@ func (s *projectServer) checkProject(t *testing.T, what string, p apigen.Project
 	}
 	var gotOwners []string
 	for _, o := range p.Owners {
-		gotOwners = append(gotOwners, o.Username)
-		if o.ID != s.callers[o.Username].User.ID.String() {
-			t.Errorf("%s: %s: owner %+v has the wrong ID", what, p.Name, o)
+		gotOwners = append(gotOwners, o.Name)
+		if o.Kind != apigen.SubjectKindUser || o.ID != s.callers[o.Name].User.ID.String() {
+			t.Errorf("%s: %s: owner %+v has the wrong kind or ID", what, p.Name, o)
 		}
 	}
 	if p.ID != row.ID.String() || p.Role != role || !slices.Equal(gotOwners, owners) || p.VersionCount != len(line) ||
@@ -417,7 +417,7 @@ func TestDeleteProjectEndpoint(t *testing.T) {
 		}
 		var p apigen.Project
 		decode(t, "the new project", call(t, s.srv, http.MethodGet, "/projects/"+created.Project.ID.String(), s.stranger), &p)
-		if p.Name != "alpha" || p.VersionCount != 1 || len(p.Owners) != 1 || p.Owners[0].Username != "stranger" || p.Role != apigen.RoleOwner {
+		if p.Name != "alpha" || p.VersionCount != 1 || len(p.Owners) != 1 || p.Owners[0].Name != "stranger" || p.Role != apigen.RoleOwner {
 			t.Errorf("the new project: %+v", p)
 		}
 		wantError(t, "the old viewer reads the new project", call(t, s.srv, http.MethodGet, "/projects/"+created.Project.ID.String(), s.viewer),
@@ -512,7 +512,7 @@ func TestProjectsOnADummyServer(t *testing.T) {
 		}
 		admin := srv.Token("root", "admins")
 		decode(t, "list", call(t, srv, http.MethodGet, "/projects", admin), &page)
-		if len(page.Projects) != 1 || page.Projects[0].Role != apigen.RoleOwner || page.Projects[0].Owners[0].Username != "ada" {
+		if len(page.Projects) != 1 || page.Projects[0].Role != apigen.RoleOwner || page.Projects[0].Owners[0].Name != "ada" {
 			t.Errorf("list: %+v", page)
 		}
 		if r := call(t, srv, http.MethodDelete, "/projects/"+p.ID.String(), admin); r.status != http.StatusNoContent {

@@ -111,6 +111,9 @@ var coreErrors = []errorMapping{
 	{target: core.ErrInvalidCreationTime, status: http.StatusUnprocessableEntity, code: apigen.ErrorCodeInvalidCreationTime, details: creationTimeDetails},
 	{target: core.ErrInvalidVersion, status: http.StatusUnprocessableEntity, code: apigen.ErrorCodeInvalidVersion},
 	{target: core.ErrInvalidName, status: http.StatusUnprocessableEntity, code: apigen.ErrorCodeInvalidName},
+	// The refusal of the access operations of
+	// https://github.com/nebari-dev/nebi/issues/742 (access.go).
+	{target: core.ErrLastOwner, status: http.StatusConflict, code: apigen.ErrorCodeLastOwner},
 	// A write that waited for other writes longer than SQLite's busy
 	// timeout: nothing was written, and it can be sent again.
 	{target: core.ErrDatabaseBusy, status: http.StatusServiceUnavailable, code: apigen.ErrorCodeDatabaseUnavailable, retryAfter: "1"},

@@ -24,7 +24,7 @@ const Prefix = "/api/v1"
 // of ClientAPIVersion (internal/client/api/api.go): a part that adds
 // endpoints raises the minor version; a change an older client cannot
 // read raises the major version.
-const ServerAPIVersion = "1.0"
+const ServerAPIVersion = "1.1"
 
 // DefaultBodyLimit is the largest request body when Options.BodyLimit is
 // zero: 20 MiB, the default of limits.request_body_bytes.

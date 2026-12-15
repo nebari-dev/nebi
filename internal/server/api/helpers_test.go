@@ -77,6 +77,7 @@ var statusOfCode = map[apigen.ErrorCode]int{
 	apigen.ErrorCodeInvalidCreationTime:         http.StatusUnprocessableEntity,
 	apigen.ErrorCodeInvalidVersion:              http.StatusUnprocessableEntity,
 	apigen.ErrorCodeInvalidName:                 http.StatusUnprocessableEntity,
+	apigen.ErrorCodeLastOwner:                   http.StatusConflict,
 }
 
 // errorOf decodes an error response, checks it has the error shape, a
@@ -172,7 +173,8 @@ func specOps(t *testing.T) []specOp {
 }
 
 // concretePath fills the path parameters of a spec path with valid
-// values: every path parameter of the spec is an ID.
+// values: a share's kind is "user", and every other path parameter of the
+// spec is an ID.
 func concretePath(path string) string {
 	var b strings.Builder
 	for {
@@ -183,7 +185,11 @@ func concretePath(path string) string {
 		}
 		end := strings.IndexByte(path[start:], '}')
 		b.WriteString(path[:start])
-		b.WriteString(uuid.NewString())
+		if path[start:start+end+1] == "{kind}" {
+			b.WriteString("user")
+		} else {
+			b.WriteString(uuid.NewString())
+		}
 		path = path[start+end+1:]
 	}
 }

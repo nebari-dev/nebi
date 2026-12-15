@@ -20,7 +20,7 @@ openapi: 3.0.3
 
 info:
   title: Nebi team server API
-  version: "1.0"
+  version: "1.1"
   description: |
     The API of the nebi team server. Every route is under
     `<server.base_path>/api/v1`; the paths below are relative to that.
@@ -72,6 +72,8 @@ tags:
     description: Movable names on the versions of a project.
   - name: publications
     description: Where the versions of a project were published, as clients report it.
+  - name: access
+    description: Who has which role on a project, and finding a user or a group to give one to.
 
 paths:
   /health:
@@ -988,6 +990,291 @@ paths:
         default:
           $ref: "#/components/responses/UnexpectedError"
 
+  # Access to a project, and finding someone to give it to:
+  # https://github.com/nebari-dev/nebi/issues/742, "Sharing on the server".
+  /projects/{id}/access:
+    parameters:
+      - $ref: "#/components/parameters/ProjectID"
+    get:
+      tags: [access]
+      operationId: listAccess
+      summary: List who has access to the project
+      description: |
+        Returns every share of the project: its subject (a user or a
+        group), its role, who gave it and when. Users come first, then
+        groups, each ordered by name. A group is one entry: its members are
+        not listed. The list is not paged: a project has few shares.
+
+        It also returns the caller's own role on the project, as `GET
+        /projects/{id}` does (`owner` for a server admin), so a client knows
+        without another request whether the caller can change access: only
+        `owner` can.
+
+        Needs Can view on the project, or a server admin.
+
+        Refusals:
+        - 401 `unauthorized`: the token is missing, expired, malformed or not
+          from the server's identity provider.
+        - 403 `forbidden`: the caller cannot view the project.
+        - 404 `not_found`: no project has that ID.
+        - 422 `invalid_parameter`: the ID is not a UUID.
+        - 503 `identity_provider_unavailable`: the server has not reached its
+          identity provider yet.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The project's shares, and the caller's role.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccessList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/InvalidParameter"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/IdentityProviderUnavailable"
+        default:
+          $ref: "#/components/responses/UnexpectedError"
+
+  /projects/{id}/access/{kind}/{subject_id}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectID"
+      - $ref: "#/components/parameters/SubjectKindParam"
+      - $ref: "#/components/parameters/SubjectID"
+    put:
+      tags: [access]
+      operationId: setAccess
+      summary: Give a user or a group a role, or change it
+      description: |
+        Gives the user or the group `role` on the project, or changes the
+        role it has. Each of the three roles can go to a user or to a
+        group, Owner included. The caller is recorded as who gave the share,
+        and the server's clock as when. The change takes effect at the next
+        request of everyone it touches.
+
+        Giving the role the subject already has changes nothing and writes
+        no audit entry: the answer has `changed` false and the share as it
+        was. Otherwise the write and its audit entry, `share.give` (no share
+        before) or `share.change`, with the subject and the old and the new
+        role, are one transaction.
+
+        A project always keeps an owner: lowering the project's last share
+        with Owner, of a user or of a group, is refused. Two writes to one
+        project's access run one after the other, so two owners lowering
+        each other at the same moment cannot leave it with none.
+
+        Needs Owner on the project, or a server admin. Can edit and Can
+        view change no one's access.
+
+        Refusals:
+        - 400 `invalid_body`: the body is not a SetAccessRequest, or `role`
+          is not one of `owner`, `edit` and `view`. `details` has `field`
+          when one field is wrong.
+        - 401 `unauthorized`: the token is missing, expired, malformed or not
+          from the server's identity provider.
+        - 403 `forbidden`: the caller is neither an owner of the project nor
+          a server admin.
+        - 404 `not_found`: no project has that ID, with empty `details`; or
+          the server has no user or group with that ID (only users who have
+          signed in once and groups some token has listed exist), and
+          `details` is a SubjectNotFoundDetails.
+        - 409 `last_owner`: the write would lower the project's last share
+          with Owner.
+        - 422 `invalid_parameter`: the ID or the subject ID is not a UUID, or
+          the kind is not `user` or `group`.
+        - 503 `identity_provider_unavailable`: the server has not reached its
+          identity provider yet.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetAccessRequest"
+      responses:
+        "200":
+          description: The share as it is after the write, and what the write changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccessWriteResult"
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/SubjectNotFound"
+        "409":
+          $ref: "#/components/responses/LastOwner"
+        "422":
+          $ref: "#/components/responses/InvalidParameter"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/IdentityProviderUnavailable"
+        default:
+          $ref: "#/components/responses/UnexpectedError"
+    delete:
+      tags: [access]
+      operationId: removeAccess
+      summary: Remove the access of a user or a group
+      description: |
+        Removes the share of the user or the group from the project, and
+        writes `share.remove` with the subject and the role it had, in one
+        transaction. Nothing else goes with it: the versions the subject
+        pushed stay. The change takes effect at the next request of
+        everyone it touches.
+
+        Answers 204 also when the subject has no share: that delete changes
+        nothing and writes no audit entry.
+
+        Removing the project's last share with Owner, of a user or of a
+        group, is refused, for an admin too.
+
+        Needs Owner on the project, or a server admin, except for the
+        caller's own share (kind `user` and the caller's ID), which anyone
+        who can view the project may remove.
+
+        Refusals:
+        - 401 `unauthorized`: the token is missing, expired, malformed or not
+          from the server's identity provider.
+        - 403 `forbidden`: the caller cannot view the project, or the share
+          is not the caller's own and the caller is neither an owner of the
+          project nor a server admin.
+        - 404 `not_found`: no project has that ID.
+        - 409 `last_owner`: the share is the project's last share with
+          Owner.
+        - 422 `invalid_parameter`: the ID or the subject ID is not a UUID, or
+          the kind is not `user` or `group`.
+        - 503 `identity_provider_unavailable`: the server has not reached its
+          identity provider yet.
+      security:
+        - bearerAuth: []
+      responses:
+        "204":
+          description: The subject has no share of the project now.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/LastOwner"
+        "422":
+          $ref: "#/components/responses/InvalidParameter"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/IdentityProviderUnavailable"
+        default:
+          $ref: "#/components/responses/UnexpectedError"
+
+  /users:
+    get:
+      tags: [access]
+      operationId: searchUsers
+      summary: Find users to give access to
+      description: |
+        Returns the users whose username holds `search`, ignoring case, a
+        page at a time, ordered by username. No `search` lists every user.
+        A user exists on the server once they have signed in: a person who
+        never has cannot be found, and the answer is an empty list. A user
+        is a UserRef: no email is returned or searched.
+
+        Needs a valid access token, and no role: any signed-in user may
+        search.
+
+        Refusals:
+        - 401 `unauthorized`: the token is missing, expired, malformed or not
+          from the server's identity provider.
+        - 422 `invalid_parameter`: `search` is not text or is longer than
+          1024 characters, `limit` is out of range, or `cursor` was not
+          issued by this server for this list.
+        - 503 `identity_provider_unavailable`: the server has not reached its
+          identity provider yet.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Search"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of the users that match.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/InvalidParameter"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/IdentityProviderUnavailable"
+        default:
+          $ref: "#/components/responses/UnexpectedError"
+
+  /groups:
+    get:
+      tags: [access]
+      operationId: searchGroups
+      summary: Find groups to give access to
+      description: |
+        Returns the groups whose name holds `search`, ignoring case, a page
+        at a time, ordered by name. No `search` lists every group. A group
+        exists on the server once some token has listed it in its `groups`
+        claim: one no token has named cannot be found, and the answer is an
+        empty list. Its members are not returned.
+
+        Needs a valid access token, and no role: any signed-in user may
+        search.
+
+        Refusals:
+        - 401 `unauthorized`: the token is missing, expired, malformed or not
+          from the server's identity provider.
+        - 422 `invalid_parameter`: `search` is not text or is longer than
+          1024 characters, `limit` is out of range, or `cursor` was not
+          issued by this server for this list.
+        - 503 `identity_provider_unavailable`: the server has not reached its
+          identity provider yet.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Search"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of the groups that match.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GroupList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/InvalidParameter"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/IdentityProviderUnavailable"
+        default:
+          $ref: "#/components/responses/UnexpectedError"
+
   /admin/audit-log:
     get:
       tags: [admin]
@@ -1166,6 +1453,37 @@ components:
         type: string
         minLength: 1
         maxLength: 128
+    # Parameters of the access operations
+    # (https://github.com/nebari-dev/nebi/issues/742).
+    SubjectKindParam:
+      name: kind
+      in: path
+      required: true
+      description: |
+        Whether the share is a user's or a group's: `user` or `group`. Any
+        other value is a 422 `invalid_parameter`.
+      schema:
+        $ref: "#/components/schemas/SubjectKind"
+    SubjectID:
+      name: subject_id
+      in: path
+      required: true
+      description: |
+        The ID of the user or the group on the server, a UUID: the `id` of a
+        UserRef or a GroupRef.
+      schema:
+        type: string
+        format: uuid
+    Search:
+      name: search
+      in: query
+      required: false
+      description: |
+        Only the names that hold this text, ignoring case. Not given, or
+        empty, for every one. At most 1024 characters.
+      schema:
+        type: string
+        maxLength: 1024
 
   schemas:
     ErrorResponse:
@@ -1242,6 +1560,9 @@ components:
           base.
         - `invalid_name` (422): a project name does not follow the project
           name rule.
+        - `last_owner` (409): the write would remove or lower the project's
+          last share with Owner, of a user or of a group. A project always
+          keeps an owner.
       enum:
         - unauthorized
         - identity_provider_unavailable
@@ -1261,6 +1582,7 @@ components:
         - invalid_creation_time
         - invalid_version
         - invalid_name
+        - last_owner
 
     NextCursor:
       type: string
@@ -1310,7 +1632,7 @@ components:
             spec's `info.version`. The minor version is raised when endpoints
             are added, the major version when an endpoint changes in a way
             an older client cannot read.
-          example: "1.0"
+          example: "1.1"
 
     AuthType:
       type: string
@@ -1435,10 +1757,12 @@ components:
             local project name.
         owners:
           type: array
-          description: The users who were given Owner. Never empty.
+          description: |
+            The users and the groups that were given Owner: users first,
+            then groups, each ordered by name. Never empty.
           minItems: 1
           items:
-            $ref: "#/components/schemas/UserRef"
+            $ref: "#/components/schemas/Subject"
         role:
           $ref: "#/components/schemas/Role"
         latest_version:
@@ -1913,6 +2237,144 @@ components:
               pattern: "^[0-9a-f]{64}$"
               description: The ID of the version published under the reference. It has to be in the project's line.
 
+    # Access to a project (https://github.com/nebari-dev/nebi/issues/742).
+    SubjectKind:
+      type: string
+      description: What a share is given to, a `user` or a `group`.
+      enum:
+        - user
+        - group
+
+    Subject:
+      type: object
+      description: |
+        A user or a group as a share names it. A user's `name` is its
+        username, a group's its name. It never holds an email.
+      required: [kind, id, name]
+      properties:
+        kind:
+          $ref: "#/components/schemas/SubjectKind"
+        id:
+          type: string
+          format: uuid
+          description: The user's or the group's ID on the server. The only safe key for it.
+        name:
+          type: string
+          description: |
+            The name to show: the user's username or the group's name.
+            Empty for a user or a group the server no longer has.
+
+    GroupRef:
+      type: object
+      description: How a response names a group. Its members are not listed.
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The group's ID on the server.
+        name:
+          type: string
+          description: The group's name, as the identity provider's tokens give it.
+
+    Share:
+      type: object
+      description: One share of a project, a role given to a user or a group.
+      required: [subject, role, given_by, given_at]
+      properties:
+        subject:
+          $ref: "#/components/schemas/Subject"
+        role:
+          $ref: "#/components/schemas/Role"
+        given_by:
+          $ref: "#/components/schemas/UserRef"
+        given_at:
+          type: string
+          format: date-time
+          description: When the share was given its role, by the server's clock.
+
+    AccessList:
+      type: object
+      description: Who has access to a project, and the caller's own role on it.
+      required: [role, shares]
+      properties:
+        role:
+          $ref: "#/components/schemas/Role"
+        shares:
+          type: array
+          description: |
+            Every share of the project: users first, then groups, each
+            ordered by name. Never null, and never without an Owner share.
+          items:
+            $ref: "#/components/schemas/Share"
+
+    SetAccessRequest:
+      type: object
+      description: The role to give.
+      required: [role]
+      properties:
+        role:
+          $ref: "#/components/schemas/Role"
+
+    AccessWriteResult:
+      description: |
+        The share after a `PUT`, and what the write changed: `changed` is
+        false when the subject already had the role. `previous_role` tells a
+        give (left out) from a change.
+      allOf:
+        - $ref: "#/components/schemas/Share"
+        - type: object
+          required: [changed]
+          properties:
+            changed:
+              type: boolean
+              description: |
+                Whether the write changed the share. When false, `given_by`
+                and `given_at` are those of the write before.
+            previous_role:
+              $ref: "#/components/schemas/Role"
+
+    UserList:
+      type: object
+      description: One page of the users that match a search.
+      required: [users, next_cursor]
+      properties:
+        users:
+          type: array
+          description: The users of this page, ordered by username. Never null.
+          items:
+            $ref: "#/components/schemas/UserRef"
+        next_cursor:
+          $ref: "#/components/schemas/NextCursor"
+
+    GroupList:
+      type: object
+      description: One page of the groups that match a search.
+      required: [groups, next_cursor]
+      properties:
+        groups:
+          type: array
+          description: The groups of this page, ordered by name. Never null.
+          items:
+            $ref: "#/components/schemas/GroupRef"
+        next_cursor:
+          $ref: "#/components/schemas/NextCursor"
+
+    SubjectNotFoundDetails:
+      type: object
+      description: |
+        The `details` of a 404 `not_found` for a user or a group the server
+        does not have. A 404 for a project that does not exist has empty
+        `details`, so a client can tell the two apart.
+      required: [subject_kind, subject_id]
+      properties:
+        subject_kind:
+          $ref: "#/components/schemas/SubjectKind"
+        subject_id:
+          type: string
+          format: uuid
+          description: The ID the server has no user or group for.
+
   responses:
     # One response per generic refusal. Operations refer to the ones they
     # can return; each one's description is the general rule, and the
@@ -2053,6 +2515,26 @@ components:
         404 `not_found`. No project has that ID, with empty `details`; or
         the version is not in the project's line, and `details` is a
         VersionNotFoundDetails.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    # Refusals of the access operations
+    # (https://github.com/nebari-dev/nebi/issues/742).
+    LastOwner:
+      description: |
+        409 `last_owner`. The write would remove or lower the project's last
+        share with Owner, of a user or of a group. Give Owner to another
+        user or group first.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    SubjectNotFound:
+      description: |
+        404 `not_found`. No project has that ID, with empty `details`; or
+        the server has no user or group with that ID, and `details` is a
+        SubjectNotFoundDetails.
       content:
         application/json:
           schema:

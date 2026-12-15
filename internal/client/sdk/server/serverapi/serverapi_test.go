@@ -63,7 +63,7 @@ func TestClientCallsStubUnderBasePath(t *testing.T) {
 				Projects: []apigen.Project{{
 					ID:            "0b6e5d8a-0f5c-4c55-8d0e-3c6f7e2a9b10",
 					Name:          "data-science",
-					Owners:        []apigen.UserRef{owner},
+					Owners:        []apigen.Subject{{Kind: apigen.SubjectKindUser, ID: owner.ID, Name: owner.Username}},
 					Role:          apigen.RoleOwner,
 					LatestVersion: apigen.VersionRef{ID: "abc123", PushedBy: owner, PushedAt: pushedAt},
 					VersionCount:  1,
@@ -98,7 +98,7 @@ func TestClientCallsStubUnderBasePath(t *testing.T) {
 		t.Errorf("params = %+v", gotParams)
 	}
 	p := resp.JSON200.Projects[0]
-	if p.Name != "data-science" || p.Role != serverapi.RoleOwner || p.Owners[0].Username != "alice" {
+	if p.Name != "data-science" || p.Role != serverapi.RoleOwner || p.Owners[0].Name != "alice" || p.Owners[0].Kind != serverapi.SubjectKindUser {
 		t.Errorf("project = %+v", p)
 	}
 	if !p.LatestVersion.PushedAt.Equal(pushedAt) {

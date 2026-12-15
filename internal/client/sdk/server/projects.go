@@ -450,18 +450,17 @@ func serverProjectOf(host string, p serverapi.Project) (ServerProject, error) {
 	if n := utf8.RuneCountInString(p.LatestVersion.Description); n > artifact.MaxDescriptionLen {
 		return bad(fmt.Sprintf("a latest description of %d characters, more than %d", n, artifact.MaxDescriptionLen))
 	}
-	users := append([]serverapi.UserRef{p.LatestVersion.PushedBy}, p.Owners...)
-	for _, u := range users {
-		switch {
-		case len(u.Username) > maxUsernameBytes:
-			return bad(fmt.Sprintf("a username of %d bytes, more than %d", len(u.Username), maxUsernameBytes))
-		case !storableText(u.Username):
-			return bad("a username that is not valid UTF-8 text, or holds a NUL character")
-		}
-	}
 	owners := make([]string, 0, len(p.Owners))
 	for _, o := range p.Owners {
-		owners = append(owners, o.Username)
+		owners = append(owners, o.Name)
+	}
+	for _, name := range append([]string{p.LatestVersion.PushedBy.Username}, owners...) {
+		switch {
+		case len(name) > maxUsernameBytes:
+			return bad(fmt.Sprintf("a username of %d bytes, more than %d", len(name), maxUsernameBytes))
+		case !storableText(name):
+			return bad("a username that is not valid UTF-8 text, or holds a NUL character")
+		}
 	}
 	return ServerProject{
 		ID:                p.ID,

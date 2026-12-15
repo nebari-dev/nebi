@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/google/uuid"
-
 	"github.com/nebari-dev/nebi/internal/server/api/apigen"
 	"github.com/nebari-dev/nebi/internal/server/core"
 )
@@ -67,32 +65,17 @@ func (h *handlers) DeleteProject(ctx context.Context, req apigen.DeleteProjectRe
 	return apigen.DeleteProject204Response{}, nil
 }
 
-// ownerRefs are a project's owners as the spec has them today: a list of
-// UserRef. core gives a group Owner too
-// (https://github.com/nebari-dev/nebi/issues/742, part 1), and the spec
-// names it in part 2. Until then a project owned by a group is an
-// internal error rather than a list that leaves the group out.
-func ownerRefs(projectID uuid.UUID, owners []core.Subject) ([]apigen.UserRef, error) {
-	out := make([]apigen.UserRef, len(owners))
-	for i, o := range owners {
-		if o.Kind != core.SubjectUser {
-			return nil, fmt.Errorf("project %s: the owner %s %s cannot be named in the spec's owners yet", projectID, o.Kind, o.ID)
-		}
-		out[i] = userRef(core.UserRef{ID: o.ID, Username: o.Name})
-	}
-	return out, nil
-}
-
 // projectResponse is a project as the list and GET /projects/{id} return
-// it. Its users are UserRefs, with no email.
+// it. Its users are UserRefs, with no email, and its owners users and
+// groups (https://github.com/nebari-dev/nebi/issues/742).
 func projectResponse(e core.ProjectEntry) (apigen.Project, error) {
 	role := apigen.Role(e.Role)
 	if !role.Valid() {
 		return apigen.Project{}, fmt.Errorf("project %s: the role %q is not one of the spec", e.Project.ID, e.Role)
 	}
-	owners, err := ownerRefs(e.Project.ID, e.Owners)
+	owners, err := ownerSubjects(e.Owners)
 	if err != nil {
-		return apigen.Project{}, err
+		return apigen.Project{}, fmt.Errorf("project %s: %w", e.Project.ID, err)
 	}
 	return apigen.Project{
 		ID:     e.Project.ID.String(),

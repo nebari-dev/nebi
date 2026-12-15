@@ -75,7 +75,7 @@ func TestRoundTripThroughTheGeneratedClient(t *testing.T) {
 			t.Fatalf("first push: %v, %d %s", err, created.StatusCode(), created.Body)
 		}
 		p := created.JSON201
-		if p.Name != "demo" || p.Role != serverapi.RoleOwner || p.VersionCount != 1 || p.LatestVersion.ID != first.ID || len(p.Owners) != 1 || p.Owners[0].Username != "ada" {
+		if p.Name != "demo" || p.Role != serverapi.RoleOwner || p.VersionCount != 1 || p.LatestVersion.ID != first.ID || len(p.Owners) != 1 || p.Owners[0].Name != "ada" || p.Owners[0].Kind != serverapi.SubjectKindUser {
 			t.Errorf("project %+v", p)
 		}
 		again, err := ada.CreateProjectWithResponse(ctx, serverapi.CreateProjectRequest{Name: "demo", Version: clientVersion(first)})

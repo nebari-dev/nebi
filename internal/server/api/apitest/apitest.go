@@ -75,6 +75,13 @@ type Stub struct {
 	ListPublicationsFunc  func(context.Context, apigen.ListPublicationsRequestObject) (apigen.ListPublicationsResponseObject, error)
 	SetPublicationFunc    func(context.Context, apigen.SetPublicationRequestObject) (apigen.SetPublicationResponseObject, error)
 	DeletePublicationFunc func(context.Context, apigen.DeletePublicationRequestObject) (apigen.DeletePublicationResponseObject, error)
+
+	// Access to a project (https://github.com/nebari-dev/nebi/issues/742).
+	ListAccessFunc   func(context.Context, apigen.ListAccessRequestObject) (apigen.ListAccessResponseObject, error)
+	SetAccessFunc    func(context.Context, apigen.SetAccessRequestObject) (apigen.SetAccessResponseObject, error)
+	RemoveAccessFunc func(context.Context, apigen.RemoveAccessRequestObject) (apigen.RemoveAccessResponseObject, error)
+	SearchUsersFunc  func(context.Context, apigen.SearchUsersRequestObject) (apigen.SearchUsersResponseObject, error)
+	SearchGroupsFunc func(context.Context, apigen.SearchGroupsRequestObject) (apigen.SearchGroupsResponseObject, error)
 }
 
 var _ apigen.StrictServerInterface = (*Stub)(nil)
@@ -324,4 +331,44 @@ func (s *Stub) DeletePublication(ctx context.Context, req apigen.DeletePublicati
 		return nil, ErrNotImplemented
 	}
 	return s.DeletePublicationFunc(ctx, req)
+}
+
+// ListAccess implements apigen.StrictServerInterface.
+func (s *Stub) ListAccess(ctx context.Context, req apigen.ListAccessRequestObject) (apigen.ListAccessResponseObject, error) {
+	if s.ListAccessFunc == nil {
+		return nil, ErrNotImplemented
+	}
+	return s.ListAccessFunc(ctx, req)
+}
+
+// SetAccess implements apigen.StrictServerInterface.
+func (s *Stub) SetAccess(ctx context.Context, req apigen.SetAccessRequestObject) (apigen.SetAccessResponseObject, error) {
+	if s.SetAccessFunc == nil {
+		return nil, ErrNotImplemented
+	}
+	return s.SetAccessFunc(ctx, req)
+}
+
+// RemoveAccess implements apigen.StrictServerInterface.
+func (s *Stub) RemoveAccess(ctx context.Context, req apigen.RemoveAccessRequestObject) (apigen.RemoveAccessResponseObject, error) {
+	if s.RemoveAccessFunc == nil {
+		return nil, ErrNotImplemented
+	}
+	return s.RemoveAccessFunc(ctx, req)
+}
+
+// SearchUsers implements apigen.StrictServerInterface.
+func (s *Stub) SearchUsers(ctx context.Context, req apigen.SearchUsersRequestObject) (apigen.SearchUsersResponseObject, error) {
+	if s.SearchUsersFunc == nil {
+		return nil, ErrNotImplemented
+	}
+	return s.SearchUsersFunc(ctx, req)
+}
+
+// SearchGroups implements apigen.StrictServerInterface.
+func (s *Stub) SearchGroups(ctx context.Context, req apigen.SearchGroupsRequestObject) (apigen.SearchGroupsResponseObject, error) {
+	if s.SearchGroupsFunc == nil {
+		return nil, ErrNotImplemented
+	}
+	return s.SearchGroupsFunc(ctx, req)
 }

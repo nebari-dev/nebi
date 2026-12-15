@@ -37,7 +37,7 @@ func TestServerProjectListAfterConnect(t *testing.T) {
 	h.fake.deny(hidden, true)
 	h.fake.addProject("empty") // no line: a server never lists it
 	h.list.setRole(beta, apigen.RoleView)
-	h.list.setOwners(beta, apigen.UserRef{ID: uuid.NewString(), Username: "carol"}, apigen.UserRef{ID: uuid.NewString(), Username: "dave"})
+	h.list.setOwners(beta, userOwner(apigen.UserRef{ID: uuid.NewString(), Username: "carol"}), userOwner(apigen.UserRef{ID: uuid.NewString(), Username: "dave"}))
 	p, _ := h.createProject("mine", "python >=3.12")
 	h.linkOnly(p, beta)
 
@@ -263,7 +263,7 @@ func TestServerProjectListRefusesBadEntries(t *testing.T) {
 		"no version":     func(p *apigen.Project) { p.LatestVersion.ID = "" },
 		"bad version ID": func(p *apigen.Project) { p.LatestVersion.ID = strings.Repeat("Z", 64) },
 		"no versions":    func(p *apigen.Project) { p.VersionCount = 0 },
-		"no owners":      func(p *apigen.Project) { p.Owners = []apigen.UserRef{} },
+		"no owners":      func(p *apigen.Project) { p.Owners = []apigen.Subject{} },
 		"owners null":    func(p *apigen.Project) { p.Owners = nil },
 		"no creation time": func(p *apigen.Project) {
 			p.CreatedAt = time.Time{}
@@ -274,11 +274,11 @@ func TestServerProjectListRefusesBadEntries(t *testing.T) {
 		},
 		"NUL in description": func(p *apigen.Project) { p.LatestVersion.Description = "a\x00b" },
 		"NUL in an owner": func(p *apigen.Project) {
-			p.Owners = append(p.Owners, apigen.UserRef{ID: uuid.NewString(), Username: "carol\x00"})
+			p.Owners = append(p.Owners, userOwner(apigen.UserRef{ID: uuid.NewString(), Username: "carol\x00"}))
 		},
 		"NUL in the pusher": func(p *apigen.Project) { p.LatestVersion.PushedBy.Username = "\x00" },
 		"long owner": func(p *apigen.Project) {
-			p.Owners[0].Username = strings.Repeat("a", maxUsernameBytes+1)
+			p.Owners[0].Name = strings.Repeat("a", maxUsernameBytes+1)
 		},
 		"long pusher": func(p *apigen.Project) {
 			p.LatestVersion.PushedBy.Username = strings.Repeat("a", maxUsernameBytes+1)
@@ -317,7 +317,7 @@ func TestServerProjectListKeepsServerText(t *testing.T) {
 		h.list.setEdit(func(p *apigen.Project) {
 			p.LatestVersion.Description = desc
 			p.LatestVersion.PushedBy.Username = user
-			p.Owners = []apigen.UserRef{{ID: uuid.NewString(), Username: user}}
+			p.Owners = []apigen.Subject{userOwner(apigen.UserRef{ID: uuid.NewString(), Username: user})}
 		})
 		l := h.mustRefresh()
 		got := l.Projects[0]
@@ -374,7 +374,7 @@ func TestServerProjectListStoresNoEmail(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintf(w, `{"projects":[{"id":%q,"name":"demo","role":"owner","version_count":1,"created_at":"2026-12-01T00:00:00Z",
-			"owners":[{"id":%q,"username":"carol","email":"carol@example.com"}],
+			"owners":[{"kind":"user","id":%q,"name":"carol","email":"carol@example.com"}],
 			"latest_version":{"id":%q,"pushed_at":"2026-12-01T00:00:00Z","pushed_by":{"id":%q,"username":"dave","email":"dave@example.com"}}}],
 			"next_cursor":""}`, id, uuid.NewString(), latest, uuid.NewString())
 	})

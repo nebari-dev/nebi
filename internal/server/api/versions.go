@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"regexp"
 
 	"github.com/nebari-dev/nebi/internal/server/api/apigen"
@@ -169,9 +170,9 @@ func toVersion(v core.VersionSummary) apigen.Version {
 
 // projectOfFirstPush is the project a first push answers.
 func projectOfFirstPush(res *core.CreatedProject) (apigen.Project, error) {
-	owners, err := ownerRefs(res.Project.ID, res.Owners)
+	owners, err := ownerSubjects(res.Owners)
 	if err != nil {
-		return apigen.Project{}, err
+		return apigen.Project{}, fmt.Errorf("project %s: %w", res.Project.ID, err)
 	}
 	return apigen.Project{
 		ID:     res.Project.ID.String(),

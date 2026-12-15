@@ -838,7 +838,7 @@ func TestListLinksServerProject(t *testing.T) {
 		t.Fatalf("server project %+v before the list holds it", *d.ServerProject)
 	}
 	h.list.setRole(serverID, apigen.RoleEdit)
-	h.list.setOwners(serverID, apigen.UserRef{ID: "1", Username: "carol"})
+	h.list.setOwners(serverID, userOwner(apigen.UserRef{ID: "1", Username: "carol"}))
 	h.mustRefresh()
 	d := h.listLinks(p.ID)[0]
 	if sp := d.ServerProject; sp == nil || sp.ID != serverID || sp.Name != "demo" || sp.Role != RoleEdit ||

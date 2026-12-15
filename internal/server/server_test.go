@@ -234,7 +234,7 @@ func TestRunServesTheAPI(t *testing.T) {
 			t.Fatalf("version: %d %s", v.status, v.body)
 		}
 		vj := v.json(t)
-		if vj["version"] != "v1.2.3" || vj["commit"] != "abc1234" || vj["api_version"] != "1.0" {
+		if vj["version"] != "v1.2.3" || vj["commit"] != "abc1234" || vj["api_version"] != "1.1" {
 			t.Errorf("version: %s", v.body)
 		}
 		for _, gone := range []string{"mode", "features", "logout_url"} {

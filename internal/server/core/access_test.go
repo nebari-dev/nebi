@@ -64,8 +64,8 @@ func (f *accessFixture) shares(t *testing.T) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := make([]string, len(list))
-	for i, s := range list {
+	out := make([]string, len(list.Shares))
+	for i, s := range list.Shares {
 		out[i] = s.Subject.Kind + " " + s.Subject.Name + " " + string(s.Role)
 	}
 	return out
@@ -126,23 +126,29 @@ func TestListAccess(t *testing.T) {
 			"user Zed view", "user ada owner", "user bob edit", "user cy view",
 			"group Admins edit", "group data view", "group ops owner",
 		}
+		// The caller's own role comes with the list: an admin's is Owner.
+		roles := map[string]core.Role{"ada": core.RoleOwner, "bob": core.RoleEdit, "cy": core.RoleView, "dan": core.RoleView, "root": core.RoleOwner}
 		for _, c := range []core.Caller{f.ada, f.bob, f.cy, f.dan, f.admin} {
 			list, err := f.svc.ListAccess(ctx, c, f.project.ID)
 			if err != nil {
 				t.Fatalf("%s: %v", c.User.Username, err)
 			}
+			if list.Role != roles[c.User.Username] {
+				t.Errorf("%s's role: %q, want %q", c.User.Username, list.Role, roles[c.User.Username])
+			}
 			var got []string
-			for _, s := range list {
+			for _, s := range list.Shares {
 				got = append(got, s.Subject.Kind+" "+s.Subject.Name+" "+string(s.Role))
 			}
 			if !slices.Equal(got, want) {
 				t.Errorf("%s lists %v, want %v", c.User.Username, got, want)
 			}
 		}
-		list, err := f.svc.ListAccess(ctx, f.cy, f.project.ID)
+		access, err := f.svc.ListAccess(ctx, f.cy, f.project.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
+		list := access.Shares
 		// The first push gave ada Owner, by herself, when it ran.
 		var created core.AuditEntry
 		if err := f.db.Take(&created, "action = ?", core.ActionProjectCreate).Error; err != nil {
@@ -188,7 +194,7 @@ func TestSetAccess(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, sh := range list {
+			for _, sh := range list.Shares {
 				if sh.Subject == s {
 					return sh
 				}

@@ -624,6 +624,222 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{id}/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project's ID on the server, a UUID. */
+                id: components["parameters"]["ProjectID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List who has access to the project
+         * @description Returns every share of the project: its subject (a user or a
+         *     group), its role, who gave it and when. Users come first, then
+         *     groups, each ordered by name. A group is one entry: its members are
+         *     not listed. The list is not paged: a project has few shares.
+         *
+         *     It also returns the caller's own role on the project, as `GET
+         *     /projects/{id}` does (`owner` for a server admin), so a client knows
+         *     without another request whether the caller can change access: only
+         *     `owner` can.
+         *
+         *     Needs Can view on the project, or a server admin.
+         *
+         *     Refusals:
+         *     - 401 `unauthorized`: the token is missing, expired, malformed or not
+         *       from the server's identity provider.
+         *     - 403 `forbidden`: the caller cannot view the project.
+         *     - 404 `not_found`: no project has that ID.
+         *     - 422 `invalid_parameter`: the ID is not a UUID.
+         *     - 503 `identity_provider_unavailable`: the server has not reached its
+         *       identity provider yet.
+         */
+        get: operations["listAccess"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/access/{kind}/{subject_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project's ID on the server, a UUID. */
+                id: components["parameters"]["ProjectID"];
+                /**
+                 * @description Whether the share is a user's or a group's: `user` or `group`. Any
+                 *     other value is a 422 `invalid_parameter`.
+                 */
+                kind: components["parameters"]["SubjectKindParam"];
+                /**
+                 * @description The ID of the user or the group on the server, a UUID: the `id` of a
+                 *     UserRef or a GroupRef.
+                 */
+                subject_id: components["parameters"]["SubjectID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Give a user or a group a role, or change it
+         * @description Gives the user or the group `role` on the project, or changes the
+         *     role it has. Each of the three roles can go to a user or to a
+         *     group, Owner included. The caller is recorded as who gave the share,
+         *     and the server's clock as when. The change takes effect at the next
+         *     request of everyone it touches.
+         *
+         *     Giving the role the subject already has changes nothing and writes
+         *     no audit entry: the answer has `changed` false and the share as it
+         *     was. Otherwise the write and its audit entry, `share.give` (no share
+         *     before) or `share.change`, with the subject and the old and the new
+         *     role, are one transaction.
+         *
+         *     A project always keeps an owner: lowering the project's last share
+         *     with Owner, of a user or of a group, is refused. Two writes to one
+         *     project's access run one after the other, so two owners lowering
+         *     each other at the same moment cannot leave it with none.
+         *
+         *     Needs Owner on the project, or a server admin. Can edit and Can
+         *     view change no one's access.
+         *
+         *     Refusals:
+         *     - 400 `invalid_body`: the body is not a SetAccessRequest, or `role`
+         *       is not one of `owner`, `edit` and `view`. `details` has `field`
+         *       when one field is wrong.
+         *     - 401 `unauthorized`: the token is missing, expired, malformed or not
+         *       from the server's identity provider.
+         *     - 403 `forbidden`: the caller is neither an owner of the project nor
+         *       a server admin.
+         *     - 404 `not_found`: no project has that ID, with empty `details`; or
+         *       the server has no user or group with that ID (only users who have
+         *       signed in once and groups some token has listed exist), and
+         *       `details` is a SubjectNotFoundDetails.
+         *     - 409 `last_owner`: the write would lower the project's last share
+         *       with Owner.
+         *     - 422 `invalid_parameter`: the ID or the subject ID is not a UUID, or
+         *       the kind is not `user` or `group`.
+         *     - 503 `identity_provider_unavailable`: the server has not reached its
+         *       identity provider yet.
+         */
+        put: operations["setAccess"];
+        post?: never;
+        /**
+         * Remove the access of a user or a group
+         * @description Removes the share of the user or the group from the project, and
+         *     writes `share.remove` with the subject and the role it had, in one
+         *     transaction. Nothing else goes with it: the versions the subject
+         *     pushed stay. The change takes effect at the next request of
+         *     everyone it touches.
+         *
+         *     Answers 204 also when the subject has no share: that delete changes
+         *     nothing and writes no audit entry.
+         *
+         *     Removing the project's last share with Owner, of a user or of a
+         *     group, is refused, for an admin too.
+         *
+         *     Needs Owner on the project, or a server admin, except for the
+         *     caller's own share (kind `user` and the caller's ID), which anyone
+         *     who can view the project may remove.
+         *
+         *     Refusals:
+         *     - 401 `unauthorized`: the token is missing, expired, malformed or not
+         *       from the server's identity provider.
+         *     - 403 `forbidden`: the caller cannot view the project, or the share
+         *       is not the caller's own and the caller is neither an owner of the
+         *       project nor a server admin.
+         *     - 404 `not_found`: no project has that ID.
+         *     - 409 `last_owner`: the share is the project's last share with
+         *       Owner.
+         *     - 422 `invalid_parameter`: the ID or the subject ID is not a UUID, or
+         *       the kind is not `user` or `group`.
+         *     - 503 `identity_provider_unavailable`: the server has not reached its
+         *       identity provider yet.
+         */
+        delete: operations["removeAccess"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find users to give access to
+         * @description Returns the users whose username holds `search`, ignoring case, a
+         *     page at a time, ordered by username. No `search` lists every user.
+         *     A user exists on the server once they have signed in: a person who
+         *     never has cannot be found, and the answer is an empty list. A user
+         *     is a UserRef: no email is returned or searched.
+         *
+         *     Needs a valid access token, and no role: any signed-in user may
+         *     search.
+         *
+         *     Refusals:
+         *     - 401 `unauthorized`: the token is missing, expired, malformed or not
+         *       from the server's identity provider.
+         *     - 422 `invalid_parameter`: `search` is not text or is longer than
+         *       1024 characters, `limit` is out of range, or `cursor` was not
+         *       issued by this server for this list.
+         *     - 503 `identity_provider_unavailable`: the server has not reached its
+         *       identity provider yet.
+         */
+        get: operations["searchUsers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find groups to give access to
+         * @description Returns the groups whose name holds `search`, ignoring case, a page
+         *     at a time, ordered by name. No `search` lists every group. A group
+         *     exists on the server once some token has listed it in its `groups`
+         *     claim: one no token has named cannot be found, and the answer is an
+         *     empty list. Its members are not returned.
+         *
+         *     Needs a valid access token, and no role: any signed-in user may
+         *     search.
+         *
+         *     Refusals:
+         *     - 401 `unauthorized`: the token is missing, expired, malformed or not
+         *       from the server's identity provider.
+         *     - 422 `invalid_parameter`: `search` is not text or is longer than
+         *       1024 characters, `limit` is out of range, or `cursor` was not
+         *       issued by this server for this list.
+         *     - 503 `identity_provider_unavailable`: the server has not reached its
+         *       identity provider yet.
+         */
+        get: operations["searchGroups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/audit-log": {
         parameters: {
             query?: never;
@@ -726,9 +942,12 @@ export interface components {
          *       base.
          *     - `invalid_name` (422): a project name does not follow the project
          *       name rule.
+         *     - `last_owner` (409): the write would remove or lower the project's
+         *       last share with Owner, of a user or of a group. A project always
+         *       keeps an owner.
          * @enum {string}
          */
-        ErrorCode: "unauthorized" | "identity_provider_unavailable" | "database_unavailable" | "forbidden" | "not_found" | "method_not_allowed" | "invalid_body" | "body_too_large" | "invalid_parameter" | "not_implemented" | "internal_error" | "not_latest" | "tag_conflict" | "name_taken" | "version_id_mismatch" | "invalid_creation_time" | "invalid_version" | "invalid_name";
+        ErrorCode: "unauthorized" | "identity_provider_unavailable" | "database_unavailable" | "forbidden" | "not_found" | "method_not_allowed" | "invalid_body" | "body_too_large" | "invalid_parameter" | "not_implemented" | "internal_error" | "not_latest" | "tag_conflict" | "name_taken" | "version_id_mismatch" | "invalid_creation_time" | "invalid_version" | "invalid_name" | "last_owner";
         /**
          * @description The `cursor` of the next page. Empty on the last page. Opaque to the
          *     client.
@@ -771,7 +990,7 @@ export interface components {
              *     spec's `info.version`. The minor version is raised when endpoints
              *     are added, the major version when an endpoint changes in a way
              *     an older client cannot read.
-             * @example 1.0
+             * @example 1.1
              */
             api_version: string;
         };
@@ -868,8 +1087,11 @@ export interface components {
              *     local project name.
              */
             name: string;
-            /** @description The users who were given Owner. Never empty. */
-            owners: components["schemas"]["UserRef"][];
+            /**
+             * @description The users and the groups that were given Owner: users first,
+             *     then groups, each ordered by name. Never empty.
+             */
+            owners: components["schemas"]["Subject"][];
             role: components["schemas"]["Role"];
             latest_version: components["schemas"]["VersionRef"];
             /** @description How many versions the project's line has. */
@@ -1207,6 +1429,100 @@ export interface components {
             /** @description The ID of the version published under the reference. It has to be in the project's line. */
             version_id: string;
         };
+        /**
+         * @description What a share is given to, a `user` or a `group`.
+         * @enum {string}
+         */
+        SubjectKind: "user" | "group";
+        /**
+         * @description A user or a group as a share names it. A user's `name` is its
+         *     username, a group's its name. It never holds an email.
+         */
+        Subject: {
+            kind: components["schemas"]["SubjectKind"];
+            /**
+             * Format: uuid
+             * @description The user's or the group's ID on the server. The only safe key for it.
+             */
+            id: string;
+            /**
+             * @description The name to show: the user's username or the group's name.
+             *     Empty for a user or a group the server no longer has.
+             */
+            name: string;
+        };
+        /** @description How a response names a group. Its members are not listed. */
+        GroupRef: {
+            /**
+             * Format: uuid
+             * @description The group's ID on the server.
+             */
+            id: string;
+            /** @description The group's name, as the identity provider's tokens give it. */
+            name: string;
+        };
+        /** @description One share of a project, a role given to a user or a group. */
+        Share: {
+            subject: components["schemas"]["Subject"];
+            role: components["schemas"]["Role"];
+            given_by: components["schemas"]["UserRef"];
+            /**
+             * Format: date-time
+             * @description When the share was given its role, by the server's clock.
+             */
+            given_at: string;
+        };
+        /** @description Who has access to a project, and the caller's own role on it. */
+        AccessList: {
+            role: components["schemas"]["Role"];
+            /**
+             * @description Every share of the project: users first, then groups, each
+             *     ordered by name. Never null, and never without an Owner share.
+             */
+            shares: components["schemas"]["Share"][];
+        };
+        /** @description The role to give. */
+        SetAccessRequest: {
+            role: components["schemas"]["Role"];
+        };
+        /**
+         * @description The share after a `PUT`, and what the write changed: `changed` is
+         *     false when the subject already had the role. `previous_role` tells a
+         *     give (left out) from a change.
+         */
+        AccessWriteResult: components["schemas"]["Share"] & {
+            /**
+             * @description Whether the write changed the share. When false, `given_by`
+             *     and `given_at` are those of the write before.
+             */
+            changed: boolean;
+            previous_role?: components["schemas"]["Role"];
+        };
+        /** @description One page of the users that match a search. */
+        UserList: {
+            /** @description The users of this page, ordered by username. Never null. */
+            users: components["schemas"]["UserRef"][];
+            next_cursor: components["schemas"]["NextCursor"];
+        };
+        /** @description One page of the groups that match a search. */
+        GroupList: {
+            /** @description The groups of this page, ordered by name. Never null. */
+            groups: components["schemas"]["GroupRef"][];
+            next_cursor: components["schemas"]["NextCursor"];
+        };
+        /**
+         * @description The `details` of a 404 `not_found` for a user or a group the server
+         *     does not have. A 404 for a project that does not exist has empty
+         *     `details`, so a client can tell the two apart.
+         */
+        SubjectNotFoundDetails: {
+            subject_kind: components["schemas"]["SubjectKind"];
+            /**
+             * Format: uuid
+             * @description The ID the server has no user or group for.
+             */
+            subject_id: string;
+        };
     };
     responses: {
         /**
@@ -1400,6 +1716,32 @@ export interface components {
                 "application/json": components["schemas"]["ErrorResponse"];
             };
         };
+        /**
+         * @description 409 `last_owner`. The write would remove or lower the project's last
+         *     share with Owner, of a user or of a group. Give Owner to another
+         *     user or group first.
+         */
+        LastOwner: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorResponse"];
+            };
+        };
+        /**
+         * @description 404 `not_found`. No project has that ID, with empty `details`; or
+         *     the server has no user or group with that ID, and `details` is a
+         *     SubjectNotFoundDetails.
+         */
+        SubjectNotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorResponse"];
+            };
+        };
     };
     parameters: {
         /**
@@ -1448,6 +1790,21 @@ export interface components {
         PublicationRepository: string;
         /** @description The tag of the reference in the registry. */
         PublicationTag: string;
+        /**
+         * @description Whether the share is a user's or a group's: `user` or `group`. Any
+         *     other value is a 422 `invalid_parameter`.
+         */
+        SubjectKindParam: components["schemas"]["SubjectKind"];
+        /**
+         * @description The ID of the user or the group on the server, a UUID: the `id` of a
+         *     UserRef or a GroupRef.
+         */
+        SubjectID: string;
+        /**
+         * @description Only the names that hold this text, ignoring case. Not given, or
+         *     empty, for every one. At most 1024 characters.
+         */
+        Search: string;
     };
     requestBodies: never;
     headers: never;
@@ -2101,6 +2458,205 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            422: components["responses"]["InvalidParameter"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["IdentityProviderUnavailable"];
+            default: components["responses"]["UnexpectedError"];
+        };
+    };
+    listAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project's ID on the server, a UUID. */
+                id: components["parameters"]["ProjectID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project's shares, and the caller's role. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["InvalidParameter"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["IdentityProviderUnavailable"];
+            default: components["responses"]["UnexpectedError"];
+        };
+    };
+    setAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project's ID on the server, a UUID. */
+                id: components["parameters"]["ProjectID"];
+                /**
+                 * @description Whether the share is a user's or a group's: `user` or `group`. Any
+                 *     other value is a 422 `invalid_parameter`.
+                 */
+                kind: components["parameters"]["SubjectKindParam"];
+                /**
+                 * @description The ID of the user or the group on the server, a UUID: the `id` of a
+                 *     UserRef or a GroupRef.
+                 */
+                subject_id: components["parameters"]["SubjectID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetAccessRequest"];
+            };
+        };
+        responses: {
+            /** @description The share as it is after the write, and what the write changed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessWriteResult"];
+                };
+            };
+            400: components["responses"]["InvalidBody"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["SubjectNotFound"];
+            409: components["responses"]["LastOwner"];
+            422: components["responses"]["InvalidParameter"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["IdentityProviderUnavailable"];
+            default: components["responses"]["UnexpectedError"];
+        };
+    };
+    removeAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project's ID on the server, a UUID. */
+                id: components["parameters"]["ProjectID"];
+                /**
+                 * @description Whether the share is a user's or a group's: `user` or `group`. Any
+                 *     other value is a 422 `invalid_parameter`.
+                 */
+                kind: components["parameters"]["SubjectKindParam"];
+                /**
+                 * @description The ID of the user or the group on the server, a UUID: the `id` of a
+                 *     UserRef or a GroupRef.
+                 */
+                subject_id: components["parameters"]["SubjectID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The subject has no share of the project now. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["LastOwner"];
+            422: components["responses"]["InvalidParameter"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["IdentityProviderUnavailable"];
+            default: components["responses"]["UnexpectedError"];
+        };
+    };
+    searchUsers: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Only the names that hold this text, ignoring case. Not given, or
+                 *     empty, for every one. At most 1024 characters.
+                 */
+                search?: components["parameters"]["Search"];
+                /**
+                 * @description The most entries a page holds. 100 when it is not given, 500 at
+                 *     most. A value below 1 or above 500 is a 422 `invalid_parameter`.
+                 */
+                limit?: components["parameters"]["Limit"];
+                /**
+                 * @description Where the page starts: the `next_cursor` of the previous page. Not
+                 *     given for the first page. A cursor is opaque to the client. One the
+                 *     server did not issue is a 422 `invalid_parameter`.
+                 */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the users that match. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            422: components["responses"]["InvalidParameter"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["IdentityProviderUnavailable"];
+            default: components["responses"]["UnexpectedError"];
+        };
+    };
+    searchGroups: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Only the names that hold this text, ignoring case. Not given, or
+                 *     empty, for every one. At most 1024 characters.
+                 */
+                search?: components["parameters"]["Search"];
+                /**
+                 * @description The most entries a page holds. 100 when it is not given, 500 at
+                 *     most. A value below 1 or above 500 is a 422 `invalid_parameter`.
+                 */
+                limit?: components["parameters"]["Limit"];
+                /**
+                 * @description Where the page starts: the `next_cursor` of the previous page. Not
+                 *     given for the first page. A cursor is opaque to the client. One the
+                 *     server did not issue is a 422 `invalid_parameter`.
+                 */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the groups that match. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
             422: components["responses"]["InvalidParameter"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["IdentityProviderUnavailable"];

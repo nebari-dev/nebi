@@ -1144,6 +1144,11 @@ func TestCreateResolvedVersion(t *testing.T) {
 	if d.InstalledVersionID == nil || *d.InstalledVersionID != v1.ID {
 		t.Fatal("a resolved version must not change InstalledVersionID")
 	}
+	// The directory now holds the new version: nothing in it is in no
+	// version, although the installed version is still the first.
+	if st, err := h.svc.WorkingCopyStatus(context.Background(), p.ID); err != nil || st != WorkingCopyClean {
+		t.Fatalf("working copy after recording it = %s, %v; want clean", st, err)
+	}
 
 	// The same files again are recorded as a new version.
 	res, err = h.svc.CreateResolvedVersion(context.Background(), p.ID, "Recorded by hand", nil)

@@ -3511,14 +3511,14 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Reports whether pixi.toml and pixi.lock in the project directory hold the installed version (clean), differ from it (modified), are gone (missing), or there is no installed version to compare with (no_base).",
+                "description": "Reports whether pixi.toml and pixi.lock in the project directory hold the installed version or another version of the project (clean), hold changes that are in no version (modified), are gone (missing), or no version is installed (no_base).",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "versions"
                 ],
-                "summary": "Compare the project directory with the installed version",
+                "summary": "Say whether the project directory holds changes that are in no version",
                 "parameters": [
                     {
                         "type": "string",
@@ -8608,7 +8608,7 @@ const docTemplateclientapi = `{
             "type": "object",
             "properties": {
                 "status": {
-                    "description": "Status is clean when the files hold the installed version, modified\nwhen they differ from it (as after a hand edit), missing when the\ndirectory or its pixi.toml is gone, and no_base when no version is\ninstalled to compare with.",
+                    "description": "Status is clean when the files hold the installed version or another\nversion of the project, modified when they hold changes that are in\nno version (as after a hand edit), missing when the directory or its\npixi.toml is gone, and no_base when no version is installed.",
                     "type": "string",
                     "enum": [
                         "clean",

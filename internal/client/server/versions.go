@@ -228,8 +228,8 @@ func (s *server) writeCreatedVersion(w http.ResponseWriter, r *http.Request, pro
 
 // workingCopyStatus godoc
 //
-//	@Summary		Compare the project directory with the installed version
-//	@Description	Reports whether pixi.toml and pixi.lock in the project directory hold the installed version (clean), differ from it (modified), are gone (missing), or there is no installed version to compare with (no_base).
+//	@Summary		Say whether the project directory holds changes that are in no version
+//	@Description	Reports whether pixi.toml and pixi.lock in the project directory hold the installed version or another version of the project (clean), hold changes that are in no version (modified), are gone (missing), or no version is installed (no_base).
 //	@Tags			versions
 //	@Produce		json
 //	@Security		SessionToken

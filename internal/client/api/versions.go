@@ -179,13 +179,13 @@ type SetTagRequest struct {
 	Move bool `json:"move,omitempty" example:"false"`
 }
 
-// WorkingCopy is the body of GET /projects/{id}/working-copy: how pixi.toml
-// and pixi.lock in the project directory compare with the installed
-// version.
+// WorkingCopy is the body of GET /projects/{id}/working-copy: whether
+// pixi.toml and pixi.lock in the project directory hold changes that are in
+// no version.
 type WorkingCopy struct {
-	// Status is clean when the files hold the installed version, modified
-	// when they differ from it (as after a hand edit), missing when the
-	// directory or its pixi.toml is gone, and no_base when no version is
-	// installed to compare with.
+	// Status is clean when the files hold the installed version or another
+	// version of the project, modified when they hold changes that are in
+	// no version (as after a hand edit), missing when the directory or its
+	// pixi.toml is gone, and no_base when no version is installed.
 	Status string `json:"status" enums:"clean,modified,missing,no_base" example:"clean"`
 }

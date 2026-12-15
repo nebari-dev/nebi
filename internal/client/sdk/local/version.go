@@ -142,8 +142,8 @@ type ProjectVersionSummary struct {
 type WorkingCopyStatus string
 
 const (
-	WorkingCopyClean    WorkingCopyStatus = "clean"    // files match the installed version
-	WorkingCopyModified WorkingCopyStatus = "modified" // files differ, e.g. hand-edited pixi.toml
+	WorkingCopyClean    WorkingCopyStatus = "clean"    // files hold the installed version or another version of the project
+	WorkingCopyModified WorkingCopyStatus = "modified" // files hold changes that are in no version, e.g. hand-edited pixi.toml
 	WorkingCopyMissing  WorkingCopyStatus = "missing"  // directory or pixi.toml is gone
 	WorkingCopyNoBase   WorkingCopyStatus = "no_base"  // nothing installed to compare with
 )
@@ -689,9 +689,11 @@ func (s *Service) DeleteTag(ctx context.Context, req DeleteTagRequest) error {
 	})
 }
 
-// WorkingCopyStatus compares pixi.toml and pixi.lock in the project
-// directory with the installed version, by content hash. A missing
-// pixi.lock hashes as empty.
+// WorkingCopyStatus says whether pixi.toml and pixi.lock in the project
+// directory hold changes that are in no version, by content hash: they are
+// clean when they hold the installed version or any other version of the
+// project, and modified otherwise. A missing pixi.lock hashes as empty, so
+// it is modified.
 func (s *Service) WorkingCopyStatus(ctx context.Context, projectID uuid.UUID) (WorkingCopyStatus, error) {
 	p, err := s.loadProject(ctx, projectID)
 	if err != nil {
@@ -716,6 +718,19 @@ func (s *Service) WorkingCopyStatus(ctx context.Context, projectID uuid.UUID) (W
 	}
 	if wc.Hash() == installed.ContentHash {
 		return WorkingCopyClean, nil
+	}
+	// The files of another version of the project are not changes that
+	// are in no version: recording the project directory as a version
+	// leaves the installed version as it is, and the directory then holds
+	// the new version.
+	if wc.HasLock {
+		id, err := s.recordedVersionID(ctx, p.ID, wc)
+		if err != nil {
+			return "", err
+		}
+		if id != "" {
+			return WorkingCopyClean, nil
+		}
 	}
 	return WorkingCopyModified, nil
 }

@@ -1,10 +1,3 @@
-// The Server page (/server). A placeholder of the shell.
-import { ListPage, PageHeading } from '@/components/layout/PageHeading';
-
-export function Component() {
-  return (
-    <ListPage>
-      <PageHeading title="Server" />
-    </ListPage>
-  );
-}
+// The Server page (/server): the connection to the team server and its
+// projects. See ServerPage.tsx.
+export { ServerPage as Component } from './ServerPage';

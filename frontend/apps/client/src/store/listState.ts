@@ -21,6 +21,7 @@ export interface JobsListState {
 
 export interface ServerProjectsListState {
   search: string;
+  sort: { column: 'name' | 'latest'; direction: SortDirection };
 }
 
 interface ListState {
@@ -36,7 +37,7 @@ interface ListState {
 const initial = {
   projects: { search: '', sort: null },
   jobs: { search: '', status: [], type: [], projectId: null, sort: 'newest' },
-  serverProjects: { search: '' },
+  serverProjects: { search: '', sort: { column: 'name', direction: 'asc' } },
 } satisfies Pick<ListState, 'projects' | 'jobs' | 'serverProjects'>;
 
 export const useListState = create<ListState>((set) => ({

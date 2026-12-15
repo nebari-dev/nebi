@@ -407,6 +407,52 @@ func TestEnvironment(t *testing.T) {
 	}
 }
 
+// ActiveJobs counts the pending and running jobs, not the finished ones.
+func TestActiveJobs(t *testing.T) {
+	inst := start(t, testOptions(t, jobs.OwnerDesktop, t.TempDir()))
+	if n := inst.ActiveJobs(); n != 0 {
+		t.Fatalf("ActiveJobs with no job = %d", n)
+	}
+	done, err := inst.runner.Submit(context.Background(), uuid.New(), jobs.TypeInstall, func(context.Context, io.Writer) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inst.runner.Wait(t.Context(), done.ID); err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	releaseAll := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseAll)
+	hold := func(ctx context.Context, _ io.Writer) error {
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return nil
+	}
+	// The runner runs two jobs at once: the third waits.
+	var held []uuid.UUID
+	for range 3 {
+		j, err := inst.runner.Submit(context.Background(), uuid.New(), jobs.TypeInstall, hold)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, j.ID)
+	}
+	if n := inst.ActiveJobs(); n != 3 {
+		t.Fatalf("ActiveJobs with two running and one pending = %d, want 3", n)
+	}
+	releaseAll()
+	for _, id := range held {
+		if _, err := inst.runner.Wait(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := inst.ActiveJobs(); n != 0 {
+		t.Fatalf("ActiveJobs once every job finished = %d", n)
+	}
+}
+
 // Shutdown stops accepting requests, cancels running jobs and waits for
 // them, removes owner.json and releases the lock.
 func TestShutdown(t *testing.T) {

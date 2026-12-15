@@ -523,6 +523,13 @@ func (i *Instance) SignInURL() string { return i.guard.SignInURL() }
 // between. It checks no token.
 func (i *Instance) InProcessHandler() http.Handler { return i.inProcess }
 
+// ActiveJobs is how many jobs are pending or running: the jobs Shutdown
+// cancels and waits for. The desktop app asks before its window closes
+// while there are any.
+func (i *Instance) ActiveJobs() int {
+	return len(i.runner.List(jobs.ListFilter{Statuses: []jobs.Status{jobs.StatusPending, jobs.StatusRunning}}))
+}
+
 // Done is closed when the server stops serving on its own, such as when the
 // listener fails; Err then says why. Shutdown also closes it.
 func (i *Instance) Done() <-chan struct{} { return i.serveDone }

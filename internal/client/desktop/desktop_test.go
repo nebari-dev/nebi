@@ -65,6 +65,8 @@ type fakeWails struct {
 	saves   []runtime.SaveDialogOptions
 	// savePath is what the save dialog answers: "" is a cancel.
 	savePath string
+	// answer is what a message dialog answers; "" means "Ok".
+	answer string
 	// onDialog, when set, is called with each dialog before it is recorded.
 	onDialog func(runtime.MessageDialogOptions)
 	quit     chan struct{}
@@ -105,8 +107,11 @@ func installFakeWails(t *testing.T) (*fakeWails, context.Context) {
 		}
 		f.record(ctx, "dialog")
 		f.mu.Lock()
+		defer f.mu.Unlock()
 		f.dialogs = append(f.dialogs, opts)
-		f.mu.Unlock()
+		if f.answer != "" {
+			return f.answer, nil
+		}
 		return "Ok", nil
 	}
 	return f, context.WithValue(context.Background(), wailsKey{}, true)

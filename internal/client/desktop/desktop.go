@@ -29,6 +29,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -80,6 +81,9 @@ func Run(opts Options) error {
 // instance is what the app needs of a started *boot.Instance.
 type instance interface {
 	InProcessHandler() http.Handler
+	// ActiveJobs is how many jobs are pending or running: closing the
+	// window asks first while there are any.
+	ActiveJobs() int
 	Shutdown(ctx context.Context) error
 }
 
@@ -127,6 +131,12 @@ type app struct {
 
 	stopOnce sync.Once
 
+	// quitting is set when the app quits itself, for a signal or a failed
+	// start: closing the window then asks nothing. asking is set while the
+	// question before closing shows.
+	quitting atomic.Bool
+	asking   atomic.Bool
+
 	mu  sync.Mutex
 	err error // what Run returns
 }
@@ -157,7 +167,7 @@ func (a *app) run(runWails func(*options.App) error) error {
 		select {
 		case <-a.signals:
 			a.cancel()
-			a.win.quit()
+			a.quitSelf()
 		case <-runDone:
 		}
 	}()
@@ -194,12 +204,10 @@ func (a *app) options() *options.App {
 		},
 		BackgroundColour: &options.RGBA{R: 27, G: 38, B: 54, A: 1},
 		OnStartup:        a.startup,
-		// Closing the window stops a start that is still running, before
-		// the window goes away.
-		OnBeforeClose: func(context.Context) bool {
-			a.cancel()
-			return false
-		},
+		// Closing the window asks first while a job is pending or running,
+		// and stops a start that is still running, before the window goes
+		// away.
+		OnBeforeClose: a.beforeClose,
 		// Closing the window stops the owner: running jobs are cancelled
 		// and waited for, and the lock is released, before the app exits.
 		OnShutdown: func(context.Context) { a.stop() },
@@ -249,7 +257,7 @@ func (a *app) start() {
 	a.mu.Lock()
 	a.err = err
 	a.mu.Unlock()
-	a.win.quit()
+	a.quitSelf()
 }
 
 // failed handles an error from boot.Start: it raises the running desktop

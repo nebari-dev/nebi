@@ -43,9 +43,10 @@ type ServerProject struct {
 	// ID is the project's ID on the server, a UUID.
 	ID   string `gorm:"type:text;primaryKey" json:"id"`
 	Name string `gorm:"not null;index" json:"name"`
-	// Owners are the usernames of the project's owners. Never nil.
-	Owners []string `gorm:"type:text;serializer:json" json:"owners"`
-	Role   Role     `gorm:"not null" json:"role"`
+	// Owners are the users and the groups with Owner on the project, users
+	// first, each by name. Never nil.
+	Owners []Subject `gorm:"type:text;serializer:json" json:"owners"`
+	Role   Role      `gorm:"not null" json:"role"`
 	// LatestVersionID is the last version in the project's line.
 	LatestVersionID   string    `gorm:"type:text;not null" json:"latest_version_id"`
 	LatestDescription string    `gorm:"type:text" json:"latest_description,omitempty"`
@@ -186,7 +187,7 @@ func summaries(rows []ServerProject, linked map[string][]LocalProjectRef) []Serv
 			refs = []LocalProjectRef{}
 		}
 		if r.Owners == nil {
-			r.Owners = []string{}
+			r.Owners = []Subject{}
 		}
 		out[i] = ServerProjectSummary{ServerProject: r, LocalProjects: refs}
 	}
@@ -450,17 +451,19 @@ func serverProjectOf(host string, p serverapi.Project) (ServerProject, error) {
 	if n := utf8.RuneCountInString(p.LatestVersion.Description); n > artifact.MaxDescriptionLen {
 		return bad(fmt.Sprintf("a latest description of %d characters, more than %d", n, artifact.MaxDescriptionLen))
 	}
-	owners := make([]string, 0, len(p.Owners))
-	for _, o := range p.Owners {
-		owners = append(owners, o.Name)
+	switch name := p.LatestVersion.PushedBy.Username; {
+	case len(name) > maxUsernameBytes:
+		return bad(fmt.Sprintf("a username of %d bytes, more than %d", len(name), maxUsernameBytes))
+	case !storableText(name):
+		return bad("a username that is not valid UTF-8 text, or holds a NUL character")
 	}
-	for _, name := range append([]string{p.LatestVersion.PushedBy.Username}, owners...) {
-		switch {
-		case len(name) > maxUsernameBytes:
-			return bad(fmt.Sprintf("a username of %d bytes, more than %d", len(name), maxUsernameBytes))
-		case !storableText(name):
-			return bad("a username that is not valid UTF-8 text, or holds a NUL character")
+	owners := make([]Subject, 0, len(p.Owners))
+	for _, o := range p.Owners {
+		owner, err := subjectOf(host, o)
+		if err != nil {
+			return ServerProject{}, err
 		}
+		owners = append(owners, owner)
 	}
 	return ServerProject{
 		ID:                p.ID,

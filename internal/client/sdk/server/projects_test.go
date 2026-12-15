@@ -54,10 +54,10 @@ func TestServerProjectListAfterConnect(t *testing.T) {
 	}
 	a, b := l.Projects[0], l.Projects[1]
 	line := h.fake.line(beta)
-	if a.ID != alpha || a.Role != RoleOwner || !reflect.DeepEqual(a.Owners, []string{"bob"}) || a.VersionCount != 1 || len(a.LocalProjects) != 0 || a.LocalProjects == nil {
+	if a.ID != alpha || a.Role != RoleOwner || !reflect.DeepEqual(ownerNames(a.Owners), []string{"bob"}) || a.VersionCount != 1 || len(a.LocalProjects) != 0 || a.LocalProjects == nil {
 		t.Fatalf("alpha %+v", a)
 	}
-	if b.ID != beta || b.Role != RoleView || !reflect.DeepEqual(b.Owners, []string{"carol", "dave"}) || b.VersionCount != 2 ||
+	if b.ID != beta || b.Role != RoleView || !reflect.DeepEqual(ownerNames(b.Owners), []string{"carol", "dave"}) || b.VersionCount != 2 ||
 		b.LatestVersionID != line[1] || b.LatestDescription != "beta version" || b.LatestPushedBy != "bob" ||
 		!b.LatestPushedAt.Equal(h.clock.Now().Add(-time.Minute)) || b.CreatedAt.IsZero() {
 		t.Fatalf("beta %+v", b)
@@ -69,7 +69,7 @@ func TestServerProjectListAfterConnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), `"local_projects":[]`) || !strings.Contains(string(raw), `"owners":["bob"]`) {
+	if !strings.Contains(string(raw), `"local_projects":[]`) || !strings.Contains(string(raw), `"owners":[{"kind":"user","id":"`) {
 		t.Fatalf("JSON %s", raw)
 	}
 	// The refresh asked for the largest page and verified the connection.
@@ -280,6 +280,13 @@ func TestServerProjectListRefusesBadEntries(t *testing.T) {
 		"long owner": func(p *apigen.Project) {
 			p.Owners[0].Name = strings.Repeat("a", maxUsernameBytes+1)
 		},
+		"owner of no kind": func(p *apigen.Project) { p.Owners[0].Kind = "team" },
+		"owner ID not a UUID": func(p *apigen.Project) {
+			p.Owners[0].ID = "1"
+		},
+		"long group owner": func(p *apigen.Project) {
+			p.Owners = append(p.Owners, apigen.Subject{Kind: apigen.SubjectKindGroup, ID: uuid.NewString(), Name: strings.Repeat("g", maxGroupNameBytes+1)})
+		},
 		"long pusher": func(p *apigen.Project) {
 			p.LatestVersion.PushedBy.Username = strings.Repeat("a", maxUsernameBytes+1)
 		},
@@ -321,7 +328,7 @@ func TestServerProjectListKeepsServerText(t *testing.T) {
 		})
 		l := h.mustRefresh()
 		got := l.Projects[0]
-		if got.ID != id || got.LatestDescription != desc || got.LatestPushedBy != user || !reflect.DeepEqual(got.Owners, []string{user}) {
+		if got.ID != id || got.LatestDescription != desc || got.LatestPushedBy != user || !reflect.DeepEqual(ownerNames(got.Owners), []string{user}) {
 			t.Fatalf("stored %q by %q, owners %q", got.LatestDescription, got.LatestPushedBy, got.Owners)
 		}
 	}
@@ -379,7 +386,7 @@ func TestServerProjectListStoresNoEmail(t *testing.T) {
 			"next_cursor":""}`, id, uuid.NewString(), latest, uuid.NewString())
 	})
 	l := h.mustRefresh()
-	if len(l.Projects) != 1 || !reflect.DeepEqual(l.Projects[0].Owners, []string{"carol"}) || l.Projects[0].LatestPushedBy != "dave" {
+	if len(l.Projects) != 1 || !reflect.DeepEqual(ownerNames(l.Projects[0].Owners), []string{"carol"}) || l.Projects[0].LatestPushedBy != "dave" {
 		t.Fatalf("list %+v", l)
 	}
 	var rows []map[string]any

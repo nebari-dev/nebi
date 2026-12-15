@@ -838,11 +838,11 @@ func TestListLinksServerProject(t *testing.T) {
 		t.Fatalf("server project %+v before the list holds it", *d.ServerProject)
 	}
 	h.list.setRole(serverID, apigen.RoleEdit)
-	h.list.setOwners(serverID, userOwner(apigen.UserRef{ID: "1", Username: "carol"}))
+	h.list.setOwners(serverID, userOwner(apigen.UserRef{ID: uuid.NewString(), Username: "carol"}))
 	h.mustRefresh()
 	d := h.listLinks(p.ID)[0]
 	if sp := d.ServerProject; sp == nil || sp.ID != serverID || sp.Name != "demo" || sp.Role != RoleEdit ||
-		!reflect.DeepEqual(sp.Owners, []string{"carol"}) || sp.LatestVersionID != h.fake.line(serverID)[0] {
+		!reflect.DeepEqual(ownerNames(sp.Owners), []string{"carol"}) || sp.LatestVersionID != h.fake.line(serverID)[0] {
 		t.Fatalf("server project %+v", sp)
 	}
 

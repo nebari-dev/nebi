@@ -62,6 +62,7 @@ command deletes a project on the server.`,
 
 	cmd.AddCommand(newServerProjectListCmd())
 	cmd.AddCommand(newServerProjectShowCmd())
+	cmd.AddCommand(newServerProjectAccessCmd())
 
 	return cmd
 }
@@ -432,7 +433,7 @@ func printServerProjects(out io.Writer, projects []api.ServerProject) error {
 
 	for _, p := range projects {
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			terminalSafe(p.Name), orDash(safeJoin(p.Owners)), terminalSafe(p.Role), local.ShortID(p.LatestVersionID),
+			terminalSafe(p.Name), orDash(ownersText(p.Owners)), roleText(p.Role), local.ShortID(p.LatestVersionID),
 			orDash(clip(terminalSafe(p.LatestDescription), 40)),
 			timeText(&p.LatestPushedAt)+" by "+terminalSafe(p.LatestPushedBy), orDash(localNames(p.LocalProjects)))
 	}
@@ -457,8 +458,8 @@ func runServerProjectShow(ctx context.Context, s handle, arg string, outputJSON 
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintf(w, "Name:\t%s\n", terminalSafe(p.Name))
 	fmt.Fprintf(w, "ID:\t%s\n", terminalSafe(p.ID))
-	fmt.Fprintf(w, "Owners:\t%s\n", orDash(safeJoin(p.Owners)))
-	fmt.Fprintf(w, "Your role:\t%s\n", terminalSafe(p.Role))
+	fmt.Fprintf(w, "Owners:\t%s\n", orDash(ownersText(p.Owners)))
+	fmt.Fprintf(w, "Your role:\t%s\n", roleText(p.Role))
 	fmt.Fprintf(w, "Versions:\t%d\n", p.VersionCount)
 	fmt.Fprintf(w, "Latest version:\t%s\n", local.ShortID(p.LatestVersionID))
 	fmt.Fprintf(w, "Description:\t%s\n", orDash(terminalSafe(p.LatestDescription)))
@@ -575,7 +576,7 @@ func runServerLinkList(ctx context.Context, s handle, name string, outputJSON bo
 	for _, l := range links {
 		role := "-"
 		if l.Role != nil {
-			role = terminalSafe(*l.Role)
+			role = roleText(*l.Role)
 		}
 
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", terminalSafe(l.ServerURL), terminalSafe(l.ServerProjectName), role, linkStateText(l), timeText(l.SyncedAt))

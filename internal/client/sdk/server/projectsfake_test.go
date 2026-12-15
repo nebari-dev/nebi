@@ -64,6 +64,18 @@ func userOwner(u apigen.UserRef) apigen.Subject {
 	return apigen.Subject{Kind: apigen.SubjectKindUser, ID: u.ID, Name: u.Username}
 }
 
+// ownerNames are the names of owners, a group's with "group:" before it.
+func ownerNames(owners []Subject) []string {
+	out := make([]string, len(owners))
+	for i, o := range owners {
+		out[i] = o.Name
+		if o.Kind == SubjectGroup {
+			out[i] = "group:" + o.Name
+		}
+	}
+	return out
+}
+
 func (pl *fakeProjectList) setAnswer(f func(cursor *string) (apigen.ListProjectsResponseObject, bool)) {
 	pl.mu.Lock()
 	defer pl.mu.Unlock()

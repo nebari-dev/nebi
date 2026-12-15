@@ -210,7 +210,7 @@ func (s *Service) readLinks(ctx context.Context, projectID uuid.UUID) (*linksRea
 		}
 		for i := range rows {
 			if rows[i].Owners == nil {
-				rows[i].Owners = []string{}
+				rows[i].Owners = []Subject{}
 			}
 			read.projects[rows[i].ID] = &rows[i]
 		}

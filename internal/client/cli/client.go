@@ -78,7 +78,7 @@ func (e *APIError) Error() string { return e.Message }
 var codeErrors = map[string][]error{
 	api.CodeUnknownJob:               {jobs.ErrUnknownJob},
 	api.CodeNotCancellable:           {jobs.ErrNotCancellable},
-	api.CodeNotFound:                 {local.ErrNotFound, registry.ErrNotFound, sdkserver.ErrLinkNotFound},
+	api.CodeNotFound:                 {local.ErrNotFound, registry.ErrNotFound, sdkserver.ErrLinkNotFound, sdkserver.ErrAccessNotFound},
 	api.CodeInvalidName:              {local.ErrInvalidName},
 	api.CodeNoPlatform:               {local.ErrNoPlatform},
 	api.CodeInvalidManifest:          {local.ErrInvalidManifest, artifact.ErrInvalid},
@@ -162,6 +162,11 @@ var codeErrors = map[string][]error{
 	// The server project list, the import from a server and the server
 	// links (https://github.com/nebari-dev/nebi/issues/734).
 	api.CodeServerProjectNotFound: {sdkserver.ErrServerProjectNotFound},
+	// Access to a server project
+	// (https://github.com/nebari-dev/nebi/issues/742).
+	api.CodeForbidden:        {sdkserver.ErrAccessForbidden},
+	api.CodeLastOwner:        {sdkserver.ErrLastOwner},
+	api.CodeInvalidParameter: {sdkserver.ErrInvalidParameter},
 }
 
 // Is reports whether target is a runner or SDK error for e's code.

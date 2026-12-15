@@ -1175,6 +1175,288 @@
                 }
             }
         },
+        "/projects/{id}/access": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Asks the connected server who has access to the server project the local project is linked to: each share, users first and then groups, with its role, who gave it and when; the signed-in user's role, which is owner for a server admin; and can_manage, true when the user can give, change and remove access (an owner or a server admin). It needs Can view on the project. Nothing is stored: each call asks the server.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "projects"
+                ],
+                "summary": "List who has access to a project on the server",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Local project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ServerAccess"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token, never the server's credentials",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: no local project has that ID (no details), or the server has no such project (details server_project_id)",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "not_linked (no link to the connected server), forbidden (the server refused: the user cannot view the project), not_connected, server_auth_expired or secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "server_unreachable, unsupported_server, or server_error for an error answer the client does not know",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/access/{kind}/{subject_id}": {
+            "put": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Asks the connected server to give the user or the group subject_id a role on the server project the local project is linked to, or to change the role it has: owner (Owner), edit (Can edit) or view (Can view). It needs Owner on the project, or a server admin. Giving the role the subject has changes nothing, and changed is false. Lowering the project's last owner, a user or a group, is refused with last_owner. Find the subject's ID with GET /server/users or GET /server/groups. Nothing is stored here.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "projects"
+                ],
+                "summary": "Give a user or a group a role on a project on the server",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Local project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "enum": [
+                            "user",
+                            "group"
+                        ],
+                        "type": "string",
+                        "description": "Whose share",
+                        "name": "kind",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "The user's or the group's ID",
+                        "name": "subject_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The role",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.SetServerAccessRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ServerAccessWrite"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_body, with details field role for a role that is not owner, edit or view",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token, never the server's credentials",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: no local project has that ID (no details), the server has no such project (details server_project_id), or no such user or group (details subject_kind and subject_id)",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "last_owner, forbidden (the server refused: the user is not an owner or an admin), not_linked, not_connected, server_auth_expired or secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "body_too_large",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_parameter: kind is not user or group, or subject_id is not a UUID (details parameter and value)",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "server_unreachable, unsupported_server, or server_error for an error answer the client does not know",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Asks the connected server to remove the share of the user or the group subject_id from the server project the local project is linked to. It needs Owner on the project, or a server admin, except for the signed-in user's own share, which anyone can remove. A subject with no share is no error. Removing the project's last owner is refused with last_owner. The API does not ask for confirmation. Nothing is stored here: the local project keeps its link, and the next sync says when the user can no longer view the project.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "projects"
+                ],
+                "summary": "Remove a user's or a group's access to a project on the server",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Local project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "enum": [
+                            "user",
+                            "group"
+                        ],
+                        "type": "string",
+                        "description": "Whose share",
+                        "name": "kind",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "The user's or the group's ID",
+                        "name": "subject_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token, never the server's credentials",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: no local project has that ID (no details), or the server has no such project (details server_project_id)",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "last_owner, forbidden (the server refused: the user is not an owner or an admin), not_linked, not_connected, server_auth_expired or secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_parameter: kind is not user or group, or subject_id is not a UUID (details parameter and value)",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "server_unreachable, unsupported_server, or server_error for an error answer the client does not know",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/projects/{id}/compare": {
             "get": {
                 "security": [
@@ -4298,6 +4580,87 @@
                 }
             }
         },
+        "/server/groups": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Asks the connected server for a page of the groups whose name contains search, ignoring case, ordered by name, to give one access. Only groups that a sign-in to the server has listed are there. Any signed-in user may search. next_cursor is the cursor of the next page, empty on the last.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "server"
+                ],
+                "summary": "Search the server's groups",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Text the group name contains, ignoring case",
+                        "name": "search",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "The most groups of the page, 1 to 500; the server's default is 100",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "next_cursor of the page before",
+                        "name": "cursor",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ServerGroupList"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token, never the server's credentials",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "not_connected, server_auth_expired or secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_parameter: limit is not 1 to 500, or the server refused search or cursor (details parameter)",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "server_unreachable, unsupported_server, or server_error for an error answer the client does not know",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/server/probe": {
             "post": {
                 "security": [
@@ -4550,6 +4913,288 @@
                 }
             }
         },
+        "/server/projects/{id}/access": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "As GET /projects/{id}/access, for the server project with that ID on the connected server, imported here or not.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "server"
+                ],
+                "summary": "List who has access to a server project",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "The project's ID on the server",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ServerAccess"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token, never the server's credentials",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: the server has no such project, or id is not a UUID (details server_project_id)",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "forbidden (the server refused: the user cannot view the project), not_connected, server_auth_expired or secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "server_unreachable, unsupported_server, or server_error for an error answer the client does not know",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/server/projects/{id}/access/{kind}/{subject_id}": {
+            "put": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "As PUT /projects/{id}/access/{kind}/{subject_id}, for the server project with that ID on the connected server, imported here or not.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "server"
+                ],
+                "summary": "Give a user or a group a role on a server project",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "The project's ID on the server",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "enum": [
+                            "user",
+                            "group"
+                        ],
+                        "type": "string",
+                        "description": "Whose share",
+                        "name": "kind",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "The user's or the group's ID",
+                        "name": "subject_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The role",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.SetServerAccessRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ServerAccessWrite"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_body, with details field role for a role that is not owner, edit or view",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token, never the server's credentials",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: the server has no such project (details server_project_id), or no such user or group (details subject_kind and subject_id)",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "last_owner, forbidden (the server refused: the user is not an owner or an admin), not_connected, server_auth_expired or secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "body_too_large",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_parameter: kind is not user or group, or subject_id is not a UUID (details parameter and value)",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "server_unreachable, unsupported_server, or server_error for an error answer the client does not know",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "As DELETE /projects/{id}/access/{kind}/{subject_id}, for the server project with that ID on the connected server, imported here or not.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "server"
+                ],
+                "summary": "Remove a user's or a group's access to a server project",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "The project's ID on the server",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "enum": [
+                            "user",
+                            "group"
+                        ],
+                        "type": "string",
+                        "description": "Whose share",
+                        "name": "kind",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "The user's or the group's ID",
+                        "name": "subject_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token, never the server's credentials",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: the server has no such project, or id is not a UUID (details server_project_id)",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "last_owner, forbidden (the server refused: the user is not an owner or an admin), not_connected, server_auth_expired or secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_parameter: kind is not user or group, or subject_id is not a UUID (details parameter and value)",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "server_unreachable, unsupported_server, or server_error for an error answer the client does not know",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/server/sign-ins": {
             "post": {
                 "security": [
@@ -4768,6 +5413,87 @@
                     },
                     "409": {
                         "description": "sign_in_approved: the sign-in was approved before the cancel, and its connection is stored",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/server/users": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Asks the connected server for a page of the users whose username contains search, ignoring case, ordered by username, to give one access. Only users who have signed in to the server once are there. Any signed-in user may search. A user has an ID and a username, never an email. next_cursor is the cursor of the next page, empty on the last.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "server"
+                ],
+                "summary": "Search the server's users",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Text the username contains, ignoring case",
+                        "name": "search",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "The most users of the page, 1 to 500; the server's default is 100",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "next_cursor of the page before",
+                        "name": "cursor",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ServerUserList"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token, never the server's credentials",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "not_connected, server_auth_expired or secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_parameter: limit is not 1 to 500, or the server refused search or cursor (details parameter)",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "server_unreachable, unsupported_server, or server_error for an error answer the client does not know",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -6745,6 +7471,84 @@
                 }
             }
         },
+        "api.ServerAccess": {
+            "type": "object",
+            "properties": {
+                "can_manage": {
+                    "description": "CanManage is true when the signed-in user can give, change and\nremove access: an owner of the project or a server admin. Anyone can\nremove their own access.",
+                    "type": "boolean",
+                    "example": true
+                },
+                "role": {
+                    "description": "Role is the signed-in user's highest role on the project. A server\nadmin is told owner.",
+                    "type": "string",
+                    "enum": [
+                        "owner",
+                        "edit",
+                        "view"
+                    ],
+                    "example": "owner"
+                },
+                "server_project_id": {
+                    "description": "ServerProjectID is the project's ID on the server.",
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "7c4b2a10-3e5f-4d6a-9b8c-1d2e3f4a5b6c"
+                },
+                "shares": {
+                    "description": "Shares are users first, then groups, each by name.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.ServerShare"
+                    }
+                }
+            }
+        },
+        "api.ServerAccessWrite": {
+            "type": "object",
+            "properties": {
+                "changed": {
+                    "description": "Changed is false when the subject already had the role: nothing was\nwritten, and given_by and given_at are the share's.",
+                    "type": "boolean",
+                    "example": true
+                },
+                "given_at": {
+                    "type": "string",
+                    "example": "2026-12-11T10:00:00Z"
+                },
+                "given_by": {
+                    "description": "GivenBy is who gave the share its role, and GivenAt when, by the\nserver's clock.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.ServerUser"
+                        }
+                    ]
+                },
+                "previous_role": {
+                    "description": "PreviousRole is the role the subject had, or null when it had no\nshare.",
+                    "type": "string",
+                    "enum": [
+                        "owner",
+                        "edit",
+                        "view"
+                    ],
+                    "example": "view"
+                },
+                "role": {
+                    "description": "Role is owner (shown as Owner), edit (Can edit) or view (Can view).",
+                    "type": "string",
+                    "enum": [
+                        "owner",
+                        "edit",
+                        "view"
+                    ],
+                    "example": "edit"
+                },
+                "subject": {
+                    "$ref": "#/definitions/api.ServerSubject"
+                }
+            }
+        },
         "api.ServerConnection": {
             "type": "object",
             "properties": {
@@ -6808,6 +7612,37 @@
                 }
             }
         },
+        "api.ServerGroup": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "8a9b0c1d-2e3f-4a5b-8c6d-7e8f9a0b1c2d"
+                },
+                "name": {
+                    "type": "string",
+                    "example": "data-team"
+                }
+            }
+        },
+        "api.ServerGroupList": {
+            "type": "object",
+            "properties": {
+                "groups": {
+                    "description": "Groups are ordered by name.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.ServerGroup"
+                    }
+                },
+                "next_cursor": {
+                    "description": "NextCursor is the cursor of the next page; empty on the last.",
+                    "type": "string",
+                    "example": ""
+                }
+            }
+        },
         "api.ServerInfo": {
             "type": "object",
             "properties": {
@@ -6850,11 +7685,8 @@
                     "description": "Owners and Role come from this machine's copy of the server project\nlist. Both are null when the copy does not hold the project: after a\ndisconnect, when the link is not active, when access was removed or\nthe project was deleted, and before the list is first read.",
                     "type": "array",
                     "items": {
-                        "type": "string"
-                    },
-                    "example": [
-                        "alice"
-                    ]
+                        "$ref": "#/definitions/api.ServerSubject"
+                    }
                 },
                 "role": {
                     "type": "string",
@@ -7019,14 +7851,11 @@
                     "example": "data-science"
                 },
                 "owners": {
-                    "description": "Owners are the usernames of the project's owners.",
+                    "description": "Owners are the users and the groups with Owner on the project, users\nfirst, each by name. A server project always has one.",
                     "type": "array",
                     "items": {
-                        "type": "string"
-                    },
-                    "example": [
-                        "alice"
-                    ]
+                        "$ref": "#/definitions/api.ServerSubject"
+                    }
                 },
                 "role": {
                     "description": "Role is the signed-in user's highest role on the project. A server\nadmin is told owner.",
@@ -7096,6 +7925,36 @@
                 }
             }
         },
+        "api.ServerShare": {
+            "type": "object",
+            "properties": {
+                "given_at": {
+                    "type": "string",
+                    "example": "2026-12-11T10:00:00Z"
+                },
+                "given_by": {
+                    "description": "GivenBy is who gave the share its role, and GivenAt when, by the\nserver's clock.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.ServerUser"
+                        }
+                    ]
+                },
+                "role": {
+                    "description": "Role is owner (shown as Owner), edit (Can edit) or view (Can view).",
+                    "type": "string",
+                    "enum": [
+                        "owner",
+                        "edit",
+                        "view"
+                    ],
+                    "example": "edit"
+                },
+                "subject": {
+                    "$ref": "#/definitions/api.ServerSubject"
+                }
+            }
+        },
         "api.ServerStatus": {
             "type": "object",
             "properties": {
@@ -7124,6 +7983,30 @@
                 }
             }
         },
+        "api.ServerSubject": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "description": "ID is the user's or the group's ID on the server.",
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "5d6e7f80-1a2b-4c3d-9e8f-0a1b2c3d4e5f"
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "user",
+                        "group"
+                    ],
+                    "example": "user"
+                },
+                "name": {
+                    "description": "Name is the user's username or the group's name. It is empty for a\nuser or a group the server no longer has: name it by its ID.",
+                    "type": "string",
+                    "example": "alice"
+                }
+            }
+        },
         "api.ServerURLRequest": {
             "type": "object",
             "properties": {
@@ -7131,6 +8014,52 @@
                     "description": "URL is the server's URL. With no scheme it gets https://; http:// is\nkept as typed, for a local server; a path is kept, for a server\nbehind a base path. User info, a query or a fragment is refused.",
                     "type": "string",
                     "example": "nebi.example.com"
+                }
+            }
+        },
+        "api.ServerUser": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "5d6e7f80-1a2b-4c3d-9e8f-0a1b2c3d4e5f"
+                },
+                "username": {
+                    "type": "string",
+                    "example": "alice"
+                }
+            }
+        },
+        "api.ServerUserList": {
+            "type": "object",
+            "properties": {
+                "next_cursor": {
+                    "description": "NextCursor is the cursor of the next page; empty on the last.",
+                    "type": "string",
+                    "example": ""
+                },
+                "users": {
+                    "description": "Users are ordered by username.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.ServerUser"
+                    }
+                }
+            }
+        },
+        "api.SetServerAccessRequest": {
+            "type": "object",
+            "properties": {
+                "role": {
+                    "description": "Role is owner, edit or view.",
+                    "type": "string",
+                    "enum": [
+                        "owner",
+                        "edit",
+                        "view"
+                    ],
+                    "example": "edit"
                 }
             }
         },

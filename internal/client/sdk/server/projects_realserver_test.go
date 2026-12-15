@@ -84,7 +84,7 @@ func TestRealServerProjectList(t *testing.T) {
 		l := realListRefresh(t, h.harness)
 		var got []string
 		for _, sp := range l.Projects {
-			got = append(got, fmt.Sprintf("%s %s %v %d", sp.Name, sp.Role, sp.Owners, sp.VersionCount))
+			got = append(got, fmt.Sprintf("%s %s %v %d", sp.Name, sp.Role, ownerNames(sp.Owners), sp.VersionCount))
 		}
 		want := []string{"alpha owner [alice] 2", "beta view [bob] 1", "gamma edit [bob] 1"}
 		if !reflect.DeepEqual(got, want) {
@@ -179,7 +179,7 @@ func TestRealServerProjectListDummyAdmin(t *testing.T) {
 			t.Fatalf("connection %s", describe(conn))
 		}
 		l := realListRefresh(t, h)
-		if len(l.Projects) != 1 || l.Projects[0].Role != RoleOwner || !reflect.DeepEqual(l.Projects[0].Owners, []string{"bob"}) {
+		if len(l.Projects) != 1 || l.Projects[0].Role != RoleOwner || !reflect.DeepEqual(ownerNames(l.Projects[0].Owners), []string{"bob"}) {
 			t.Fatalf("list %+v", l.Projects)
 		}
 		one, err := h.svc.GetServerProject(ctxT(t), l.Projects[0].ID)

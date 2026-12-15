@@ -47,8 +47,9 @@ type ServerProject struct {
 	// ID is the project's ID on the server.
 	ID   string `json:"id" swaggertype:"string" format:"uuid" example:"7c4b2a10-3e5f-4d6a-9b8c-1d2e3f4a5b6c"`
 	Name string `json:"name" example:"data-science"`
-	// Owners are the usernames of the project's owners.
-	Owners []string `json:"owners" example:"alice"`
+	// Owners are the users and the groups with Owner on the project, users
+	// first, each by name. A server project always has one.
+	Owners []ServerSubject `json:"owners"`
 	// Role is the signed-in user's highest role on the project. A server
 	// admin is told owner.
 	Role string `json:"role" enums:"owner,edit,view" example:"owner"`
@@ -165,8 +166,8 @@ type ServerLink struct {
 	// list. Both are null when the copy does not hold the project: after a
 	// disconnect, when the link is not active, when access was removed or
 	// the project was deleted, and before the list is first read.
-	Owners []string `json:"owners" example:"alice"`
-	Role   *string  `json:"role" enums:"owner,edit,view" example:"owner"`
+	Owners []ServerSubject `json:"owners"`
+	Role   *string         `json:"role" enums:"owner,edit,view" example:"owner"`
 	// Sync is the project's sync state with this link, or null when the
 	// link is not active.
 	Sync *ServerLinkSync `json:"sync"`

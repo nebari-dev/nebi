@@ -247,6 +247,15 @@ var errorTable = []ErrorMapping{
 	{Err: local.ErrVersionNotHead, Status: http.StatusConflict, Code: api.CodeVersionNotHead},
 	{Err: local.ErrOnlyVersion, Status: http.StatusConflict, Code: api.CodeOnlyVersion},
 
+	// Access to a server project
+	// (https://github.com/nebari-dev/nebi/issues/742): the server's
+	// refusals pass through with its codes. forbidden is a 409, as
+	// server_denied is.
+	{Err: sdkserver.ErrLastOwner, Status: http.StatusConflict, Code: api.CodeLastOwner},
+	{Err: sdkserver.ErrAccessForbidden, Status: http.StatusConflict, Code: api.CodeForbidden},
+	{Err: sdkserver.ErrAccessNotFound, Status: http.StatusNotFound, Code: api.CodeNotFound, Details: accessNotFoundDetails},
+	{Err: sdkserver.ErrInvalidParameter, Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidParameter, Details: invalidParameterDetails},
+
 	// An error answer of the server that none of the errors above names,
 	// such as a 500: the server's fault, as an unreachable server is. It
 	// comes last, so a typed error that carries one is mapped by its type.

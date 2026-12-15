@@ -41,7 +41,7 @@ func (c *Clock) Advance(d time.Duration) {
 
 // The fixtures below insert rows directly, without core's rules and
 // without audit entries, for a test to set up the data it needs. The
-// database's constraints still apply: a group share with Owner fails.
+// database's constraints still apply.
 
 // AddUser inserts a user with the username and returns it.
 func AddUser(t testing.TB, db *gorm.DB, username string) core.User {
@@ -79,15 +79,19 @@ func AddProject(t testing.TB, db *gorm.DB, name string, createdBy core.User) cor
 	return p
 }
 
-// AddUserShare gives the user the role on the project.
+// AddUserShare gives the user the role on the project, given by the
+// project's creator.
 func AddUserShare(t testing.TB, db *gorm.DB, p core.Project, u core.User, role core.Role) {
 	t.Helper()
-	mustCreate(t, db, &core.ProjectShare{ProjectID: p.ID, SubjectKind: core.SubjectUser, SubjectID: u.ID, Role: role, CreatedBy: p.CreatedBy})
+	mustCreate(t, db, &core.ProjectShare{ProjectID: p.ID, SubjectKind: core.SubjectUser, SubjectID: u.ID, Role: role, GivenBy: p.CreatedBy, GivenAt: shareTime})
 }
 
-// AddGroupShare gives the group the role on the project. The role is
-// RoleEdit or RoleView: the database refuses a group share with Owner.
+// AddGroupShare gives the group the role on the project, Owner included,
+// given by the project's creator.
 func AddGroupShare(t testing.TB, db *gorm.DB, p core.Project, g core.Group, role core.Role) {
 	t.Helper()
-	mustCreate(t, db, &core.ProjectShare{ProjectID: p.ID, SubjectKind: core.SubjectGroup, SubjectID: g.ID, Role: role, CreatedBy: p.CreatedBy})
+	mustCreate(t, db, &core.ProjectShare{ProjectID: p.ID, SubjectKind: core.SubjectGroup, SubjectID: g.ID, Role: role, GivenBy: p.CreatedBy, GivenAt: shareTime})
 }
+
+// shareTime is when the fixtures say a share was given.
+var shareTime = time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)

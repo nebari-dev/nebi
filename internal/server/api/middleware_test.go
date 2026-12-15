@@ -432,7 +432,7 @@ func TestErrorMapping(t *testing.T) {
 		{"unauthorized", errUnauthorized, 401, apigen.ErrorCodeUnauthorized, map[string]any{}},
 		{"identity provider", errIdentityProviderUnavailable, 503, apigen.ErrorCodeIdentityProviderUnavailable, map[string]any{}},
 		{"anything else", errors.New("the secret cause"), 500, apigen.ErrorCodeInternalError, map[string]any{}},
-		{"a core error that has no mapping", core.ErrGroupOwner, 500, apigen.ErrorCodeInternalError, map[string]any{}},
+		{"a core error that has no mapping", core.ErrOldServerDatabase, 500, apigen.ErrorCodeInternalError, map[string]any{}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -457,7 +457,7 @@ func TestErrorMapping(t *testing.T) {
 				t.Error("an error response lacks the security headers")
 			}
 			if tt.status == 500 {
-				if strings.Contains(raw, "secret cause") || strings.Contains(raw, "Owner") {
+				if strings.Contains(raw, "secret cause") || strings.Contains(raw, "older nebi server") {
 					t.Errorf("a 500 carries its cause: %s", raw)
 				}
 				if !strings.Contains(logs.String(), tt.err.Error()) {

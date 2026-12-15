@@ -50,10 +50,19 @@ const (
 
 	// ActionProjectDelete: a project is deleted.
 	ActionProjectDelete Action = "project.delete"
+
+	// Written by https://github.com/nebari-dev/nebi/issues/742.
+
+	// ActionShareGive, ActionShareChange and ActionShareRemove: a user or a
+	// group is given a role on a project, has its role changed, or has its
+	// share removed, Owner included. The target is the project, and the
+	// details name the subject and hold the old and the new role.
+	ActionShareGive   Action = "share.give"
+	ActionShareChange Action = "share.change"
+	ActionShareRemove Action = "share.remove"
 )
 
-// knownActions are the actions writeAudit accepts. The sharing issue adds
-// its share.* actions here.
+// knownActions are the actions writeAudit accepts.
 var knownActions = map[Action]bool{
 	ActionUserCreate:        true,
 	ActionUserUpdate:        true,
@@ -68,6 +77,9 @@ var knownActions = map[Action]bool{
 	ActionPublicationSet:    true,
 	ActionPublicationRemove: true,
 	ActionProjectDelete:     true,
+	ActionShareGive:         true,
+	ActionShareChange:       true,
+	ActionShareRemove:       true,
 }
 
 // The kinds of an audit entry's target.

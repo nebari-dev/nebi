@@ -24,7 +24,8 @@ type projectsFixture struct {
 	svc *core.Service
 	db  *gorm.DB
 	// ada owns alpha (3 versions) and beta (1 version); bob owns gamma (2
-	// versions) and was given Owner on alpha too.
+	// versions) and was given Owner on alpha too, as was the group ops,
+	// which has no member.
 	ada, bob core.Caller
 	// viewer can view alpha directly; member can edit beta through the
 	// group data; both has Can view on gamma directly and Can edit on it
@@ -53,6 +54,8 @@ func newProjects(t *testing.T, d coretest.Database) *projectsFixture {
 	f.gamma = push(f.bob, "gamma", 2)
 	coretest.AddUserShare(t, f.db, f.alpha, f.bob.User, core.RoleOwner)
 	coretest.AddUserShare(t, f.db, f.alpha, f.viewer.User, core.RoleView)
+	// A group with no member that has signed in is an owner of alpha.
+	coretest.AddGroupShare(t, f.db, f.alpha, coretest.AddGroup(t, f.db, "ops"), core.RoleOwner)
 	data := coretest.AddGroup(t, f.db, "data", f.member.User, f.both.User)
 	coretest.AddGroupShare(t, f.db, f.beta, data, core.RoleEdit)
 	coretest.AddUserShare(t, f.db, f.gamma, f.both.User, core.RoleView)
@@ -89,10 +92,15 @@ func entryNames(es []core.ProjectEntry) []string {
 	return out
 }
 
-func usernames(us []core.UserRef) []string {
-	out := make([]string, len(us))
-	for i, u := range us {
-		out[i] = u.Username
+// ownerNames are the names of owners: a user's username, and a group's
+// name after "group ".
+func ownerNames(os []core.Subject) []string {
+	out := make([]string, len(os))
+	for i, o := range os {
+		out[i] = o.Name
+		if o.Kind == core.SubjectGroup {
+			out[i] = "group " + o.Name
+		}
 	}
 	return out
 }
@@ -104,7 +112,7 @@ func (f *projectsFixture) checkEntry(t *testing.T, what string, e core.ProjectEn
 	if e.Role != role {
 		t.Errorf("%s: %s: role %q, want %q", what, e.Project.Name, e.Role, role)
 	}
-	if got := usernames(e.Owners); !slices.Equal(got, owners) {
+	if got := ownerNames(e.Owners); !slices.Equal(got, owners) {
 		t.Errorf("%s: %s: owners %v, want %v", what, e.Project.Name, got, owners)
 	}
 	if e.VersionCount != len(line) {
@@ -132,7 +140,7 @@ func TestListProjects(t *testing.T) {
 			role   core.Role
 			owners []string
 		}
-		alpha := []string{"ada", "bob"}
+		alpha := []string{"ada", "bob", "group ops"}
 		for _, tc := range []struct {
 			name   string
 			caller core.Caller
@@ -305,8 +313,8 @@ func TestGetProject(t *testing.T) {
 			role   core.Role
 			owners []string
 		}{
-			{f.viewer, f.alpha, core.RoleView, []string{"ada", "bob"}},
-			{f.bob, f.alpha, core.RoleOwner, []string{"ada", "bob"}},
+			{f.viewer, f.alpha, core.RoleView, []string{"ada", "bob", "group ops"}},
+			{f.bob, f.alpha, core.RoleOwner, []string{"ada", "bob", "group ops"}},
 			{f.both, f.gamma, core.RoleEdit, []string{"bob"}},
 			{f.member, f.beta, core.RoleEdit, []string{"ada"}},
 			{f.admin, f.beta, core.RoleOwner, []string{"ada"}},
@@ -415,7 +423,7 @@ func TestDeleteProject(t *testing.T) {
 		// bob was given Owner on alpha, by ada: he can delete it.
 		gammaBefore := projectRows(t, f.db, f.gamma.ID)
 		betaBefore := projectRows(t, f.db, f.beta.ID)
-		if want := map[string]int64{"projects": 1, "project_shares": 4, "project_versions": 3, "project_tags": 2, "project_publications": 2}; fmt.Sprint(before) != fmt.Sprint(want) {
+		if want := map[string]int64{"projects": 1, "project_shares": 5, "project_versions": 3, "project_tags": 2, "project_publications": 2}; fmt.Sprint(before) != fmt.Sprint(want) {
 			t.Fatalf("alpha has %v before the delete, want %v", before, want)
 		}
 		if err := f.svc.DeleteProject(ctx, f.bob, f.alpha.ID); err != nil {
@@ -446,7 +454,7 @@ func TestDeleteProject(t *testing.T) {
 			Name            string         `json:"name"`
 			CreatedBy       string         `json:"created_by"`
 			LatestVersionID string         `json:"latest_version_id"`
-			Owners          []core.UserRef `json:"owners"`
+			Owners          []core.Subject `json:"owners"`
 			VersionCount    int            `json:"version_count"`
 			Tags            []struct {
 				Name      string `json:"name"`
@@ -468,7 +476,7 @@ func TestDeleteProject(t *testing.T) {
 			details.VersionCount != 3 || details.PublicationCount != 2 {
 			t.Errorf("details %s", e.Details)
 		}
-		if got := usernames(details.Owners); !slices.Equal(got, []string{"ada", "bob"}) || details.Owners[0].ID != f.ada.User.ID {
+		if got := ownerNames(details.Owners); !slices.Equal(got, []string{"ada", "bob", "group ops"}) || details.Owners[0].ID != f.ada.User.ID {
 			t.Errorf("owners in the details: %+v", details.Owners)
 		}
 		if got := fmt.Sprint(details.Tags); got != fmt.Sprint([]struct{ a, b string }{{"dev", line[1].ID}, {"stable", line[0].ID}}) {
@@ -478,7 +486,7 @@ func TestDeleteProject(t *testing.T) {
 		for _, s := range details.Shares {
 			shares = append(shares, s.SubjectKind+" "+s.SubjectName+" "+s.Role)
 		}
-		if want := []string{"user ada owner", "user bob owner", "user editor edit", "user viewer view"}; !slices.Equal(shares, want) {
+		if want := []string{"user ada owner", "user bob owner", "user editor edit", "user viewer view", "group ops owner"}; !slices.Equal(shares, want) {
 			t.Errorf("shares in the details: %v, want %v", shares, want)
 		}
 		for _, w := range []string{"email", "manifest", "lock"} {
@@ -517,7 +525,7 @@ func TestDeleteProject(t *testing.T) {
 			t.Error("the new project has the deleted project's ID")
 		}
 		e2, err := f.svc.GetProject(ctx, f.stranger, created.Project.ID)
-		if err != nil || e2.VersionCount != 1 || !slices.Equal(usernames(e2.Owners), []string{"stranger"}) || e2.Role != core.RoleOwner {
+		if err != nil || e2.VersionCount != 1 || !slices.Equal(ownerNames(e2.Owners), []string{"stranger"}) || e2.Role != core.RoleOwner {
 			t.Errorf("the new project: %+v, %v", e2, err)
 		}
 		if _, err := f.svc.GetProject(ctx, f.viewer, created.Project.ID); !errors.Is(err, core.ErrForbidden) {

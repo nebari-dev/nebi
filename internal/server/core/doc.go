@@ -9,7 +9,10 @@
 // RemoveTag) and its publication records, and, as
 // https://github.com/nebari-dev/nebi/issues/734 specifies them, the
 // project list and the delete of a project (ListProjects, GetProject,
-// DeleteProject).
+// DeleteProject), and, as https://github.com/nebari-dev/nebi/issues/742
+// specifies it, access to a project (ListAccess, SetAccess, RemoveAccess,
+// with the last-owner rule) and the search for a user or a group to give
+// it to (SearchUsers, SearchGroups).
 //
 // Every function of core that reads or changes a project takes the Caller
 // and checks the caller's role first; nowayaround_test.go enforces it for

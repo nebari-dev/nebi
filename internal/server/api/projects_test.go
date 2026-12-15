@@ -384,7 +384,7 @@ func TestDeleteProjectEndpoint(t *testing.T) {
 		for _, want := range []string{
 			`"name":"alpha"`, `"version_count":3`, `"publication_count":1`, `"latest_version_id":"` + line[2].ID + `"`,
 			`"tags":[{"name":"stable","version_id":"` + line[1].ID + `"}]`,
-			`"owners":[{"id":"` + s.callers["alice"].User.ID.String() + `","username":"alice"},{"id":"` + s.callers["bob"].User.ID.String() + `","username":"bob"}]`,
+			`"owners":[{"id":"` + s.callers["alice"].User.ID.String() + `","kind":"user","name":"alice"},{"id":"` + s.callers["bob"].User.ID.String() + `","kind":"user","name":"bob"}]`,
 			`{"role":"edit","subject_id":"` + s.callers["editor"].User.ID.String() + `","subject_kind":"user","subject_name":"editor"}`,
 		} {
 			if !strings.Contains(string(details), want) {

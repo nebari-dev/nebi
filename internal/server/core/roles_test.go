@@ -17,9 +17,10 @@ import (
 
 var allRoles = []core.Role{core.RoleOwner, core.RoleEdit, core.RoleView}
 
-// TestAuthorize checks acceptance criterion Roles: a user's share gives
-// its role, Owner included; a group's share gives Can edit or Can view;
-// the highest wins; no share gives none. Every case is checked against all
+// TestAuthorize checks acceptance criterion Roles: a user's or a group's
+// share gives its role, Owner included (Owner for a group is
+// https://github.com/nebari-dev/nebi/issues/742); the highest wins; no
+// share gives none. Every case is checked against all
 // three needs, with Authorize and inside a transaction. An admin with no
 // share passes all three on every project and is told Owner.
 func TestAuthorize(t *testing.T) {
@@ -42,6 +43,7 @@ func TestAuthorize(t *testing.T) {
 			{"user owner", func(p core.Project) { coretest.AddUserShare(t, db, p, ada, core.RoleOwner) }, core.RoleOwner},
 			{"user edit", func(p core.Project) { coretest.AddUserShare(t, db, p, ada, core.RoleEdit) }, core.RoleEdit},
 			{"user view", func(p core.Project) { coretest.AddUserShare(t, db, p, ada, core.RoleView) }, core.RoleView},
+			{"group owner", func(p core.Project) { coretest.AddGroupShare(t, db, p, g1, core.RoleOwner) }, core.RoleOwner},
 			{"group edit", func(p core.Project) { coretest.AddGroupShare(t, db, p, g1, core.RoleEdit) }, core.RoleEdit},
 			{"group view", func(p core.Project) { coretest.AddGroupShare(t, db, p, g1, core.RoleView) }, core.RoleView},
 			{"user view, group edit", func(p core.Project) {
@@ -121,9 +123,10 @@ func TestAuthorize(t *testing.T) {
 	})
 }
 
-// TestShareRules checks that a group share with Owner cannot be written,
-// through the primitive a first push uses or directly, and that the
-// database refuses an unknown kind or role.
+// TestShareRules checks the primitive a first push uses: each role goes to
+// a user or a group, Owner included, the share records who gave it and
+// when, and it writes no entry. The database refuses an unknown kind or
+// role, and takes a group share with Owner.
 func TestShareRules(t *testing.T) {
 	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
 		t.Parallel()
@@ -133,9 +136,6 @@ func TestShareRules(t *testing.T) {
 		g := coretest.AddGroup(t, db, "g", ada)
 		p := coretest.AddProject(t, db, "demo", ada)
 
-		if _, err := core.CreateShare(svc, p.ID, core.SubjectGroup, g.ID, core.RoleOwner, ada.ID); !errors.Is(err, core.ErrGroupOwner) {
-			t.Errorf("a group share with Owner: %v, want ErrGroupOwner", err)
-		}
 		for _, c := range []struct {
 			kind string
 			role core.Role
@@ -145,61 +145,71 @@ func TestShareRules(t *testing.T) {
 			}
 		}
 		sh, err := core.CreateShare(svc, p.ID, core.SubjectUser, ada.ID, core.RoleOwner, ada.ID)
-		if err != nil || !sh.CreatedAt.Equal(at) {
+		if err != nil || !sh.GivenAt.Equal(at) || sh.GivenBy != ada.ID {
 			t.Fatalf("an owner share: %+v, %v", sh, err)
 		}
 		if _, err := core.CreateShare(svc, p.ID, core.SubjectUser, ada.ID, core.RoleEdit, ada.ID); !core.IsDuplicateKey(err) {
 			t.Errorf("a second share for the same user: %v, want a duplicate key", err)
 		}
-		if _, err := core.CreateShare(svc, p.ID, core.SubjectGroup, g.ID, core.RoleEdit, ada.ID); err != nil {
-			t.Fatal(err)
+		if _, err := core.CreateShare(svc, p.ID, core.SubjectGroup, g.ID, core.RoleOwner, ada.ID); err != nil {
+			t.Errorf("a group share with Owner: %v", err)
 		}
 		if n := count(t, db, &core.AuditEntry{}); n != 0 {
 			t.Errorf("createShare wrote %d entries: the caller's action records it", n)
 		}
 
-		// Directly, the database refuses them.
+		// Directly, the database refuses an unknown kind or role.
 		for _, sh := range []core.ProjectShare{
-			{ProjectID: p.ID, SubjectKind: core.SubjectGroup, SubjectID: uuid.New(), Role: core.RoleOwner, CreatedBy: ada.ID},
-			{ProjectID: p.ID, SubjectKind: "team", SubjectID: uuid.New(), Role: core.RoleView, CreatedBy: ada.ID},
-			{ProjectID: p.ID, SubjectKind: core.SubjectUser, SubjectID: uuid.New(), Role: "admin", CreatedBy: ada.ID},
+			{ProjectID: p.ID, SubjectKind: "team", SubjectID: uuid.New(), Role: core.RoleView, GivenBy: ada.ID},
+			{ProjectID: p.ID, SubjectKind: core.SubjectUser, SubjectID: uuid.New(), Role: "admin", GivenBy: ada.ID},
 		} {
 			if err := db.Create(&sh).Error; err == nil {
 				t.Errorf("the database took %+v", sh)
 			}
 		}
-		if err := db.Model(&core.ProjectShare{}).Where("subject_kind = ?", core.SubjectGroup).Update("role", core.RoleOwner).Error; err == nil {
-			t.Error("the database let a group share become Owner")
-		}
-		if n := count(t, db, &core.ProjectShare{}, "subject_kind = ? AND role = ?", core.SubjectGroup, core.RoleOwner); n != 0 {
-			t.Errorf("%d group shares with Owner", n)
+		other := coretest.AddGroup(t, db, "other")
+		coretest.AddGroupShare(t, db, p, other, core.RoleOwner)
+		if err := db.Model(&core.ProjectShare{}).Where("subject_kind = ?", core.SubjectGroup).Update("role", core.RoleEdit).Error; err != nil {
+			t.Errorf("a group share from Owner to Can edit: %v", err)
 		}
 	})
 }
 
-// TestProjectOwners checks the owners lookup: the users who were given
-// Owner, by project, as UserRefs.
+// TestProjectOwners checks the owners lookup: the users and the groups
+// that were given Owner, by project, users first, then groups, each by
+// name, byte by byte.
 func TestProjectOwners(t *testing.T) {
 	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
 		t.Parallel()
 		svc, db := d.Service(t, core.Options{})
 		ada, bob, cy := coretest.AddUser(t, db, "ada"), coretest.AddUser(t, db, "Bob"), coretest.AddUser(t, db, "cy")
 		g := coretest.AddGroup(t, db, "g", cy)
+		admins, data := coretest.AddGroup(t, db, "admins"), coretest.AddGroup(t, db, "Data")
 		p1, p2, p3 := coretest.AddProject(t, db, "p1", ada), coretest.AddProject(t, db, "p2", ada), coretest.AddProject(t, db, "p3", ada)
+		p4 := coretest.AddProject(t, db, "p4", ada)
 		coretest.AddUserShare(t, db, p1, ada, core.RoleOwner)
 		coretest.AddUserShare(t, db, p1, bob, core.RoleOwner)
 		coretest.AddUserShare(t, db, p1, cy, core.RoleEdit)
 		coretest.AddGroupShare(t, db, p1, g, core.RoleEdit)
+		coretest.AddGroupShare(t, db, p1, admins, core.RoleOwner)
+		coretest.AddGroupShare(t, db, p1, data, core.RoleOwner)
 		coretest.AddUserShare(t, db, p2, cy, core.RoleOwner)
 		coretest.AddUserShare(t, db, p3, ada, core.RoleOwner)
+		coretest.AddGroupShare(t, db, p4, g, core.RoleOwner)
 
-		got, err := core.ProjectOwners(svc, []uuid.UUID{p1.ID, p2.ID, uuid.New()})
+		got, err := core.ProjectOwners(svc, []uuid.UUID{p1.ID, p2.ID, p4.ID, uuid.New()})
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := map[uuid.UUID][]core.UserRef{
-			p1.ID: {bob.Ref(), ada.Ref()}, // byte order: "Bob" < "ada"
-			p2.ID: {cy.Ref()},
+		user := func(u core.User) core.Subject {
+			return core.Subject{Kind: core.SubjectUser, ID: u.ID, Name: u.Username}
+		}
+		group := func(g core.Group) core.Subject { return core.Subject{Kind: core.SubjectGroup, ID: g.ID, Name: g.Name} }
+		want := map[uuid.UUID][]core.Subject{
+			// Byte order: "Bob" < "ada", and "Data" < "admins".
+			p1.ID: {user(bob), user(ada), group(data), group(admins)},
+			p2.ID: {user(cy)},
+			p4.ID: {group(g)},
 		}
 		if fmt.Sprint(got) != fmt.Sprint(want) {
 			t.Errorf("owners %v, want %v", got, want)

@@ -58,7 +58,7 @@ func TestWriteAudit(t *testing.T) {
 			details core.Details
 			want    string
 		}{
-			{"unknown action", "share.give", core.TargetProject, "p", nil, "unknown action"},
+			{"unknown action", "share.grant", core.TargetProject, "p", nil, "unknown action"},
 			{"misspelt action", "project.created", core.TargetProject, "p", nil, "unknown action"},
 			{"no target kind", core.ActionProjectDelete, "", "p", nil, "no target"},
 			{"no target ID", core.ActionProjectDelete, core.TargetProject, "", nil, "no target"},

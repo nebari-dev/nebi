@@ -26,7 +26,10 @@ func (h *handlers) CreateProject(ctx context.Context, req apigen.CreateProjectRe
 	if err != nil {
 		return nil, err
 	}
-	p := projectOfFirstPush(res)
+	p, err := projectOfFirstPush(res)
+	if err != nil {
+		return nil, err
+	}
 	if !res.Created {
 		return apigen.CreateProject200JSONResponse(p), nil
 	}
@@ -165,10 +168,10 @@ func toVersion(v core.VersionSummary) apigen.Version {
 }
 
 // projectOfFirstPush is the project a first push answers.
-func projectOfFirstPush(res *core.CreatedProject) apigen.Project {
-	owners := make([]apigen.UserRef, len(res.Owners))
-	for i, o := range res.Owners {
-		owners[i] = userRef(o)
+func projectOfFirstPush(res *core.CreatedProject) (apigen.Project, error) {
+	owners, err := ownerRefs(res.Project.ID, res.Owners)
+	if err != nil {
+		return apigen.Project{}, err
 	}
 	return apigen.Project{
 		ID:     res.Project.ID.String(),
@@ -183,5 +186,5 @@ func projectOfFirstPush(res *core.CreatedProject) apigen.Project {
 		},
 		VersionCount: res.VersionCount,
 		CreatedAt:    res.Project.CreatedAt.UTC(),
-	}
+	}, nil
 }

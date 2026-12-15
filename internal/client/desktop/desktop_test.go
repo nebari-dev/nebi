@@ -5,6 +5,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -59,6 +62,9 @@ type fakeWails struct {
 	mu      sync.Mutex
 	calls   []string
 	dialogs []runtime.MessageDialogOptions
+	saves   []runtime.SaveDialogOptions
+	// savePath is what the save dialog answers: "" is a cancel.
+	savePath string
 	// onDialog, when set, is called with each dialog before it is recorded.
 	onDialog func(runtime.MessageDialogOptions)
 	quit     chan struct{}
@@ -82,6 +88,13 @@ func installFakeWails(t *testing.T) (*fakeWails, context.Context) {
 	wailsRuntime.openDirectory = func(ctx context.Context, _ runtime.OpenDialogOptions) (string, error) {
 		f.record(ctx, "folder dialog")
 		return "/home/me/picked", nil
+	}
+	wailsRuntime.saveFile = func(ctx context.Context, opts runtime.SaveDialogOptions) (string, error) {
+		f.record(ctx, "save dialog")
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.saves = append(f.saves, opts)
+		return f.savePath, nil
 	}
 	wailsRuntime.messageDialog = func(ctx context.Context, opts runtime.MessageDialogOptions) (string, error) {
 		f.mu.Lock()
@@ -146,6 +159,55 @@ func TestWindowBeforeAndAfterWails(t *testing.T) {
 	w.quit() // a no-op once Wails has returned
 	if got := fe.recorded(); len(got) != 4 {
 		t.Fatalf("the window called Wails after it returned: %v", got)
+	}
+}
+
+// The save dialog offers the name the request gives, in the Downloads
+// folder when there is one, with a filter that keeps the name's extension,
+// and answers the chosen path or a cancel. Once Wails has returned it
+// answers window_not_ready.
+func TestChooseSaveFile(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	fe, wailsCtx := installFakeWails(t)
+	w := newWindow()
+	w.setContext(wailsCtx)
+
+	// No Downloads folder: the dialog's own default.
+	fe.savePath = "/home/me/Downloads/data-science-4a2e9f1.zip"
+	if path, err := w.ChooseSaveFile(context.Background(), "data-science-4a2e9f1.zip"); err != nil || path != fe.savePath {
+		t.Fatalf("ChooseSaveFile = %q, %v", path, err)
+	}
+	downloads := filepath.Join(home, "Downloads")
+	if err := os.Mkdir(downloads, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fe.savePath = "" // cancelled
+	if path, err := w.ChooseSaveFile(context.Background(), "data-science-install-8c4f7a52.log"); err != nil || path != "" {
+		t.Fatalf("ChooseSaveFile after a cancel = %q, %v", path, err)
+	}
+
+	fe.mu.Lock()
+	saves := slices.Clone(fe.saves)
+	fe.mu.Unlock()
+	want := []runtime.SaveDialogOptions{
+		{Title: "Save as", DefaultFilename: "data-science-4a2e9f1.zip", CanCreateDirectories: true,
+			Filters: []runtime.FileFilter{{DisplayName: "ZIP file (*.zip)", Pattern: "*.zip"}}},
+		{Title: "Save as", DefaultDirectory: downloads, DefaultFilename: "data-science-install-8c4f7a52.log", CanCreateDirectories: true,
+			Filters: []runtime.FileFilter{{DisplayName: "LOG file (*.log)", Pattern: "*.log"}}},
+	}
+	if !reflect.DeepEqual(saves, want) {
+		t.Fatalf("save dialogs %+v, want %+v", saves, want)
+	}
+
+	w.closed()
+	requireNotReady(t, "ChooseSaveFile after Wails returned", func() error {
+		_, err := w.ChooseSaveFile(context.Background(), "x.zip")
+		return err
+	})
+	if got := fe.recorded(); !slices.Equal(got, []string{"save dialog", "save dialog"}) {
+		t.Fatalf("Wails calls %v", got)
 	}
 }
 

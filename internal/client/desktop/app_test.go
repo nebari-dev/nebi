@@ -187,7 +187,7 @@ func TestWaitThenServeUI(t *testing.T) {
 	})
 
 	if got.Kind != jobs.OwnerDesktop || got.Port != 0 || got.Status == nil || got.DataDir != "/data" ||
-		got.Window != h.app.win || got.FolderPicker != h.app.win {
+		got.Window != h.app.win || got.FolderPicker != h.app.win || got.FileSaver != h.app.win {
 		t.Fatalf("boot.Start got %+v", got)
 	}
 

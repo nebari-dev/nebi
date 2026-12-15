@@ -28,7 +28,7 @@ func (s *server) getVersion(w http.ResponseWriter, _ *http.Request) error {
 // getCapabilities godoc
 //
 //	@Summary		Get the capabilities of the serving process
-//	@Description	Reports what this process can do beyond the common API, such as showing a native folder dialog, so a client knows which controls to show, and the origins allowed to frame the client UI when nebi-web is embedded behind a host's proxy.
+//	@Description	Reports what this process can do beyond the common API, such as showing a native folder dialog or saving a download through a native save dialog, so a client knows which controls to show, and the origins allowed to frame the client UI when nebi-web is embedded behind a host's proxy.
 //	@Tags			system
 //	@Produce		json
 //	@Security		SessionToken
@@ -38,6 +38,10 @@ func (s *server) getVersion(w http.ResponseWriter, _ *http.Request) error {
 //	@Router			/capabilities [get]
 func (s *server) getCapabilities(w http.ResponseWriter, _ *http.Request) error {
 	origins := append([]string{}, s.opts.AllowedOrigins...)
-	writeJSON(w, http.StatusOK, api.CapabilitiesResponse{FolderPicker: s.opts.FolderPicker != nil, AllowedOrigins: origins})
+	writeJSON(w, http.StatusOK, api.CapabilitiesResponse{
+		FolderPicker:   s.opts.FolderPicker != nil,
+		SaveFile:       s.opts.FileSaver != nil,
+		AllowedOrigins: origins,
+	})
 	return nil
 }

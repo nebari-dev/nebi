@@ -62,6 +62,10 @@ type CapabilitiesResponse struct {
 	// FolderPicker reports whether POST /desktop/pick-folder can show a
 	// native folder dialog. Only the desktop app has one.
 	FolderPicker bool `json:"folder_picker" example:"true"`
+	// SaveFile reports whether POST /desktop/save-file can save a version's
+	// archive or a job's log through a native save dialog. Only the desktop
+	// app has one; in nebi-web a download is a plain link.
+	SaveFile bool `json:"save_file" example:"true"`
 	// AllowedOrigins are the origins whose pages may frame the client UI
 	// and call this API, through the reverse proxy of a host that embeds
 	// nebi-web, such as "https://hub.example.com". The framed UI posts its
@@ -75,4 +79,39 @@ type CapabilitiesResponse struct {
 type PickFolderResponse struct {
 	// Path is the absolute path of the chosen folder.
 	Path string `json:"path" example:"/home/me/nebi-projects/data-science"`
+}
+
+// What POST /desktop/save-file saves.
+const (
+	// SaveVersionArchive is a version's archive, as
+	// GET /projects/{id}/versions/{version}/archive serves it.
+	SaveVersionArchive = "version_archive"
+	// SaveJobLog is a job's kept output, as GET /jobs/{id}/logs serves it.
+	SaveJobLog = "job_log"
+)
+
+// SaveFileRequest is the body of POST /desktop/save-file: what to save.
+// A version_archive names project_id and version; a job_log names job_id.
+// A field the kind does not use is refused.
+type SaveFileRequest struct {
+	// Kind is what to save.
+	Kind string `json:"kind" enums:"version_archive,job_log" example:"version_archive"`
+	// ProjectID is the project of the version, for version_archive.
+	ProjectID string `json:"project_id,omitempty" format:"uuid" example:"1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50"`
+	// Version names the version as the archive route's path does: latest,
+	// a tag, a server tag, a full version ID or a unique prefix of at least
+	// 4 characters. For version_archive.
+	Version string `json:"version,omitempty" example:"4a2e9f1"`
+	// JobID is the job whose log is saved, for job_log.
+	JobID string `json:"job_id,omitempty" format:"uuid" example:"8c4f7a52-5d0e-4c43-9a4f-0b7d0c1e6f21"`
+}
+
+// SaveFileResponse is the body of a POST /desktop/save-file that saved the
+// file.
+type SaveFileResponse struct {
+	// Path is the absolute path of the file written, the one the user chose
+	// in the dialog.
+	Path string `json:"path" example:"/home/me/Downloads/data-science-4a2e9f1.zip"`
+	// SizeBytes is the size of the file written.
+	SizeBytes int64 `json:"size_bytes" example:"48213"`
 }

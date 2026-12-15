@@ -123,8 +123,10 @@ type Options struct {
 	// Assets is the built client UI, usually frontend.ClientApp().
 	// Required.
 	Assets fs.FS
-	// FolderPicker and Window are the desktop app's; nebi-web has neither.
+	// FolderPicker, FileSaver and Window are the desktop app's; nebi-web
+	// has none of them.
 	FolderPicker server.FolderPicker
+	FileSaver    server.FileSaver
 	Window       server.Window
 	// Embedding is nebi-web's base path and allowed origins, for a host
 	// that embeds it behind its proxy. The zero value turns it off. The
@@ -392,6 +394,7 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 		Logger:         opts.Logger,
 		Version:        opts.Version,
 		FolderPicker:   opts.FolderPicker,
+		FileSaver:      opts.FileSaver,
 		Window:         opts.Window,
 		AllowedOrigins: inst.guard.AllowedOrigins(),
 	})

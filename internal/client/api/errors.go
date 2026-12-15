@@ -32,6 +32,9 @@ const (
 	CodeInternal                = "internal_error"
 	CodeFolderPickerUnavailable = "folder_picker_unavailable"
 	CodeWindowUnavailable       = "window_unavailable"
+	// CodeSaveFileUnavailable: POST /desktop/save-file in a process that
+	// has no native save dialog: nebi-web, where a download is a link.
+	CodeSaveFileUnavailable = "save_file_unavailable"
 	// CodeWindowNotReady: the desktop app has a window, but it is not open,
 	// because it is still starting or has closed.
 	CodeWindowNotReady = "window_not_ready"

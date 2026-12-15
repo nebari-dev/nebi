@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"mime"
 	"net/http"
 	"strconv"
 	"strings"
@@ -39,7 +40,12 @@ func (s *server) withName(r *http.Request, j jobs.Job) api.Job {
 // jobID returns the job ID in the path. An ID that is not a UUID was never
 // issued, so it is an unknown job.
 func jobID(r *http.Request) (uuid.UUID, error) {
-	raw := r.PathValue("id")
+	return parseJobID(r.PathValue("id"))
+}
+
+// parseJobID parses a job ID as a request gives it, in the path or the
+// body. An ID that is not a UUID was never issued: an unknown job.
+func parseJobID(raw string) (uuid.UUID, error) {
 	id, err := uuid.Parse(raw)
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("%w: %q", jobs.ErrUnknownJob, raw)
@@ -205,14 +211,15 @@ func (s *server) cancelJob(w http.ResponseWriter, r *http.Request) error {
 // jobLogs godoc
 //
 //	@Summary		Get a job's output
-//	@Description	Returns the output the job has kept so far, as plain text: the last 1 MiB it wrote. Use it to download the log; GET /jobs/{id}/logs/stream follows a running job.
+//	@Description	Returns the output the job has kept so far, as plain text: the last 1 MiB it wrote. Use it to download the log, as <project>-<type>-<short job ID>.log in Content-Disposition (job-<type>-<short job ID>.log when the project is gone); GET /jobs/{id}/logs/stream follows a running job. In the desktop app, POST /desktop/save-file saves it through the native dialog instead.
 //	@Description
 //	@Description	Jobs live in the memory of the serving process. It keeps every pending and running job, the latest finished job of each type for each project, and the 200 most recently finished others. When the process exits, all of its jobs are gone. A job ID from before a restart, or of a job dropped since, returns 404 unknown_job.
 //	@Tags			jobs
 //	@Produce		plain
 //	@Security		SessionToken
 //	@Param			id	path		string	true	"Job ID"	format(uuid)
-//	@Success		200	{string}	string	"The kept output"
+//	@Success		200	{string}	string				"The kept output"
+//	@Header			200	{string}	Content-Disposition	"attachment; filename=<project>-<type>-<short job ID>.log"
 //	@Failure		401	{object}	api.ErrorResponse
 //	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
 //	@Failure		404	{object}	api.ErrorResponse	"unknown_job"
@@ -222,11 +229,17 @@ func (s *server) jobLogs(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	j, err := s.opts.Jobs.Get(id)
+	if err != nil {
+		return err
+	}
 	data, err := s.opts.Jobs.Logs(id)
 	if err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment",
+		map[string]string{"filename": apiconv.JobLogName(j, s.projectName(r.Context(), j.ProjectID))}))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
 	return nil

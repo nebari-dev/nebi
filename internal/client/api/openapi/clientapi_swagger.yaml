@@ -72,6 +72,13 @@ definitions:
           native folder dialog. Only the desktop app has one.
         example: true
         type: boolean
+      save_file:
+        description: |-
+          SaveFile reports whether POST /desktop/save-file can save a version's
+          archive or a job's log through a native save dialog. Only the desktop
+          app has one; in nebi-web a download is a plain link.
+        example: true
+        type: boolean
     type: object
   api.ChangeCounts:
     properties:
@@ -1619,6 +1626,46 @@ definitions:
         example: 2.1.3
         type: string
     type: object
+  api.SaveFileRequest:
+    properties:
+      job_id:
+        description: JobID is the job whose log is saved, for job_log.
+        example: 8c4f7a52-5d0e-4c43-9a4f-0b7d0c1e6f21
+        format: uuid
+        type: string
+      kind:
+        description: Kind is what to save.
+        enum:
+        - version_archive
+        - job_log
+        example: version_archive
+        type: string
+      project_id:
+        description: ProjectID is the project of the version, for version_archive.
+        example: 1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50
+        format: uuid
+        type: string
+      version:
+        description: |-
+          Version names the version as the archive route's path does: latest,
+          a tag, a server tag, a full version ID or a unique prefix of at least
+          4 characters. For version_archive.
+        example: 4a2e9f1
+        type: string
+    type: object
+  api.SaveFileResponse:
+    properties:
+      path:
+        description: |-
+          Path is the absolute path of the file written, the one the user chose
+          in the dialog.
+        example: /home/me/Downloads/data-science-4a2e9f1.zip
+        type: string
+      size_bytes:
+        description: SizeBytes is the size of the file written.
+        example: 48213
+        type: integer
+    type: object
   api.ServerConnection:
     properties:
       auth:
@@ -2445,9 +2492,9 @@ paths:
   /capabilities:
     get:
       description: Reports what this process can do beyond the common API, such as
-        showing a native folder dialog, so a client knows which controls to show,
-        and the origins allowed to frame the client UI when nebi-web is embedded behind
-        a host's proxy.
+        showing a native folder dialog or saving a download through a native save
+        dialog, so a client knows which controls to show, and the origins allowed
+        to frame the client UI when nebi-web is embedded behind a host's proxy.
       produces:
       - application/json
       responses:
@@ -2503,6 +2550,77 @@ paths:
       security:
       - SessionToken: []
       summary: Choose a folder with the native dialog
+      tags:
+      - desktop
+  /desktop/save-file:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Shows the desktop app's native save dialog and writes the file to the path the user chooses, so the bytes never pass through the page. kind version_archive saves what GET /projects/{id}/versions/{version}/archive serves, and offers the name its Content-Disposition gives, <project>-<short version ID>.zip. kind job_log saves what GET /jobs/{id}/logs serves, and offers <project>-<type>-<short job ID>.log. What to save is checked before the dialog shows, so an unknown project, version or job is refused without one. A job's log is read once the user has chosen the path, so it holds what the job wrote until then.
+
+        The file is written to a temporary file in the chosen folder and renamed over the chosen path once complete: a failed save leaves no partial file and the file that was there unchanged. A file at the path is replaced, as the dialog confirmed; a symbolic link there is replaced by the file, and what it pointed to is left as it was.
+
+        Answers 204 when the user cancels, and 404 save_file_unavailable when this process has no save dialog (nebi-web, where a download is a link); GET /capabilities reports save_file.
+      parameters:
+      - description: What to save
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.SaveFileRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SaveFileResponse'
+        "204":
+          description: The user cancelled the dialog
+        "400":
+          description: invalid_body
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: forbidden_host, or forbidden_origin for a request from a page
+            that is not allowed
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: 'save_file_unavailable; not_found: the project, or no version
+            or tag matches version; unknown_job: the runner does not have the job'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: 'ambiguous_version: the prefix matches several versions; files_not_fetched:
+            the version is on the server only and no refresh has fetched its files
+            yet'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "413":
+          description: body_too_large
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: 'invalid_request: kind is not version_archive or job_log, a
+            field the kind needs is missing or one it does not use is set, or the
+            version prefix is shorter than 4 characters; invalid_path, with path in
+            details: the chosen path cannot be written, such as a folder or a folder
+            the user cannot write to, and the message says why'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: 'window_not_ready: the window has closed'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - SessionToken: []
+      summary: Save a version's archive or a job's log with the native dialog
       tags:
       - desktop
   /desktop/show-window:
@@ -2671,7 +2789,7 @@ paths:
   /jobs/{id}/logs:
     get:
       description: |-
-        Returns the output the job has kept so far, as plain text: the last 1 MiB it wrote. Use it to download the log; GET /jobs/{id}/logs/stream follows a running job.
+        Returns the output the job has kept so far, as plain text: the last 1 MiB it wrote. Use it to download the log, as <project>-<type>-<short job ID>.log in Content-Disposition (job-<type>-<short job ID>.log when the project is gone); GET /jobs/{id}/logs/stream follows a running job. In the desktop app, POST /desktop/save-file saves it through the native dialog instead.
 
         Jobs live in the memory of the serving process. It keeps every pending and running job, the latest finished job of each type for each project, and the 200 most recently finished others. When the process exits, all of its jobs are gone. A job ID from before a restart, or of a job dropped since, returns 404 unknown_job.
       parameters:
@@ -2686,6 +2804,10 @@ paths:
       responses:
         "200":
           description: The kept output
+          headers:
+            Content-Disposition:
+              description: attachment; filename=<project>-<type>-<short job ID>.log
+              type: string
           schema:
             type: string
         "401":

@@ -15,6 +15,7 @@ func (s *server) routes(r *router) {
 	r.handle(http.MethodGet, "/capabilities", s.getCapabilities)
 	r.handle(http.MethodPost, "/desktop/pick-folder", s.pickFolder)
 	r.handle(http.MethodPost, "/desktop/show-window", s.showWindow)
+	r.handle(http.MethodPost, "/desktop/save-file", s.saveFile)
 	r.handle(http.MethodGet, "/jobs", s.listJobs)
 	r.handle(http.MethodGet, "/jobs/{id}", s.getJob)
 	r.handle(http.MethodPost, "/jobs/{id}/cancel", s.cancelJob)

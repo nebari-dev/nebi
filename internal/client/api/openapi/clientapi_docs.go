@@ -22,7 +22,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Reports what this process can do beyond the common API, such as showing a native folder dialog, so a client knows which controls to show, and the origins allowed to frame the client UI when nebi-web is embedded behind a host's proxy.",
+                "description": "Reports what this process can do beyond the common API, such as showing a native folder dialog or saving a download through a native save dialog, so a client knows which controls to show, and the origins allowed to frame the client UI when nebi-web is embedded behind a host's proxy.",
                 "produces": [
                     "application/json"
                 ],
@@ -91,6 +91,96 @@ const docTemplateclientapi = `{
                     },
                     "404": {
                         "description": "folder_picker_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "window_not_ready: the window has closed",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/desktop/save-file": {
+            "post": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Shows the desktop app's native save dialog and writes the file to the path the user chooses, so the bytes never pass through the page. kind version_archive saves what GET /projects/{id}/versions/{version}/archive serves, and offers the name its Content-Disposition gives, \u003cproject\u003e-\u003cshort version ID\u003e.zip. kind job_log saves what GET /jobs/{id}/logs serves, and offers \u003cproject\u003e-\u003ctype\u003e-\u003cshort job ID\u003e.log. What to save is checked before the dialog shows, so an unknown project, version or job is refused without one. A job's log is read once the user has chosen the path, so it holds what the job wrote until then.\n\nThe file is written to a temporary file in the chosen folder and renamed over the chosen path once complete: a failed save leaves no partial file and the file that was there unchanged. A file at the path is replaced, as the dialog confirmed; a symbolic link there is replaced by the file, and what it pointed to is left as it was.\n\nAnswers 204 when the user cancels, and 404 save_file_unavailable when this process has no save dialog (nebi-web, where a download is a link); GET /capabilities reports save_file.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "desktop"
+                ],
+                "summary": "Save a version's archive or a job's log with the native dialog",
+                "parameters": [
+                    {
+                        "description": "What to save",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.SaveFileRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SaveFileResponse"
+                        }
+                    },
+                    "204": {
+                        "description": "The user cancelled the dialog"
+                    },
+                    "400": {
+                        "description": "invalid_body",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "save_file_unavailable; not_found: the project, or no version or tag matches version; unknown_job: the runner does not have the job",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "ambiguous_version: the prefix matches several versions; files_not_fetched: the version is on the server only and no refresh has fetched its files yet",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "body_too_large",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_request: kind is not version_archive or job_log, a field the kind needs is missing or one it does not use is set, or the version prefix is shorter than 4 characters; invalid_path, with path in details: the chosen path cannot be written, such as a folder or a folder the user cannot write to, and the message says why",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -337,7 +427,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Returns the output the job has kept so far, as plain text: the last 1 MiB it wrote. Use it to download the log; GET /jobs/{id}/logs/stream follows a running job.\n\nJobs live in the memory of the serving process. It keeps every pending and running job, the latest finished job of each type for each project, and the 200 most recently finished others. When the process exits, all of its jobs are gone. A job ID from before a restart, or of a job dropped since, returns 404 unknown_job.",
+                "description": "Returns the output the job has kept so far, as plain text: the last 1 MiB it wrote. Use it to download the log, as \u003cproject\u003e-\u003ctype\u003e-\u003cshort job ID\u003e.log in Content-Disposition (job-\u003ctype\u003e-\u003cshort job ID\u003e.log when the project is gone); GET /jobs/{id}/logs/stream follows a running job. In the desktop app, POST /desktop/save-file saves it through the native dialog instead.\n\nJobs live in the memory of the serving process. It keeps every pending and running job, the latest finished job of each type for each project, and the 200 most recently finished others. When the process exits, all of its jobs are gone. A job ID from before a restart, or of a job dropped since, returns 404 unknown_job.",
                 "produces": [
                     "text/plain"
                 ],
@@ -360,6 +450,12 @@ const docTemplateclientapi = `{
                         "description": "The kept output",
                         "schema": {
                             "type": "string"
+                        },
+                        "headers": {
+                            "Content-Disposition": {
+                                "type": "string",
+                                "description": "attachment; filename=\u003cproject\u003e-\u003ctype\u003e-\u003cshort job ID\u003e.log"
+                            }
                         }
                     },
                     "401": {
@@ -4819,6 +4915,11 @@ const docTemplateclientapi = `{
                     "description": "FolderPicker reports whether POST /desktop/pick-folder can show a\nnative folder dialog. Only the desktop app has one.",
                     "type": "boolean",
                     "example": true
+                },
+                "save_file": {
+                    "description": "SaveFile reports whether POST /desktop/save-file can save a version's\narchive or a job's log through a native save dialog. Only the desktop\napp has one; in nebi-web a download is a plain link.",
+                    "type": "boolean",
+                    "example": true
                 }
             }
         },
@@ -6512,6 +6613,52 @@ const docTemplateclientapi = `{
                     "description": "Version is empty when the lock records none, as for a PyPI package\nbuilt from a local path.",
                     "type": "string",
                     "example": "2.1.3"
+                }
+            }
+        },
+        "api.SaveFileRequest": {
+            "type": "object",
+            "properties": {
+                "job_id": {
+                    "description": "JobID is the job whose log is saved, for job_log.",
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "8c4f7a52-5d0e-4c43-9a4f-0b7d0c1e6f21"
+                },
+                "kind": {
+                    "description": "Kind is what to save.",
+                    "type": "string",
+                    "enum": [
+                        "version_archive",
+                        "job_log"
+                    ],
+                    "example": "version_archive"
+                },
+                "project_id": {
+                    "description": "ProjectID is the project of the version, for version_archive.",
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50"
+                },
+                "version": {
+                    "description": "Version names the version as the archive route's path does: latest,\na tag, a server tag, a full version ID or a unique prefix of at least\n4 characters. For version_archive.",
+                    "type": "string",
+                    "example": "4a2e9f1"
+                }
+            }
+        },
+        "api.SaveFileResponse": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "description": "Path is the absolute path of the file written, the one the user chose\nin the dialog.",
+                    "type": "string",
+                    "example": "/home/me/Downloads/data-science-4a2e9f1.zip"
+                },
+                "size_bytes": {
+                    "description": "SizeBytes is the size of the file written.",
+                    "type": "integer",
+                    "example": 48213
                 }
             }
         },

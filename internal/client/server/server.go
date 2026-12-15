@@ -6,7 +6,7 @@
 // (internal/client/web and internal/client/desktop, through
 // internal/client/boot) own those. The app passes in what only it has
 // through Options: its VersionInfo, and, for the desktop app, a
-// FolderPicker and a Window. Guard protects the handler on a loopback
+// FolderPicker, a FileSaver and a Window. Guard protects the handler on a loopback
 // listener: it checks the Host header, the session token, Origin and
 // Sec-Fetch-Site, and, for nebi-web embedded behind a host's proxy, serves
 // under a base path (Embedding).
@@ -56,6 +56,10 @@ type Options struct {
 	// one; nil means POST /desktop/pick-folder answers 404 and
 	// GET /capabilities reports folder_picker false.
 	FolderPicker FolderPicker
+	// FileSaver shows a native save dialog. Only the desktop app has one;
+	// nil means POST /desktop/save-file answers 404 and GET /capabilities
+	// reports save_file false.
+	FileSaver FileSaver
 	// Window is the desktop app's window. Only the desktop app has one; nil
 	// means POST /desktop/show-window answers 404.
 	Window Window

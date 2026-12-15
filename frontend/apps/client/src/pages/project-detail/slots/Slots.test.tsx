@@ -1,10 +1,10 @@
 // The slots the other parts fill: a placeholder shows the prototype's
 // control disabled where the prototype shows it, or nothing; a filled slot
 // shows its part's control in the place the page gives it.
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { api, renderApp } from '@/test/render';
+import { api, connection, renderApp } from '@/test/render';
 import { projectHandlers, resetPageState, v1, v2, v3 } from '../testing';
 
 beforeEach(resetPageState);
@@ -78,6 +78,42 @@ describe('the slots', () => {
     await user.hover(share.parentElement as HTMLElement);
     expect(
       await screen.findByText('Push this project to the server to share it.'),
+    ).toBeInTheDocument();
+  });
+
+  it('opens Manage access from Share on a linked project', async () => {
+    const { user } = await open([
+      http.get(api('/server'), () =>
+        HttpResponse.json({ connection, linked_projects: 1 }),
+      ),
+      http.get(api('/projects/p-1/sync'), () =>
+        HttpResponse.json({ link: { id: 'l-1' }, state: 'in_sync', tags: [] }),
+      ),
+      http.get(api('/projects/p-1/access'), () =>
+        HttpResponse.json({
+          server_project_id: 'sp-1',
+          role: 'owner',
+          can_manage: true,
+          shares: [
+            {
+              subject: { kind: 'user', id: 'u-1', name: 'jordan.lee' },
+              role: 'owner',
+            },
+          ],
+        }),
+      ),
+      ...projectHandlers({
+        project: { server_links: [{ id: 'l-1', active: true, status: 'ok' }] },
+      }),
+    ]);
+    const share = screen.getByRole('button', { name: 'Share' });
+    await waitFor(() => expect(share).toBeEnabled());
+    await user.click(share);
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Share Project_1',
+    });
+    expect(
+      await within(dialog).findByText('jordan.lee (you)'),
     ).toBeInTheDocument();
   });
 

@@ -276,3 +276,132 @@ describe('the end of a watched job', () => {
     ).toBeUndefined();
   });
 });
+
+describe('what a screen adds to a watched job’s toast', () => {
+  it('puts the screen’s action in place of Open project, and tells the screen it completed', async () => {
+    let pushed = 0;
+    let completedAt = '';
+    let job = running('job-a', 'sandbox');
+    const { user } = renderApp('/projects', [
+      http.get(api('/jobs/job-a'), () => HttpResponse.json(job)),
+    ]);
+    await screen.findByRole('heading', { level: 1, name: 'Projects' }, slow);
+    act(() =>
+      useWatchedJobs.getState().watch(job, {
+        completed: () => ({
+          title: 'Version created',
+          action: { label: 'Push to server', onClick: () => (pushed += 1) },
+        }),
+        onCompleted: (_job, { pathname }) => {
+          completedAt = pathname;
+        },
+      }),
+    );
+    await within(region()).findByText('Installing sandbox…');
+    job = { ...job, status: 'completed' };
+    const done = await within(region()).findByText('Version created', {}, slow);
+    const item = done.closest('[data-slot="toast"]') as HTMLElement;
+    expect(
+      within(item).queryByRole('button', {
+        name: 'Open project',
+        hidden: true,
+      }),
+    ).toBeNull();
+    await user.click(
+      within(item).getByRole('button', {
+        name: 'Push to server',
+        hidden: true,
+      }),
+    );
+    expect(pushed).toBe(1);
+    expect(completedAt).toBe('/projects');
+  });
+
+  it('has no action when the screen says so', async () => {
+    let job = running('job-b', 'sandbox');
+    renderApp('/projects', [
+      http.get(api('/jobs/job-b'), () => HttpResponse.json(job)),
+    ]);
+    await screen.findByRole('heading', { level: 1, name: 'Projects' }, slow);
+    act(() =>
+      useWatchedJobs.getState().watch(job, {
+        completed: () => ({ title: 'Version created', action: null }),
+      }),
+    );
+    await within(region()).findByText('Installing sandbox…');
+    job = { ...job, status: 'completed' };
+    const done = await within(region()).findByText('Version created', {}, slow);
+    const item = done.closest('[data-slot="toast"]') as HTMLElement;
+    for (const name of ['Open project', 'View job', 'Cancel']) {
+      expect(
+        within(item).queryByRole('button', { name, hidden: true }),
+      ).toBeNull();
+    }
+  });
+
+  it('hands the toast off while the job runs; only a failure raises another', async () => {
+    let job: Job = {
+      ...running('job-c', 'sandbox'),
+      type: 'create',
+      stage: 'lock',
+    };
+    renderApp('/projects', [
+      http.get(api('/jobs/job-c'), () => HttpResponse.json(job)),
+    ]);
+    await screen.findByRole('heading', { level: 1, name: 'Projects' }, slow);
+    act(() =>
+      useWatchedJobs.getState().watch(job, {
+        running: 'Creating sandbox…',
+        handOff: (j) =>
+          j.stage === 'install'
+            ? {
+                title: 'sandbox created',
+                description: 'Its first version is saved. Installing it now.',
+              }
+            : null,
+        failed: 'Couldn’t install sandbox',
+      }),
+    );
+    await within(region()).findByText('Creating sandbox…');
+    job = { ...job, stage: 'install' };
+    const handed = await within(region()).findByText(
+      'sandbox created',
+      {},
+      slow,
+    );
+    expect(handed.closest('[data-slot="toast"]')).toHaveAttribute(
+      'data-variant',
+      'success',
+    );
+    expect(useWatchedJobs.getState().jobs).not.toEqual({});
+    job = { ...job, status: 'failed', error_code: 'lock_stale' };
+    expect(
+      await within(region()).findByText('Couldn’t install sandbox', {}, slow),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(useWatchedJobs.getState().jobs).toEqual({}));
+  });
+
+  it('raises nothing more when a handed-off job completes', async () => {
+    let job: Job = {
+      ...running('job-d', 'sandbox'),
+      type: 'create',
+      stage: 'install',
+    };
+    renderApp('/projects', [
+      http.get(api('/jobs/job-d'), () => HttpResponse.json(job)),
+    ]);
+    await screen.findByRole('heading', { level: 1, name: 'Projects' }, slow);
+    act(() =>
+      useWatchedJobs.getState().watch(job, {
+        handOff: () => ({ title: 'sandbox created' }),
+        completed: () => ({ title: 'Should not show' }),
+      }),
+    );
+    await within(region()).findByText('sandbox created', {}, slow);
+    job = { ...job, status: 'completed' };
+    await waitFor(() => expect(useWatchedJobs.getState().jobs).toEqual({}), {
+      timeout: 4000,
+    });
+    expect(within(region()).queryByText('Should not show')).toBeNull();
+  });
+});

@@ -5,7 +5,8 @@
 import type { SyncMarkerKind } from '@nebi/ui/components/state-badges';
 import { versionName } from '@nebi/ui/lib/version-name';
 import type { ProjectSync } from '@/api/sync';
-import type { ProjectDetail, Version } from '@/api/types';
+import type { Job, ProjectDetail, Version } from '@/api/types';
+import { ERROR_TEXT } from '@/lib/errors';
 
 /** A version as the page uses it: the API's, with its ID always set. */
 export type PageVersion = Version & { id: string };
@@ -241,4 +242,18 @@ export function channelName(pkg: {
   const channel = pkg.channel ?? '';
   const parts = channel.replace(/\/+$/, '').split('/');
   return parts[parts.length - 1] || channel;
+}
+
+/**
+ * What the failed-install banner says of the job (screens/x16): the error
+ * map's words for a typed failure, else the prototype's, and never pixi's
+ * raw output, which is on the job's page.
+ */
+export function installFailureText(
+  job: Pick<Job, 'error_code'> | undefined,
+): string {
+  return (
+    (job?.error_code && ERROR_TEXT[job.error_code]) ||
+    'A package download failed while installing.'
+  );
 }

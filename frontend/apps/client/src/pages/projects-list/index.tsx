@@ -28,10 +28,11 @@ import { useProjects } from '@/hooks/useProjects';
 import { useServerStatus } from '@/hooks/useServer';
 import { DeleteProjectDialog } from '../project-detail/DeleteProjectDialog';
 import { useProjectsListState } from './hooks';
-import { type SortColumn, visibleProjects } from './listModel';
+import { type SortColumn, visibleProjects, withKeptInstall } from './listModel';
 import { NewProjectButton } from './NewProjectButton';
 import { ProjectRow } from './ProjectRow';
 import { ImportFromRegistryButton } from './slots/registry/ImportFromRegistryButton';
+import { useProjectsListPageState } from './store';
 import { RowUninstallDialog } from './UninstallDialog';
 
 const heading = (
@@ -79,8 +80,15 @@ const COLUMNS: { column: SortColumn; label: string; className?: string }[] = [
   { column: 'serverStatus', label: 'Server status', className: 'w-[204px]' },
 ];
 
-function ProjectsList({ projects }: { projects: ProjectSummary[] }) {
+function ProjectsList({ projects: listed }: { projects: ProjectSummary[] }) {
   const { search, sort, setSearch, sortBy } = useProjectsListState();
+  // A row installing from the list keeps the version it had (x03).
+  const kept = useProjectsListPageState((s) => s.kept);
+  const projects = useMemo(
+    () =>
+      listed.map((project) => withKeptInstall(project, kept[project.id ?? ''])),
+    [listed, kept],
+  );
   const rows = useMemo(
     () => visibleProjects(projects, search, sort),
     [projects, search, sort],

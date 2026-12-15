@@ -14,6 +14,13 @@ export interface WatchedJob {
   messages?: JobMessages;
 }
 
+/** The action of an ended job's toast, in place of "Open project" or "View job". */
+export interface JobToastAction {
+  label: string;
+  /** Run on a click, with a way to go to another page. */
+  onClick: (at: { navigate: (to: string) => void }) => void;
+}
+
 /** What the toast of a watched job says, when a screen knows better. */
 export interface JobMessages {
   /** The title while it runs: "Installing ml-baseline…". */
@@ -26,15 +33,37 @@ export interface JobMessages {
    */
   toastId?: string;
   /**
-   * The title and text when it completed. Null says nothing: the toast
-   * stays as it is for the next step, started with the same toastId.
+   * The title and text when it completed. With action, the toast's action
+   * is that one ("Push to server"); with action null, it has none and
+   * goes by itself. Null says nothing: the toast stays as it is for the
+   * next step, started with the same toastId.
    */
-  completed?: (job: Job) => { title: string; description?: string } | null;
+  completed?: (job: Job) => {
+    title: string;
+    description?: string;
+    action?: JobToastAction | null;
+  } | null;
   /**
    * The title when it failed; the text is the error map's. Null closes
    * the toast: the screen shows the failure where it belongs, at a field.
    */
   failed?: string | ((job: Job) => string | null);
+  /**
+   * Called once when the job completed, with where the window is and a
+   * way to go elsewhere: to select what the job made, for instance.
+   */
+  onCompleted?: (
+    job: Job,
+    at: { pathname: string; navigate: (to: string) => void },
+  ) => void;
+  /**
+   * Ends the toast early, while the job runs: once it returns words for
+   * the job as it is, the toast says them as a success and goes, and the
+   * end of the job raises a toast only if the job did not complete. For a
+   * part of a job its page shows itself (the install of a new project:
+   * the project page's install strip).
+   */
+  handOff?: (job: Job) => { title: string; description?: string } | null;
 }
 
 interface WatchedJobsState {

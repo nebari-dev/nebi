@@ -49,6 +49,7 @@ import { useDefaultPath, useValidateName } from '@/hooks/useProjects';
 import { useCapabilities, usePickFolder } from '@/hooks/useSystem';
 import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard';
 import { ERROR_TEXT, errorText, fieldError } from '@/lib/errors';
+import { useProjectPageState } from '../project-detail/store';
 import { type EditorMode, EditorModeSwitch } from './form/EditorModeSwitch';
 import { FORM_WIDTH, FormSection } from './form/layout';
 import { PackagesEditor } from './form/PackagesEditor';
@@ -68,6 +69,7 @@ import {
   packageSpec,
   readManifest,
   tagProblem,
+  tomlSyntaxError,
   withManifestName,
 } from './manifest';
 
@@ -137,6 +139,7 @@ export function Component() {
   const capabilities = useCapabilities();
   const pickFolder = usePickFolder();
   const create = useCreateProjectJob();
+  const setPageInstall = useProjectPageState((s) => s.setInstall);
 
   const trimmedName = name.trim();
   const trimmedPath = path.trim();
@@ -184,16 +187,19 @@ export function Component() {
         : refusedField === 'platforms' && same(sent?.platforms, platforms)
           ? errorText(refused)
           : null;
+  const syntaxError = mode === 'toml' ? tomlSyntaxError(manifest) : null;
   const manifestError =
     mode !== 'toml'
       ? null
-      : submitted && !read.hasWorkspace
-        ? 'pixi.toml needs a [workspace] table.'
-        : submitted && read.draft.platforms.length === 0
-          ? 'List at least one platform in platforms = [ ].'
-          : refusedField === 'manifest' && sent?.manifest === manifest
-            ? errorText(refused)
-            : null;
+      : submitted && syntaxError
+        ? syntaxError
+        : submitted && !read.hasWorkspace
+          ? 'pixi.toml needs a [workspace] table.'
+          : submitted && read.draft.platforms.length === 0
+            ? 'List at least one platform in platforms = [ ].'
+            : refusedField === 'manifest' && sent?.manifest === manifest
+              ? errorText(refused)
+              : null;
   const descriptionError =
     submitted && !trimmedDescription
       ? 'Enter a description.'
@@ -259,7 +265,9 @@ export function Component() {
     const environmentBad =
       mode === 'gui'
         ? platforms.length === 0
-        : !read.hasWorkspace || read.draft.platforms.length === 0;
+        : !!syntaxError ||
+          !read.hasWorkspace ||
+          read.draft.platforms.length === 0;
     const firstBad = [
       [!trimmedName || !!nameTaken, nameRef],
       [pathNotAbsolute, pathRef],
@@ -302,6 +310,11 @@ export function Component() {
     create.mutate(body, {
       onSuccess: (answer) => {
         const id = answer.project?.id;
+        // The project page follows the install with its strips, as it
+        // does an install of its own (x10); the version is the first.
+        if (id && install && answer.job?.id) {
+          setPageInstall(id, { versionId: '', jobId: answer.job.id });
+        }
         if (id) setCreatedId(id);
       },
     });

@@ -16,8 +16,10 @@ export function useDebounced<T>(value: T, ms = 250): T {
 
 /**
  * POST /projects, watching the create job, with the toast words of the
- * prototype. The job also installs the first version when install is set,
- * so its end says which of the two happened.
+ * prototype. The job also installs the first version when install is set:
+ * then, as the prototype's (screens/x10), the toast says the project is
+ * created once the job reaches its install, and goes; the project page
+ * shows the install in its strip.
  */
 export function useCreateProjectJob() {
   const installing = useRef(false);
@@ -27,6 +29,13 @@ export function useCreateProjectJob() {
       return projectsApi.create(body);
     },
     {
+      handOff: (job) =>
+        installing.current && job.stage === 'install'
+          ? {
+              title: `${job.project_name ?? 'The project'} created`,
+              description: 'Its first version is saved. Installing it now.',
+            }
+          : null,
       completed: (job) => ({
         title: `${job.project_name ?? 'The project'} created`,
         description: installing.current

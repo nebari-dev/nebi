@@ -249,7 +249,7 @@ describe('the compare screen', () => {
     ).toEqual([
       '\u2014+libfoo1.0 · size unknown',
       '~python3.12.7~python3.11.10',
-      '−scipy1.14.1 · 25 MB\u2014',
+      '−scipy1.14.1 · 25\u00a0MB\u2014',
     ]);
     expect(
       within(table).getByTitle('pixi.lock doesn’t record this package’s size'),

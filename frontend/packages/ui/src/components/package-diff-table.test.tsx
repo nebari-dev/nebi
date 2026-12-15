@@ -143,7 +143,7 @@ describe('PackageDiffTable', () => {
     const row = within(t).getAllByRole('row')[1];
     expect(cells(row)).toEqual([
       '~',
-      'numpy2.1.3 py312_0 · 8 MB',
+      'numpy2.1.3 py312_0 · 8\u00a0MB',
       '',
       '~',
       'numpy2.1.3 py312_1 · size unknown',

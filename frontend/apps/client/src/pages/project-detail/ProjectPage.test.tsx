@@ -41,7 +41,7 @@ describe('the project page', () => {
     expect(within(details).getByText('Installed')).toBeInTheDocument();
     const actions = toolbar();
     for (const name of [
-      'Uninstall · 1.2 GB',
+      'Uninstall · 1.2\u00a0GB',
       'Push to server',
       'Compare',
       'Publish',

@@ -302,6 +302,70 @@ function splitKeyValue(line: string): [string, string] | null {
   return bare ? [bare[1], bare[2].trim()] : null;
 }
 
+/** Whether a line ends inside a string: a quote opened and not closed. */
+function endsInString(line: string): boolean {
+  let quote: string | null = null;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (quote) {
+      if (c === '\\' && quote === '"') i++;
+      else if (c === quote) quote = null;
+    } else if (c === '#') return false;
+    else if (c === '"' || c === "'") quote = c;
+  }
+  return quote !== null;
+}
+
+/**
+ * The first syntax error of a pixi.toml the forms can tell, in words, or
+ * null: a bracket or brace never closed, a string never closed, or a line
+ * that is neither a [table] nor a key = value. Not a full TOML parser:
+ * the API reads the file and refuses what it can't (invalid_manifest).
+ */
+export function tomlSyntaxError(manifest: string): string | null {
+  const raw = manifest.split('\n');
+  let start = 0;
+  let pending = '';
+  let depth = 0;
+  // A multi-line string (""" or '''), which is not checked: its lines
+  // are text.
+  let multi: string | null = null;
+  for (let i = 0; i < raw.length; i++) {
+    if (multi) {
+      if (raw[i].includes(multi)) multi = null;
+      continue;
+    }
+    const triple = raw[i].match(/"""|'''/);
+    if (triple) {
+      if (raw[i].split(triple[0]).length % 2 === 0) multi = triple[0];
+      continue;
+    }
+    if (endsInString(raw[i])) {
+      return `pixi.toml has a syntax error on line ${i + 1}: a string isn’t closed.`;
+    }
+    const line = stripComment(raw[i]);
+    if (!pending && !line.trim()) continue;
+    if (!pending) start = i;
+    pending = pending ? `${pending} ${line.trim()}` : line.trim();
+    depth += depthChange(line);
+    if (depth < 0) {
+      return `pixi.toml has a syntax error on line ${i + 1}: a bracket is closed that wasn’t opened.`;
+    }
+    if (depth > 0 && !/^\[/.test(pending)) continue;
+    if (depth > 0) {
+      return `pixi.toml has a syntax error on line ${i + 1}: a table name isn’t closed with “]”.`;
+    }
+    if (!/^\[\[?[^\]]+\]\]?$/.test(pending) && !splitKeyValue(pending)) {
+      return `pixi.toml has a syntax error on line ${start + 1}: it isn’t a [table] or a key = value.`;
+    }
+    pending = '';
+  }
+  if (pending) {
+    return `pixi.toml has a syntax error on line ${start + 1}: a “[” or “{” is never closed.`;
+  }
+  return null;
+}
+
 const WORKSPACE_KEYS = new Set(['name', 'channels', 'platforms']);
 
 /**

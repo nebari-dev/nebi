@@ -5,6 +5,7 @@
 // packages in the form or its pixi.toml in the editor, and needs a
 // description. Leaving with changes asks first ("Discard new version?").
 import { ErrorState, LoadingState } from '@nebi/ui/components/state-blocks';
+import { useRef } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import type { ProjectDetail } from '@/api/types';
 import { DetailPage } from '@/components/layout/PageHeading';
@@ -58,6 +59,14 @@ export function Component() {
   const versions = useVersions(id);
   const list = withIds(versions.data?.versions);
   const from = search.get('from');
+  // With no ?from, the page starts from the newest version as it was when
+  // the page opened, and keeps it: a version recorded meanwhile, the
+  // page's own create among them, must not swap the form for a new one
+  // (which would drop the create's answer, and the page would stay).
+  const startedFrom = useRef<string | undefined>(undefined);
+  if (!from && !startedFrom.current && project.data?.latest_version_id) {
+    startedFrom.current = project.data.latest_version_id;
+  }
   const crumbs: Crumbs = [
     ['Projects', '/projects'],
     [project.data?.name ?? 'Project', `/projects/${id}`],
@@ -66,7 +75,7 @@ export function Component() {
   if (project.data && versions.data) {
     const source = from
       ? findVersion(list, from)
-      : list.find((v) => v.id === project.data?.latest_version_id);
+      : list.find((v) => v.id === startedFrom.current);
     if (!source || source.sync_state === 'server_only') {
       return (
         <Failed

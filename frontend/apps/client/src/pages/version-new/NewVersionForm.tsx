@@ -44,10 +44,15 @@ import {
   machinePlatform,
   type PackageRow,
   splitConstraint,
+  tomlSyntaxError,
 } from '../project-create/manifest';
 import { editableTags, type PageVersion } from '../project-detail/model';
 import { Breadcrumb } from '../project-detail/ui';
-import { useCreateVersionFromPage } from './hooks';
+import {
+  pushToServerAction,
+  useCanPushNow,
+  useCreateVersionFromPage,
+} from './hooks';
 import { describeChanges, patchManifest, readManifest } from './toml';
 
 const same = (a: unknown, b: unknown) =>
@@ -124,6 +129,7 @@ export function NewVersionForm({
     (guiChanged || tomlChanged || sentTags.length > 0 || description !== null);
 
   const create = useCreateVersionFromPage(projectId, trimmed, source);
+  const canPush = useCanPushNow(projectId);
   const guard = useUnsavedChangesGuard(dirty);
   // Leave once the guard is off: after a create, or a cancel with no change.
   useEffect(() => {
@@ -144,15 +150,18 @@ export function NewVersionForm({
           ? errorText(err)
           : null
       : null;
+  const syntaxError = mode === 'toml' ? tomlSyntaxError(toml) : null;
   const tomlError =
     mode === 'toml'
-      ? submitted && read && !read.hasWorkspace
-        ? 'pixi.toml needs a [workspace] table.'
-        : submitted && read && read.platforms.length === 0
-          ? 'List at least one platform in platforms = [ ].'
-          : code === 'invalid_manifest' || code === 'no_platform'
-            ? errorText(err)
-            : null
+      ? submitted && syntaxError
+        ? syntaxError
+        : submitted && read && !read.hasWorkspace
+          ? 'pixi.toml needs a [workspace] table.'
+          : submitted && read && read.platforms.length === 0
+            ? 'List at least one platform in platforms = [ ].'
+            : code === 'invalid_manifest' || code === 'no_platform'
+              ? errorText(err)
+              : null
       : null;
   const tagError =
     code === 'tag_exists'
@@ -226,7 +235,8 @@ export function NewVersionForm({
     setSubmitted(true);
     create.reset();
     const tomlBad =
-      mode === 'toml' && (!read?.hasWorkspace || read.platforms.length === 0);
+      mode === 'toml' &&
+      (!!syntaxError || !read?.hasWorkspace || read.platforms.length === 0);
     const guiBad = mode === 'gui' && platforms.length === 0;
     if (!trimmed || tomlBad || guiBad) {
       if (!trimmed) descriptionInput.current?.focus();
@@ -237,10 +247,22 @@ export function NewVersionForm({
         const created = answer?.version;
         if (created?.id) {
           const name = versionName({ ...created, id: created.id });
+          const push =
+            !install && canPush()
+              ? pushToServerAction(projectId, created.id)
+              : null;
           toast.add({
             type: 'success',
             title: 'Version created',
             description: `${name}, from ${versionName(source)}`,
+            ...(push
+              ? {
+                  actionProps: {
+                    children: push.label,
+                    onClick: () => push.onClick({ navigate }),
+                  },
+                }
+              : {}),
           });
           if (answer?.install_error) {
             toast.add({

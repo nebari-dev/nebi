@@ -8,6 +8,7 @@ import {
   readManifest,
   splitConstraint,
   tagProblem,
+  tomlSyntaxError,
   withManifestName,
 } from './manifest';
 
@@ -216,5 +217,47 @@ cuda = "12"
     const read = readManifest('[dependencies]\npython = "*"\n');
     expect(read.hasWorkspace).toBe(false);
     expect(read.draft.platforms).toEqual([]);
+  });
+});
+
+describe('tomlSyntaxError', () => {
+  it('takes a pixi.toml the forms write', () => {
+    expect(
+      tomlSyntaxError(
+        manifestFor('demo', {
+          channels: ['conda-forge'],
+          platforms: ['linux-64', 'osx-arm64'],
+          packages: [{ name: 'python', constraint: '>=3.11' }],
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      tomlSyntaxError(
+        '# a comment\n[workspace]\nplatforms = [\n  "linux-64", # here\n  "osx-arm64",\n]\n[dependencies]\n"odd.name" = { version = ">=1" }\n[[tool.x]]\n',
+      ),
+    ).toBeNull();
+    expect(
+      tomlSyntaxError(
+        '[tasks]\nlong = """\necho \'one\necho "two\n"""\nshort = \'\'\'x\'\'\'\n',
+      ),
+    ).toBeNull();
+  });
+
+  it('says where the syntax error is', () => {
+    expect(tomlSyntaxError('[workspace]\nplatforms = ["linux-64"')).toBe(
+      'pixi.toml has a syntax error on line 2: a “[” or “{” is never closed.',
+    );
+    expect(tomlSyntaxError('[workspace\nname = "x"')).toBe(
+      'pixi.toml has a syntax error on line 1: a table name isn’t closed with “]”.',
+    );
+    expect(tomlSyntaxError('[workspace]\nname = "x\n')).toBe(
+      'pixi.toml has a syntax error on line 2: a string isn’t closed.',
+    );
+    expect(tomlSyntaxError('[workspace]\njust words\n')).toBe(
+      'pixi.toml has a syntax error on line 2: it isn’t a [table] or a key = value.',
+    );
+    expect(tomlSyntaxError('[workspace]\nplatforms = ]\n')).toBe(
+      'pixi.toml has a syntax error on line 2: a bracket is closed that wasn’t opened.',
+    );
   });
 });

@@ -3,7 +3,7 @@
 import type { Job, JobType } from '@/api/types';
 import { ERROR_TEXT } from '@/lib/errors';
 import { jobTypeLabel } from '@/lib/jobs';
-import type { JobMessages } from '@/store/watchedJobs';
+import type { JobMessages, JobToastAction } from '@/store/watchedJobs';
 
 /**
  * The job types that make or change a project on this machine or its link:
@@ -27,11 +27,20 @@ const OPENS_PROJECT: ReadonlySet<JobType> = new Set<JobType>([
 export const ENDED_TIMEOUT = 5000;
 
 /**
- * The words of an ended job's toast, or null when the screen says nothing
- * (see JobMessages: a step that hands its toast on, or a failure shown at
- * a field).
+ * The words of an ended job's toast, and the screen's action when it has
+ * one, or null when the screen says nothing (see JobMessages: a step that
+ * hands its toast on, or a failure shown at a field).
  */
-export function endToast(job: Job, messages: JobMessages | undefined) {
+export function endToast(
+  job: Job,
+  messages: JobMessages | undefined,
+): {
+  type: 'success' | 'default' | 'error';
+  title: string;
+  description?: string;
+  /** Unset: the default action of endAction. Null: no action. */
+  action?: JobToastAction | null;
+} | null {
   switch (job.status) {
     case 'completed': {
       const custom = messages?.completed?.(job);
@@ -42,6 +51,9 @@ export function endToast(job: Job, messages: JobMessages | undefined) {
         description:
           custom?.description ??
           (job.project_name ? `${job.project_name} is ready.` : undefined),
+        ...(custom && custom.action !== undefined
+          ? { action: custom.action }
+          : {}),
       };
     }
     case 'cancelled':

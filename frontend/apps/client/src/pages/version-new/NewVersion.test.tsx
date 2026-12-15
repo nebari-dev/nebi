@@ -1,11 +1,13 @@
 import { screen, waitFor, within } from '@testing-library/react';
-import { HttpResponse, http } from 'msw';
+import { delay, HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { api, refusal, renderApp } from '@/test/render';
 import {
+  project,
   projectHandlers,
   resetPageState,
   spec,
+  v1,
   v2,
   v3,
 } from '../project-detail/testing';
@@ -189,6 +191,172 @@ describe('the new-version page', () => {
     await waitFor(() =>
       expect(router.state.location.pathname).toBe('/projects/p-1'),
     );
+  });
+
+  it('leaves for the project when the version is recorded before the answer, starting from the latest', async () => {
+    // A fast job: the new version is the latest by the time the create's
+    // answer arrives. The form keeps the version it started from, so it
+    // still leaves.
+    const recorded = {
+      ...v3,
+      id: 'c'.repeat(64),
+      description: 'Removed numpy',
+      installed: false,
+      tags: [],
+    };
+    let made = false;
+    const { user, router } = await openForm(
+      [
+        http.post(api('/projects/p-1/versions'), () => {
+          made = true;
+          return HttpResponse.json(
+            {
+              job: {
+                id: 'job-9',
+                type: 'create_version',
+                status: 'running',
+                project_id: 'p-1',
+              },
+            },
+            { status: 202 },
+          );
+        }),
+        http.get(api('/jobs/job-9'), () =>
+          HttpResponse.json({
+            id: 'job-9',
+            type: 'create_version',
+            project_id: 'p-1',
+            status: 'completed',
+            stage: 'lock',
+            version_id: recorded.id,
+          }),
+        ),
+        http.get(api('/projects/p-1'), () =>
+          HttpResponse.json({
+            ...project,
+            latest_version_id: made ? recorded.id : v3.id,
+          }),
+        ),
+        http.get(api('/projects/p-1/versions'), () =>
+          HttpResponse.json({
+            versions: made ? [recorded, v3, v2, v1] : [v3, v2, v1],
+          }),
+        ),
+        // The refetch of the started-from version's pixi.toml is slow: the
+        // list and the project have changed well before the answer.
+        http.get(api(`/projects/p-1/versions/${v3.id}/pixi.toml`), async () => {
+          if (made) await delay(400);
+          // Falls through to the page's handler.
+          return undefined;
+        }),
+      ],
+      '/projects/p-1/versions/new',
+    );
+    await user.click(screen.getByRole('button', { name: 'Remove numpy' }));
+    await user.click(screen.getByRole('button', { name: 'Create version' }));
+    await waitFor(
+      () =>
+        expect(router.state.location.pathname).not.toBe(
+          '/projects/p-1/versions/new',
+        ),
+      { timeout: 5000 },
+    );
+    expect(router.state.location.pathname).toMatch(/^\/projects\/p-1/);
+  });
+
+  it('selects the new version once its job completes, with Push to server in the toast (c17)', async () => {
+    const recorded = {
+      ...v3,
+      id: 'c'.repeat(64),
+      description: 'Removed numpy',
+      installed: false,
+      tags: [],
+      sync_state: 'ready_to_push' as const,
+    };
+    let checks = 0;
+    let jobDone = false;
+    const { user, router } = await openForm([
+      http.get(api('/server'), () =>
+        HttpResponse.json({
+          connection: { url: 'https://nebi.example.com' },
+          linked_projects: 1,
+        }),
+      ),
+      http.get(api('/projects/p-1/sync'), () =>
+        HttpResponse.json({ link: { id: 'l-1' }, state: 'ahead', tags: [] }),
+      ),
+      http.post(api('/projects/p-1/sync/refresh'), () =>
+        HttpResponse.json({ link: { id: 'l-1' }, state: 'ahead', tags: [] }),
+      ),
+      created(
+        {},
+        {
+          job: {
+            id: 'job-2',
+            type: 'create_version',
+            status: 'running',
+            project_id: 'p-1',
+          },
+        },
+        202,
+      ),
+      http.get(api('/jobs/job-2'), () => {
+        const answer = jobDone
+          ? { status: 'completed', stage: 'lock', version_id: recorded.id }
+          : { status: 'running', stage: 'lock' };
+        jobDone = true;
+        return HttpResponse.json({
+          id: 'job-2',
+          type: 'create_version',
+          project_id: 'p-1',
+          project_name: 'Project_1',
+          ...answer,
+        });
+      }),
+      http.post(api('/projects/p-1/push/check'), () => {
+        checks += 1;
+        return refusal(503, 'server_unreachable');
+      }),
+      ...projectHandlers({
+        project: {
+          server_links: [{ id: 'l-1', active: true, status: 'ok' }],
+          sync_state: 'ahead',
+        },
+        versions: [
+          recorded,
+          { ...v3, sync_state: 'on_server' },
+          { ...v2, sync_state: 'on_server' },
+          { ...v1, sync_state: 'on_server' },
+        ],
+      }),
+    ]);
+    await user.click(screen.getByRole('button', { name: 'Remove numpy' }));
+    await user.click(screen.getByRole('button', { name: 'Create version' }));
+    await waitFor(
+      () =>
+        expect(router.state.location.pathname).toBe(
+          `/projects/p-1/versions/${recorded.id}`,
+        ),
+      { timeout: 5000 },
+    );
+    const notifications = screen.getByRole('region', { name: 'Notifications' });
+    const toast = (
+      await within(notifications).findByText('Version created')
+    ).closest('[data-slot="toast"]') as HTMLElement;
+    expect(toast).toHaveTextContent(
+      '“Removed numpy” (ccccccc), from “Added scipy for the new solver” (7f3d2b1)',
+    );
+    expect(
+      within(toast).queryByRole('button', { name: 'View job', hidden: true }),
+    ).toBeNull();
+    await user.click(
+      within(toast).getByRole('button', {
+        name: 'Push to server',
+        hidden: true,
+      }),
+    );
+    // The page runs it as its toolbar's Push to server does: check first.
+    await waitFor(() => expect(checks).toBe(1));
   });
 
   it('checks a new package’s name', async () => {

@@ -57,7 +57,9 @@ export function FilesMenu({ projectId, version, projectPath }: FilesMenuProps) {
           className="h-6 gap-1 px-2 text-xs"
         >
           Files
-          <ChevronDown aria-hidden="true" className="size-3.5" />
+          {/* 12 px, the prototype's: the trigger is a default-size button,
+              whose own icon size would be 16 px. */}
+          <ChevronDown aria-hidden="true" className="size-3" />
         </DropdownMenuTrigger>
         <DropdownMenuPortal>
           <DropdownMenuContent align="end" className="w-auto">

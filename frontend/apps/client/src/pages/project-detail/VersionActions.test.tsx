@@ -1,7 +1,10 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
+import type { Job } from '@/api/types';
+import { useWatchedJobs } from '@/store/watchedJobs';
 import { api, refusal, renderApp } from '@/test/render';
+import { useProjectPageState } from './store';
 import {
   project,
   projectHandlers,
@@ -255,6 +258,159 @@ describe('install', () => {
   });
 });
 
+describe('the install of a project created with install (x10)', () => {
+  it('shows the install strip on its version, then the done strip', async () => {
+    let status = 'running';
+    useProjectPageState
+      .getState()
+      .setInstall('p-1', { versionId: '', jobId: 'job-1' });
+    renderApp('/projects/p-1', [
+      http.get(api('/projects/p-1'), () =>
+        HttpResponse.json({
+          ...project,
+          state: status === 'completed' ? 'installed' : 'installing',
+          job_id: 'job-1',
+          installed_version_id: status === 'completed' ? v3.id : undefined,
+        }),
+      ),
+      http.get(api('/projects/p-1/versions'), () =>
+        HttpResponse.json({
+          versions: [{ ...v3, installed: status === 'completed' }],
+        }),
+      ),
+      http.get(api('/jobs/job-1'), () =>
+        HttpResponse.json(job('create', status, { stage: 'install' })),
+      ),
+      ...projectHandlers(),
+    ]);
+    // The create page watches the create job, as useCreateProjectJob does.
+    act(() =>
+      useWatchedJobs
+        .getState()
+        .watch(job('create', 'running', { stage: 'install' }) as Job),
+    );
+    expect(
+      await screen.findByText(
+        'Installing · installing packages',
+        {},
+        { timeout: 5000 },
+      ),
+    ).toBeInTheDocument();
+    status = 'completed';
+    expect(
+      await screen.findByText(
+        'Installed · ready to use on this machine',
+        {},
+        { timeout: 8000 },
+      ),
+    ).toBeInTheDocument();
+  }, 20000);
+});
+
+describe('a failed install (x16)', () => {
+  const failedProject = {
+    state: 'install_failed',
+    job_id: 'job-3',
+    installed_version_id: undefined,
+  } as const;
+  const versions = [{ ...v3, installed: false }, v2, v1];
+
+  it('names the version the install job was for, with the prototype’s words, never pixi’s', async () => {
+    let installs = 0;
+    const { user } = renderApp(`/projects/p-1/versions/${v2.id}`, [
+      http.get(api('/jobs/job-3'), () =>
+        HttpResponse.json(
+          job('install', 'failed', {
+            id: 'job-3',
+            version_id: v2.id,
+            error: 'pixi: HTTP status server error (500) downloading numpy',
+          }),
+        ),
+      ),
+      http.post(api('/projects/p-1/install'), () => {
+        installs += 1;
+        return HttpResponse.json({ job: job('install') }, { status: 202 });
+      }),
+      http.get(api('/jobs/job-1'), () => HttpResponse.json(job('install'))),
+      ...projectHandlers({ project: failedProject, versions }),
+    ]);
+    const alert = await screen.findByRole('alert', {}, { timeout: 5000 });
+    await waitFor(() =>
+      expect(alert).toHaveTextContent('This version couldn’t install'),
+    );
+    expect(alert).toHaveTextContent(
+      'A package download failed while installing.',
+    );
+    expect(alert).not.toHaveTextContent('pixi');
+    expect(
+      within(alert).getByRole('link', { name: 'View job' }),
+    ).toHaveAttribute('href', '/jobs/job-3');
+    // Try again in the banner, in place of the toolbar's Install.
+    expect(
+      within(toolbar()).queryByRole('button', { name: 'Install' }),
+    ).toBeNull();
+    await user.click(within(alert).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(installs).toBe(1));
+  });
+
+  it('shows nothing on another version', async () => {
+    renderApp(`/projects/p-1/versions/${v1.id}`, [
+      http.get(api('/jobs/job-3'), () =>
+        HttpResponse.json(
+          job('install', 'failed', { id: 'job-3', version_id: v2.id }),
+        ),
+      ),
+      ...projectHandlers({ project: failedProject, versions }),
+    ]);
+    await screen.findByRole(
+      'region',
+      { name: /Initial project creation/ },
+      { timeout: 5000 },
+    );
+    // The failed job's version is known once its job is read.
+    await waitFor(() =>
+      expect(
+        within(toolbar()).getByRole('button', { name: 'Install' }),
+      ).toBeInTheDocument(),
+    );
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+
+  it('reads the project’s last install job when the project names no job, and says a typed failure in the error map’s words', async () => {
+    let asked = '';
+    renderApp(`/projects/p-1/versions/${v2.id}`, [
+      http.get(api('/jobs'), ({ request }) => {
+        asked = new URL(request.url).search;
+        return HttpResponse.json({
+          jobs: [
+            job('install', 'failed', {
+              id: 'job-7',
+              version_id: v2.id,
+              error_code: 'lock_stale',
+              error: 'raw',
+            }),
+          ],
+        });
+      }),
+      ...projectHandlers({
+        project: { ...failedProject, job_id: undefined },
+        versions,
+      }),
+    ]);
+    const alert = await screen.findByRole('alert', {}, { timeout: 5000 });
+    await waitFor(() =>
+      expect(alert).toHaveTextContent('This version couldn’t install'),
+    );
+    expect(asked).toContain('type=install');
+    expect(asked).toContain('limit=1');
+    const { ERROR_TEXT } = await import('@/lib/errors');
+    expect(alert).toHaveTextContent(ERROR_TEXT.lock_stale as string);
+    expect(
+      within(alert).getByRole('link', { name: 'View job' }),
+    ).toHaveAttribute('href', '/jobs/job-7');
+  });
+});
+
 describe('uninstall', () => {
   it('asks, then uninstalls', async () => {
     let called = false;
@@ -272,7 +428,7 @@ describe('uninstall', () => {
       { timeout: 5000 },
     );
     const button = within(toolbar()).getByRole('button', {
-      name: 'Uninstall · 1.2 GB',
+      name: 'Uninstall · 1.2\u00a0GB',
     });
     await user.click(button);
     const dialog = await screen.findByRole('dialog', {
@@ -311,7 +467,9 @@ describe('uninstall', () => {
       { timeout: 5000 },
     );
     await user.click(
-      within(toolbar()).getByRole('button', { name: 'Uninstall · 1.2 GB' }),
+      within(toolbar()).getByRole('button', {
+        name: 'Uninstall · 1.2\u00a0GB',
+      }),
     );
     const dialog = await screen.findByRole('dialog', {
       name: 'Uninstall this version?',

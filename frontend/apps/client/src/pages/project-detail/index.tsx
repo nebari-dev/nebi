@@ -26,6 +26,7 @@ import {
   withIds,
 } from './model';
 import { ProjectHeader } from './ProjectHeader';
+import { PushRequest } from './PushRequest';
 import { useProjectPageState } from './store';
 import { Breadcrumb } from './ui';
 import { VersionDetail } from './VersionDetail';
@@ -90,14 +91,16 @@ function ProjectPage({
     ? findVersion(versions, versionRef)
     : defaultVersion(versions, project);
   const dashed = dashedTags(linked ? sync.data : undefined, versions);
+  // A new project's first install names no version yet: the newest.
   const installingId =
     project.state === 'installing' && install?.jobId === project.job_id
-      ? install?.versionId
+      ? install?.versionId || project.latest_version_id
       : undefined;
 
   return (
     <main className="flex min-h-[560px] flex-1 flex-col gap-6 px-9 pt-9">
       <ProjectHeader project={project} />
+      <PushRequest projectId={id} versionIds={versions.map((v) => v.id)} />
       {versionsQuery.data ? (
         <div className="flex min-h-0 flex-1 items-stretch gap-4">
           <VersionsRail

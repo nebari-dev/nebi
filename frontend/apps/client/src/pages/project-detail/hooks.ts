@@ -4,18 +4,20 @@
 // https://github.com/nebari-dev/nebi/issues/740).
 import { toast } from '@nebi/ui/components/ui/toast';
 import { type NamedVersion, versionName } from '@nebi/ui/lib/version-name';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef } from 'react';
+import { jobsApi } from '@/api/jobs';
 import { type ProjectList, projectsApi } from '@/api/projects';
 import { systemApi } from '@/api/system';
-import type { Job } from '@/api/types';
+import type { Job, ProjectDetail } from '@/api/types';
 import { versionsApi } from '@/api/versions';
+import { jobKeys, useJob } from '@/hooks/useJobs';
 import { projectKeys } from '@/hooks/useProjects';
 import { useStartJob } from '@/hooks/useStartJob';
 import { syncKeys } from '@/hooks/useSync';
 import { versionKeys } from '@/hooks/useVersions';
 import { errorText } from '@/lib/errors';
-import type { PageVersion } from './model';
+import { isLocal, type PageVersion } from './model';
 import { useProjectPageState } from './store';
 
 /**
@@ -255,3 +257,35 @@ export function useSaveArchive(projectId: string) {
 
 /** The job of a started call, for code that waits for it. */
 export type StartedJob = { job?: Job | null } | null | undefined;
+
+/**
+ * The last failed install of a project (state install_failed), and the
+ * version it was for: the job's version_id, which an install job carries
+ * from its start, also when it fails. The job is the project's job_id, or
+ * else its last install job (GET /jobs?type=install&limit=1). When neither
+ * names a version: the version an install of this page was for, or else
+ * the project's only version that is not installed, or none.
+ */
+export function useFailedInstall(
+  project: ProjectDetail,
+  versions: PageVersion[],
+): { versionId?: string; job?: Job } {
+  const projectId = project.id ?? '';
+  const failed = project.state === 'install_failed';
+  const own = useJob(failed ? (project.job_id ?? undefined) : undefined);
+  const query = { project_id: projectId, type: 'install', limit: 1 };
+  const last = useQuery({
+    queryKey: jobKeys.list(query),
+    queryFn: ({ signal }) => jobsApi.list(query, signal),
+    enabled: failed && !project.job_id,
+  });
+  const pageInstall = useProjectPageState((s) => s.installs[projectId]);
+  if (!failed) return {};
+  const job = own.data ?? last.data?.jobs?.[0];
+  const notInstalled = versions.filter((v) => isLocal(v) && !v.installed);
+  const versionId =
+    job?.version_id ||
+    pageInstall?.versionId ||
+    (notInstalled.length === 1 ? notInstalled[0].id : undefined);
+  return { versionId, job };
+}

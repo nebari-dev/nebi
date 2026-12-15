@@ -248,6 +248,48 @@ describe('the create page', () => {
     expect(bodies[0]).not.toHaveProperty('path');
   });
 
+  it('says the project is created once its install starts, as the prototype does (x10)', async () => {
+    let stage = 'lock';
+    const page = createPage();
+    const { user } = renderApp('/projects/new', [
+      http.get(api('/jobs/job-create'), () =>
+        HttpResponse.json({ ...job, stage }),
+      ),
+      ...page.handlers,
+    ]);
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Project name' }),
+      'my-data-project',
+    );
+    await user.click(
+      screen.getByRole('button', { name: 'Create and install' }),
+    );
+    const notifications = screen.getByRole('region', { name: 'Notifications' });
+    expect(
+      await within(notifications).findByText('Creating my-data-project…'),
+    ).toBeInTheDocument();
+    stage = 'install';
+    const created = await within(notifications).findByText(
+      'my-data-project created',
+      {},
+      { timeout: 5000 },
+    );
+    const toast = created.closest('[data-slot="toast"]') as HTMLElement;
+    expect(toast).toHaveTextContent(
+      'Its first version is saved. Installing it now.',
+    );
+    expect(toast).toHaveAttribute('data-variant', 'success');
+    expect(
+      within(toast).queryByRole('button', { name: 'Cancel', hidden: true }),
+    ).toBeNull();
+    // The project page follows the install with its strips.
+    const { useProjectPageState } = await import('../project-detail/store');
+    expect(useProjectPageState.getState().installs['p-new']).toEqual({
+      versionId: '',
+      jobId: 'job-create',
+    });
+  });
+
   it('refuses a tag the API would refuse, before sending', async () => {
     const { user, bodies } = open();
     await user.type(
@@ -493,6 +535,27 @@ start = "python main.py"
     expect(
       await screen.findByText('List at least one platform in platforms = [ ].'),
     ).toBeInTheDocument();
+    expect(bodies).toEqual([]);
+  });
+
+  it('says a syntax error is one, not that platforms are missing', async () => {
+    const { user, bodies } = open('/projects/new?mode=toml');
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Project name' }),
+      'demo',
+    );
+    setEditor(
+      '[workspace]\nname = "demo"\nchannels = ["conda-forge"]\nplatforms = [\n\n[dependencies]\npython = "*"\n',
+    );
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    expect(
+      await screen.findByText(
+        'pixi.toml has a syntax error on line 4: a “[” or “{” is never closed.',
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText('List at least one platform in platforms = [ ].'),
+    ).not.toBeInTheDocument();
     expect(bodies).toEqual([]);
   });
 });

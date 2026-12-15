@@ -3,6 +3,8 @@ import type { ProjectSummary } from '@/api/types';
 import {
   attentionReason,
   DEFAULT_SORT,
+  installedSize,
+  installedVersion,
   nextSort,
   type ProjectsSort,
   readSort,
@@ -10,6 +12,7 @@ import {
   serverProjectName,
   versionText,
   visibleProjects,
+  withKeptInstall,
 } from './listModel';
 
 const hex = (c: string) => c.repeat(64);
@@ -29,6 +32,11 @@ function project(name: string, extra: Record<string, unknown> = {}) {
     ...extra,
   } as unknown as ProjectSummary;
 }
+
+const installedRow = {
+  state: 'installed',
+  installed_version: { id: hex('7'), description: 'Installed' },
+};
 
 const linked = (serverName: string, active = true) => ({
   server_links: [
@@ -172,14 +180,16 @@ describe('sort keys', () => {
   });
 
   it('sorts Installed size by bytes, with no size last both ways', () => {
+    // The rows are installed: a size counts only then (installedSize).
     const rows = [
-      project('a', { size_bytes: 2_000 }),
-      project('b', { size_bytes: null }),
-      project('c', { size_bytes: 10 }),
-      project('d', { size_bytes: 0 }),
+      project('a', { ...installedRow, size_bytes: 2_000 }),
+      project('b', { ...installedRow, size_bytes: null }),
+      project('c', { ...installedRow, size_bytes: 10 }),
+      project('d', { ...installedRow, size_bytes: 0 }),
+      project('e', { size_bytes: 1 }),
     ];
-    expect(sorted(rows, 'size', 'asc')).toEqual(['d', 'c', 'a', 'b']);
-    expect(sorted(rows, 'size', 'desc')).toEqual(['a', 'c', 'd', 'b']);
+    expect(sorted(rows, 'size', 'asc')).toEqual(['d', 'c', 'a', 'b', 'e']);
+    expect(sorted(rows, 'size', 'desc')).toEqual(['a', 'c', 'd', 'b', 'e']);
   });
 
   it('sorts Server project by the active link’s name, with none last both ways', () => {
@@ -219,9 +229,9 @@ describe('sort keys', () => {
 
   it('orders equal rows by name, ascending, in both directions', () => {
     const rows = [
-      project('c', { size_bytes: 5 }),
-      project('A', { size_bytes: 5 }),
-      project('b', { size_bytes: 5 }),
+      project('c', { ...installedRow, size_bytes: 5 }),
+      project('A', { ...installedRow, size_bytes: 5 }),
+      project('b', { ...installedRow, size_bytes: 5 }),
     ];
     expect(sorted(rows, 'size', 'asc')).toEqual(['A', 'b', 'c']);
     expect(sorted(rows, 'size', 'desc')).toEqual(['A', 'b', 'c']);
@@ -293,4 +303,53 @@ describe('what a row shows', () => {
       ).toBeNull();
     },
   );
+});
+
+describe('installedSize', () => {
+  it('is the size only while a version is installed', () => {
+    expect(
+      installedSize(project('a', { ...installedRow, size_bytes: 9 })),
+    ).toBe(9);
+    for (const state of [
+      'not_installed',
+      'install_failed',
+      'lock_failed',
+      'creating',
+      'uninstalling',
+    ]) {
+      expect(installedSize(project('a', { state, size_bytes: 9 }))).toBeNull();
+    }
+    // Installing with nothing kept: the API cleared the installed version.
+    expect(
+      installedSize(project('a', { state: 'installing', size_bytes: 9 })),
+    ).toBeNull();
+  });
+});
+
+describe('withKeptInstall', () => {
+  const had = { id: hex('a'), description: 'Had this' };
+  const installing = project('a', {
+    state: 'installing',
+    job_id: 'job-1',
+    size_bytes: 9,
+  });
+
+  it('keeps the version a row had while its install runs, with its size', () => {
+    const shown = withKeptInstall(installing, { version: had, jobId: 'job-1' });
+    expect(installedVersion(shown)).toEqual(had);
+    expect(installedSize(shown)).toBe(9);
+  });
+
+  it('keeps nothing for another job, or once the install ended', () => {
+    expect(
+      installedVersion(
+        withKeptInstall(installing, { version: had, jobId: 'job-2' }),
+      ),
+    ).toBeNull();
+    const done = project('a', { ...installedRow, job_id: 'job-1' });
+    expect(
+      installedVersion(withKeptInstall(done, { version: had, jobId: 'job-1' })),
+    ).toEqual(installedRow.installed_version);
+    expect(withKeptInstall(installing, undefined)).toBe(installing);
+  });
 });

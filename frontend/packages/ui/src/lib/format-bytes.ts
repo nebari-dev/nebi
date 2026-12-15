@@ -15,10 +15,14 @@ export function isKnownSize(bytes: MaybeBytes): bytes is number {
   return typeof bytes === 'number' && Number.isFinite(bytes) && bytes >= 0;
 }
 
+/** Between the number and the unit: a no-break space, so they never wrap apart. */
+const SPACE = '\u00a0';
+
 /**
  * A known size in decimal units, with one decimal under 10 of a unit:
  * 0 → "0 B", 980_000_000 → "980 MB", 1_234_000_000 → "1.2 GB". An unknown
  * size gives null: the caller shows its own unknown marker, never "0".
+ * The space is a no-break space.
  */
 export function formatBytes(bytes: MaybeBytes): string | null {
   if (!isKnownSize(bytes)) return null;
@@ -28,13 +32,13 @@ export function formatBytes(bytes: MaybeBytes): string | null {
     value /= 1000;
     unit++;
   }
-  if (unit === 0) return `${bytes} B`;
+  if (unit === 0) return `${bytes}${SPACE}B`;
   const rounded = value < 10 ? Math.round(value * 10) / 10 : Math.round(value);
   // 999.6 MB rounds to 1000 MB: say 1 GB instead.
   if (rounded >= 1000 && unit < UNITS.length - 1) {
-    return `1 ${UNITS[unit + 1]}`;
+    return `1${SPACE}${UNITS[unit + 1]}`;
   }
-  return `${rounded} ${UNITS[unit]}`;
+  return `${rounded}${SPACE}${UNITS[unit]}`;
 }
 
 /** A total of sizes, some of which may be unknown. */

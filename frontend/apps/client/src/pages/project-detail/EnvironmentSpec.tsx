@@ -33,6 +33,7 @@ import { useState } from 'react';
 import type { VersionPackages, VersionSpec } from '@/api/versions';
 import { useVersionPackages, useVersionSpec } from '@/hooks/useVersions';
 import { errorText } from '@/lib/errors';
+import { machinePlatform } from '../project-create/manifest';
 import { FilesMenu } from './FilesMenu';
 import { channelName, type PageVersion } from './model';
 import { SearchBox } from './ui';
@@ -150,7 +151,14 @@ function Packages({
   const platforms = spec.platforms ?? [];
   const [tab, setTab] = useState<Tab>('specified');
   const [search, setSearch] = useState('');
-  const [platform, setPlatform] = useState<string | undefined>(platforms[0]);
+  // All Resolved opens on this machine's platform when the version has
+  // it, named so, as the prototype's (screens/x12).
+  const [machine] = useState(machinePlatform);
+  const platformText = (p: string) =>
+    p === machine ? `${p} · this machine` : p;
+  const [platform, setPlatform] = useState<string | undefined>(() =>
+    platforms.includes(machine) ? machine : platforms[0],
+  );
   const packages = useVersionPackages(projectId, version.id, platform);
   const locked = lockedFor(packages.data, platform);
   const lockedPackages = locked?.packages ?? [];
@@ -201,12 +209,26 @@ function Packages({
                 onValueChange={(value) => value && setPlatform(value as string)}
               >
                 <SelectTrigger className="w-auto" aria-label="Platform">
-                  <SelectValue />
+                  {/* As wide as the widest platform, whichever is chosen. */}
+                  <span className="grid text-left">
+                    {platforms.map((p) => (
+                      <span
+                        key={p}
+                        aria-hidden="true"
+                        className="invisible col-start-1 row-start-1 whitespace-nowrap"
+                      >
+                        {platformText(p)}
+                      </span>
+                    ))}
+                    <SelectValue className="col-start-1 row-start-1 whitespace-nowrap">
+                      {(value: string) => platformText(value)}
+                    </SelectValue>
+                  </span>
                 </SelectTrigger>
                 <SelectContent className="w-auto min-w-(--anchor-width)">
                   {platforms.map((p) => (
                     <SelectItem key={p} value={p}>
-                      {p}
+                      {platformText(p)}
                     </SelectItem>
                   ))}
                 </SelectContent>

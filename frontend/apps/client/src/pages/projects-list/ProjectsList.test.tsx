@@ -474,9 +474,16 @@ describe('the projects list: search and sort', () => {
     const search = screen.getByRole('searchbox', { name: 'Search projects' });
     await user.type(search, 'n');
     expect(namesInOrder()).toEqual(['forecasting', 'churn_model', 'sandbox']);
-    // sandbox's size is computed: it moves.
+    // sandbox is installed now, with a size: it moves.
     projects = all.map((p) =>
-      p.name === 'sandbox' ? { ...p, size_bytes: 1 } : p,
+      p.name === 'sandbox'
+        ? {
+            ...p,
+            state: 'installed',
+            installed_version: version('9', 'Fixed'),
+            size_bytes: 1,
+          }
+        : p,
     );
     await act(() => queryClient.refetchQueries({ queryKey: ['projects'] }));
     await waitFor(() =>
@@ -536,6 +543,114 @@ describe('the projects list: install', () => {
       await screen.findByRole('button', { name: 'Install latest' }),
     );
     await waitFor(() => expect(body).toEqual({ version_id: hex('a') }));
+  });
+
+  it('keeps the installed version while Install latest runs, names the version in the toast, and leaves the other rows’ Install enabled', async () => {
+    let installing = false;
+    let finished = false;
+    const job = {
+      ...runningJob('job-k', 'install', 'id-churn_model'),
+      version_id: hex('a'),
+    };
+    const { user } = renderApp('/projects', [
+      http.get(api('/projects'), () =>
+        HttpResponse.json({
+          projects: [
+            finished
+              ? {
+                  ...churn,
+                  installed_version: version('a', 'Bumped pandas to 2.2', [
+                    'latest',
+                  ]),
+                  offer_install_latest: false,
+                }
+              : installing
+                ? {
+                    ...churn,
+                    state: 'installing',
+                    job_id: 'job-k',
+                    installed_version: null,
+                    installed_version_id: null,
+                  }
+                : churn,
+            project('demo'),
+          ],
+        }),
+      ),
+      http.post(api('/projects/id-churn_model/install'), () => {
+        installing = true;
+        return HttpResponse.json({ job }, { status: 202 });
+      }),
+      http.get(api('/jobs/job-k'), () =>
+        HttpResponse.json(finished ? { ...job, status: 'completed' } : job),
+      ),
+    ]);
+    await user.click(
+      await screen.findByRole('button', { name: 'Install latest' }),
+    );
+    const cells = () => within(rowOf('churn_model')).getAllByRole('cell');
+    await waitFor(() =>
+      expect(
+        within(cells()[2]).getByRole('button', { name: /Installing…/ }),
+      ).toBeInTheDocument(),
+    );
+    // The API cleared installed_version; the row keeps the one it had, and
+    // its size.
+    expect(cells()[1]).toHaveTextContent('Swapped tensorflow for scikit-learn');
+    expect(cells()[3]).toHaveTextContent('1.4 GB');
+    // Another row's Install stays enabled (an open decision).
+    expect(
+      within(rowOf('demo')).getByRole('button', { name: 'Install' }),
+    ).toBeEnabled();
+    finished = true;
+    const notifications = screen.getByRole('region', { name: 'Notifications' });
+    expect(
+      await within(notifications).findByText(
+        '“Bumped pandas to 2.2” (aaaaaaa). Ready to use on this machine.',
+        {},
+        { timeout: 5000 },
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('names the version Install installed, read when the job says which (x03)', async () => {
+    const job = {
+      ...runningJob('job-n', 'install', 'id-demo'),
+      version_id: hex('3'),
+    };
+    let done = false;
+    const { user } = renderApp('/projects', [
+      listing([project('demo', { last_installed_version_id: hex('3') })]),
+      http.post(api('/projects/id-demo/install'), () =>
+        HttpResponse.json({ job }, { status: 202 }),
+      ),
+      http.get(api('/projects/id-demo/versions/:version'), ({ params }) =>
+        HttpResponse.json(
+          version(String(params.version)[0] ?? '', 'Older one'),
+        ),
+      ),
+      http.get(api('/jobs/job-n'), () => {
+        const answer = done ? { ...job, status: 'completed' } : job;
+        done = true;
+        return HttpResponse.json(answer);
+      }),
+    ]);
+    await user.click(await screen.findByRole('button', { name: 'Install' }));
+    const notifications = screen.getByRole('region', { name: 'Notifications' });
+    expect(
+      await within(notifications).findByText(
+        '“Older one” (3333333). Ready to use on this machine.',
+        {},
+        { timeout: 5000 },
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('shows no installed size for a project with nothing installed', async () => {
+    renderApp('/projects', [listing([project('demo', { size_bytes: 6_200 })])]);
+    await screen.findByRole('link', { name: 'demo' });
+    const cells = within(rowOf('demo')).getAllByRole('cell');
+    expect(cells[3]).toHaveTextContent(EMPTY);
   });
 
   it.each([

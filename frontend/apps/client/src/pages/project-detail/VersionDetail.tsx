@@ -28,17 +28,18 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ApiError } from '@/api/errors';
-import type { ProjectDetail } from '@/api/types';
+import type { Job, ProjectDetail } from '@/api/types';
 import { useJob } from '@/hooks/useJobs';
-import { errorText, jobErrorText } from '@/lib/errors';
+import { errorText } from '@/lib/errors';
 import { DeleteVersionDialog } from './DeleteVersionDialog';
 import { EditTagsPopover } from './EditTagsPopover';
 import { EnvironmentSpec } from './EnvironmentSpec';
-import { copyWithToast, useInstallVersion } from './hooks';
+import { copyWithToast, useFailedInstall, useInstallVersion } from './hooks';
 import { InstallForceDialog } from './InstallForceDialog';
 import {
   deleteBlockedReason,
   fullDate,
+  installFailureText,
   isBusy,
   isLinked,
   isYours,
@@ -51,7 +52,7 @@ import { PublishedBadge } from './slots/publish/PublishedBadge';
 import { PublishedTo } from './slots/publish/PublishedTo';
 import { PublishResults } from './slots/publish/PublishResults';
 import { PushAction } from './slots/sync/PushAction';
-import { type PageInstall, useProjectPageState } from './store';
+import { useProjectPageState } from './store';
 import { UninstallDialog } from './UninstallDialog';
 import { Avatar, WithTooltip } from './ui';
 import { WorkingCopyBanner } from './WorkingCopyBanner';
@@ -91,18 +92,27 @@ export function VersionDetail({
   const install = useProjectPageState((s) => s.installs[projectId]);
   const setInstall = useProjectPageState((s) => s.setInstall);
   const deleting = useProjectPageState((s) => s.deletingVersion === version.id);
-  const ours = install?.versionId === version.id ? install : undefined;
+  // An install of this page, or the install of a project just created
+  // with install, whose version is not known yet: the newest.
+  const ours =
+    install &&
+    (install.versionId
+      ? install.versionId === version.id
+      : version.id === project.latest_version_id)
+      ? install
+      : undefined;
   const installJob = useJob(ours?.jobId);
   const installing =
     !!ours && project.state === 'installing' && project.job_id === ours.jobId;
-  // The last install failed: on the version this page installed, or, when
-  // the page does not know which version it was (the API does not say),
-  // shown on every version that is not installed.
+  // The last install failed: on the version it was for, or, when no job
+  // says which, on every version that is not installed.
+  const failed = useFailedInstall(project, versions);
   const failedHere =
     project.state === 'install_failed' &&
     !version.installed &&
     !serverOnly &&
-    (install ? install.versionId === version.id : true);
+    (failed.versionId ? failed.versionId === version.id : true);
+  const knownFailure = failedHere && !!failed.versionId;
   const done =
     !!ours &&
     !ours.dismissed &&
@@ -144,7 +154,7 @@ export function VersionDetail({
           aria-label="Version actions"
           className="flex flex-wrap items-center gap-2"
         >
-          {serverOnly || (failedHere && install) ? null : (
+          {serverOnly || knownFailure ? null : (
             <InstallControl
               project={project}
               version={version}
@@ -194,8 +204,8 @@ export function VersionDetail({
           <InstallFailedBanner
             project={project}
             version={version}
-            known={!!install}
-            install={install}
+            known={knownFailure}
+            job={failed.job}
           />
         ) : null}
         {version.installed ? <WorkingCopyBanner projectId={projectId} /> : null}
@@ -577,19 +587,20 @@ function InstallFailedBanner({
   project,
   version,
   known,
+  job,
 }: {
   project: ProjectDetail;
   version: PageVersion;
   known: boolean;
-  install: PageInstall | undefined;
+  job: Job | undefined;
 }) {
   const projectId = project.id ?? '';
-  const job = useJob(project.job_id);
   const retry = useInstallVersion(projectId, version);
   const busy = isBusy(project.state);
-  const description = job.data
-    ? jobErrorText(job.data)
-    : 'The install stopped before it finished.';
+  const jobId = job?.id ?? project.job_id;
+  // The error map's words for a typed failure; pixi's own output is on
+  // the job's page.
+  const description = installFailureText(job);
   return (
     <Banner
       variant="destructive"
@@ -600,11 +611,11 @@ function InstallFailedBanner({
       description={retry.error ? errorText(retry.error) : description}
       action={
         <span className="flex items-center gap-2">
-          {project.job_id ? (
+          {jobId ? (
             <Button
               variant="outline"
               size="xs"
-              render={<Link to={`/jobs/${project.job_id}`} />}
+              render={<Link to={`/jobs/${jobId}`} />}
             >
               View job
             </Button>

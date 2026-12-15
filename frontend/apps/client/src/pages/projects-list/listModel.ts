@@ -76,6 +76,41 @@ export function installedVersion(project: ProjectSummary): VersionBrief | null {
   return project.installed_version?.id ? project.installed_version : null;
 }
 
+/**
+ * The project as its row shows it while an install started from the row
+ * runs: the API clears installed_version until the install ends, and the
+ * row keeps the version it had (screens/x03). Only for the install that
+ * job runs: once the project is not installing, or runs another job, the
+ * project is as the API says.
+ */
+export function withKeptInstall(
+  project: ProjectSummary,
+  kept: { version: VersionBrief; jobId: string } | undefined,
+): ProjectSummary {
+  if (
+    !kept ||
+    project.state !== 'installing' ||
+    project.job_id !== kept.jobId ||
+    installedVersion(project)
+  ) {
+    return project;
+  }
+  return { ...project, installed_version: kept.version };
+}
+
+/**
+ * The size the Installed size column shows and sorts by: the project
+ * folder's size while a version is installed, and while the row keeps the
+ * version it had during an install from the row; else none. A project with
+ * nothing installed has a folder too, but no installed size.
+ */
+export function installedSize(project: ProjectSummary): number | null {
+  const shows =
+    project.state === 'installed' ||
+    (project.state === 'installing' && !!installedVersion(project));
+  return shows ? (project.size_bytes ?? null) : null;
+}
+
 /** The sync states that show "Needs attention" (assumption 33 of 740, 10 of 745). */
 const ATTENTION_STATES = new Set(['diverged', 'gone', 'denied', 'unknown']);
 
@@ -157,7 +192,7 @@ function compareColumn(
     case 'environment':
       return (stateRank(a.state) - stateRank(b.state)) * direction;
     case 'size':
-      return compareSizes(a.size_bytes, b.size_bytes, direction);
+      return compareSizes(installedSize(a), installedSize(b), direction);
     case 'serverProject':
       return compareMaybe(
         lower(serverProjectName(a)),

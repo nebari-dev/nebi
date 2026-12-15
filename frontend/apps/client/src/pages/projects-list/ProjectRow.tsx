@@ -34,6 +34,7 @@ import { errorText } from '@/lib/errors';
 import { useInstallFromList } from './hooks';
 import {
   attentionReason,
+  installedSize,
   installedVersion,
   serverProjectName,
   versionText,
@@ -59,7 +60,7 @@ export function ProjectRow({
   const id = project.id ?? '';
   const name = project.name ?? '';
   const installed = installedVersion(project);
-  const size = formatBytes(project.size_bytes);
+  const size = formatBytes(installedSize(project));
   const serverName = serverProjectName(project);
   const reason = attentionReason(project);
 

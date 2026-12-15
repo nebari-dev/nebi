@@ -50,7 +50,7 @@ describe('sizeChangeText', () => {
           download_size_change: 2_500_000,
         }),
       ),
-    ).toBe('Download size change: +2.5 MB.');
+    ).toBe('Download size change: +2.5\u00a0MB.');
     expect(
       sizeChangeText(
         platform({
@@ -59,7 +59,7 @@ describe('sizeChangeText', () => {
           download_size_change: -512,
         }),
       ),
-    ).toBe('Download size change: −512 B.');
+    ).toBe('Download size change: −512\u00a0B.');
   });
 
   it('says "at least" only when every unknown size is of an added package', () => {
@@ -72,7 +72,7 @@ describe('sizeChangeText', () => {
     });
     expect(onlyAddedUnknown(pc)).toBe(true);
     expect(sizeChangeText(pc)).toBe(
-      'Download size change: at least +1 MB. 1 of 2 packages that differ has no recorded size.',
+      'Download size change: at least +1\u00a0MB. 1 of 2 packages that differ has no recorded size.',
     );
   });
 
@@ -87,7 +87,7 @@ describe('sizeChangeText', () => {
     });
     expect(onlyAddedUnknown(removed)).toBe(false);
     expect(sizeChangeText(removed)).toBe(
-      'Download size change: +1 MB, not counting 1 of 2 packages that differ, which have no recorded size.',
+      'Download size change: +1\u00a0MB, not counting 1 of 2 packages that differ, which have no recorded size.',
     );
     const changed = platform({
       added: [pkg('a', '1', 1_000_000)],

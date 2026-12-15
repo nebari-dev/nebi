@@ -164,5 +164,6 @@ export function resetPageState() {
     versionSearch: {},
     installs: {},
     deletingVersion: null,
+    pushRequest: null,
   });
 }

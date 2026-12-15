@@ -1,45 +1,188 @@
-// The Projects page (/projects). A placeholder of the shell: the heading,
-// and the empty state of the prototype when there is no project; part 2
-// of https://github.com/nebari-dev/nebi/issues/740 builds the table.
+// The Projects page (/projects): part 2 of
+// https://github.com/nebari-dev/nebi/issues/740, with the search and sort
+// of https://github.com/nebari-dev/nebi/issues/745. The prototype's
+// projects list: the heading and the New project split button, the search
+// box, and the table of every local project with its six sortable columns
+// and a menu per row; "No projects yet" with its calls to action when
+// there is none. Search and sort run in the browser over GET /projects and
+// last while the window is open (the shared list store).
 
 import { EmptyState } from '@nebi/ui/components/state-blocks';
 import { Button } from '@nebi/ui/components/ui/button';
-import { Plus } from 'lucide-react';
+import { Input } from '@nebi/ui/components/ui/input';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@nebi/ui/components/ui/table';
+import { ArrowDown, ArrowUp, ArrowUpDown, Plus, Search } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import type { ProjectSummary } from '@/api/types';
 import { ListPage, PageHeading } from '@/components/layout/PageHeading';
 import { QueryState } from '@/components/QueryState';
 import { useProjects } from '@/hooks/useProjects';
 import { useServerStatus } from '@/hooks/useServer';
+import { DeleteProjectDialog } from './DeleteProjectDialog';
+import { useProjectsListState } from './hooks';
+import { type SortColumn, visibleProjects } from './listModel';
+import { NewProjectButton } from './NewProjectButton';
+import { ProjectRow } from './ProjectRow';
+import { ImportFromRegistryButton } from './slots/registry/ImportFromRegistryButton';
+import { UninstallDialog } from './UninstallDialog';
+
+const heading = (
+  <PageHeading
+    title="Projects"
+    description="Projects you’ve created or imported onto this machine"
+  />
+);
 
 export function Component() {
   const projects = useProjects();
+  // As in the prototype, the New project button joins the heading once
+  // there is a project; with none, the empty state offers it.
+  const any = !!projects.data?.projects?.length;
   return (
     <ListPage>
-      <PageHeading
-        title="Projects"
-        description="Projects you’ve created or imported onto this machine"
-      />
+      {any ? (
+        <div className="flex items-center justify-between gap-4">
+          {heading}
+          <NewProjectButton />
+        </div>
+      ) : (
+        heading
+      )}
       <QueryState query={projects} what="the projects">
         {(data) =>
           data.projects?.length ? (
-            <ul className="flex flex-col gap-2 text-sm">
-              {data.projects.map((project) => (
-                <li key={project.id}>
-                  <Link
-                    to={`/projects/${project.id}`}
-                    className="font-medium underline-offset-4 hover:underline"
-                  >
-                    {project.name}
-                  </Link>
-                </li>
-              ))}
-            </ul>
+            <ProjectsList projects={data.projects} />
           ) : (
             <NoProjects />
           )
         }
       </QueryState>
     </ListPage>
+  );
+}
+
+const COLUMNS: { column: SortColumn; label: string; className?: string }[] = [
+  { column: 'name', label: 'Project name', className: 'w-[220px]' },
+  { column: 'installedVersion', label: 'Installed version' },
+  { column: 'environment', label: 'Environment', className: 'w-[180px]' },
+  { column: 'size', label: 'Installed size', className: 'w-[130px]' },
+  // 40px narrower than the prototype's, for the row menu's column.
+  { column: 'serverProject', label: 'Server project', className: 'w-[200px]' },
+  { column: 'serverStatus', label: 'Server status', className: 'w-[204px]' },
+];
+
+function ProjectsList({ projects }: { projects: ProjectSummary[] }) {
+  const { search, sort, setSearch, sortBy } = useProjectsListState();
+  const rows = useMemo(
+    () => visibleProjects(projects, search, sort),
+    [projects, search, sort],
+  );
+  // The dialogs follow the row's project as the list refetches.
+  const [uninstalling, setUninstalling] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const find = (id: string | null) =>
+    id ? projects.find((project) => project.id === id) : undefined;
+  const uninstallProject = find(uninstalling);
+  const deleteProject = find(deleting);
+
+  return (
+    <>
+      <div className="relative w-80">
+        <Search
+          className="pointer-events-none absolute top-1/2 left-3 z-10 size-[18px] -translate-y-1/2 text-muted-foreground"
+          aria-hidden="true"
+        />
+        <Input
+          type="search"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          placeholder="Search projects"
+          aria-label="Search projects"
+          className="pl-9"
+        />
+      </div>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            {COLUMNS.map(({ column, label, className }) => {
+              const active = sort.column === column;
+              const Icon = active
+                ? sort.direction === 'asc'
+                  ? ArrowUp
+                  : ArrowDown
+                : ArrowUpDown;
+              return (
+                <TableHead
+                  key={column}
+                  className={className}
+                  onClick={() => sortBy(column)}
+                  aria-sort={
+                    active
+                      ? sort.direction === 'asc'
+                        ? 'ascending'
+                        : 'descending'
+                      : 'none'
+                  }
+                >
+                  <span className="flex-1">{label}</span>
+                  <Icon
+                    className={
+                      active
+                        ? 'size-3.5 text-foreground'
+                        : 'size-3.5 text-muted-foreground'
+                    }
+                    aria-hidden="true"
+                  />
+                </TableHead>
+              );
+            })}
+            <TableHead className="w-10 px-0">
+              <span className="sr-only">Actions</span>
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {rows.map((project) => (
+            <ProjectRow
+              key={project.id}
+              project={project}
+              onUninstall={(p) => setUninstalling(p.id ?? null)}
+              onDelete={(p) => setDeleting(p.id ?? null)}
+            />
+          ))}
+          {rows.length === 0 ? (
+            <TableRow>
+              <TableCell
+                colSpan={COLUMNS.length + 1}
+                className="h-24 text-center text-muted-foreground"
+              >
+                No projects match “{search}”.
+              </TableCell>
+            </TableRow>
+          ) : null}
+        </TableBody>
+      </Table>
+      {uninstallProject ? (
+        <UninstallDialog
+          project={uninstallProject}
+          onClose={() => setUninstalling(null)}
+        />
+      ) : null}
+      {deleteProject ? (
+        <DeleteProjectDialog
+          project={deleteProject}
+          onClose={() => setDeleting(null)}
+        />
+      ) : null}
+    </>
   );
 }
 
@@ -65,13 +208,14 @@ function NoProjects() {
               <Button variant="secondary" render={<Link to="/server" />}>
                 Import from server
               </Button>
-              <Button variant="secondary" render={<Link to="/registries" />}>
-                Import from registry
-              </Button>
+              <ImportFromRegistryButton />
             </>
           ) : (
             <>
-              <Button variant="secondary" render={<Link to="/server" />}>
+              <Button
+                variant="secondary"
+                render={<Link to="/server?dialog=connect" />}
+              >
                 Connect to server
               </Button>
               <Button variant="secondary" render={<Link to="/registries" />}>

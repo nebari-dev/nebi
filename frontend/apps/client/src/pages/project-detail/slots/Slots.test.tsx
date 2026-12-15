@@ -91,6 +91,13 @@ describe('the slots', () => {
     ).toBeInTheDocument();
   });
 
+  it('opens Compare from the selected version', async () => {
+    const { user, router, details } = await open(projectHandlers());
+    await user.click(within(details).getByRole('button', { name: 'Compare' }));
+    expect(router.state.location.pathname).toBe('/projects/p-1/compare');
+    expect(router.state.location.search).toBe(`?from=${v3.id}`);
+  });
+
   it('shows no Push to server on a version the server has', async () => {
     const { details } = await open([
       http.get(api('/projects/p-1/sync'), () =>

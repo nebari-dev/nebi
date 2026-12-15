@@ -97,7 +97,6 @@ describe('the routes', () => {
   const placeholders: [string, string][] = [
     ['/projects', 'Projects'],
     ['/projects/new', 'New project'],
-    ['/projects/p-1/compare', 'Compare versions'],
     ['/jobs', 'Jobs'],
     ['/registries', 'Registries'],
     ['/server', 'Server'],

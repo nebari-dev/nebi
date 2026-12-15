@@ -43,6 +43,10 @@ func (s *Service) WhenIdle(ctx context.Context, projectID uuid.UUID, fn func() e
 type IdleJob struct {
 	Type jobs.Type
 	Run  jobs.Func
+	// VersionID, when set, is the one version the job acts on, such as the
+	// version a publish publishes. The job carries it from its submission
+	// on (jobs.WithVersion), also when it fails or is cancelled.
+	VersionID string
 	// Undo, when set, undoes what prepare wrote, for a job that could not
 	// be submitted. Its context is not cancelled with the request's.
 	Undo func(ctx context.Context) error
@@ -112,7 +116,11 @@ func (s *Service) submitPrepared(ctx context.Context, projectID uuid.UUID, prepa
 	if err != nil {
 		return nil, err
 	}
-	job, err := s.jobs.Submit(ctx, projectID, j.Type, j.Run)
+	var opts []jobs.SubmitOption
+	if j.VersionID != "" {
+		opts = append(opts, jobs.WithVersion(j.VersionID))
+	}
+	job, err := s.jobs.Submit(ctx, projectID, j.Type, j.Run, opts...)
 	if err == nil {
 		return job, nil
 	}

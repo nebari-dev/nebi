@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -523,6 +524,9 @@ func TestPushCancelled(t *testing.T) {
 	if done.Status != jobs.StatusCancelled {
 		t.Fatalf("job %s %q", done.Status, done.Error)
 	}
+	if latest := h.version(p.ID, "latest"); deref(done.VersionID) != latest.ID {
+		t.Fatalf("a cancelled push names version %s, want the newest, %s", deref(done.VersionID), latest.ID)
+	}
 	if got := h.fake.line(serverID); !reflect.DeepEqual(got, []string{v1.ID, a2.ID}) {
 		t.Fatalf("server line %v", got)
 	}
@@ -551,6 +555,9 @@ func TestPushBusy(t *testing.T) {
 	if err != nil || push.Status != jobs.StatusPending {
 		t.Fatalf("Push behind a running job = %+v, %v", push, err)
 	}
+	if deref(push.VersionID) != v2.ID {
+		t.Fatalf("a pending push names version %s, want %s", deref(push.VersionID), v2.ID)
+	}
 	var busy *local.BusyError
 	if _, err := h.svc.Push(ctx, PushRequest{ProjectID: p.ID}); !errors.As(err, &busy) || !errors.Is(err, local.ErrProjectBusy) || len(busy.JobIDs) != 1 || busy.JobIDs[0] != push.ID {
 		t.Fatalf("a second Push = %v, want a BusyError naming %s", err, push.ID)
@@ -560,6 +567,53 @@ func TestPushBusy(t *testing.T) {
 	h.wait(push)
 	if got := h.fake.line(serverID); len(got) != 2 || got[1] != v2.ID {
 		t.Fatalf("server line %v", got)
+	}
+}
+
+// A push with no version names the newest version when it is asked for,
+// and pushes that one, also when a version is recorded after it was asked
+// for and before it runs.
+func TestPushPushesTheNewestWhenAsked(t *testing.T) {
+	t.Parallel()
+	h := newPushHarness(t)
+	p, v1, serverID := h.linkedProject("demo", "python >=3.12")
+	v2 := h.createVersion(p, "python >=3.12", "numpy >=2")
+	ctx := ctxT(t)
+
+	release := make(chan struct{})
+	held, err := h.local.SubmitWhenIdle(ctx, p.ID, func() (*local.IdleJob, error) {
+		return &local.IdleJob{Type: jobs.TypePublish, Run: func(context.Context, io.Writer) error { <-release; return nil }}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A new version whose job waits behind the held one: it is recorded
+	// after the push is asked for and before the push runs.
+	h.clock.Advance(time.Second)
+	manifest := testManifest(p.Name, "python >=3.12", "numpy >=2", "pandas >=2")
+	res, err := h.local.CreateVersion(ctx, local.CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v2.ID, Manifest: &manifest})
+	if err != nil || res.Job == nil || res.Job.Status != jobs.StatusPending {
+		t.Fatalf("CreateVersion behind a running job = %+v, %v", res, err)
+	}
+	push, err := h.svc.Push(ctx, PushRequest{ProjectID: p.ID})
+	if err != nil || push.Status != jobs.StatusPending || deref(push.VersionID) != v2.ID {
+		t.Fatalf("Push = %+v, %v; want a pending push of version %s", push, err, v2.ID)
+	}
+	close(release)
+	h.wait(held)
+	h.wait(res.Job)
+	if v3 := h.version(p.ID, "latest"); v3.ID == v2.ID {
+		t.Fatal("no version was recorded")
+	}
+	done, err := h.runner.Wait(ctx, push.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done.Status != jobs.StatusCompleted || deref(done.VersionID) != v2.ID {
+		t.Fatalf("push %s %q naming %s, want completed naming %s", done.Status, done.Error, deref(done.VersionID), v2.ID)
+	}
+	if got := h.fake.line(serverID); !reflect.DeepEqual(got, []string{v1.ID, v2.ID}) {
+		t.Fatalf("server line %v, want up to version 2", got)
 	}
 }
 

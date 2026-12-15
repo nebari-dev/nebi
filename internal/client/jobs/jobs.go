@@ -161,8 +161,24 @@ type Job struct {
 	// with ErrorCode. Nil when there are none. It is replaced, never
 	// changed in place, so snapshots share it safely.
 	ErrorDetails json.RawMessage `json:"error_details,omitempty"`
-	// VersionID is the version the job recorded, reported with
-	// ReportVersion. Versions do not point at jobs; the job carries it.
+	// VersionID is the version the job recorded or acts on. Versions do
+	// not point at jobs; the job carries it.
+	//
+	// A job that acts on one version carries it from its submission on
+	// (WithVersion), pending included, and keeps it when it fails or is
+	// cancelled: an install, the version it installs; an uninstall, the
+	// version whose environment it removes (the installed one, or else the
+	// one whose install did not finish; none for an environment nebi did
+	// not install); a publish or an unpublish, the version it publishes or
+	// unpublishes; a push, the version it brings the server up to (the
+	// one asked for, or the newest when the push was asked for).
+	//
+	// A job that records a version (create, create_version,
+	// registry_import, server_import) carries it once it is recorded
+	// (ReportVersion; a server_import reports the one it writes into the
+	// project directory); with install, that is also the version it
+	// installs. Nil for other jobs (delete_files, pull, rebase,
+	// reset_to_server), and until then.
 	VersionID *string `json:"version_id,omitempty"`
 	// Result is what the job reports it did beyond VersionID, as JSON, set
 	// with ReportResult: a rebase reports each moved version's old and new
@@ -255,8 +271,9 @@ func ReportStage(ctx context.Context, stage string) {
 	}
 }
 
-// ReportVersion records the version the running job created. It does
-// nothing when ctx does not belong to a job.
+// ReportVersion records the version the running job created, replacing
+// any VersionID the job had. It does nothing when ctx does not belong to a
+// job.
 func ReportVersion(ctx context.Context, versionID string) {
 	if jc, ok := ctx.Value(ctxKey{}).(*jobCtx); ok {
 		jc.reportVersion(versionID)
@@ -373,10 +390,20 @@ func NewMemory(opts Options) *Memory {
 	}
 }
 
+// SubmitOption sets what a job carries from its submission on.
+type SubmitOption func(*Job)
+
+// WithVersion makes the job carry versionID as its VersionID from its
+// submission on: the one version the job acts on, such as the version an
+// install job installs.
+func WithVersion(versionID string) SubmitOption {
+	return func(j *Job) { j.VersionID = &versionID }
+}
+
 // Submit adds run as a job of the given type for projectID and returns a
 // snapshot of it: running when it could start at once, pending otherwise.
 // The job outlives ctx; only Cancel and Close stop it.
-func (m *Memory) Submit(_ context.Context, projectID uuid.UUID, typ Type, run Func) (*Job, error) {
+func (m *Memory) Submit(_ context.Context, projectID uuid.UUID, typ Type, run Func, opts ...SubmitOption) (*Job, error) {
 	if run == nil {
 		return nil, errors.New("job body is nil")
 	}
@@ -402,6 +429,9 @@ func (m *Memory) Submit(_ context.Context, projectID uuid.UUID, typ Type, run Fu
 		run:  run,
 		done: make(chan struct{}),
 		log:  newJobLog(m.logLimit),
+	}
+	for _, opt := range opts {
+		opt(&e.job)
 	}
 	m.jobs[id] = e
 	m.byProj[projectID] = append(m.byProj[projectID], e)

@@ -63,8 +63,9 @@ func (s *Service) Unpublish(ctx context.Context, publicationID uuid.UUID) (*jobs
 			return nil, err
 		}
 		return &local.IdleJob{
-			Type: jobs.TypeUnpublish,
-			Run:  s.unpublishJob(pub.ID),
+			Type:      jobs.TypeUnpublish,
+			Run:       s.unpublishJob(pub.ID),
+			VersionID: pub.VersionID,
 			// Put the row back as it was, error and job included.
 			Undo: func(ctx context.Context) error {
 				if err := db.WithContext(ctx).Save(pub).Error; err != nil {

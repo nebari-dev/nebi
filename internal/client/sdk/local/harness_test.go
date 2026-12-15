@@ -377,7 +377,7 @@ func (f *fakePixi) calls() (lock, install []string) {
 // failingSubmitter is a JobRunner whose Submit always fails.
 type failingSubmitter struct{ *jobs.Memory }
 
-func (failingSubmitter) Submit(context.Context, uuid.UUID, jobs.Type, jobs.Func) (*jobs.Job, error) {
+func (failingSubmitter) Submit(context.Context, uuid.UUID, jobs.Type, jobs.Func, ...jobs.SubmitOption) (*jobs.Job, error) {
 	return nil, errors.New("queue unavailable")
 }
 

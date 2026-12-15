@@ -319,6 +319,9 @@ func TestCreateVersionAndInstall(t *testing.T) {
 	if res.Version == nil || res.Version.ID != h.versions.nth(t, p.ID, 3).ID || res.Job == nil || res.Job.Type != jobs.TypeInstall {
 		t.Fatalf("want version 3 and an install job, got %+v", res)
 	}
+	if res.Job.VersionID == nil || *res.Job.VersionID != res.Version.ID || done.VersionID == nil || *done.VersionID != res.Version.ID {
+		t.Fatalf("the install job must name version 3 from its submission on: submitted %v, finished %v", res.Job.VersionID, done.VersionID)
+	}
 	if d := h.detail(p.ID); d.InstalledVersionID == nil || *d.InstalledVersionID != res.Version.ID {
 		t.Fatalf("want version 3 installed, got %+v", d.ProjectSummary)
 	}
@@ -327,11 +330,11 @@ func TestCreateVersionAndInstall(t *testing.T) {
 // failingInstalls is a JobRunner whose Submit fails for install jobs.
 type failingInstalls struct{ *jobs.Memory }
 
-func (f failingInstalls) Submit(ctx context.Context, id uuid.UUID, typ jobs.Type, run jobs.Func) (*jobs.Job, error) {
+func (f failingInstalls) Submit(ctx context.Context, id uuid.UUID, typ jobs.Type, run jobs.Func, opts ...jobs.SubmitOption) (*jobs.Job, error) {
 	if typ == jobs.TypeInstall {
 		return nil, errors.New("queue unavailable")
 	}
-	return f.Memory.Submit(ctx, id, typ, run)
+	return f.Memory.Submit(ctx, id, typ, run, opts...)
 }
 
 func TestCreateVersionCopyReportsAnInstallThatCouldNotStart(t *testing.T) {

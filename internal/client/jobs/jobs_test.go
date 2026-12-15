@@ -223,6 +223,76 @@ func TestProjectJobsInSubmissionOrder(t *testing.T) {
 	mustWait(t, m, second.ID)
 }
 
+// An install job submitted WithVersion carries the version from its
+// submission on: while pending, while running, and after it failed or was
+// cancelled, whether it was cancelled pending or running.
+func TestWithVersionCarriesTheVersionFromSubmission(t *testing.T) {
+	m := newRunner(t, Options{MaxRunning: 1})
+	version := strings.Repeat("cd", 32)
+	other := strings.Repeat("ef", 32)
+	wantVersion := func(t *testing.T, j Job, want string) {
+		t.Helper()
+		if j.VersionID == nil || *j.VersionID != want {
+			t.Fatalf("job %s (%s): VersionID = %v, want %s", j.ID, j.Status, j.VersionID, want)
+		}
+	}
+
+	g := newGate()
+	running, err := m.Submit(context.Background(), uuid.New(), TypeInstall, g.body, WithVersion(version))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantVersion(t, *running, version)
+	g.waitStarted(t)
+	wantVersion(t, mustGet(t, m, running.ID), version)
+
+	// The one slot is taken, so these wait as pending.
+	failing, err := m.Submit(context.Background(), uuid.New(), TypeInstall, func(context.Context, io.Writer) error {
+		return errors.New("pixi install failed")
+	}, WithVersion(version))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancelled, err := m.Submit(context.Background(), uuid.New(), TypeInstall, noop, WithVersion(other))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if failing.Status != StatusPending || cancelled.Status != StatusPending {
+		t.Fatalf("want both pending, got %s and %s", failing.Status, cancelled.Status)
+	}
+	wantVersion(t, *failing, version)
+	wantVersion(t, mustGet(t, m, cancelled.ID), other)
+
+	if err := m.Cancel(context.Background(), cancelled.ID); err != nil {
+		t.Fatal(err)
+	}
+	if j := mustWait(t, m, cancelled.ID); j.Status != StatusCancelled || j.Started() {
+		t.Fatalf("want cancelled while pending, got %+v", j)
+	} else {
+		wantVersion(t, j, other)
+	}
+
+	if err := m.Cancel(context.Background(), running.ID); err != nil {
+		t.Fatal(err)
+	}
+	if j := mustWait(t, m, running.ID); j.Status != StatusCancelled {
+		t.Fatalf("want cancelled while running, got %+v", j)
+	} else {
+		wantVersion(t, j, version)
+	}
+
+	if j := mustWait(t, m, failing.ID); j.Status != StatusFailed {
+		t.Fatalf("want failed, got %+v", j)
+	} else {
+		wantVersion(t, j, version)
+	}
+
+	// A job submitted without it carries none.
+	if j := mustWait(t, m, mustSubmit(t, m, uuid.New(), TypeInstall, noop).ID); j.VersionID != nil {
+		t.Fatalf("a job submitted without a version carries %s", *j.VersionID)
+	}
+}
+
 func TestContextCarriesJobIDAndStage(t *testing.T) {
 	m := newRunner(t, Options{})
 	var seen uuid.UUID

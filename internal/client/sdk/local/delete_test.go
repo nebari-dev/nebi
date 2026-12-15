@@ -111,7 +111,7 @@ type gatedDeletes struct {
 	gate chan struct{}
 }
 
-func (g gatedDeletes) Submit(ctx context.Context, id uuid.UUID, typ jobs.Type, run jobs.Func) (*jobs.Job, error) {
+func (g gatedDeletes) Submit(ctx context.Context, id uuid.UUID, typ jobs.Type, run jobs.Func, opts ...jobs.SubmitOption) (*jobs.Job, error) {
 	if typ == jobs.TypeDeleteFiles {
 		inner := run
 		run = func(ctx context.Context, log io.Writer) error {
@@ -119,7 +119,7 @@ func (g gatedDeletes) Submit(ctx context.Context, id uuid.UUID, typ jobs.Type, r
 			return inner(ctx, log)
 		}
 	}
-	return g.Memory.Submit(ctx, id, typ, run)
+	return g.Memory.Submit(ctx, id, typ, run, opts...)
 }
 
 func TestRecreateWhileFilesAreBeingRemoved(t *testing.T) {
@@ -698,11 +698,11 @@ func (h *harness) pendingCount() int64 {
 // failingDeletes is a JobRunner whose Submit fails for file removal jobs.
 type failingDeletes struct{ *jobs.Memory }
 
-func (f failingDeletes) Submit(ctx context.Context, id uuid.UUID, typ jobs.Type, run jobs.Func) (*jobs.Job, error) {
+func (f failingDeletes) Submit(ctx context.Context, id uuid.UUID, typ jobs.Type, run jobs.Func, opts ...jobs.SubmitOption) (*jobs.Job, error) {
 	if typ == jobs.TypeDeleteFiles {
 		return nil, errors.New("queue unavailable")
 	}
-	return f.Memory.Submit(ctx, id, typ, run)
+	return f.Memory.Submit(ctx, id, typ, run, opts...)
 }
 
 // restart returns a new Service on the harness database with its own job

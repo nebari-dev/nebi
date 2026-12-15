@@ -23,7 +23,7 @@ type errRunner struct {
 	errs map[uuid.UUID]error
 }
 
-func (r *errRunner) Submit(ctx context.Context, projectID uuid.UUID, typ jobs.Type, run jobs.Func) (*jobs.Job, error) {
+func (r *errRunner) Submit(ctx context.Context, projectID uuid.UUID, typ jobs.Type, run jobs.Func, opts ...jobs.SubmitOption) (*jobs.Job, error) {
 	return r.Memory.Submit(ctx, projectID, typ, func(ctx context.Context, log io.Writer) error {
 		err := run(ctx, log)
 		if id, ok := jobs.IDFromContext(ctx); ok {
@@ -32,7 +32,7 @@ func (r *errRunner) Submit(ctx context.Context, projectID uuid.UUID, typ jobs.Ty
 			r.mu.Unlock()
 		}
 		return err
-	})
+	}, opts...)
 }
 
 // err returns the error the job's body returned.

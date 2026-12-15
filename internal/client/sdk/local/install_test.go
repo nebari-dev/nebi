@@ -148,14 +148,15 @@ func TestInstallSpecificLastAndLatest(t *testing.T) {
 	h.createVersion(CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
 	v2 := h.versions.versionsOf(t, p.ID)[1]
 
-	// Nothing installed before: no version means the latest.
-	if done := h.install(InstallRequest{ProjectID: p.ID}); done.Status != jobs.StatusCompleted || done.Stage != StageInstall {
+	// Nothing installed before: no version means the latest. The job names
+	// the version it resolved.
+	if done := h.install(InstallRequest{ProjectID: p.ID}); done.Status != jobs.StatusCompleted || done.Stage != StageInstall || deref(done.VersionID) != v2.ID {
 		t.Fatalf("install latest: %+v", done)
 	}
 	h.wantInstalled(p, v2)
 
 	// A specific version replaces the installed one.
-	if done := h.install(InstallRequest{ProjectID: p.ID, VersionID: &v1.ID}); done.Status != jobs.StatusCompleted {
+	if done := h.install(InstallRequest{ProjectID: p.ID, VersionID: &v1.ID}); done.Status != jobs.StatusCompleted || deref(done.VersionID) != v1.ID {
 		t.Fatalf("install v1: %+v", done)
 	}
 	h.wantInstalled(p, v1)
@@ -166,7 +167,7 @@ func TestInstallSpecificLastAndLatest(t *testing.T) {
 	if n := len(h.versions.versionsOf(t, p.ID)); n != 3 {
 		t.Fatalf("want 3 versions, got %d", n)
 	}
-	if done := h.install(InstallRequest{ProjectID: p.ID}); done.Status != jobs.StatusCompleted {
+	if done := h.install(InstallRequest{ProjectID: p.ID}); done.Status != jobs.StatusCompleted || deref(done.VersionID) != v1.ID {
 		t.Fatalf("install last installed: %+v", done)
 	}
 	h.wantInstalled(p, v1)
@@ -505,6 +506,9 @@ func TestInstallAndUninstallWhilePending(t *testing.T) {
 	if pending.Status != jobs.StatusPending {
 		t.Fatalf("with one slot the install must wait, got %+v", pending)
 	}
+	if deref(pending.VersionID) != v1.ID {
+		t.Fatalf("a pending install must name the version it installs: %v, want %s", pending.VersionID, v1.ID)
+	}
 
 	for op, call := range map[string]func() error{
 		"install":   func() error { _, err := h.svc.InstallVersion(ctx, InstallRequest{ProjectID: p.ID}); return err },
@@ -519,8 +523,8 @@ func TestInstallAndUninstallWhilePending(t *testing.T) {
 	if err := h.runner.Cancel(ctx, pending.ID); err != nil {
 		t.Fatal(err)
 	}
-	if done := h.wait(pending); done.Status != jobs.StatusCancelled || done.Started() {
-		t.Fatalf("want cancelled without starting, got %+v", done)
+	if done := h.wait(pending); done.Status != jobs.StatusCancelled || done.Started() || deref(done.VersionID) != v1.ID {
+		t.Fatalf("want cancelled without starting, still naming version 1, got %+v", done)
 	}
 	close(gate)
 	h.wait(blocking)
@@ -548,6 +552,9 @@ func TestInstallFailureKeepsLastInstalled(t *testing.T) {
 	done := h.install(InstallRequest{ProjectID: p.ID, VersionID: &v2.ID})
 	if done.Status != jobs.StatusFailed || done.Stage != StageInstall || !strings.Contains(done.Error, "download failed") {
 		t.Fatalf("want a failed install, got %+v", done)
+	}
+	if deref(done.VersionID) != v2.ID {
+		t.Fatalf("a failed install must name the version that failed: %v, want %s", done.VersionID, v2.ID)
 	}
 	d := h.detail(p.ID)
 	if d.State != StateInstallFailed || d.JobID == nil || *d.JobID != done.ID {
@@ -732,6 +739,9 @@ func TestUninstall(t *testing.T) {
 	if done.Status != jobs.StatusCompleted {
 		t.Fatalf("uninstall: %+v", done)
 	}
+	if deref(done.VersionID) != v1.ID {
+		t.Fatalf("the uninstall job must name the installed version: %v, want %s", done.VersionID, v1.ID)
+	}
 	if exists(envsDir(p.Path)) {
 		t.Fatal(".pixi/envs must be removed")
 	}
@@ -766,7 +776,7 @@ func TestUninstall(t *testing.T) {
 // left behind, and one made by running pixi outside nebi.
 func TestUninstallLeftoverEnvironment(t *testing.T) {
 	h := newHarness(t)
-	p, _ := h.newProject("leftover", false)
+	p, v1 := h.newProject("leftover", false)
 	h.setPixi(func(f *fakePixi) { f.installErr, f.partialEnv = errors.New("download failed"), true })
 	if done := h.install(InstallRequest{ProjectID: p.ID}); done.Status != jobs.StatusFailed {
 		t.Fatalf("precondition: want a failed install, got %+v", done)
@@ -774,8 +784,9 @@ func TestUninstallLeftoverEnvironment(t *testing.T) {
 	if !exists(envsDir(p.Path)) || h.detail(p.ID).InstalledVersionID != nil {
 		t.Fatal("precondition: a partial environment and no installed version")
 	}
-	if done := h.uninstall(p.ID); done.Status != jobs.StatusCompleted {
-		t.Fatalf("uninstall: %+v", done)
+	// The job names the version whose install did not finish.
+	if done := h.uninstall(p.ID); done.Status != jobs.StatusCompleted || deref(done.VersionID) != v1.ID {
+		t.Fatalf("uninstall: %+v, want it to name version 1", done)
 	}
 	if exists(envsDir(p.Path)) {
 		t.Fatal("the leftover environment must be removed")
@@ -788,7 +799,8 @@ func TestUninstallLeftoverEnvironment(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(envsDir(p.Path), "default"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if done := h.uninstall(p.ID); done.Status != jobs.StatusCompleted || exists(envsDir(p.Path)) {
+	// nebi installed no version there, so the job names none.
+	if done := h.uninstall(p.ID); done.Status != jobs.StatusCompleted || exists(envsDir(p.Path)) || done.VersionID != nil {
 		t.Fatalf("uninstall of an outside environment: %+v", done)
 	}
 }
@@ -863,9 +875,13 @@ func TestUninstallFailureLeavesNotInstalled(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
 
+	installed := h.detail(p.ID).InstalledVersionID
 	done := h.uninstall(p.ID)
 	if done.Status != jobs.StatusFailed {
 		t.Skipf("the file system allowed the removal: %+v", done)
+	}
+	if installed == nil || deref(done.VersionID) != *installed {
+		t.Fatalf("a failed uninstall must still name the version it removed: %v, want %v", done.VersionID, deref(installed))
 	}
 	if d := h.detail(p.ID); d.State != StateNotInstalled || d.InstalledVersionID != nil {
 		t.Fatalf("a failed uninstall must not look installed, got %+v", d)

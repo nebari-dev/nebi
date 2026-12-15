@@ -36,8 +36,10 @@ import (
 type JobRunner interface {
 	// Submit adds run as a job of the given type for the project. The job
 	// is running when it could start at once, and pending while it waits
-	// for a free slot or for the project's running job to finish.
-	Submit(ctx context.Context, projectID uuid.UUID, typ jobs.Type, run jobs.Func) (*jobs.Job, error)
+	// for a free slot or for the project's running job to finish. The
+	// options set what the job carries from its submission on, such as the
+	// version an install job installs (jobs.WithVersion).
+	Submit(ctx context.Context, projectID uuid.UUID, typ jobs.Type, run jobs.Func, opts ...jobs.SubmitOption) (*jobs.Job, error)
 	// ProjectJobs returns the project's jobs the runner still keeps,
 	// oldest first: every pending or running job, while the project
 	// exists the latest finished one of each type that started and the

@@ -47,8 +47,20 @@ type Job struct {
 	// error response: for not_latest the missing versions. Absent when
 	// there are none.
 	ErrorDetails map[string]any `json:"error_details,omitempty"`
-	// VersionID is the ID of the project version the job recorded, once it
-	// has: the version's hash, 64 lowercase hex characters.
+	// VersionID is the ID of the project version the job recorded or acts
+	// on: the version's hash, 64 lowercase hex characters. A job that acts
+	// on one version names it from the start, while it is pending too, and
+	// still does when it fails or is cancelled: install, the version it
+	// installs; uninstall, the version whose environment it removes (the
+	// installed one, or else the one whose install did not finish; absent
+	// for an environment nebi did not install); publish and unpublish, the
+	// version published or unpublished; push, the version it brings the
+	// server up to (the one asked for, or the newest when the push was
+	// asked for). A create, create_version, registry_import or
+	// server_import job names the version it recorded (for a
+	// server_import, the one it writes into the project directory), once
+	// it has; with install that is also the version it installs. Absent
+	// for delete_files, pull, rebase and reset_to_server jobs.
 	VersionID string `json:"version_id,omitempty" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
 	// Result is what the job reported it did, once it has: for a rebase, a
 	// list of RebasedVersion, each moved version's old and new ID, oldest

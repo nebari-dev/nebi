@@ -67,7 +67,7 @@ func (s *server) publishDefaults(w http.ResponseWriter, r *http.Request) error {
 // publish godoc
 //
 //	@Summary		Publish a version
-//	@Description	Starts a publish job that sends the version's pixi.toml and pixi.lock, as recorded, to each target's registry under the target's repository and tag. Every check runs first, so a refused request writes nothing. A registry that refuses the push is not an HTTP error: its publication ends failed with an error_code, and the job fails, after the other targets were tried. Read the outcome from the job and from GET /projects/{id}/publications. An error about one target carries its index in details.target.
+//	@Description	Starts a publish job that sends the version's pixi.toml and pixi.lock, as recorded, to each target's registry under the target's repository and tag. The job's version_id names the version from the start. Every check runs first, so a refused request writes nothing. A registry that refuses the push is not an HTTP error: its publication ends failed with an error_code, and the job fails, after the other targets were tried. Read the outcome from the job and from GET /projects/{id}/publications. An error about one target carries its index in details.target.
 //	@Tags			publications
 //	@Accept			json
 //	@Produce		json
@@ -138,7 +138,7 @@ func (s *server) publicationList(w http.ResponseWriter, r *http.Request) error {
 // unpublish godoc
 //
 //	@Summary		Unpublish a publication
-//	@Description	Starts an unpublish job that deletes the published content from the registry by its digest, so every tag on it and every pull by its digest stop working, and then deletes the publication. The API does not ask for confirmation. A registry that refuses the delete is not an HTTP error: the job fails, and the publication stays published with an error_code. A registry that refuses it as unsupported is then marked unsupported, and later unpublishes there are refused with unpublish_unsupported without asking it; DELETE /publications/{id} forgets the publication instead.
+//	@Description	Starts an unpublish job that deletes the published content from the registry by its digest, so every tag on it and every pull by its digest stop working, and then deletes the publication. The job's version_id names the version of the publication from the start. The API does not ask for confirmation. A registry that refuses the delete is not an HTTP error: the job fails, and the publication stays published with an error_code. A registry that refuses it as unsupported is then marked unsupported, and later unpublishes there are refused with unpublish_unsupported without asking it; DELETE /publications/{id} forgets the publication instead.
 //	@Tags			publications
 //	@Produce		json
 //	@Security		SessionToken

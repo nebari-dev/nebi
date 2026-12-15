@@ -45,7 +45,9 @@ type InstallRequest struct {
 //     ErrWorkingCopyModified when they hold changes that are in no recorded
 //     version (record them with CreateResolvedVersion first). It returns
 //     ErrWorkingCopyMissing when the project directory is gone.
-//  4. It submits an install job that runs installStep, the step the create
+//  4. It submits an install job, which carries the version's ID from its
+//     submission on (Job.VersionID), also when it fails or is cancelled.
+//     The job runs installStep, the step the create
 //     and create_version jobs share: it clears InstalledVersionID and sets
 //     InstallingVersionID, writes the version's files, runs pixi install
 //     with pixi's output in the job's log, and on success sets
@@ -86,7 +88,7 @@ func (s *Service) InstallVersion(ctx context.Context, req InstallRequest) (*jobs
 	force := req.Force
 	job, err := s.jobs.Submit(ctx, p.ID, jobs.TypeInstall, func(ctx context.Context, log io.Writer) error {
 		return s.installStep(ctx, p.ID, p.Path, v, force, log)
-	})
+	}, jobs.WithVersion(v.ID))
 	if err != nil {
 		return nil, fmt.Errorf("submitting install job: %w", err)
 	}
@@ -143,7 +145,9 @@ func (s *Service) versionToInstall(ctx context.Context, p *Project, id *string) 
 //
 // The job clears InstalledVersionID and InstallingVersionID, then removes
 // .pixi/envs. pixi.toml, pixi.lock and LastInstalledVersionID are kept, so
-// the project can be installed again.
+// the project can be installed again. The job carries, from its submission
+// on, the version whose environment it removes: InstalledVersionID, or
+// else InstallingVersionID; none for an environment nebi did not install.
 func (s *Service) Uninstall(ctx context.Context, projectID uuid.UUID) (*jobs.Job, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -167,7 +171,17 @@ func (s *Service) Uninstall(ctx context.Context, projectID uuid.UUID) (*jobs.Job
 			return nil, fmt.Errorf("checking %s: %w", envs, err)
 		}
 	}
-	job, err := s.jobs.Submit(ctx, p.ID, jobs.TypeUninstall, s.uninstallJob(p.ID, envs))
+	// The job names the version whose environment it removes: the
+	// installed one, or else the one whose install did not finish. An
+	// environment nebi did not install has none.
+	var opts []jobs.SubmitOption
+	for _, id := range []*string{p.InstalledVersionID, p.InstallingVersionID} {
+		if id != nil {
+			opts = append(opts, jobs.WithVersion(*id))
+			break
+		}
+	}
+	job, err := s.jobs.Submit(ctx, p.ID, jobs.TypeUninstall, s.uninstallJob(p.ID, envs), opts...)
 	if err != nil {
 		return nil, fmt.Errorf("submitting uninstall job: %w", err)
 	}

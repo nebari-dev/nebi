@@ -60,6 +60,9 @@ func TestUnpublish(t *testing.T) {
 	if done.Status != jobs.StatusCompleted || done.Type != jobs.TypeUnpublish {
 		t.Fatalf("unpublish job = %+v", done)
 	}
+	if done.VersionID == nil || *done.VersionID != e.version.ID {
+		t.Errorf("the unpublish job names version %v, want %s", done.VersionID, e.version.ID)
+	}
 	for _, ref := range []Ref{
 		{Repository: "team/env", Tag: "v1"},
 		{Repository: "team/env", ID: e.pub.Digest},
@@ -190,6 +193,9 @@ func TestUnpublishFailure(t *testing.T) {
 			done := e.unpublish(e.pub.ID)
 			if done.Status != jobs.StatusFailed || !strings.HasPrefix(done.Error, c.code+":") {
 				t.Errorf("job = %s: %q", done.Status, done.Error)
+			}
+			if done.VersionID == nil || *done.VersionID != e.version.ID {
+				t.Errorf("a failed unpublish job names version %v, want %s", done.VersionID, e.version.ID)
 			}
 			row := e.row(e.project.ID, e.version.ID, e.reg.ID)
 			if row.Status != PublicationPublished || row.ErrorCode != c.code || row.Digest != e.pub.Digest || row.JobID == nil || *row.JobID != done.ID {

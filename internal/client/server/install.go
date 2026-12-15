@@ -10,7 +10,7 @@ import (
 // projectInstall godoc
 //
 //	@Summary		Install a version of a project
-//	@Description	Starts the install job, which writes the version's pixi.toml and pixi.lock into the project directory and runs pixi install. One version is installed at a time: installing another replaces it, and installing the installed one again repairs it. Without version_id it installs the version installed last; when none was, the version whose install did not finish, or else the latest version. version_id is a full version ID; GET /projects/{id}/versions/{version} turns a tag, latest or a prefix into one.
+//	@Description	Starts the install job, which writes the version's pixi.toml and pixi.lock into the project directory and runs pixi install. One version is installed at a time: installing another replaces it, and installing the installed one again repairs it. Without version_id it installs the version installed last; when none was, the version whose install did not finish, or else the latest version. version_id is a full version ID; GET /projects/{id}/versions/{version} turns a tag, latest or a prefix into one. The job's version_id names the version it installs from the start, while it is pending too, and still does when it fails or is cancelled.
 //	@Description
 //	@Description	The install overwrites pixi.toml and pixi.lock, so without force it is refused when they hold changes that are in no version. The job checks the files again when it starts, and fails with the same reason, changing nothing, when they were edited while it waited: read the job's error.
 //	@Tags			projects
@@ -52,7 +52,7 @@ func (s *server) projectInstall(w http.ResponseWriter, r *http.Request) error {
 // projectUninstall godoc
 //
 //	@Summary		Uninstall a project
-//	@Description	Starts the uninstall job, which removes the project's environment (.pixi/envs). pixi.toml and pixi.lock stay, so the project can be installed again. An environment a failed install left behind is removed too.
+//	@Description	Starts the uninstall job, which removes the project's environment (.pixi/envs). pixi.toml and pixi.lock stay, so the project can be installed again. An environment a failed install left behind is removed too. The job's version_id names the version whose environment it removes from the start: the installed one, or else the one whose install did not finish; it is absent for an environment nebi did not install.
 //	@Tags			projects
 //	@Produce		json
 //	@Security		SessionToken

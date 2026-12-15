@@ -202,7 +202,8 @@ type PushRequest struct {
 	// resolved among the versions here and on the server as GET
 	// /projects/{id}/versions/{version} resolves it; one on the server only
 	// is refused with version_server_only. Empty means the newest version
-	// here.
+	// here when the push is asked for. The push job names the version in
+	// its version_id from the start.
 	VersionID string `json:"version_id,omitempty" example:"latest"`
 	// ServerName names the server project a first push creates. Empty
 	// means the local project's name. On a linked project it must be empty

@@ -53,8 +53,18 @@ func TestInstallProject(t *testing.T) {
 				t.Fatalf("job %+v, want the install job of install-me", out.Job)
 			}
 
+			// The job names the version it installs from the start, also
+			// when no version_id was given.
+			if out.Job.VersionID != tt.want {
+				t.Fatalf("job version_id %q, want %s", out.Job.VersionID, tt.want)
+			}
+
 			if j := e.wait(t, parseTestID(t, out.Job.ID)); j.Status != jobs.StatusCompleted {
 				t.Fatalf("install job %+v", j)
+			}
+
+			if j := decodeResponse[api.Job](t, do(e.h, http.MethodGet, api.Prefix+"/jobs/"+out.Job.ID), http.StatusOK); j.VersionID != tt.want {
+				t.Errorf("finished job version_id %q, want %s", j.VersionID, tt.want)
 			}
 
 			if got := e.installedVersion(t, p.ID); got == nil || *got != tt.want {
@@ -75,9 +85,13 @@ func TestUninstallProject(t *testing.T) {
 	out := decodeResponse[api.JobResponse](t, do(e.h, http.MethodPost, installURL(p.ID), withBody(`{}`)), http.StatusAccepted)
 	e.wait(t, parseTestID(t, out.Job.ID))
 
+	installed := e.installedVersion(t, p.ID)
 	out = decodeResponse[api.JobResponse](t, do(e.h, http.MethodPost, uninstallURL(p.ID)), http.StatusAccepted)
 	if out.Job.Type != string(jobs.TypeUninstall) || out.Job.ProjectID != p.ID.String() || out.Job.ProjectName != "uninstall-me" {
 		t.Fatalf("job %+v, want the uninstall job of uninstall-me", out.Job)
+	}
+	if installed == nil || out.Job.VersionID != *installed {
+		t.Fatalf("uninstall job version_id %q, want the installed version %v", out.Job.VersionID, installed)
 	}
 
 	if j := e.wait(t, parseTestID(t, out.Job.ID)); j.Status != jobs.StatusCompleted {

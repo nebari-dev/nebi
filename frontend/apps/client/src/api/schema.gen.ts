@@ -1937,7 +1937,7 @@ export interface paths {
         put?: never;
         /**
          * Install a version of a project
-         * @description Starts the install job, which writes the version's pixi.toml and pixi.lock into the project directory and runs pixi install. One version is installed at a time: installing another replaces it, and installing the installed one again repairs it. Without version_id it installs the version installed last; when none was, the version whose install did not finish, or else the latest version. version_id is a full version ID; GET /projects/{id}/versions/{version} turns a tag, latest or a prefix into one.
+         * @description Starts the install job, which writes the version's pixi.toml and pixi.lock into the project directory and runs pixi install. One version is installed at a time: installing another replaces it, and installing the installed one again repairs it. Without version_id it installs the version installed last; when none was, the version whose install did not finish, or else the latest version. version_id is a full version ID; GET /projects/{id}/versions/{version} turns a tag, latest or a prefix into one. The job's version_id names the version it installs from the start, while it is pending too, and still does when it fails or is cancelled.
          *
          *     The install overwrites pixi.toml and pixi.lock, so without force it is refused when they hold changes that are in no version. The job checks the files again when it starts, and fails with the same reason, changing nothing, when they were edited while it waited: read the job's error.
          */
@@ -2228,7 +2228,7 @@ export interface paths {
         put?: never;
         /**
          * Push a project's versions to the server
-         * @description Starts a push job: it refreshes the copy of the server's line, then sends the version asked for (or the newest) and every unpushed version it is based on, oldest first, then the tag changes, then the publication records that changed, also when there is no version to send. A project with no link on the connected server gets a server project, named server_name or the project's name, and the link. A push that stops halfway is not undone. The job fails with error_code not_latest, with the missing versions in error_details, when the versions do not build on the server's latest; with tag_conflict, naming the tags, when a tag changed here and on the server and overwrite_tags is false; and with nothing_to_push, server_name_taken, version_rejected, server_project_gone, server_denied, server_unreachable or server_auth_expired. A job that completes has a result, an api.PushResult: whether it created the server project or linked to one that has the project's first version, the versions the server took, the tag changes it took, and how many publication records it set and removed. A client reports that, not what POST /projects/{id}/push/check expected. The request itself makes no server call.
+         * @description Starts a push job: it refreshes the copy of the server's line, then sends the version asked for (or the newest when the push is asked for, which the job's version_id names from the start) and every unpushed version it is based on, oldest first, then the tag changes, then the publication records that changed, also when there is no version to send. A project with no link on the connected server gets a server project, named server_name or the project's name, and the link. A push that stops halfway is not undone. The job fails with error_code not_latest, with the missing versions in error_details, when the versions do not build on the server's latest; with tag_conflict, naming the tags, when a tag changed here and on the server and overwrite_tags is false; and with nothing_to_push, server_name_taken, version_rejected, server_project_gone, server_denied, server_unreachable or server_auth_expired. A job that completes has a result, an api.PushResult: whether it created the server project or linked to one that has the project's first version, the versions the server took, the tag changes it took, and how many publication records it set and removed. A client reports that, not what POST /projects/{id}/push/check expected. The request itself makes no server call.
          */
         post: {
             parameters: {
@@ -3227,7 +3227,7 @@ export interface paths {
         put?: never;
         /**
          * Uninstall a project
-         * @description Starts the uninstall job, which removes the project's environment (.pixi/envs). pixi.toml and pixi.lock stay, so the project can be installed again. An environment a failed install left behind is removed too.
+         * @description Starts the uninstall job, which removes the project's environment (.pixi/envs). pixi.toml and pixi.lock stay, so the project can be installed again. An environment a failed install left behind is removed too. The job's version_id names the version whose environment it removes from the start: the installed one, or else the one whose install did not finish; it is absent for an environment nebi did not install.
          */
         post: {
             parameters: {
@@ -3501,7 +3501,7 @@ export interface paths {
         put?: never;
         /**
          * Publish a version
-         * @description Starts a publish job that sends the version's pixi.toml and pixi.lock, as recorded, to each target's registry under the target's repository and tag. Every check runs first, so a refused request writes nothing. A registry that refuses the push is not an HTTP error: its publication ends failed with an error_code, and the job fails, after the other targets were tried. Read the outcome from the job and from GET /projects/{id}/publications. An error about one target carries its index in details.target.
+         * @description Starts a publish job that sends the version's pixi.toml and pixi.lock, as recorded, to each target's registry under the target's repository and tag. The job's version_id names the version from the start. Every check runs first, so a refused request writes nothing. A registry that refuses the push is not an HTTP error: its publication ends failed with an error_code, and the job fails, after the other targets were tried. Read the outcome from the job and from GET /projects/{id}/publications. An error about one target carries its index in details.target.
          */
         post: {
             parameters: {
@@ -4589,7 +4589,7 @@ export interface paths {
         put?: never;
         /**
          * Unpublish a publication
-         * @description Starts an unpublish job that deletes the published content from the registry by its digest, so every tag on it and every pull by its digest stop working, and then deletes the publication. The API does not ask for confirmation. A registry that refuses the delete is not an HTTP error: the job fails, and the publication stays published with an error_code. A registry that refuses it as unsupported is then marked unsupported, and later unpublishes there are refused with unpublish_unsupported without asking it; DELETE /publications/{id} forgets the publication instead.
+         * @description Starts an unpublish job that deletes the published content from the registry by its digest, so every tag on it and every pull by its digest stop working, and then deletes the publication. The job's version_id names the version of the publication from the start. The API does not ask for confirmation. A registry that refuses the delete is not an HTTP error: the job fails, and the publication stays published with an error_code. A registry that refuses it as unsupported is then marked unsupported, and later unpublishes there are refused with unpublish_unsupported without asking it; DELETE /publications/{id} forgets the publication instead.
          */
         post: {
             parameters: {
@@ -7411,8 +7411,20 @@ export interface components {
              */
             type?: "create" | "create_version" | "install" | "uninstall" | "delete_files" | "publish" | "unpublish" | "registry_import" | "server_import" | "push" | "pull" | "rebase" | "reset_to_server";
             /**
-             * @description VersionID is the ID of the project version the job recorded, once it
-             *     has: the version's hash, 64 lowercase hex characters.
+             * @description VersionID is the ID of the project version the job recorded or acts
+             *     on: the version's hash, 64 lowercase hex characters. A job that acts
+             *     on one version names it from the start, while it is pending too, and
+             *     still does when it fails or is cancelled: install, the version it
+             *     installs; uninstall, the version whose environment it removes (the
+             *     installed one, or else the one whose install did not finish; absent
+             *     for an environment nebi did not install); publish and unpublish, the
+             *     version published or unpublished; push, the version it brings the
+             *     server up to (the one asked for, or the newest when the push was
+             *     asked for). A create, create_version, registry_import or
+             *     server_import job names the version it recorded (for a
+             *     server_import, the one it writes into the project directory), once
+             *     it has; with install that is also the version it installs. Absent
+             *     for delete_files, pull, rebase and reset_to_server jobs.
              * @example 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
              */
             version_id?: string;
@@ -8168,7 +8180,8 @@ export interface components {
              *     resolved among the versions here and on the server as GET
              *     /projects/{id}/versions/{version} resolves it; one on the server only
              *     is refused with version_server_only. Empty means the newest version
-             *     here.
+             *     here when the push is asked for. The push job names the version in
+             *     its version_id from the start.
              * @example latest
              */
             version_id?: string;

@@ -234,7 +234,7 @@ func (s *Service) copyVersion(ctx context.Context, p *Project, from *ProjectVers
 	}
 	job, err := s.jobs.Submit(ctx, p.ID, jobs.TypeInstall, func(ctx context.Context, log io.Writer) error {
 		return s.installStep(ctx, p.ID, p.Path, v, false, log)
-	})
+	}, jobs.WithVersion(v.ID))
 	if err != nil {
 		// The version exists, so this is not a failed create.
 		res.InstallError = fmt.Sprintf("version %s is recorded, but its install could not be started: %v", ShortID(v.ID), err)

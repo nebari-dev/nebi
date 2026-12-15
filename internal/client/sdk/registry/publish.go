@@ -216,9 +216,10 @@ func (s *Service) Publish(ctx context.Context, req PublishRequest) (*jobs.Job, e
 			return nil, err
 		}
 		return &local.IdleJob{
-			Type: jobs.TypePublish,
-			Run:  s.publishJob(plan, bundle),
-			Undo: func(ctx context.Context) error { return s.undoPlan(ctx, plan) },
+			Type:      jobs.TypePublish,
+			Run:       s.publishJob(plan, bundle),
+			VersionID: v.ID,
+			Undo:      func(ctx context.Context) error { return s.undoPlan(ctx, plan) },
 		}, nil
 	})
 	if err != nil {

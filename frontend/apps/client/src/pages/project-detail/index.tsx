@@ -96,7 +96,7 @@ function ProjectPage({
       : undefined;
 
   return (
-    <main className="flex h-[calc(100dvh-3.5rem)] min-h-[560px] flex-col gap-6 px-9 pt-9">
+    <main className="flex min-h-[560px] flex-1 flex-col gap-6 px-9 pt-9">
       <ProjectHeader project={project} />
       {versionsQuery.data ? (
         <div className="flex min-h-0 flex-1 items-stretch gap-4">

@@ -11,6 +11,9 @@ BUILD_DIR=bin
 VERSION=$(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
 COMMIT=$(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 LDFLAGS=-ldflags "-s -w -X main.Version=$(VERSION) -X main.Commit=$(COMMIT)"
+# The CLI's version lives in the package that prints it, not in its main.
+CLI_PKG=github.com/nebari-dev/nebi/internal/client/cli
+CLI_LDFLAGS=-ldflags "-s -w -X $(CLI_PKG).Version=$(VERSION) -X $(CLI_PKG).Commit=$(COMMIT)"
 BUILDFLAGS=-trimpath
 # Runs the pinned oapi-codegen whatever is on PATH: the version is written
 # into the generated files, so another version would make them stale.
@@ -50,7 +53,7 @@ build-frontend: ## Build frontend and copy to internal/frontend/dist
 build-cli: ## Build CLI client binary
 	@echo "Building $(CLI_BINARY)..."
 	@mkdir -p $(BUILD_DIR)
-	@go build $(BUILDFLAGS) $(LDFLAGS) -o $(BUILD_DIR)/$(CLI_BINARY) ./cmd/nebi-cli
+	@go build $(BUILDFLAGS) $(CLI_LDFLAGS) -o $(BUILD_DIR)/$(CLI_BINARY) ./cmd/nebi-cli
 	@echo "Build complete: $(BUILD_DIR)/$(CLI_BINARY)"
 
 build-server: swagger ## Build team server binary (it serves no UI)
@@ -166,23 +169,23 @@ build-platforms: build-frontend swagger ## Build CLI/server/web binaries for all
 	@echo "Building for all platforms..."
 	@mkdir -p $(BUILD_DIR)
 	@echo "Building linux/amd64..."
-	@GOOS=linux GOARCH=amd64 go build $(BUILDFLAGS) $(LDFLAGS) -o $(BUILD_DIR)/$(CLI_BINARY)-linux-amd64 ./cmd/nebi-cli
+	@GOOS=linux GOARCH=amd64 go build $(BUILDFLAGS) $(CLI_LDFLAGS) -o $(BUILD_DIR)/$(CLI_BINARY)-linux-amd64 ./cmd/nebi-cli
 	@GOOS=linux GOARCH=amd64 go build $(BUILDFLAGS) $(LDFLAGS) -o $(BUILD_DIR)/$(SERVER_BINARY)-linux-amd64 ./cmd/nebi-server
 	@GOOS=linux GOARCH=amd64 go build $(BUILDFLAGS) $(LDFLAGS) -o $(BUILD_DIR)/$(WEB_BINARY)-linux-amd64 ./cmd/nebi-web
 	@echo "Building linux/arm64..."
-	@GOOS=linux GOARCH=arm64 go build $(BUILDFLAGS) $(LDFLAGS) -o $(BUILD_DIR)/$(CLI_BINARY)-linux-arm64 ./cmd/nebi-cli
+	@GOOS=linux GOARCH=arm64 go build $(BUILDFLAGS) $(CLI_LDFLAGS) -o $(BUILD_DIR)/$(CLI_BINARY)-linux-arm64 ./cmd/nebi-cli
 	@GOOS=linux GOARCH=arm64 go build $(BUILDFLAGS) $(LDFLAGS) -o $(BUILD_DIR)/$(SERVER_BINARY)-linux-arm64 ./cmd/nebi-server
 	@GOOS=linux GOARCH=arm64 go build $(BUILDFLAGS) $(LDFLAGS) -o $(BUILD_DIR)/$(WEB_BINARY)-linux-arm64 ./cmd/nebi-web
 	@echo "Building darwin/amd64..."
-	@GOOS=darwin GOARCH=amd64 go build $(BUILDFLAGS) $(LDFLAGS) -o $(BUILD_DIR)/$(CLI_BINARY)-darwin-amd64 ./cmd/nebi-cli
+	@GOOS=darwin GOARCH=amd64 go build $(BUILDFLAGS) $(CLI_LDFLAGS) -o $(BUILD_DIR)/$(CLI_BINARY)-darwin-amd64 ./cmd/nebi-cli
 	@GOOS=darwin GOARCH=amd64 go build $(BUILDFLAGS) $(LDFLAGS) -o $(BUILD_DIR)/$(SERVER_BINARY)-darwin-amd64 ./cmd/nebi-server
 	@GOOS=darwin GOARCH=amd64 go build $(BUILDFLAGS) $(LDFLAGS) -o $(BUILD_DIR)/$(WEB_BINARY)-darwin-amd64 ./cmd/nebi-web
 	@echo "Building darwin/arm64..."
-	@GOOS=darwin GOARCH=arm64 go build $(BUILDFLAGS) $(LDFLAGS) -o $(BUILD_DIR)/$(CLI_BINARY)-darwin-arm64 ./cmd/nebi-cli
+	@GOOS=darwin GOARCH=arm64 go build $(BUILDFLAGS) $(CLI_LDFLAGS) -o $(BUILD_DIR)/$(CLI_BINARY)-darwin-arm64 ./cmd/nebi-cli
 	@GOOS=darwin GOARCH=arm64 go build $(BUILDFLAGS) $(LDFLAGS) -o $(BUILD_DIR)/$(SERVER_BINARY)-darwin-arm64 ./cmd/nebi-server
 	@GOOS=darwin GOARCH=arm64 go build $(BUILDFLAGS) $(LDFLAGS) -o $(BUILD_DIR)/$(WEB_BINARY)-darwin-arm64 ./cmd/nebi-web
 	@echo "Building windows/amd64..."
-	@GOOS=windows GOARCH=amd64 go build $(BUILDFLAGS) $(LDFLAGS) -o $(BUILD_DIR)/$(CLI_BINARY)-windows-amd64.exe ./cmd/nebi-cli
+	@GOOS=windows GOARCH=amd64 go build $(BUILDFLAGS) $(CLI_LDFLAGS) -o $(BUILD_DIR)/$(CLI_BINARY)-windows-amd64.exe ./cmd/nebi-cli
 	@GOOS=windows GOARCH=amd64 go build $(BUILDFLAGS) $(LDFLAGS) -o $(BUILD_DIR)/$(SERVER_BINARY)-windows-amd64.exe ./cmd/nebi-server
 	@GOOS=windows GOARCH=amd64 go build $(BUILDFLAGS) $(LDFLAGS) -o $(BUILD_DIR)/$(WEB_BINARY)-windows-amd64.exe ./cmd/nebi-web
 	@echo "All platform builds complete"

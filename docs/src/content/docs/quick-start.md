@@ -2,38 +2,23 @@
 title: "Quick Start"
 ---
 
-Nebi lets you version your software environments the same way git versions your code, and Nebi server lets you share and manage these versioned environments in your team. In this guide, you will create a project, push two versions, compare what changed, and roll back to a working state.
+Nebi lets you version your software environments the same way git versions your code, and Nebi server lets you share and manage these versioned environments in your team. In this guide, you will create a project, record two versions, compare what changed, and share them through a server.
 
 ## Prerequisites
 
 - [Nebi CLI installed](/installation/)
 - [Pixi](https://pixi.sh) installed
-- A running Nebi server (see [Server Setup](/server-setup/))
+- A running Nebi server (see [Server Setup](/server-setup/)) for the last steps
 
 ## Create a Project
 
-Before you can version or share an environment, Nebi needs to track it. `nebi init` creates a project in the current directory.
+`nebi project create` writes a `pixi.toml`, solves it with Pixi and records the result as the project's first version, here tagged `v1.0`:
 
 ```bash
-mkdir my-project && cd my-project
-nebi init
+nebi project create my-project --platform linux-64 --channel conda-forge --package python --package numpy --tag v1.0
 ```
 
-```bash title="Output"
-No pixi.toml found; running pixi init...
-✔ Created /home/user/my-project/pixi.toml
-Project 'my-project' initialized (/home/user/my-project)
-```
-
-## Add Packages
-
-Add dependencies to your project. This records them in `pixi.toml` so they become part of the environment you version and share.
-
-```bash
-pixi add python numpy scikit-learn
-```
-
-Your project now has two files:
+The project directory is `~/nebi-projects/my-project`. It holds two files:
 
 ```text
 my-project/
@@ -41,72 +26,50 @@ my-project/
 └── pixi.lock   # exact version pins for reproducibility
 ```
 
-## Push to the Server
+## Make Changes and Record a Version
 
-Just like `git push` saves your code to a remote, `nebi push` saves your environment spec to a Nebi server.
-
-You need a running server to push to. See [Server Setup](/server-setup/) if you haven't set one up yet, then log in:
+To see how versioning helps, you need at least two versions to compare. Add a package with Pixi in the project directory, and record the result:
 
 ```bash
-nebi login http://localhost:8460
-```
-
-Then push the project with a version tag:
-
-```bash
-nebi push my-project:v1.0
-```
-
-```bash title="Output"
-Pushed my-project (version 1, tags: sha-a1b2c3d4, latest, v1.0)
-```
-
-## Make Changes and Push Again
-
-To see how versioning helps, you need at least two versions to compare. Add a package and push again:
-
-```bash
+cd ~/nebi-projects/my-project
 pixi add pandas
-nebi push my-project:v2.0
+nebi project version create -m "Add pandas" --tag v2.0
 ```
+
+`nebi project version list` lists both versions, newest first.
 
 ## Compare Versions
 
-Before pulling a version, you can preview what would change. `nebi diff` compares any two versions on the server, or a server version against your local project.
+Print the `pixi.toml` of each version and compare them:
 
 ```bash
-nebi diff my-project:v1.0 my-project:v2.0
+diff <(nebi project version show v1.0 --manifest) <(nebi project version show v2.0 --manifest)
 ```
 
-```bash title="Output"
---- my-project:v1.0
-+++ my-project:v2.0
-@@ pixi.toml @@
- [dependencies]
-+pandas = ">=2.2"
-```
+## Push to the Server
 
-## Pull a Version
-
-Once a version is on the server, anyone on your team can pull it to their own machine. To try this locally, pull into a fresh directory:
+Just like `git push` sends your commits to a git server, `nebi push` sends your versions to a Nebi server. Connect to the server once, then push:
 
 ```bash
-mkdir teammate && cd teammate
-nebi pull my-project:v2.0
+nebi server connect http://localhost:8460
+nebi push my-project
 ```
 
-```bash title="Output"
-Pulled my-project:v2.0
-```
+The first push creates the project on the server. Its versions and tags are there now.
 
-This writes `pixi.toml` and `pixi.lock` into the current directory. To install the packages, run:
+## Import It on Another Machine
+
+Anyone on your team who can view the project imports it as a project of their own, and installs it:
 
 ```bash
-pixi install
+nebi server project list
+nebi import --from-server my-project --install
 ```
+
+Later, `nebi pull` fetches the versions pushed since, and `nebi project install` installs one.
 
 ## Next Steps
 
-- [Local CLI Workflows](/cli-local/): activate projects by name, run tasks from anywhere
-- [Version Rollback](/examples/version-rollback/): diff, debug, and roll back to a known good version
+- [Local CLI Workflows](/cli-local/): versions, registries, and projects without a server
+- [Version Rollback](/examples/version-rollback/): find the version that broke a task and make an older one the latest again
 - [Registry Setup](/registry-setup/): configure GHCR, Quay.io, or Docker Hub for publishing

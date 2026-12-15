@@ -2,65 +2,95 @@
 title: "CLI Reference"
 ---
 
-Nebi's CLI is `nebi`. It is organized into command groups: **Project**, **Sync**, and **Connection**.
+Nebi's CLI is `nebi`. Every command prints its full description, flags and examples with `--help`, for example `nebi project create --help`.
 
-## Specs vs. Bundles
+The CLI, `nebi-web` and the desktop app share one data directory, and with it one list of projects, registries and server connection. While the app runs, a `nebi` command sends its work to the app; when it does not, the command does the work itself.
 
-Two terms appear throughout these commands:
+Wherever a command takes a version, it accepts `latest`, a tag, a full version ID or a unique prefix of one. Commands that take an optional `[project]` use the project whose directory holds the current directory when it is left out.
 
-- **Project spec**: `pixi.toml` and `pixi.lock`. The minimal environment definition. Stored on the Nebi server.
-- **Project bundle**: `pixi.toml` + `pixi.lock` + any project files (READMEs, source code, data), packaged for an OCI registry.
-
-## Project Commands
+## Projects
 
 | Command | Description |
 |---------|-------------|
-| `nebi init` | Track current directory as a project (runs `pixi init` if needed) |
-| `nebi status` | Show project sync status |
-| `nebi project list` | List tracked projects |
-| `nebi project install <name>` | Install a server project's environment from its lockfile (local mode) |
-| `nebi project uninstall <name>` | Remove a server project's installed environment (local mode) |
-| `nebi project remove <name>` | Remove a project from tracking |
-| `nebi project prune` | Remove projects whose paths no longer exist |
-| `nebi shell [name] [pixi-args...]` | Activate a pixi shell |
-| `nebi run [name] [pixi-args...]` | Run a command or task via pixi |
+| `nebi project create <name>` | Create a project from `--platform`, `--channel` and `--package`, or from an existing file with `--from-file <pixi.toml>`. `--path` sets the directory |
+| `nebi project list` | List projects |
+| `nebi project show <name>` | Show a project, including its directory |
+| `nebi project rename <name> <new-name>` | Rename a project |
+| `nebi project delete <name>` | Delete a project; `--delete-files` also removes its directory |
+| `nebi project install <project>` | Install a version of a project (`--version`) into its directory |
+| `nebi project uninstall <project>` | Remove a project's environment |
+| `nebi project tags [project]` | List a project's tags and the version each is on |
+| `nebi project publications [project]` | List where a project's versions are published |
 
-## Sync Commands
-
-| Command | Description |
-|---------|-------------|
-| `nebi push [<name>][:<tag>]` | Push project specs to a server (tag optional, auto-tags with content hash + latest) |
-| `nebi pull [<name>[:<tag>]]` | Pull project specs from a server |
-| `nebi diff [<ref-a>] [<ref-b>]` | Compare project specs |
-| `nebi publish [name]` | Publish a project bundle to an OCI registry (uses content hash tag by default) |
-| `nebi import <oci-reference>` | Import a project bundle from an OCI registry, restoring pixi files and asset layers |
-
-## Connection Commands
+## Versions
 
 | Command | Description |
 |---------|-------------|
-| `nebi login <server-url>` | Authenticate with a server |
-| `nebi registry list` | List available OCI registries |
+| `nebi project version list [project]` | List the versions of a project, newest first |
+| `nebi project version show <version> [project]` | Show a version, or its `--spec`, `--packages`, `--manifest` or `--lock` |
+| `nebi project version create [project]` | Record the project directory as a new version, or with `--from <version>` make a new version from an older one |
+| `nebi project version tag <version> [project]` | Add tags to a version (`--add`) or remove them (`--remove`) |
+| `nebi project version delete <version> [project]` | Delete the latest version |
+| `nebi project version download <version> [project]` | Write a zip of a version's `pixi.toml` and `pixi.lock` |
+
+## Registries
+
+| Command | Description |
+|---------|-------------|
 | `nebi registry add` | Add an OCI registry |
-| `nebi registry remove <name>` | Remove an OCI registry |
+| `nebi registry list` | List registries |
+| `nebi registry update <name>` | Change a registry's name, namespace, username or password |
+| `nebi registry remove <name>` | Remove a registry |
+| `nebi registry check <name>` | Check that a registry answers and accepts the stored credentials |
+| `nebi registry browse <name> [repository]` | List a registry's repositories, or a repository's tags |
+| `nebi publish [project]` | Publish a version to one or more registries |
+| `nebi unpublish [project]` | Delete a published version from a registry |
+| `nebi import <reference> --name <name>` | Import a bundle from a registry as a new project |
 
-## Flags
+## Server
 
-**`publish`**
+| Command | Description |
+|---------|-------------|
+| `nebi server connect <url>` | Connect this machine to a Nebi server (`--token-stdin` for automation) |
+| `nebi server status` | Show the server connection |
+| `nebi server disconnect` | Disconnect from the server |
+| `nebi server project list` | List the projects on the connected server |
+| `nebi server project show <project>` | Show a project on the connected server |
+| `nebi server link list <project>` | List a local project's links to server projects |
+| `nebi server link remove <project>` | Remove a local project's link to a server project |
+| `nebi import --from-server <project>` | Import a server project as a new local project |
+| `nebi status [project]` | Show where a project is relative to the server |
+| `nebi push [project]` | Push a project's versions to the server |
+| `nebi pull [project]` | Pull the server's versions of a project |
+| `nebi rebase [project]` | Record the versions that are not on the server again on top of the server's |
 
-- `--local`: Publish directly to registry without a server
-- `--tag <tag>`: Set the OCI tag (default: content hash with `--local`, auto-incrementing `v1`, `v2`, ... otherwise)
-- `--repo <name>`: Set the OCI repository name (defaults to the project name)
-- `--registry <name>`: Registry name or ID to publish to (defaults to the configured default registry)
-- `--concurrency N`: Number of files uploaded at the same time (only with `--local`, default 8)
+## Jobs
 
-**`import`**
+Creating, installing, publishing and importing run as background jobs. A command waits for its job and prints its output.
 
-- `-o, --output <dir>`: Output directory (defaults to current directory)
-- `--concurrency N`: Number of files downloaded at the same time (default 8)
-- `--force`: Overwrite an existing `pixi.toml` without asking. Only applies when the bundle contains just pixi files; bundles with other files always refuse to overwrite.
+| Command | Description |
+|---------|-------------|
+| `nebi job list` | List the jobs the running app keeps |
+| `nebi job show <id>` | Show a job |
+| `nebi job logs <id>` | Print a job's output; `--follow` follows it |
+| `nebi job cancel <id>` | Cancel a job |
 
-**`project list`, `project remove`**
+## Other
 
-- `-r, --remote`: Use projects from the Nebi server instead of local projects
-- `--installed` (`project list` only): Only list server projects with an installed environment; implies `--remote`
+| Command | Description |
+|---------|-------------|
+| `nebi version`, `nebi --version` | Print the version and the commit |
+| `nebi completion <shell>` | Print a completion script for command and flag names, for bash, zsh, fish or powershell |
+
+## Environment variables
+
+| Variable | Description |
+|----------|-------------|
+| `NEBI_DATA_DIR` | The data directory (default: the OS application data directory) |
+| `NEBI_PROJECTS_DIR` | Where new projects go when no path is given (default: `~/nebi-projects`) |
+| `NEBI_PIXI_PATH` | The pixi binary to use |
+| `NEBI_SECRETS_KEY` | Keep registry passwords and server tokens in a file in the data directory, encrypted with this key of at least 32 characters, instead of the OS keyring |
+
+## Exit codes
+
+A command exits with 0 when it succeeds and 1 when it fails. It exits with 130 when Ctrl-C detaches it from a job that keeps running in the app, or cancels the sign-in of `nebi server connect`.

@@ -74,6 +74,25 @@ The same packages are distributed on conda-forge. The `nebi` package installs th
 conda install conda-forge::nebi
 ```
 
+## Check the installation
+
+```bash
+nebi version
+```
+
+## Shell completion
+
+`nebi completion <shell>` prints a script that completes command and flag names, for bash, zsh, fish or powershell. `nebi completion <shell> --help` says how to load it, for example:
+
+```bash
+# bash, for the current shell
+source <(nebi completion bash)
+```
+
+## Coming from an older nebi
+
+The `nebi` command was rewritten: it now works on the same projects as the desktop app and `nebi-web`, and several commands changed (see the [CLI reference](/cli-reference/)). It does not read the projects, server credentials or settings of the older CLI: create or import your projects again, and connect to your server with `nebi server connect`. The older CLI's `nebi.db` in the data directory is left in place and no longer used. `NEBI_AUTH_TOKEN` and `NEBI_REMOTE_URL` are not read: in automation, use `nebi server connect <url> --token-stdin`.
+
 ## Install from source
 
 For certain cases like development or testing, you can install Nebi from source.

@@ -21,10 +21,10 @@ Click **Browse** on a registry to see every public repository under that namespa
 
 ![Repository list with inline tag dropdown and nebi import copy button](/img/community-pull-tags.png)
 
-Pick a tag, click **nebi import** next to the repository you want, and paste the command into your terminal:
+Pick a tag, click **nebi import** next to the repository you want, paste the command into your terminal, and name the new project with `--name`:
 
 ```bash
-nebi import quay.io/nebari_environments/data-science-demo:0.1.0
+nebi import quay.io/nebari_environments/data-science-demo:0.1.0 --name data-science-demo
 ```
 
 ## Groups (Admin)

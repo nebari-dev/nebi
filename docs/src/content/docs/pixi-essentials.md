@@ -83,9 +83,9 @@ pixi run python my_script.py
 Here's how Pixi commands fit into a typical Nebi workflow:
 
 ```bash
-# 1. Create and track a new project
-mkdir my-project && cd my-project
-nebi init
+# 1. Create a new project, in ~/nebi-projects/my-project
+nebi project create my-project --platform linux-64 --channel conda-forge --package python
+cd ~/nebi-projects/my-project
 
 # 2. Activate the environment
 pixi shell
@@ -93,7 +93,10 @@ pixi shell
 # 3. Add dependencies
 pixi add numpy pandas matplotlib
 
-# 4. Push the project to your team
+# 4. Record the change as a new version
+nebi project version create -m "Add numpy, pandas and matplotlib"
+
+# 5. Push the project to your team's server
 nebi push my-project
 ```
 

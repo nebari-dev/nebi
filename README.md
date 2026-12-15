@@ -88,56 +88,45 @@ This serves the local web UI and API on `127.0.0.1:8460` and prints a one-time s
 
 Until `nebi-web` has its own Pixi package, install it with the shell script below or build it from source.
 
-To push and pull environments, the CLI needs a Nebi server (`nebi-server`, see [Server Setup](https://nebi.nebari.dev/docs/server-setup)). `nebi-web` is not one: it serves only the local client API. In a new terminal, log in to your server:
+The `nebi` CLI works on the same projects as the web and desktop app. To push and pull environments, it needs a Nebi server (`nebi-server`, see [Server Setup](https://nebi.nebari.dev/docs/server-setup)). `nebi-web` is not one: it serves only the local client API. In a new terminal, connect to your server:
 
 ```bash
-nebi login https://nebi.example.com
+nebi server connect https://nebi.example.com
 ```
 
-#### Track and push your environment
+#### Create and push your environment
 
-Initialize nebi in your project:
+Create a project from your `pixi.toml`, with its first version tagged `v1.0`:
 
 ```bash
-cd my-project
-nebi init
+nebi project create myproject --from-file ./my-project/pixi.toml --tag v1.0
 ```
 
-Push your environment to the server:
+Push its versions to the server:
 
 ```bash
 nebi push myproject
 ```
 
-Or tag a specific version:
+After a change made with `pixi` in the project directory, record it as a new version and push again:
 
 ```bash
-nebi push myproject:v1.0
+nebi project version create myproject --tag v1.1
+nebi push myproject
 ```
 
-Once pushed, your project appears on the server dashboard:
+#### Import on another machine
 
-![Project](assets/projects.png)
-
-#### Pull on another machine
-
-Pull an environment on another machine:
+Import the project from the server on another machine, and install it:
 
 ```bash
-nebi pull myproject:v1.0
+nebi import --from-server myproject --install
 ```
 
-Verify what version you're running with `nebi status`:
+See where it is relative to the server with `nebi status`:
 
 ```bash
-nebi status
-```
-
-```text
-Project: myproject
-Path:      /Users/you/my-project
-Server:    http://localhost:8460
-Origin:    myproject:v1.0 (pull)
+nebi status myproject
 ```
 
 ## Documentation

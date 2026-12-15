@@ -411,6 +411,17 @@ jobs:
           version: ${{ steps.tool_versions.outputs.GORELEASER_VERSION }}
           args: build --snapshot --clean
 
+      # The release's ldflags must reach the package that prints the CLI's
+      # version: a nebi that says "dev" was built without them.
+      - name: Check the CLI prints the build's version
+        run: |
+          out="$(dist/nebi-cli_linux_amd64_v1/nebi version)"
+          echo "$out"
+          case "$out" in
+            "nebi version dev"*) echo "nebi version prints dev: the ldflags in .goreleaser.yaml do not set the CLI's version" >&2; exit 1 ;;
+          esac
+          echo "$out" | grep -qF "(commit $(git rev-parse HEAD))" || { echo "nebi version does not print the commit $(git rev-parse HEAD)" >&2; exit 1; }
+
       # Binary-mode scan of a compiled artifact: checks the symbols actually
       # linked into the binary (including the exact stdlib the toolchain
       # shipped) against the vulndb. The release binaries are stripped

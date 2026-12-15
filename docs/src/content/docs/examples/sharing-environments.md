@@ -6,7 +6,7 @@ sidebar:
 
 Your coworker is starting a new project but needs the same environment you've been using. They're on a different machine, maybe even a different OS. How do you share your exact setup with them?
 
-This example walks through the full publish-and-consume workflow: **Alice** creates and publishes an environment, and **Bob** downloads and runs it with no manual setup needed.
+This example walks through the full publish-and-consume workflow: **Alice** creates and publishes an environment, and **Bob** imports and runs it with no manual setup needed. The environment travels through an OCI registry; the code travels the way code usually does, in a git repository.
 
 Here's a visual overview of the workflow:
 
@@ -38,7 +38,6 @@ Clone the example to follow along with this tutorial:
 ```bash
 git clone https://github.com/nebari-dev/nebi.git
 cd nebi/docs/examples/data-science-demo
-nebi init
 ```
 
 :::
@@ -116,13 +115,18 @@ train = "python train.py"
 app = "streamlit run app.py"
 ```
 
-Alice installs the environment to generate the lock file:
+Alice makes a Nebi project of her `pixi.toml`. The file is copied into a new project directory, `~/nebi-projects/data-science-demo`, solved and installed, and recorded as the project's first version, tagged `v1.0`:
 
 ```bash
-pixi install
+nebi project create data-science-demo --from-file ./pixi.toml --tag v1.0 --install
 ```
 
-This creates `pixi.lock`, which pins the exact package versions for reproducibility.
+The project directory now holds `pixi.toml` and `pixi.lock`, which pins the exact package versions for reproducibility. Pixi runs tasks in the project directory, so Alice copies her code there and works in it:
+
+```bash
+cp train.py app.py README.md ~/nebi-projects/data-science-demo/
+cd ~/nebi-projects/data-science-demo
+```
 
 She can then verify the tasks work locally by running the training task:
 
@@ -146,24 +150,12 @@ pixi run app
 
 ![Streamlit prediction app](/img/example-streamlit-app.png)
 
-Alice's project now looks like this:
-
-```text
-.
-├── README.md
-├── app.py
-├── pixi.lock
-├── pixi.toml
-└── train.py
-```
-
 ### Step 3: Publish to an OCI registry
 
-Before publishing, configure a default registry (see [Registry Setup](/registry-setup/) for details):
+Before publishing, add a registry (see [Registry Setup](/registry-setup/) for details):
 
 ```bash
 nebi registry add \
-  --default \
   --name <name> \
   --url <url> \
   --namespace <namespace> \
@@ -177,28 +169,18 @@ nebi registry add \
   --name dockerhub \
   --url docker.io \
   --namespace alice \
-  --username alice \
-  --default
+  --username alice
 ```
 
-```bash title="Output"
-Password:
-Added local registry 'dockerhub' (docker.io)
-```
+When prompted for a password, she pastes her Docker Hub access token.
 
-Then publish. The `--tag` sets the version and `--repo` names the repository:
+Then publish. `--tag` sets the tag in the registry and `--repo` names the repository:
 
 ```bash
-nebi publish data-science-demo --tag v1.0 --repo data-science-demo
+nebi publish data-science-demo --registry dockerhub --tag v1.0 --repo alice/data-science-demo
 ```
 
-Example output with Docker Hub:
-
-```bash title="Output"
-Published docker.io/alice/data-science-demo:v1.0 (digest: sha256:...)
-```
-
-The bundle now lives at `docker.io/alice/data-science-demo:v1.0` and contains every file from Alice's project: `pixi.toml`, `pixi.lock`, `train.py`, `app.py`, `README.md`.
+The bundle now lives at `docker.io/alice/data-science-demo:v1.0` and holds the environment: `pixi.toml` and `pixi.lock`.
 
 ## Bob: Download and Run the Environment
 
@@ -206,34 +188,28 @@ Bob doesn't need to know what packages Alice chose or how the environment was bu
 
 ### Import from the OCI registry
 
-To recreate Alice's environment locally, Bob just needs to import the bundle:
+To recreate Alice's environment locally, Bob imports the bundle as a project of his own and installs it:
 
 ```bash
-nebi import <url>/<namespace>/data-science-demo:v1.0
+nebi import <url>/<namespace>/data-science-demo:v1.0 --name data-science-demo --install
 ```
 
 For example, with Alice's Docker Hub registry, the command would be:
 
 ```bash
-nebi import docker.io/alice/data-science-demo:v1.0
+nebi import docker.io/alice/data-science-demo:v1.0 --name data-science-demo --install
 ```
 
-This restores all of Alice's project files into the current directory at their original relative paths:
-
-```text
-.
-├── README.md
-├── app.py
-├── pixi.lock
-├── pixi.toml
-└── train.py
-```
+This creates the project in `~/nebi-projects/data-science-demo`, with Alice's `pixi.toml` and `pixi.lock`, and installs the environment.
 
 ### Run the task
 
-Now that Bob has the environment, he can run the training task:
+Bob gets the code from the repository into the project directory, and runs the training task there:
 
 ```bash
+git clone https://github.com/nebari-dev/nebi.git
+cp nebi/docs/examples/data-science-demo/{train.py,app.py} ~/nebi-projects/data-science-demo/
+cd ~/nebi-projects/data-science-demo
 pixi run train
 ```
 
@@ -257,10 +233,10 @@ Here's the full flow at a glance:
 
 | Step | Who | Command |
 |------|-----|---------|
-| Create project | Alice | `nebi init` + `pixi add` |
+| Create project | Alice | `nebi project create --from-file` |
 | Add tasks | Alice | Edit `pixi.toml` |
 | Publish to OCI | Alice | `nebi publish` |
 | Import environment | Bob | `nebi import` |
 | Run task | Bob | `pixi run train` |
 
-With Nebi, Bob gets the same packages, the same versions, the same project files, and the same results as Alice without any manual setup.
+With Nebi, Bob gets the same packages, the same versions, and the same results as Alice without any manual setup.

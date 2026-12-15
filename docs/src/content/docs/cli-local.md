@@ -2,188 +2,95 @@
 title: "Local CLI Workflows"
 ---
 
-Nebi manages Pixi workspace specs locally, and syncs them to remote servers. This guide covers local workflows.
+Nebi keeps versions of Pixi workspaces on your machine, and publishes them to OCI registries. This guide covers the workflows that need no server.
 
 > **Note:** Nebi currently only supports `pixi.toml` manifests. Pixi projects using `pyproject.toml` (with `[tool.pixi.*]` tables) are not yet supported.
 
-## Track a New Project
+## Create a Project
 
-Create a new Pixi workspace and start tracking it with Nebi:
-
-```bash
-mkdir my-data-project && cd my-data-project
-nebi init
-```
-
-If no `pixi.toml` exists, Nebi automatically runs `pixi init` for you.
-
-A Nebi project tracks a Pixi workspace. The project name comes from the `[workspace] name` field in `pixi.toml`:
-
-```bash title="Output"
-No pixi.toml found; running pixi init...
-✔ Created /home/user/my-data-project/pixi.toml
-Project 'my-data-project' initialized (/home/user/my-data-project)
-```
-
-## Track an Existing Pixi Project
-
-Already have a Pixi project? Just run `nebi init` in the directory:
+A Nebi project is a directory with a `pixi.toml` and a `pixi.lock`, and the versions Nebi recorded of them. `nebi project create` writes a new `pixi.toml`, solves it with `pixi lock`, and records the result as the project's first version:
 
 ```bash
-cd existing-pixi-project
-nebi init
+nebi project create my-data-project --platform linux-64 --channel conda-forge --package python --package numpy --tag v1
 ```
 
-```bash title="Output"
-Project 'existing-pixi-project' initialized (/home/user/existing-pixi-project)
+The project directory is `~/nebi-projects/<name>` unless `--path` names another, or `NEBI_PROJECTS_DIR` is set. `--install` also installs the environment.
+
+## Start From an Existing pixi.toml
+
+To make a project from a `pixi.toml` you already have, pass it with `--from-file`:
+
+```bash
+nebi project create existing-pixi-project --from-file ./pixi.toml
 ```
 
-:::tip
-If you rename a project in `pixi.toml` (by changing the `[workspace] name` field), Nebi automatically detects the change the next time you list or use projects.
-:::
+The file is copied into the new project directory, where it is solved again. The directory must not already hold a `pixi.toml`.
 
 ## List Your Projects
-
-See all projects tracked by Nebi:
 
 ```bash
 nebi project list
 ```
 
-```bash title="Output"
-NAME             PATH
-my-data-project  /home/user/my-data-project
-ml-pipeline      /home/user/ml-pipeline
-data-science     /home/user/data-science
-```
+The list shows each project's state and directory. `nebi project show <name>` shows the details of one.
 
-## Use (activate) Projects
+## Use a Project's Environment
 
-### Activate by Name
-
-Tracked projects can be activated from any directory by name or by path
+A project is a Pixi workspace, so use Pixi in its directory. `nebi project show` prints where it is:
 
 ```bash
-# Activate a Pixi shell with the project's name
-nebi shell data-science
-
-# Run a (Pixi) task from a project (stays in current directory)
-nebi run data-science jupyter-lab
+nebi project show my-data-project
+cd ~/nebi-projects/my-data-project
+pixi shell
+pixi run python my_script.py
 ```
 
-If multiple projects share the same name, an interactive picker is shown.
+`nebi project install my-data-project` installs the version installed last, or the latest, into that directory.
 
-### Activate by Path
+## Record a New Version
+
+After you change the project with Pixi, record the result as a new version:
 
 ```bash
-# Activate a project by relative path
-nebi shell ./my-project
-
-# Or, by absolute path
-nebi shell /home/user/data-science
+cd ~/nebi-projects/my-data-project
+pixi add pandas
+nebi project version create -m "Add pandas" --tag v2
 ```
 
-### Pass Arguments to Pixi
-
-Anything after the project name is forwarded to Pixi:
+`nebi project version list` lists the versions, newest first, and `nebi project version show <version> --manifest` prints the `pixi.toml` of one. To make an older version the latest again, create a new version from it:
 
 ```bash
-# Activate a specific pixi environment
-nebi shell data-science -e cuda
-
-# Run a task with extra arguments
-nebi run ml-pipeline train -- --epochs 100
+nebi project version create my-data-project --from v1 --install
 ```
 
-## Publish a Project Bundle
+## Publish to an OCI Registry
 
-`nebi publish` packages your project and pushes it to an OCI registry.
-Every bundle includes `pixi.toml` and `pixi.lock`, plus any other
-project files (READMEs, source code, data) as additional layers.
+`nebi publish` publishes a recorded version of a project, its `pixi.toml` and `pixi.lock`, to an OCI registry. Add a registry first (see [Registry Setup](/registry-setup/)), then:
 
 ```bash
-nebi publish --registry my-registry --tag v1
+nebi publish my-data-project --registry my-registry --tag v1
 ```
 
-### Selecting what goes into the bundle
-
-By default, the bundle includes everything in your project except
-`.git/` and `.pixi/`. `pixi.toml` and `pixi.lock` are always included
-no matter what.
-
-To customize what gets bundled, add a `[tool.nebi.bundle]` table to
-`pixi.toml`:
-
-```toml
-[tool.nebi.bundle]
-include = ["src/**", "assets/**", "README.md"]
-exclude = ["*.log", "secrets/**", "notes.md"]
-```
-
-- **`include`**: turn the default into a strict allowlist. Only files
-  matching these patterns are kept.
-- **`exclude`**: drop additional files (for example, `nebi.db*`) from
-  what's been kept so far.
-
-`.gitignore` rules also apply: files git ignores are kept out of
-bundles. Symlinks, device files, and named pipes are skipped silently.
-
-### Parallelism
-
-`--concurrency N` sets how many files upload or download at the same
-time. Default is 8. Raise it (e.g., 16 or 32) when the registry is slow
-to respond. Lower it (e.g., 2 or 4) on slow or rate-limited networks.
+Without `--version`, the latest version is published. Changes on disk that are in no version are not published. `nebi project publications` lists where the versions are published, and `nebi unpublish` deletes a published version from a registry.
 
 ## Import from an OCI Registry
 
-Pull a project bundle from an OCI registry. The core files (`pixi.toml`,
-`pixi.lock`) are always restored; any asset layers in the bundle are
-extracted to the output directory at their original relative paths.
+`nebi import` reads a bundle from an OCI registry and makes it a new project, whose first version is the bundle's `pixi.toml` and `pixi.lock`:
 
 ```bash
-nebi import quay.io/nebari/data-science:v1.0 -o ./my-project
+nebi import quay.io/nebari/data-science:v1.0 --name data-science
 ```
 
-```bash title="Output"
-Tracking project 'data-science' at /home/user/my-project
-Imported quay.io/nebari/data-science:v1.0 -> /home/user/my-project (3 asset file(s))
-```
+`--name` is required. `--path` sets the project directory, which must not already hold a `pixi.toml` or a `pixi.lock`, and `--install` also installs the environment.
 
-Use `--concurrency N` to set how many files download at the same time (default 8).
-
-:::note Imports do not overwrite existing files
-If the bundle includes asset files, `nebi import` refuses to write
-into a non-empty output directory. Use `-o ./some-new-dir` to land
-it in a fresh folder.
-
-Older bundles that contain only `pixi.toml` and `pixi.lock` still
-accept `--force` to overwrite.
-:::
-
-## Remove Tracking
-
-To stop tracking a project (without deleting any files):
+## Delete a Project
 
 ```bash
-# Remove the project in the current directory
-nebi project remove .
+# Forget the project and leave its files in place
+nebi project delete data-science
 
-# Remove by name
-nebi project remove data-science
-
-# Remove by path
-nebi project remove /home/user/data-science
+# Also remove the project directory with everything in it
+nebi project delete data-science --delete-files
 ```
 
-:::note
-This only removes the local tracking entry. Your project files are untouched. To delete a project from the server, use `--remote`:
-```bash
-nebi project remove my-project --remote
-```
-:::
-
-To clean up all projects whose directories no longer exist:
-
-```bash
-nebi project prune
-```
+A project that was pushed to a server is not deleted from the server.

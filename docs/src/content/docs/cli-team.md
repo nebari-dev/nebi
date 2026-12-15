@@ -10,184 +10,89 @@ If you don't have a server for your team or organization yet, see [Server Setup]
 
 ## Connect to a Server
 
-Before syncing projects, connect and authenticate with your Nebi server. You only need to do this once per server.
-
-`nebi login` opens your organization's sign-in page in the browser and waits until you approve the login there:
+Before syncing projects, connect this machine to your Nebi server. You only need to do this once: the CLI, `nebi-web` and the desktop app share the connection.
 
 ```bash
-$ nebi login https://nebi.company.com
-To authenticate, open the following URL in your browser:
-
-  https://auth.company.com/realms/nebi/device?user_code=WDJB-MJHT
-
-And verify the code: WDJB-MJHT
-
-Waiting for authentication...
-Logged in to https://nebi.company.com as alice
+nebi server connect https://nebi.company.com
 ```
 
-The login is refreshed automatically. To use an access token you obtained from the identity provider yourself (for example in automation), pass it with `--token`; such a token is used as is and is not refreshed.
+For a server that needs a sign-in, the command prints a page and a code, opens the page in a browser when it can, and waits until you approve the sign-in there. The connection is refreshed automatically.
 
-## Server Push and Pull
-
-**Push** uploads your local `pixi.toml` and `pixi.lock` to the Nebi server. This is how you share project specs with your team, or stage them for publishing to an OCI registry.
-
-Every push automatically creates a **content-addressed tag** (`sha-<hash>`) and updates a **`latest`** tag. If you specify a tag, it's added alongside these auto-tags. If the content hasn't changed since the last push, the version is **deduplicated** (no new version created, tags are updated).
-
-### Push
-
-`push` sends your local `pixi.toml` and `pixi.lock` to the server:
+In automation, pass an access token from the server's identity provider on stdin instead. Such a token is not refreshed:
 
 ```bash
-# Push (auto-tags with content hash + latest)
-$ nebi push my-project
-Pushed my-project (version 1, tags: sha-a1b2c3d4e5f6, latest)
-
-# Push with an explicit user tag
-$ nebi push my-project:v1.0
-Pushed my-project (version 1, tags: sha-a1b2c3d4e5f6, latest, v1.0)
-
-# Push again without changes (deduplicated)
-$ nebi push my-project
-Content unchanged — my-project (version 1, tags: sha-a1b2c3d4e5f6, latest)
-
-# After the first push, you can omit the project name
-$ nebi push :dev
+echo "$ACCESS_TOKEN" | nebi server connect https://nebi.company.com --token-stdin
 ```
 
-### Pull
+`nebi server status` shows the connection, and `nebi server disconnect` removes it.
 
-`pull` downloads `pixi.toml` and `pixi.lock` from the server into a local directory:
+## Push and Pull
+
+A project's versions are one chain: each new version is recorded on the latest. **Push** sends the versions the server does not have, and the tags changed here. **Pull** fetches the server's versions this machine does not have. Neither changes a file in the project directory.
 
 ```bash
-# Pull into the current directory
-$ nebi pull my-project:v1.0
-Pulled my-project:v1.0
+# Push a project; the first push creates the server project and links it
+nebi push my-project
 
-# Pull into a specific directory
-$ nebi pull my-project:v1.0 -o ./reproduced-env
+# Pull the server's new versions, then install the latest
+nebi pull my-project
+nebi project install my-project --version latest
 ```
 
-After pulling, the project is automatically tracked by Nebi. Future pulls can omit the project name:
+Run in a project's directory, both can leave out the project name.
+
+When the server has versions this machine does not, a push is refused and the command prints them. `nebi rebase` records the unpushed versions again on top of the server's, after which they can be pushed; `nebi pull --discard-unpushed` drops them and takes the server's.
+
+## Server Projects
 
 ```bash
-# Re-pull the same project with just:
-$ nebi pull
+# List the projects you can view on the server
+nebi server project list
+
+# Show one
+nebi server project show my-data-project
+
+# Import one as a new local project, linked to it
+nebi import --from-server my-data-project
 ```
 
-## Browse Remote Projects
+`nebi project tags` lists a project's tags, and `nebi project version list` its versions, with where each one is relative to the server.
+
+No command deletes a project on the server. `nebi project delete` deletes the local project only.
+
+## Status
+
+See where a project is relative to the server: the versions that are not on the server, the server's versions that are not here, and the tags that are not in sync:
 
 ```bash
-$ nebi project list --remote
-NAME             STATUS  OWNER  UPDATED
-my-data-project  ready   alice  2024-01-15 14:22
-ml-pipeline      ready   alice  2024-01-14 10:30
-shared-env       ready   bob    2024-01-13 09:15
+nebi status my-data-project
 ```
 
-View available tags for a project:
+## Compare Versions
+
+The CLI has no compare command yet. To see what changed between two versions, compare their `pixi.toml`:
 
 ```bash
-$ nebi project tags my-data-project
-TAG               VERSION  CREATED           UPDATED
-prod              2        2024-01-15 14:22
-latest            2        2024-01-15 10:30  2024-01-15 14:22
-dev               1        2024-01-15 10:30
-sha-b2c3d4e5f6a7  2        2024-01-15 14:22
-sha-a1b2c3d4e5f6  1        2024-01-15 10:30
+diff <(nebi project version show v1.0 my-project --manifest) <(nebi project version show v2.0 my-project --manifest)
 ```
 
-## Remove a Remote Project
+`--lock` prints the `pixi.lock` of a version, and `--spec` its platforms, channels and packages.
 
-By default, `nebi project remove` only removes the local tracking entry (your project files are untouched). To delete a project from the server, use the `--remote` flag:
+## Publish to an OCI Registry
+
+Publishing is done from this machine, with the registry credentials stored here: the server publishes nothing. See [Registry Setup](/registry-setup/) to add a registry:
 
 ```bash
-nebi project remove my-project --remote
+nebi registry add --name ghcr --url ghcr.io/myorg --username me
 ```
 
-## Diff and Status
+The password is asked for on a terminal, or read from stdin with `--password-stdin`.
 
-### Check for Changes
-
-See if your local project has diverged from the server:
+Then publish a recorded version. Without `--version`, the latest is published:
 
 ```bash
-$ nebi status
-Project: my-data-project
-Path:      /home/user/my-data-project
-Server:    https://nebi.company.com
-
-pixi.toml modified locally
-
-Origin:
-  my-data-project:prod (push)
+nebi publish my-project --registry ghcr
+nebi publish my-project --registry ghcr --repo myorg/myenv --tag v1.0.0
 ```
 
-### Compare Changes
-
-```bash
-# Compare local project against its server origin
-$ nebi diff
-
-# Compare two server versions
-$ nebi diff my-project:v1.0 my-project:v2.0
-
-# Compare two local directories
-$ nebi diff ./project-a ./project-b
-
-# Compare a local directory against a server version
-$ nebi diff ./my-project my-project:v1.0
-
-# Include lock file changes
-$ nebi diff --lock
-```
-
-### Registry Setup
-
-Before publishing, you need to configure an OCI registry with credentials. See [Registry Setup](/registry-setup/) for step-by-step instructions on setting up GHCR or Quay.io.
-
-Once you have your credentials, add the registry to Nebi:
-
-```bash
-nebi registry add \
-  --name <registry-name> \
-  --url <registry-url> \
-  --namespace <namespace> \
-  --username <username> \
-  --default
-```
-
-When prompted for a password, paste your registry token.
-
-#### Managing registries
-
-```bash
-# List all configured registries
-$ nebi registry list
-
-# Remove a registry
-$ nebi registry remove <name>
-
-# Publish to a specific registry (instead of the default)
-$ nebi publish my-project --registry ghcr --tag v1.0
-```
-
-### Publish to an OCI Registry
-
-**Publish** takes the project files already on the Nebi server and pushes them to an external OCI registry (e.g., Quay.io, GHCR) for distribution. You must **push** before you **publish**, as publish reads from the server, not your local files.
-
-By default, the content hash tag is used as the primary OCI tag, and a `latest` tag is always created. All project tags are propagated to the OCI registry.
-
-```bash
-# Typical workflow: push local changes, then publish to OCI
-$ nebi push my-project
-Pushed my-project (version 2, tags: sha-f8426b81dfed, latest)
-$ nebi publish my-project
-Published my-project-8b3fd00c:sha-f8426b81dfed
-
-# Publish with a custom OCI tag
-$ nebi publish my-project --tag v1.0.0
-
-# Publish to a specific registry and repository
-$ nebi publish my-project --registry ghcr --repo myorg/myenv
-```
+The default reference is `<namespace>/<project name>:<short version ID>`. A push sends the records of where versions were published to the server, so the team sees them.

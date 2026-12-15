@@ -21,10 +21,6 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/setup"
 )
 
-// TODO: shared version package that set this value via ldflags at build time
-var Version = "dev"
-var Commit = ""
-
 // newPixiRunner builds the PixiRunner. Tests replace it so they need no
 // pixi binary.
 var newPixiRunner = func(ctx context.Context, path string) (local.PixiRunner, error) {

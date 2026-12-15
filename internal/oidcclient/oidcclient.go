@@ -187,7 +187,7 @@ type notifyingSource struct {
 func (s *notifyingSource) Token() (*oauth2.Token, error) {
 	tok, err := s.src.Token()
 	if err != nil {
-		return nil, fmt.Errorf("refreshing login (run 'nebi login' again if this persists): %w", err)
+		return nil, fmt.Errorf("refreshing the sign-in (run 'nebi server connect' again if this persists): %w", err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

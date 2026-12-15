@@ -24,10 +24,11 @@ builds:
     ignore:
       - goos: windows
         goarch: arm64
+    # The CLI's version lives in the package that prints it, not in its main.
     ldflags:
       - -s -w
-      - -X main.Version={{.Version}}
-      - -X main.Commit={{.Commit}}
+      - -X github.com/nebari-dev/nebi/internal/client/cli.Version={{.Version}}
+      - -X github.com/nebari-dev/nebi/internal/client/cli.Commit={{.Commit}}
   - id: nebi-server
     main: ./cmd/nebi-server
     binary: nebi-server

@@ -13,13 +13,14 @@ const (
 	CodeNoPlatform = "no_platform"
 	// CodeInvalidManifest: the pixi.toml of a new project or version does
 	// not parse or validate, or the request sets both spec and manifest (or,
-	// for a project, neither).
+	// for a project, neither, or either with adopt).
 	CodeInvalidManifest = "invalid_manifest"
 	// CodeInvalidTag: a tag fails the tag rule or is reserved.
 	CodeInvalidTag = "invalid_tag"
 	// CodeInvalidPath: the path of a new project cannot be a project
 	// directory: it is not absolute, it is a file, or the directory or its
-	// pixi.toml cannot be created there. The message says which.
+	// pixi.toml cannot be created there; with adopt, it is missing, is not
+	// a directory or has no pixi.toml. The message says which.
 	CodeInvalidPath = "invalid_path"
 	// CodeNameTaken: another project has the name, ignoring case.
 	CodeNameTaken = "name_taken"
@@ -80,11 +81,13 @@ type CreateProjectRequest struct {
 	Name string `json:"name" example:"data-science"`
 	// Path is the project directory. It must be absolute: a relative path,
 	// or one that starts with ~, is refused with invalid_path. Empty means
-	// the default path, which GET /projects/default-path returns. It may be
-	// an existing directory with no pixi.toml; a delete with delete_files
-	// then removes that directory with everything in it. A filesystem root,
-	// or a directory that is or contains the home directory, the projects
-	// directory or the nebi data directory, is refused with protected_path.
+	// the default path, which GET /projects/default-path returns; with
+	// adopt it is required. It may be an existing directory with no
+	// pixi.toml, or with adopt one that is a pixi project; a delete with
+	// delete_files then removes that directory with everything in it. A
+	// filesystem root, or a directory that is or contains the home
+	// directory, the projects directory or the nebi data directory, is
+	// refused with protected_path.
 	Path string       `json:"path,omitempty" example:"/home/me/nebi-projects/data-science"`
 	Spec *ProjectSpec `json:"spec,omitempty"`
 	// Manifest is a raw pixi.toml.
@@ -100,6 +103,23 @@ type CreateProjectRequest struct {
 	// Install also installs the environment once the first version is
 	// recorded.
 	Install bool `json:"install,omitempty"`
+	// Adopt makes a project of path, a directory that already is a pixi
+	// project: its pixi.toml and pixi.lock are recorded as they are, in
+	// place, as the first version (origin resolved), after a check that
+	// pixi.lock matches pixi.toml. Neither file is changed and nothing is
+	// solved; the create job only reports the version, and installs it
+	// with install. path is required, and spec and manifest must not be
+	// set (invalid_manifest). Refused before anything is recorded:
+	// invalid_path when path is missing, is not a directory or has no
+	// pixi.toml; invalid_manifest when pixi.toml does not parse;
+	// lock_stale when there is no pixi.lock or it does not match
+	// pixi.toml; lock_check_failed when the check fails otherwise;
+	// working_copy_changed when the files changed during the check;
+	// path_taken when a project already tracks the directory, a directory
+	// inside it or one that contains it; protected_path. After adopting,
+	// nebi owns the directory: a delete with delete_files removes it with
+	// everything in it.
+	Adopt bool `json:"adopt,omitempty" example:"false"`
 }
 
 // InstallRequest is the body of POST /projects/{id}/install.

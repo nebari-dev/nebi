@@ -11,6 +11,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/artifact"
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/apiconv"
+	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 )
 
@@ -55,7 +56,7 @@ func localSpec(spec *api.ProjectSpec) *artifact.Spec {
 // projectCreate godoc
 //
 //	@Summary		Create a project
-//	@Description	Writes the project directory and pixi.toml, records the project and starts its create job, which solves the lock file and records the first version with description (and installs it with install). Set exactly one of spec and manifest. description is required. path, when given, must be absolute. The project is listed at once, in state creating; when the create job fails it stays, in state lock_failed.
+//	@Description	Writes the project directory and pixi.toml, records the project and starts its create job, which solves the lock file and records the first version with description (and installs it with install). Set exactly one of spec and manifest. description is required. path, when given, must be absolute. The project is listed at once, in state creating; when the create job fails it stays, in state lock_failed. With adopt, path is an existing pixi project: its pixi.toml and pixi.lock are checked and recorded in place as the first version before the answer, nothing is written to the directory, and the create job only reports the version (and installs it with install).
 //	@Tags			projects
 //	@Accept			json
 //	@Produce		json
@@ -65,9 +66,10 @@ func localSpec(spec *api.ProjectSpec) *artifact.Spec {
 //	@Failure		400		{object}	api.ErrorResponse	"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse
 //	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
-//	@Failure		409		{object}	api.ErrorResponse	"name_taken, path_taken, path_not_empty or protected_path"
+//	@Failure		409		{object}	api.ErrorResponse	"name_taken, path_taken, path_not_empty or protected_path; with adopt, lock_stale when there is no pixi.lock or it does not match pixi.toml, or working_copy_changed"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
-//	@Failure		422		{object}	api.ErrorResponse	"invalid_name, no_platform, invalid_manifest or invalid_tag; invalid_path when path is not absolute, is a file, or the directory or its pixi.toml cannot be created there; or invalid_request with details field description when the description is empty or blank"
+//	@Failure		422		{object}	api.ErrorResponse	"invalid_name, no_platform, invalid_manifest or invalid_tag; invalid_path when path is not absolute, is a file, or the directory or its pixi.toml cannot be created there, or with adopt is missing or has no pixi.toml; or invalid_request with details field description when the description is empty or blank"
+//	@Failure		500		{object}	api.ErrorResponse	"lock_check_failed: with adopt, the check of pixi.lock failed for another reason than a stale lock"
 //	@Router			/projects [post]
 func (s *server) projectCreate(w http.ResponseWriter, r *http.Request) error {
 	var req api.CreateProjectRequest
@@ -80,7 +82,22 @@ func (s *server) projectCreate(w http.ResponseWriter, r *http.Request) error {
 	if req.Path != "" && !filepath.IsAbs(req.Path) {
 		return fmt.Errorf("%w: path %q must be absolute", local.ErrInvalidPath, req.Path)
 	}
-	p, j, err := s.opts.Service.CreateProject(r.Context(), apiToLocalCreateProjectRequest(req))
+	var (
+		p   *local.Project
+		j   *jobs.Job
+		err error
+	)
+	if req.Adopt {
+		// The directory's own pixi.toml is the manifest.
+		if req.Spec != nil || req.Manifest != "" {
+			return fmt.Errorf("%w: adopt records the directory's pixi.toml: set neither spec nor manifest", local.ErrInvalidManifest)
+		}
+		p, j, err = s.opts.Service.AdoptProject(r.Context(), local.AdoptProjectRequest{
+			Name: req.Name, Path: req.Path, Description: req.Description, Tags: req.Tags, Install: req.Install,
+		})
+	} else {
+		p, j, err = s.opts.Service.CreateProject(r.Context(), apiToLocalCreateProjectRequest(req))
+	}
 	if err != nil {
 		return err
 	}

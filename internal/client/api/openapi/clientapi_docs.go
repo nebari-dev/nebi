@@ -605,7 +605,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Writes the project directory and pixi.toml, records the project and starts its create job, which solves the lock file and records the first version with description (and installs it with install). Set exactly one of spec and manifest. description is required. path, when given, must be absolute. The project is listed at once, in state creating; when the create job fails it stays, in state lock_failed.",
+                "description": "Writes the project directory and pixi.toml, records the project and starts its create job, which solves the lock file and records the first version with description (and installs it with install). Set exactly one of spec and manifest. description is required. path, when given, must be absolute. The project is listed at once, in state creating; when the create job fails it stays, in state lock_failed. With adopt, path is an existing pixi project: its pixi.toml and pixi.lock are checked and recorded in place as the first version before the answer, nothing is written to the directory, and the create job only reports the version (and installs it with install).",
                 "consumes": [
                     "application/json"
                 ],
@@ -653,7 +653,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "409": {
-                        "description": "name_taken, path_taken, path_not_empty or protected_path",
+                        "description": "name_taken, path_taken, path_not_empty or protected_path; with adopt, lock_stale when there is no pixi.lock or it does not match pixi.toml, or working_copy_changed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -665,7 +665,13 @@ const docTemplateclientapi = `{
                         }
                     },
                     "422": {
-                        "description": "invalid_name, no_platform, invalid_manifest or invalid_tag; invalid_path when path is not absolute, is a file, or the directory or its pixi.toml cannot be created there; or invalid_request with details field description when the description is empty or blank",
+                        "description": "invalid_name, no_platform, invalid_manifest or invalid_tag; invalid_path when path is not absolute, is a file, or the directory or its pixi.toml cannot be created there, or with adopt is missing or has no pixi.toml; or invalid_request with details field description when the description is empty or blank",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "lock_check_failed: with adopt, the check of pixi.lock failed for another reason than a stale lock",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -4995,6 +5001,11 @@ const docTemplateclientapi = `{
         "api.CreateProjectRequest": {
             "type": "object",
             "properties": {
+                "adopt": {
+                    "description": "Adopt makes a project of path, a directory that already is a pixi\nproject: its pixi.toml and pixi.lock are recorded as they are, in\nplace, as the first version (origin resolved), after a check that\npixi.lock matches pixi.toml. Neither file is changed and nothing is\nsolved; the create job only reports the version, and installs it\nwith install. path is required, and spec and manifest must not be\nset (invalid_manifest). Refused before anything is recorded:\ninvalid_path when path is missing, is not a directory or has no\npixi.toml; invalid_manifest when pixi.toml does not parse;\nlock_stale when there is no pixi.lock or it does not match\npixi.toml; lock_check_failed when the check fails otherwise;\nworking_copy_changed when the files changed during the check;\npath_taken when a project already tracks the directory, a directory\ninside it or one that contains it; protected_path. After adopting,\nnebi owns the directory: a delete with delete_files removes it with\neverything in it.",
+                    "type": "boolean",
+                    "example": false
+                },
                 "description": {
                     "description": "Description is the first version's description, which names it.\nRequired: an empty or blank one is refused with invalid_request, with\ndetails {\"field\": \"description\"}. It is stored trimmed and is not\nwritten to pixi.toml; a [workspace].description in manifest is kept\nas it is.",
                     "type": "string",
@@ -5013,7 +5024,7 @@ const docTemplateclientapi = `{
                     "example": "data-science"
                 },
                 "path": {
-                    "description": "Path is the project directory. It must be absolute: a relative path,\nor one that starts with ~, is refused with invalid_path. Empty means\nthe default path, which GET /projects/default-path returns. It may be\nan existing directory with no pixi.toml; a delete with delete_files\nthen removes that directory with everything in it. A filesystem root,\nor a directory that is or contains the home directory, the projects\ndirectory or the nebi data directory, is refused with protected_path.",
+                    "description": "Path is the project directory. It must be absolute: a relative path,\nor one that starts with ~, is refused with invalid_path. Empty means\nthe default path, which GET /projects/default-path returns; with\nadopt it is required. It may be an existing directory with no\npixi.toml, or with adopt one that is a pixi project; a delete with\ndelete_files then removes that directory with everything in it. A\nfilesystem root, or a directory that is or contains the home\ndirectory, the projects directory or the nebi data directory, is\nrefused with protected_path.",
                     "type": "string",
                     "example": "/home/me/nebi-projects/data-science"
                 },

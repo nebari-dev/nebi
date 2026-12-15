@@ -203,9 +203,32 @@ func hasPlatform(platforms []string) bool {
 }
 
 // checkPathFree returns ErrPathTaken when a project already tracks dir, a
-// directory inside dir or a directory that contains dir, ErrPathNotEmpty
-// when dir already has a pixi.toml, and ErrInvalidPath when dir is not a
-// directory or cannot be checked.
+// directory inside dir or a directory that contains dir (checkNotTracked),
+// ErrPathNotEmpty when dir already has a pixi.toml, and ErrInvalidPath when
+// dir is not a directory or cannot be checked.
+func (s *Service) checkPathFree(ctx context.Context, dir string) error {
+	if err := s.checkNotTracked(ctx, dir); err != nil {
+		return err
+	}
+	info, err := os.Stat(dir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return fmt.Errorf("%w: checking %s: %w", ErrInvalidPath, dir, err)
+	case !info.IsDir():
+		return fmt.Errorf("%w: %s exists and is not a directory", ErrInvalidPath, dir)
+	}
+	if _, err := os.Stat(filepath.Join(dir, artifact.ManifestFile)); err == nil {
+		return fmt.Errorf("%w: %s", ErrPathNotEmpty, dir)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%w: checking %s: %w", ErrInvalidPath, dir, err)
+	}
+	return nil
+}
+
+// checkNotTracked returns ErrPathTaken when a project already tracks dir, a
+// directory inside dir or a directory that contains dir.
 //
 // Nested projects are refused because deleting the outer one with its
 // files would remove the inner one's files too. Directories are compared
@@ -217,7 +240,7 @@ func hasPlatform(platforms []string) bool {
 // path only, instead of failing every create. Create removes nothing, and
 // DeleteProject checks again before removing files and refuses when it
 // cannot check, which is what protects the files.
-func (s *Service) checkPathFree(ctx context.Context, dir string) error {
+func (s *Service) checkNotTracked(ctx context.Context, dir string) error {
 	tracked, err := s.trackedPaths(ctx)
 	if err != nil {
 		return err
@@ -234,20 +257,6 @@ func (s *Service) checkPathFree(ctx context.Context, dir string) error {
 		if in, err := inside(dir, o.Path); err == nil && in {
 			return fmt.Errorf("%w: %s contains project %q at %s", ErrPathTaken, dir, o.Name, o.Path)
 		}
-	}
-	info, err := os.Stat(dir)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return nil
-	case err != nil:
-		return fmt.Errorf("%w: checking %s: %w", ErrInvalidPath, dir, err)
-	case !info.IsDir():
-		return fmt.Errorf("%w: %s exists and is not a directory", ErrInvalidPath, dir)
-	}
-	if _, err := os.Stat(filepath.Join(dir, artifact.ManifestFile)); err == nil {
-		return fmt.Errorf("%w: %s", ErrPathNotEmpty, dir)
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("%w: checking %s: %w", ErrInvalidPath, dir, err)
 	}
 	return nil
 }

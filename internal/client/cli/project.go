@@ -18,6 +18,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/nebari-dev/nebi/internal/artifact"
 	"github.com/nebari-dev/nebi/internal/client/api"
@@ -55,6 +56,7 @@ func newProjectCreateCmd() *cobra.Command {
 	var (
 		packages      []string
 		manifestFname string
+		adoptDir      string
 	)
 
 	cfg := local.CreateProjectRequest{
@@ -76,6 +78,17 @@ The manifest is supplied in one of two ways, which cannot be combined:
 --description is required: it describes the project's first version, which
 the version list and the app name it by.
 
+--adopt <directory> makes a project of a directory that already is a pixi
+project, in place: its pixi.toml and pixi.lock are recorded as they are as the
+first version, after a check that pixi.lock matches pixi.toml. Nothing in the
+directory is changed and nothing is solved. A directory with no pixi.toml or no
+pixi.lock, a lock that does not match, and a directory that is, is inside or
+contains a project are refused. The manifest and the directory come from
+--adopt, so it cannot be combined with --path, --from-file, --platform,
+--channel or --package; --tag and --install apply. After adopting, nebi owns
+the directory: 'nebi project delete --delete-files' removes it with
+everything in it, your own files included.
+
 The project directory is set with --path. When --path is omitted, the directory
 is ~/nebi-projects/<name>, or $NEBI_PROJECTS_DIR/<name> when it is set. The
 manifest is written to pixi.toml in that directory, which must not already
@@ -85,17 +98,32 @@ Usage:
   nebi project create <name> --description <text> [--path <dir>] [--platform <platform>]...
                              [--channel <channel>]... [--package <spec>]... [--from-file <pixi.toml>]
                              [--tag <tag>]... [--install]
+  nebi project create <name> --description <text> --adopt <dir> [--tag <tag>]... [--install]
 
 Examples:
   nebi project create myproject -d "First version" --platform linux-64 --channel conda-forge    # Create a project from flags
   nebi project create myproject -d "First version" --from-file ./pixi.toml                      # Create a project from a pixi.toml file
-  nebi project create myproject -d "First version" --from-file ./pixi.toml --path ./myproject   # Create a project in the given directory`,
+  nebi project create myproject -d "First version" --from-file ./pixi.toml --path ./myproject   # Create a project in the given directory
+  nebi project create myproject -d "First version" --adopt ./my-pixi-project                    # Adopt an existing pixi project in place`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg.Name = args[0]
 
 			if strings.TrimSpace(cfg.Description) == "" {
 				return errProjectDescriptionRequired
+			}
+
+			if f := cmd.Flags(); f.Changed("adopt") {
+				req, err := adoptRequest(f, cfg, adoptDir)
+				if err != nil {
+					return err
+				}
+
+				cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
+
+				return withHandle(cmd, "project create", func(ctx context.Context, s handle) error {
+					return runProjectAdopt(ctx, s, req)
+				})
 			}
 
 			if err := parseCreateProjectFlags(&cfg, packages, manifestFname); err != nil {
@@ -125,8 +153,10 @@ Examples:
 	f.StringVarP(&cfg.Description, "description", "d", "", "Description of the project's first version (required)")
 	f.StringSliceVar(&cfg.Tags, "tag", nil, "Tag for the project's first version (may be repeated)")
 	f.BoolVar(&cfg.Install, "install", false, "Also run pixi install after pixi lock")
+	f.StringVar(&adoptDir, "adopt", "", "Existing pixi project directory to adopt in place: its pixi.toml and pixi.lock become the first version. 'nebi project delete --delete-files' then removes it with all its contents")
 
 	cmd.MarkFlagDirname("path")
+	cmd.MarkFlagDirname("adopt")
 	cmd.MarkFlagFilename("from-file", "toml")
 
 	return cmd
@@ -267,6 +297,34 @@ Examples:
 	return cmd
 }
 
+// errAdoptFlags: project create --adopt was given a flag that sets the
+// directory or the manifest, which the adopted directory already sets.
+var errAdoptFlags = errors.New("--adopt cannot be combined with --path, --from-file, --platform, --channel or --package: the directory and its pixi.toml are the project's")
+
+// adoptRequest is the request of project create --adopt, from the flags
+// of the command. It refuses an empty directory and errAdoptFlags.
+func adoptRequest(f *pflag.FlagSet, cfg local.CreateProjectRequest, dir string) (local.AdoptProjectRequest, error) {
+	for _, name := range []string{"path", "from-file", "platform", "channel", "package"} {
+		if f.Changed(name) {
+			return local.AdoptProjectRequest{}, errAdoptFlags
+		}
+	}
+
+	if strings.TrimSpace(dir) == "" {
+		return local.AdoptProjectRequest{}, errors.New("--adopt needs the directory of a pixi project")
+	}
+
+	// As --path: the request carries an absolute path.
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return local.AdoptProjectRequest{}, fmt.Errorf("unable to resolve --adopt %q: %w", dir, err)
+	}
+
+	return local.AdoptProjectRequest{
+		Name: cfg.Name, Path: abs, Description: cfg.Description, Tags: cfg.Tags, Install: cfg.Install,
+	}, nil
+}
+
 // errProjectDescriptionRequired: project create was given no description,
 // or a blank one, for the first version.
 var errProjectDescriptionRequired = errors.New(`--description is required: describe the project's first version, such as --description "First version"`)
@@ -316,6 +374,25 @@ func runProjectCreate(ctx context.Context, s handle, cfg local.CreateProjectRequ
 
 	fmt.Fprintf(os.Stderr, "Creating project %q at %s\n", p.Name, p.Path)
 
+	return finishCreate(ctx, s, p, job)
+}
+
+// runProjectAdopt adopts a pixi project directory: the first version is
+// recorded before the SDK answers, so the create job only reports it, and
+// installs it with --install.
+func runProjectAdopt(ctx context.Context, s handle, req local.AdoptProjectRequest) error {
+	p, job, err := s.AdoptProject(ctx, req)
+	if err != nil {
+		return err
+	}
+
+	fmt.Fprintf(os.Stderr, "Adopted %s as project %q\n", p.Path, p.Name)
+
+	return finishCreate(ctx, s, p, job)
+}
+
+// finishCreate follows the create job of project p to its end.
+func finishCreate(ctx context.Context, s handle, p api.Project, job api.Job) error {
 	// Wait before s.close: closing the runner cancels running jobs.
 	final, err := waitForJob(ctx, s, job)
 	if err != nil {

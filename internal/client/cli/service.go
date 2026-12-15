@@ -149,6 +149,15 @@ func (s *service) CreateProject(ctx context.Context, req local.CreateProjectRequ
 	return apiconv.Project(p), apiconv.Job(*j, p.Name), nil
 }
 
+func (s *service) AdoptProject(ctx context.Context, req local.AdoptProjectRequest) (api.Project, api.Job, error) {
+	p, j, err := s.sdk.AdoptProject(ctx, req)
+	if err != nil {
+		return api.Project{}, api.Job{}, err
+	}
+
+	return apiconv.Project(p), apiconv.Job(*j, p.Name), nil
+}
+
 func (s *service) ListProjects(ctx context.Context) ([]api.ProjectSummary, error) {
 	projects, err := s.sdk.ListProjects(ctx)
 	if err != nil {

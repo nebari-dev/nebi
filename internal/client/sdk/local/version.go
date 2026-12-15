@@ -340,8 +340,8 @@ func checkVersionText(author, description string) error {
 // machine, trimmed, or a *FieldError for the description when it is empty
 // or blank: every new version is named by its description (answer 8 of
 // https://github.com/nebari-dev/nebi/issues/739). CreateProject,
-// CreateVersion and CreateResolvedVersion check it before anything is
-// written. Versions recorded as they come, pulled, imported or
+// AdoptProject, CreateVersion and CreateResolvedVersion check it before
+// anything is written. Versions recorded as they come, pulled, imported or
 // rebased, are not checked: a version that already exists without a
 // description keeps its empty one.
 func newVersionDescription(description string) (string, error) {

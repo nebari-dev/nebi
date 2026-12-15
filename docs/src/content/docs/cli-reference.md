@@ -12,7 +12,7 @@ Wherever a command takes a version, it accepts `latest`, a tag, a full version I
 
 | Command | Description |
 |---------|-------------|
-| `nebi project create <name>` | Create a project from `--platform`, `--channel` and `--package`, or from an existing file with `--from-file <pixi.toml>`. `--path` sets the directory. `-d`/`--description`, the first version's description, is required |
+| `nebi project create <name>` | Create a project from `--platform`, `--channel` and `--package`, or from an existing file with `--from-file <pixi.toml>`. `--path` sets the directory. `--adopt <directory>` makes a project of an existing pixi project in place. `-d`/`--description`, the first version's description, is required |
 | `nebi project list` | List projects |
 | `nebi project show <name>` | Show a project, including its directory |
 | `nebi project rename <name> <new-name>` | Rename a project |

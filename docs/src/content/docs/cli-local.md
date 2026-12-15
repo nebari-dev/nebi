@@ -26,6 +26,18 @@ nebi project create existing-pixi-project -d "First version" --from-file ./pixi.
 
 The file is copied into the new project directory, where it is solved again. The directory must not already hold a `pixi.toml`.
 
+## Adopt an Existing pixi Project
+
+A directory that already is a pixi project, with a `pixi.toml` and a `pixi.lock`, becomes a Nebi project in place with `--adopt`:
+
+```bash
+nebi project create my-analysis -d "First version" --adopt ./my-analysis
+```
+
+Nebi checks that `pixi.lock` matches `pixi.toml` and records both, as they are, as the project's first version. Nothing in the directory is changed and nothing is solved again. A directory with no `pixi.lock`, or one that does not match, is refused: run `pixi lock` or `pixi install` there first. `--install` also installs the environment.
+
+After adopting, Nebi owns the directory: `nebi project delete --delete-files` removes it with everything in it, your own files included.
+
 ## List Your Projects
 
 ```bash

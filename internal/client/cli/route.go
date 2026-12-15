@@ -53,6 +53,7 @@ type handle interface {
 // projects are the project actions of a handle.
 type projects interface {
 	CreateProject(ctx context.Context, req local.CreateProjectRequest) (api.Project, api.Job, error)
+	AdoptProject(ctx context.Context, req local.AdoptProjectRequest) (api.Project, api.Job, error)
 	ListProjects(ctx context.Context) ([]api.ProjectSummary, error)
 	GetProject(ctx context.Context, id uuid.UUID) (api.ProjectDetail, error)
 	RenameProject(ctx context.Context, id uuid.UUID, name string) (api.Project, error)
@@ -279,6 +280,17 @@ type ownerAPI struct {
 
 func (o *ownerAPI) CreateProject(ctx context.Context, req local.CreateProjectRequest) (api.Project, api.Job, error) {
 	out, err := o.c.CreateProject(ctx, apiCreateProjectRequest(req))
+	if err != nil {
+		return api.Project{}, api.Job{}, err
+	}
+
+	return out.Project, out.Job, nil
+}
+
+func (o *ownerAPI) AdoptProject(ctx context.Context, req local.AdoptProjectRequest) (api.Project, api.Job, error) {
+	out, err := o.c.CreateProject(ctx, api.CreateProjectRequest{
+		Name: req.Name, Path: req.Path, Description: req.Description, Tags: req.Tags, Install: req.Install, Adopt: true,
+	})
 	if err != nil {
 		return api.Project{}, api.Job{}, err
 	}

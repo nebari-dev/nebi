@@ -9,9 +9,11 @@ const backendPort = process.env.NEBI_SERVER_PORT || '8460';
 const devPort = 8461;
 
 // nebi-web serves the client API on 127.0.0.1 only, refuses requests for any
-// other Host, and needs its session token (#680). The proxy sends the token
-// from owner.json in nebi-web's data directory, which nebi-web rewrites with
-// a new token each time it starts.
+// other Host, and needs its session token
+// (https://github.com/nebari-dev/nebi/issues/680). The proxy sends the
+// token from owner.json in nebi-web's data directory, which nebi-web
+// rewrites with a new token each time it starts. The page itself never
+// sees it.
 function dataDir(): string {
   if (process.env.NEBI_DATA_DIR) return process.env.NEBI_DATA_DIR;
   const home = os.homedir();
@@ -62,10 +64,21 @@ function fromDevServer(req: IncomingMessage): boolean {
 
 export default defineConfig({
   plugins: [react()],
-  envDir: '../..',
   publicDir: '../../public',
   resolve: { alias: { '@': path.resolve(__dirname, './src') } },
   build: { outDir: '../../dist/client', emptyOutDir: true },
+  experimental: {
+    // nebi-web rewrites the URLs of index.html and the CSS under its base
+    // path (--base-path); an asset a module imports (the Nebi mark, say)
+    // gets its URL at run time instead, from the base path nebi-web
+    // injects as window.__NEBI_BASE_PATH__.
+    renderBuiltUrl(filename, { hostType }) {
+      if (hostType !== 'js') return undefined;
+      return {
+        runtime: `(window.__NEBI_BASE_PATH__||"")+${JSON.stringify(`/${filename}`)}`,
+      };
+    },
+  },
   server: {
     port: devPort,
     proxy: {

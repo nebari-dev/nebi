@@ -1,123 +1,65 @@
-import type {
-  CreateRegistryRequest,
-  ImportEnvironmentRequest,
-  Job,
-  OCIRegistry,
-  Project,
-  Publication,
-  PublishDefaults,
-  PublishRequest,
-  RegistryRepository,
-  RegistryTag,
-  UpdateRegistryRequest,
-} from '@/types';
-import { apiClient } from './client';
+// Registries: list, add, update, remove, check, browse, and inspecting a
+// bundle before importing it. One typed function per operation.
+import { apiPath, request } from './http';
+import type { BodyOf, QueryOf, ResponseOf } from './types';
+
+export type RegistryList = ResponseOf<'/registries', 'get', 200>;
+export type Registry = ResponseOf<'/registries/{id}', 'get', 200>;
+export type AddRegistryRequest = BodyOf<'/registries', 'post'>;
+export type UpdateRegistryRequest = BodyOf<'/registries/{id}', 'patch'>;
+export type RepositoryList = ResponseOf<
+  '/registries/{id}/repositories',
+  'get',
+  200
+>;
+export type TagList = ResponseOf<'/registries/{id}/tags', 'get', 200>;
+export type BundleInfo = ResponseOf<'/registry-bundles/inspect', 'get', 200>;
+export type InspectBundleQuery = QueryOf<'/registry-bundles/inspect', 'get'>;
 
 export const registriesApi = {
-  // Public endpoints (for all authenticated users)
-  listPublic: async (): Promise<OCIRegistry[]> => {
-    const { data } = await apiClient.get('/registries');
-    return data;
-  },
+  /** GET /registries: the registries, and where their secrets are kept. */
+  list: (signal?: AbortSignal) =>
+    request<RegistryList>('/registries', { signal }),
 
-  // Admin endpoints (require admin role)
-  list: async (): Promise<OCIRegistry[]> => {
-    const { data } = await apiClient.get('/admin/registries');
-    return data;
-  },
+  /** POST /registries: adds a registry. */
+  add: (body: AddRegistryRequest) =>
+    request<Registry>('/registries', { method: 'POST', body }),
 
-  get: async (id: string): Promise<OCIRegistry> => {
-    const { data } = await apiClient.get(`/admin/registries/${id}`);
-    return data;
-  },
+  /** GET /registries/{id}: one registry. */
+  get: (id: string, signal?: AbortSignal) =>
+    request<Registry>(apiPath('/registries/{id}', { id }), { signal }),
 
-  create: async (req: CreateRegistryRequest): Promise<OCIRegistry> => {
-    const { data } = await apiClient.post('/admin/registries', req);
-    return data;
-  },
+  /** PATCH /registries/{id}: changes a registry. */
+  update: (id: string, body: UpdateRegistryRequest) =>
+    request<Registry>(apiPath('/registries/{id}', { id }), {
+      method: 'PATCH',
+      body,
+    }),
 
-  update: async (
-    id: string,
-    req: UpdateRegistryRequest,
-  ): Promise<OCIRegistry> => {
-    const { data } = await apiClient.put(`/admin/registries/${id}`, req);
-    return data;
-  },
+  /** DELETE /registries/{id}: removes a registry. */
+  remove: (id: string) =>
+    request<void>(apiPath('/registries/{id}', { id }), { method: 'DELETE' }),
 
-  delete: async (id: string): Promise<void> => {
-    await apiClient.delete(`/admin/registries/${id}`);
-  },
+  /** POST /registries/{id}/check: signs in to the registry to check it. */
+  check: (id: string) =>
+    request<void>(apiPath('/registries/{id}/check', { id }), {
+      method: 'POST',
+    }),
 
-  // Publishing endpoints (require write permission on project)
-  getPublishDefaults: async (
-    projectId: string,
-    registryId?: string,
-  ): Promise<PublishDefaults> => {
-    const { data } = await apiClient.get(
-      `/projects/${projectId}/publish-defaults`,
-      {
-        params: registryId ? { registry_id: registryId } : undefined,
-      },
-    );
-    return data;
-  },
+  /** GET /registries/{id}/repositories: the registry's repositories. */
+  repositories: (id: string, signal?: AbortSignal) =>
+    request<RepositoryList>(apiPath('/registries/{id}/repositories', { id }), {
+      signal,
+    }),
 
-  publish: async (projectId: string, req: PublishRequest): Promise<Job> => {
-    const { data } = await apiClient.post(
-      `/projects/${projectId}/publish`,
-      req,
-    );
-    return data;
-  },
+  /** GET /registries/{id}/tags: the tags of one of its repositories. */
+  tags: (id: string, repository: string, signal?: AbortSignal) =>
+    request<TagList>(apiPath('/registries/{id}/tags', { id }), {
+      query: { repository },
+      signal,
+    }),
 
-  listPublications: async (projectId: string): Promise<Publication[]> => {
-    const { data } = await apiClient.get(`/projects/${projectId}/publications`);
-    return data;
-  },
-
-  updatePublication: async (
-    projectId: string,
-    pubId: string,
-    isPublic: boolean,
-  ): Promise<Publication> => {
-    const { data } = await apiClient.patch(
-      `/projects/${projectId}/publications/${pubId}`,
-      { is_public: isPublic },
-    );
-    return data;
-  },
-
-  // Browse endpoints (for all authenticated users)
-  listRepositories: async (
-    registryId: string,
-    search?: string,
-  ): Promise<{ repositories: RegistryRepository[]; fallback: boolean }> => {
-    const params = search ? { search } : {};
-    const { data } = await apiClient.get(
-      `/registries/${registryId}/repositories`,
-      { params },
-    );
-    return data;
-  },
-
-  listTags: async (
-    registryId: string,
-    repo: string,
-  ): Promise<{ tags: RegistryTag[] }> => {
-    const { data } = await apiClient.get(`/registries/${registryId}/tags`, {
-      params: { repo },
-    });
-    return data;
-  },
-
-  importEnvironment: async (
-    registryId: string,
-    req: ImportEnvironmentRequest,
-  ): Promise<Project> => {
-    const { data } = await apiClient.post(
-      `/registries/${registryId}/import`,
-      req,
-    );
-    return data;
-  },
+  /** GET /registry-bundles/inspect: what a reference holds, before an import. */
+  inspectBundle: (query: InspectBundleQuery, signal?: AbortSignal) =>
+    request<BundleInfo>('/registry-bundles/inspect', { query, signal }),
 };

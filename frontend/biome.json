@@ -22,7 +22,8 @@
       "!packages/ui/src/components/ui",
       "!packages/ui/src/hooks/use-theme-preference.ts",
       "!packages/ui/src/hooks/theme-provider.tsx",
-      "!apps/server/src/api/schema.gen.ts"
+      "!apps/server/src/api/schema.gen.ts",
+      "!apps/client/src/api/schema.gen.ts"
     ]
   },
 

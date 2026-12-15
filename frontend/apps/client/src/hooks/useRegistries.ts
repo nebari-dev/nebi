@@ -1,172 +1,104 @@
+// Registries. The pattern is described in useProjects.ts.
+
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { registriesApi } from '@/api/registries';
 import type {
-  CreateRegistryRequest,
-  ImportEnvironmentRequest,
-  PublishRequest,
+  AddRegistryRequest,
+  InspectBundleQuery,
   UpdateRegistryRequest,
-} from '@/types';
+} from '@/api/registries';
+import { registriesApi } from '@/api/registries';
 
-// Query hook for public registries (all authenticated users)
-export const usePublicRegistries = () => {
-  return useQuery({
-    queryKey: ['registries', 'public'],
-    queryFn: registriesApi.listPublic,
-  });
+export const registryKeys = {
+  all: ['registries'] as const,
+  list: () => [...registryKeys.all, 'list'] as const,
+  detail: (id: string) => [...registryKeys.all, 'detail', id] as const,
+  repositories: (id: string) =>
+    [...registryKeys.all, 'repositories', id] as const,
+  tags: (id: string, repository: string) =>
+    [...registryKeys.all, 'tags', id, repository] as const,
+  bundle: (query: InspectBundleQuery) =>
+    [...registryKeys.all, 'bundle', query] as const,
 };
 
-// Query hook for admin registries list (with credentials)
-export const useRegistries = () => {
+/** GET /registries. */
+export function useRegistries() {
   return useQuery({
-    queryKey: ['registries', 'admin'],
-    queryFn: registriesApi.list,
+    queryKey: registryKeys.list(),
+    queryFn: ({ signal }) => registriesApi.list(signal),
   });
-};
+}
 
-// Query hook for single registry (admin)
-export const useRegistry = (id: string) => {
+/** GET /registries/{id}. */
+export function useRegistry(id: string) {
   return useQuery({
-    queryKey: ['registries', 'admin', id],
-    queryFn: () => registriesApi.get(id),
-    enabled: !!id,
+    queryKey: registryKeys.detail(id),
+    queryFn: ({ signal }) => registriesApi.get(id, signal),
   });
-};
+}
 
-// Mutation hook for creating registry (admin)
-export const useCreateRegistry = () => {
+/** GET /registries/{id}/repositories. */
+export function useRepositories(id: string, enabled = true) {
+  return useQuery({
+    queryKey: registryKeys.repositories(id),
+    queryFn: ({ signal }) => registriesApi.repositories(id, signal),
+    enabled,
+  });
+}
+
+/** GET /registries/{id}/tags of a repository. */
+export function useRepositoryTags(id: string, repository: string) {
+  return useQuery({
+    queryKey: registryKeys.tags(id, repository),
+    queryFn: ({ signal }) => registriesApi.tags(id, repository, signal),
+    enabled: repository !== '',
+  });
+}
+
+/** GET /registry-bundles/inspect. */
+export function useInspectBundle(query: InspectBundleQuery, enabled = true) {
+  return useQuery({
+    queryKey: registryKeys.bundle(query),
+    queryFn: ({ signal }) => registriesApi.inspectBundle(query, signal),
+    enabled: enabled && !!query.reference,
+    retry: false,
+  });
+}
+
+function useInvalidateRegistries() {
   const queryClient = useQueryClient();
+  return () => queryClient.invalidateQueries({ queryKey: registryKeys.all });
+}
 
+/** POST /registries. */
+export function useAddRegistry() {
+  const onSuccess = useInvalidateRegistries();
   return useMutation({
-    mutationFn: (data: CreateRegistryRequest) => registriesApi.create(data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['registries'] });
-    },
+    mutationFn: (body: AddRegistryRequest) => registriesApi.add(body),
+    onSuccess,
   });
-};
+}
 
-// Mutation hook for updating registry (admin)
-export const useUpdateRegistry = () => {
-  const queryClient = useQueryClient();
-
+/** PATCH /registries/{id}. */
+export function useUpdateRegistry(id: string) {
+  const onSuccess = useInvalidateRegistries();
   return useMutation({
-    mutationFn: ({ id, data }: { id: string; data: UpdateRegistryRequest }) =>
-      registriesApi.update(id, data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['registries'] });
-    },
+    mutationFn: (body: UpdateRegistryRequest) => registriesApi.update(id, body),
+    onSuccess,
   });
-};
+}
 
-// Mutation hook for deleting registry (admin)
-export const useDeleteRegistry = () => {
-  const queryClient = useQueryClient();
-
+/** DELETE /registries/{id}. */
+export function useRemoveRegistry() {
+  const onSuccess = useInvalidateRegistries();
   return useMutation({
-    mutationFn: (id: string) => registriesApi.delete(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['registries'] });
-    },
+    mutationFn: (id: string) => registriesApi.remove(id),
+    onSuccess,
   });
-};
+}
 
-// Mutation hook for publishing project
-export const usePublishProject = () => {
-  const queryClient = useQueryClient();
-
+/** POST /registries/{id}/check. */
+export function useCheckRegistry() {
   return useMutation({
-    mutationFn: ({
-      projectId,
-      data,
-    }: {
-      projectId: string;
-      data: PublishRequest;
-    }) => registriesApi.publish(projectId, data),
-    onSuccess: (_, variables) => {
-      // Invalidate publications for this project and jobs list
-      queryClient.invalidateQueries({
-        queryKey: ['publications', variables.projectId],
-      });
-      queryClient.invalidateQueries({ queryKey: ['jobs'] });
-    },
+    mutationFn: (id: string) => registriesApi.check(id),
   });
-};
-
-// Query hook for publish defaults (server-computed)
-export const usePublishDefaults = (projectId: string, registryId?: string) => {
-  return useQuery({
-    queryKey: ['publish-defaults', projectId, registryId],
-    queryFn: () => registriesApi.getPublishDefaults(projectId, registryId),
-    enabled: !!projectId,
-  });
-};
-
-// Query hook for project publications
-export const usePublications = (projectId: string) => {
-  return useQuery({
-    queryKey: ['publications', projectId],
-    queryFn: () => registriesApi.listPublications(projectId),
-    enabled: !!projectId,
-  });
-};
-
-// Mutation hook for updating publication visibility
-export const useUpdatePublication = () => {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: ({
-      projectId,
-      pubId,
-      isPublic,
-    }: {
-      projectId: string;
-      pubId: string;
-      isPublic: boolean;
-    }) => registriesApi.updatePublication(projectId, pubId, isPublic),
-    onSuccess: (_, variables) => {
-      queryClient.invalidateQueries({
-        queryKey: ['publications', variables.projectId],
-      });
-    },
-  });
-};
-
-// Query hook for registry repositories (browse)
-export const useRegistryRepositories = (
-  registryId: string,
-  search?: string,
-) => {
-  return useQuery({
-    queryKey: ['registries', registryId, 'repositories', search],
-    queryFn: () => registriesApi.listRepositories(registryId, search),
-    enabled: !!registryId,
-  });
-};
-
-// Query hook for repository tags (browse)
-export const useRepositoryTags = (registryId: string, repo: string) => {
-  return useQuery({
-    queryKey: ['registries', registryId, 'tags', repo],
-    queryFn: () => registriesApi.listTags(registryId, repo),
-    enabled: !!registryId && !!repo,
-  });
-};
-
-// Mutation hook for importing an environment from a registry
-export const useImportEnvironment = () => {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: ({
-      registryId,
-      data,
-    }: {
-      registryId: string;
-      data: ImportEnvironmentRequest;
-    }) => registriesApi.importEnvironment(registryId, data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['projects'] });
-      queryClient.invalidateQueries({ queryKey: ['jobs'] });
-    },
-  });
-};
+}

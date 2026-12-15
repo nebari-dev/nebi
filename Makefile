@@ -49,9 +49,11 @@ swagger-go: ## Generate the client API's OpenAPI spec and the Go code generated 
 
 # The server UI app's TypeScript types come from the same spec
 # (https://github.com/nebari-dev/nebi/issues/742, assumption 31).
-swagger-ts: ## Generate the server UI app's TypeScript types from the server API spec
+swagger-ts: ## Generate the server UI app's and the client UI app's TypeScript types from the two API specs
 	@cd $(FRONTEND_DIR) && { [ -d node_modules ] || npm ci; } && npm run --silent generate:server-types
 	@echo "Server API types generated at /frontend/apps/server/src/api/schema.gen.ts"
+	@cd $(FRONTEND_DIR) && npm run --silent generate:client-types
+	@echo "Client API types generated at /frontend/apps/client/src/api/schema.gen.ts"
 
 # The CLI reference page is generated from the help texts of the nebi
 # commands (https://github.com/nebari-dev/nebi/issues/743, assumption 23).

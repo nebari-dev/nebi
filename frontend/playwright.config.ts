@@ -1,10 +1,9 @@
 import { defineConfig, devices } from '@playwright/test';
 
+// The server UI's screens on the Vite dev server, with the API mocked
+// (e2e/server.spec.ts). The client app is tested against a real nebi-web
+// instead: playwright.client.config.ts.
 const port = Number(process.env.PLAYWRIGHT_PORT || 8461);
-// Playwright starts both frontends; use the next port for the client so they
-// can run together and client tests reach the correct app.
-const clientPort = port + 1;
-const clientBaseURL = `http://127.0.0.1:${clientPort}`;
 const baseURL = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
@@ -28,36 +27,10 @@ export default defineConfig({
       url: baseURL,
       reuseExistingServer: !process.env.CI,
     },
-    {
-      command: `npm run dev:client -- --host 127.0.0.1 --port ${clientPort}`,
-      url: clientBaseURL,
-      reuseExistingServer: !process.env.CI,
-    },
   ],
   projects: [
-    {
-      name: 'chromium',
-      testIgnore: '**/client.spec.ts',
-      use: { ...devices['Desktop Chrome'] },
-    },
-    {
-      name: 'firefox',
-      testIgnore: '**/client.spec.ts',
-      use: { ...devices['Desktop Firefox'] },
-    },
-    {
-      name: 'webkit',
-      testIgnore: '**/client.spec.ts',
-      use: { ...devices['Desktop Safari'] },
-    },
-    ...[
-      ['chromium', 'Desktop Chrome'],
-      ['firefox', 'Desktop Firefox'],
-      ['webkit', 'Desktop Safari'],
-    ].map(([name, device]) => ({
-      name: `client-${name}`,
-      testMatch: '**/client.spec.ts',
-      use: { ...devices[device], baseURL: clientBaseURL },
-    })),
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    { name: 'firefox', use: { ...devices['Desktop Firefox'] } },
+    { name: 'webkit', use: { ...devices['Desktop Safari'] } },
   ],
 });

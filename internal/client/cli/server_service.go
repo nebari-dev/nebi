@@ -76,13 +76,13 @@ func (s *service) ProbeServer(ctx context.Context, url string) (api.ServerInfo, 
 	return apiconv.ServerInfo(info), nil
 }
 
-func (s *service) ConnectServer(ctx context.Context, url, token string) (api.ServerConnection, error) {
+func (s *service) ConnectServer(ctx context.Context, req api.ConnectServerRequest) (api.ServerConnection, error) {
 	conn, err := s.serverSDK()
 	if err != nil {
 		return api.ServerConnection{}, err
 	}
 
-	c, err := conn.Connect(ctx, sdkserver.ConnectRequest{URL: url, Token: token})
+	c, err := conn.Connect(ctx, sdkserver.ConnectRequest{URL: req.URL, Token: req.Token, Username: req.Username, Groups: req.Groups})
 	if err != nil {
 		return api.ServerConnection{}, err
 	}

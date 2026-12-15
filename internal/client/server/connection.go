@@ -52,7 +52,7 @@ func signInWait(r *http.Request) (time.Duration, error) {
 // serverProbe godoc
 //
 //	@Summary		Ask a server how it authenticates
-//	@Description	Normalizes the URL and asks the server how it authenticates: none (authentication disabled: connect without a token) or oidc (start a sign-in, or connect with an access token). It stores nothing.
+//	@Description	Normalizes the URL and asks the server how it authenticates: dummy (a server for development and testing: connect with a username or a token) or oidc (start a sign-in, or connect with an access token). It stores nothing.
 //	@Tags			server
 //	@Accept			json
 //	@Produce		json
@@ -82,19 +82,19 @@ func (s *server) serverProbe(w http.ResponseWriter, r *http.Request) error {
 // serverConnect godoc
 //
 //	@Summary		Connect to a server
-//	@Description	Connects with no credentials, to a server with authentication disabled, or with an access token from the server's identity provider, which is never refreshed. The token is write-only: no response returns it, and it is never logged. Nothing is stored until the server has accepted the credentials. A stored connection, to this server or another, is replaced only when this succeeds; a failed attempt leaves it as it was. Projects and their links are not touched. To connect by signing in, use POST /server/sign-ins.
+//	@Description	Connects to a dummy server (auth.type dummy, for development and testing) as username, in groups, or to any server with an access token from its identity provider (any JWT with a user claim for a dummy server), which is never refreshed. A username connection keeps no secret: the client makes an unsigned token for each request. The token is write-only: no response returns it, and it is never logged. Nothing is stored until the server has accepted the credentials. A stored connection, to this server or another, is replaced only when this succeeds; a failed attempt leaves it as it was. Projects and their links are not touched. To connect by signing in, use POST /server/sign-ins.
 //	@Tags			server
 //	@Accept			json
 //	@Produce		json
 //	@Security		SessionToken
-//	@Param			body	body		api.ConnectServerRequest	true	"The server's URL, and a token for a server that needs one"
+//	@Param			body	body		api.ConnectServerRequest	true	"The server's URL, and a token, or a username and groups for a dummy server"
 //	@Success		200		{object}	api.ServerConnection
 //	@Failure		400		{object}	api.ErrorResponse	"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse	"unauthorized: the session token, never the server's credentials"
 //	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
-//	@Failure		409		{object}	api.ErrorResponse	"server_auth_required (no token, and the server needs one), server_auth_not_supported (a token, and the server has authentication disabled), server_auth_failed (the server refused the token), secret_store_not_configured (a token, and there is no OS keyring and no NEBI_SECRETS_KEY), or secret_key_invalid"
+//	@Failure		409		{object}	api.ErrorResponse	"server_auth_required (no token, and the server needs one; or no username and no token, and the server is a dummy server), server_auth_not_supported (a username or groups, and the server is not a dummy server), server_auth_failed (the server refused the token), secret_store_not_configured (a token, and there is no OS keyring and no NEBI_SECRETS_KEY), or secret_key_invalid"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
-//	@Failure		422		{object}	api.ErrorResponse	"invalid_server_url"
+//	@Failure		422		{object}	api.ErrorResponse	"invalid_server_url, or invalid_request (a token with a username or groups, groups without a username, a username of more than 255 bytes, or a blank group)"
 //	@Failure		500		{object}	api.ErrorResponse	"secret_store_unavailable"
 //	@Failure		502		{object}	api.ErrorResponse	"server_unreachable, unsupported_server, or server_error"
 //	@Router			/server/connect [post]
@@ -103,7 +103,9 @@ func (s *server) serverConnect(w http.ResponseWriter, r *http.Request) error {
 	if err := decodeBody(w, r, &req); err != nil {
 		return err
 	}
-	conn, err := s.opts.Server.Connect(r.Context(), sdkserver.ConnectRequest{URL: req.URL, Token: req.Token})
+	conn, err := s.opts.Server.Connect(r.Context(), sdkserver.ConnectRequest{
+		URL: req.URL, Token: req.Token, Username: req.Username, Groups: req.Groups,
+	})
 	if err != nil {
 		return err
 	}
@@ -124,7 +126,7 @@ func (s *server) serverConnect(w http.ResponseWriter, r *http.Request) error {
 //	@Failure		400		{object}	api.ErrorResponse	"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse	"unauthorized: the session token"
 //	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
-//	@Failure		409		{object}	api.ErrorResponse	"server_auth_not_supported (the server has authentication disabled: connect without a token), secret_store_not_configured (there is no OS keyring and no NEBI_SECRETS_KEY to keep the tokens in), or secret_key_invalid"
+//	@Failure		409		{object}	api.ErrorResponse	"server_auth_not_supported (a dummy server, which has no identity provider: connect with a username or a token), secret_store_not_configured (there is no OS keyring and no NEBI_SECRETS_KEY to keep the tokens in), or secret_key_invalid"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
 //	@Failure		422		{object}	api.ErrorResponse	"invalid_server_url"
 //	@Failure		502		{object}	api.ErrorResponse	"server_unreachable (the server or its identity provider), unsupported_server, or server_error"

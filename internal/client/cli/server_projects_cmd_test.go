@@ -27,8 +27,8 @@ import (
 
 // spStep is one command of a script of server project commands. Its stdin
 // and args may hold placeholders that spRun fills for the run: {server}
-// and {none}, the URLs of the real server and of a stand-in with
-// authentication disabled; {token}, alice's token; {id:<name>}, a server
+// and {none}, the URLs of the real server and of a stand-in for a dummy
+// server; {token}, alice's token; {id:<name>}, a server
 // project's ID; {v:<name>:<i>} and {p:<name>:<i>}, the ID and an
 // eight-character prefix of the i-th version of a server project's line;
 // {random}, a UUID no project has; {path}, a directory of the run. before,
@@ -140,7 +140,7 @@ func spScriptServer(t *testing.T) *spServer {
 func spCompare(t *testing.T, newServer func(*testing.T) *spServer, steps []spStep) []commandResult {
 	t.Helper()
 
-	none := newStandIn(t, apigen.AuthTypeNone)
+	none := newStandIn(t, apigen.AuthTypeDummy)
 
 	var results [2][]commandResult
 
@@ -252,7 +252,7 @@ func TestServerProjectCommandsRouted(t *testing.T) {
 
 	wantSteps(t, steps, got, map[int][]string{
 		3:  {"has not been read yet", "--refresh"},
-		5:  {"Replaced the connection to <none>. No local project is linked to a project on it."},
+		5:  {"Replaced the connection to <none>, signed in as dev. No local project is linked to a project on it."},
 		6:  {"NAME", "OWNERS", "demo", "alice", "owner", "other", "team-env", "bob", "view", "Project list read <time>"},
 		7:  {"demo"},
 		8:  {`No server projects match "zzz".`},
@@ -559,7 +559,7 @@ func TestServerLinkRemoveSeveralLinks(t *testing.T) {
 		cmd("server", "link", "list", "demo"),
 	}
 
-	none := newStandIn(t, apigen.AuthTypeNone)
+	none := newStandIn(t, apigen.AuthTypeDummy)
 
 	var results [2][]commandResult
 
@@ -847,7 +847,7 @@ func TestServerProjectsHostileErrors(t *testing.T) {
 		/* 5 */ cmd("project", "show", "x"),
 	}
 
-	none := newStandIn(t, apigen.AuthTypeNone)
+	none := newStandIn(t, apigen.AuthTypeDummy)
 
 	var results [2][]commandResult
 

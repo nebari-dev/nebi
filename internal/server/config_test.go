@@ -31,7 +31,7 @@ func load(t *testing.T, yaml string, env map[string]string, cfg Config) settings
 }
 
 func TestSettingsDefaults(t *testing.T) {
-	s := load(t, "auth:\n  type: none\n", nil, Config{})
+	s := load(t, "auth:\n  type: dummy\n", nil, Config{})
 	if s.Server.Host != "" || s.Server.Port != 8460 || s.Server.BasePath != "" {
 		t.Errorf("server: %+v", s.Server)
 	}
@@ -52,7 +52,7 @@ func TestSettingsDefaults(t *testing.T) {
 	if got := splitList(s.Auth.OIDCAdminGroups); !slices.Equal(got, []string{"admin"}) {
 		t.Errorf("auth.oidc_admin_groups: %v", got)
 	}
-	if a := s.authOptions(); a.Type != api.AuthNone {
+	if a := s.authOptions(); a.Type != api.AuthDummy {
 		t.Errorf("auth: %+v", a)
 	}
 }
@@ -90,19 +90,19 @@ func TestSettingsReadTimeout(t *testing.T) {
 		{"server:\n  read_timeout_seconds: 5\n", 5},
 	}
 	for _, c := range cases {
-		s := load(t, "auth:\n  type: none\n"+c.yaml, nil, Config{})
+		s := load(t, "auth:\n  type: dummy\n"+c.yaml, nil, Config{})
 		if s.Server.ReadTimeoutSeconds != c.want {
 			t.Errorf("%q: read timeout %d, want %d", c.yaml, s.Server.ReadTimeoutSeconds, c.want)
 		}
 	}
-	s := load(t, "auth:\n  type: none\n", map[string]string{"NEBI_SERVER_READ_TIMEOUT_SECONDS": "7"}, Config{})
+	s := load(t, "auth:\n  type: dummy\n", map[string]string{"NEBI_SERVER_READ_TIMEOUT_SECONDS": "7"}, Config{})
 	if s.Server.ReadTimeoutSeconds != 7 {
 		t.Errorf("from the environment: %d", s.Server.ReadTimeoutSeconds)
 	}
 }
 
 func TestSettingsPrecedence(t *testing.T) {
-	yaml := "server:\n  host: 10.0.0.1\n  port: 9000\n  base_path: /file\nauth:\n  type: none\n"
+	yaml := "server:\n  host: 10.0.0.1\n  port: 9000\n  base_path: /file\nauth:\n  type: dummy\n"
 	env := map[string]string{
 		"NEBI_SERVER_PORT":      "9001",
 		"NEBI_SERVER_BASE_PATH": "/env",
@@ -122,7 +122,7 @@ func TestSettingsPrecedence(t *testing.T) {
 
 func TestSettingsBasePath(t *testing.T) {
 	for in, want := range map[string]string{"": "", "/": "", "nebi": "/nebi", "/nebi/": "/nebi", " /a/b/ ": "/a/b"} {
-		s := load(t, "auth:\n  type: none\n", map[string]string{"NEBI_SERVER_BASE_PATH": in}, Config{})
+		s := load(t, "auth:\n  type: dummy\n", map[string]string{"NEBI_SERVER_BASE_PATH": in}, Config{})
 		if s.Server.BasePath != want {
 			t.Errorf("server.base_path %q is %q, want %q", in, s.Server.BasePath, want)
 		}
@@ -135,7 +135,7 @@ func TestSettingsBasePath(t *testing.T) {
 func TestLoggerSource(t *testing.T) {
 	for _, format := range []string{"text", "json"} {
 		for level, want := range map[string]bool{"debug": true, "info": false, "warn": false} {
-			s := load(t, "auth:\n  type: none\n", map[string]string{"NEBI_LOG_FORMAT": format, "NEBI_LOG_LEVEL": level}, Config{})
+			s := load(t, "auth:\n  type: dummy\n", map[string]string{"NEBI_LOG_FORMAT": format, "NEBI_LOG_LEVEL": level}, Config{})
 			var out bytes.Buffer
 			s.logger(&out).Warn("a line")
 			if got := strings.Contains(out.String(), "source"); got != want {

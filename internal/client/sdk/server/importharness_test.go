@@ -70,7 +70,7 @@ func newImportHarness(t *testing.T, auth apigen.AuthType, pixi local.PixiRunner)
 		h.token = h.ts.idp.Token(alice)
 	}
 	list := installProjectList(h.ts, h.fake)
-	if _, err := h.svc.Connect(ctxT(t), ConnectRequest{URL: h.ts.URL(), Token: h.token}); err != nil {
+	if _, err := h.svc.Connect(ctxT(t), h.connectRequest()); err != nil {
 		t.Fatal(err)
 	}
 	return &importHarness{listHarness: &listHarness{linkHarness: h, list: list}, jobs: runner}

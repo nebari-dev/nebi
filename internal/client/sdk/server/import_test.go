@@ -101,7 +101,7 @@ func wantOnDisk(t *testing.T, dir string, v fakeVersion) {
 // a pull find nothing to do. Nothing is sent to the server.
 func TestImportServerProject(t *testing.T) {
 	t.Parallel()
-	h := newImportHarness(t, apigen.AuthTypeNone, fakePixi{})
+	h := newImportHarness(t, apigen.AuthTypeDummy, fakePixi{})
 	serverID, line := h.demoProject()
 	var listRefreshes atomic.Int32
 	h.svc.refreshProjects = func(ctx context.Context) error {
@@ -213,7 +213,7 @@ func TestImportServerProject(t *testing.T) {
 // version fails before any file is fetched, and leaves nothing behind.
 func TestImportServerProjectVersion(t *testing.T) {
 	t.Parallel()
-	h := newImportHarness(t, apigen.AuthTypeNone, fakePixi{})
+	h := newImportHarness(t, apigen.AuthTypeDummy, fakePixi{})
 	serverID, line := h.demoProject()
 	for i, c := range []struct {
 		ref  string
@@ -283,7 +283,7 @@ func TestResolveImportRef(t *testing.T) {
 // nothing.
 func TestImportServerProjectCallRefusals(t *testing.T) {
 	t.Parallel()
-	h := newImportHarness(t, apigen.AuthTypeNone, fakePixi{})
+	h := newImportHarness(t, apigen.AuthTypeDummy, fakePixi{})
 	serverID, _ := h.demoProject()
 	taken, _ := h.createProject("taken")
 	full := t.TempDir()
@@ -409,7 +409,7 @@ func TestImportServerProjectJobRefusals(t *testing.T) {
 			t.Parallel()
 			auth := c.auth
 			if auth == "" {
-				auth = apigen.AuthTypeNone
+				auth = apigen.AuthTypeDummy
 			}
 			h := newImportHarness(t, auth, fakePixi{})
 			serverID, line := h.demoProject()
@@ -434,7 +434,7 @@ func TestImportRefreshesTheListOnceItEnds(t *testing.T) {
 
 	t.Run("after the import", func(t *testing.T) {
 		t.Parallel()
-		h := newImportHarness(t, apigen.AuthTypeNone, fakePixi{})
+		h := newImportHarness(t, apigen.AuthTypeDummy, fakePixi{})
 		serverID, _ := h.demoProject()
 		var refreshes atomic.Int32
 		var linked atomic.Bool
@@ -461,7 +461,7 @@ func TestImportRefreshesTheListOnceItEnds(t *testing.T) {
 
 	t.Run("a failed import", func(t *testing.T) {
 		t.Parallel()
-		h := newImportHarness(t, apigen.AuthTypeNone, fakePixi{})
+		h := newImportHarness(t, apigen.AuthTypeDummy, fakePixi{})
 		serverID, line := h.demoProject()
 		base := line[2].ID
 		if r := h.fake.accept(serverID, newFakeVersion(&base, testManifest("demo", "pandas >=2"), "version: 6\n# stale\n", "bob", "", h.clock.Now())); r != nil {
@@ -481,7 +481,7 @@ func TestImportRefreshesTheListOnceItEnds(t *testing.T) {
 
 	t.Run("a refresh that fails", func(t *testing.T) {
 		t.Parallel()
-		h := newImportHarness(t, apigen.AuthTypeNone, fakePixi{})
+		h := newImportHarness(t, apigen.AuthTypeDummy, fakePixi{})
 		serverID, _ := h.demoProject()
 		h.svc.refreshProjects = func(context.Context) error { return errors.New("the list is down") }
 		p, job := h.startImport(ImportServerProjectRequest{ServerProjectID: serverID, Name: "mine"})

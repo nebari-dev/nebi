@@ -19,14 +19,14 @@ import (
 
 // Defines values for AuthType.
 const (
-	AuthTypeNone AuthType = "none"
-	AuthTypeOIDC AuthType = "oidc"
+	AuthTypeDummy AuthType = "dummy"
+	AuthTypeOIDC  AuthType = "oidc"
 )
 
 // Valid indicates whether the value is a known member of the AuthType enum.
 func (e AuthType) Valid() bool {
 	switch e {
-	case AuthTypeNone:
+	case AuthTypeDummy:
 		return true
 	case AuthTypeOIDC:
 		return true
@@ -202,15 +202,15 @@ type AuthConfig struct {
 	// that signs in adds `offline_access` for a refresh token.
 	Scopes []string `json:"scopes,omitempty"`
 
-	// Type How the server authenticates: `none` (no credentials; every request
-	// runs as the built-in admin `anonymous`) or `oidc` (an access token
-	// from the identity provider).
+	// Type How the server authenticates: `dummy` (any JWT with a `user` claim,
+	// not verified; for development and testing only) or `oidc` (an access
+	// token from the identity provider).
 	Type AuthType `json:"type"`
 }
 
-// AuthType How the server authenticates: `none` (no credentials; every request
-// runs as the built-in admin `anonymous`) or `oidc` (an access token
-// from the identity provider).
+// AuthType How the server authenticates: `dummy` (any JWT with a `user` claim,
+// not verified; for development and testing only) or `oidc` (an access
+// token from the identity provider).
 type AuthType string
 
 // CreateProjectRequest The first push of a project.
@@ -230,8 +230,8 @@ type CreateProjectRequest struct {
 // CurrentUser The user a request runs as.
 type CurrentUser struct {
 	// Admin Whether the user is a server admin: a member of a group in
-	// `auth.oidc_admin_groups`, or every request on a server whose
-	// authentication type is `none`. Worked out on each request.
+	// `auth.oidc_admin_groups`, on either authentication type. Worked
+	// out on each request.
 	Admin bool `json:"admin"`
 
 	// AvatarURL The picture of the user's last token. Empty when it had none.

@@ -20,14 +20,25 @@ func (s *Server) ChainNames() []string {
 	return names
 }
 
+// tokens is the token sign-in of the server's authenticator.
+func (s *Server) tokens() *tokenSignIn {
+	switch a := s.auth.(type) {
+	case *oidcAuth:
+		return &a.tokenSignIn
+	case *dummyAuth:
+		return &a.tokenSignIn
+	}
+	panic("the server's authenticator has no token cache")
+}
+
 // AppliedClaims counts the tokens whose claims the server applied.
 func (s *Server) AppliedClaims() int64 {
-	return s.auth.(*oidcAuth).applied.Load()
+	return s.tokens().applied.Load()
 }
 
 // TokenCacheDump is everything the token cache holds, printed.
 func (s *Server) TokenCacheDump() string {
-	a := s.auth.(*oidcAuth)
+	a := s.tokens()
 	a.cache.mu.Lock()
 	defer a.cache.mu.Unlock()
 	return fmt.Sprintf("%#v %v", a.cache.entries, a.cache.entries)
@@ -35,7 +46,7 @@ func (s *Server) TokenCacheDump() string {
 
 // TokenCacheLen is the number of tokens in the cache.
 func (s *Server) TokenCacheLen() int {
-	a := s.auth.(*oidcAuth)
+	a := s.tokens()
 	a.cache.mu.Lock()
 	defer a.cache.mu.Unlock()
 	return len(a.cache.entries)

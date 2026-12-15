@@ -108,11 +108,9 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	logger.Info("database ready", "driver", s.Database.Driver)
 
-	authDisabled := api.AuthType(s.Auth.Type) == api.AuthNone
 	svc, err := core.New(core.Options{
-		DB:           db,
-		AdminGroups:  splitList(s.Auth.OIDCAdminGroups),
-		AuthDisabled: authDisabled,
+		DB:          db,
+		AdminGroups: splitList(s.Auth.OIDCAdminGroups),
 	})
 	if err != nil {
 		return err

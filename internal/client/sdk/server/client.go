@@ -95,7 +95,7 @@ func (s *Service) connected(ctx context.Context) (*apiClient, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the stored connection: %w", err)
 	}
-	if conn.Auth != AuthNone {
+	if conn.Auth != AuthDummy {
 		if err := s.credMu.lock(ctx); err != nil {
 			return nil, err
 		}
@@ -312,8 +312,8 @@ func (d *doer) accessToken(ctx context.Context, rejected string) (string, error)
 	if d.conn == nil {
 		return d.token, nil
 	}
-	if d.conn.Auth == AuthNone {
-		return "", nil
+	if d.conn.Auth == AuthDummy {
+		return dummyToken(d.conn.DummyUser, d.conn.DummyGroups), nil
 	}
 	return d.s.token(ctx, d.conn, d.host, rejected)
 }

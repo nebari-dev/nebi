@@ -24,6 +24,7 @@ import (
 
 	"github.com/nebari-dev/nebi/internal/auth/authtest"
 	"github.com/nebari-dev/nebi/internal/server"
+	"github.com/nebari-dev/nebi/internal/server/api"
 	"github.com/nebari-dev/nebi/internal/server/core"
 	"github.com/nebari-dev/nebi/internal/server/core/coretest"
 )
@@ -288,7 +289,7 @@ func TestRunServesTheAPI(t *testing.T) {
 
 func TestRunBasePath(t *testing.T) {
 	d := sqliteDatabase(t)
-	in := start(t, d, "/nebi", options{yaml: "server:\n  base_path: /nebi/\nauth:\n  type: none\n"})
+	in := start(t, d, "/nebi", options{yaml: "server:\n  base_path: /nebi/\nauth:\n  type: dummy\n"})
 	if r := do(t, http.MethodGet, in.URL+"/nebi/api/v1/version", "", nil); r.status != http.StatusOK {
 		t.Errorf("version under the base path: %d %s", r.status, r.body)
 	}
@@ -301,7 +302,7 @@ func TestRunBasePath(t *testing.T) {
 
 func TestRunBodyLimit(t *testing.T) {
 	d := sqliteDatabase(t)
-	in := start(t, d, "", options{yaml: "auth:\n  type: none\nlimits:\n  request_body_bytes: 1024\n"})
+	in := start(t, d, "", options{yaml: "auth:\n  type: dummy\nlimits:\n  request_body_bytes: 1024\n"})
 	r := do(t, http.MethodGet, in.URL+"/api/v1/health", "", strings.NewReader(strings.Repeat("x", 1025)))
 	if r.status != http.StatusRequestEntityTooLarge || r.errorCode(t) != "body_too_large" {
 		t.Errorf("a body over limits.request_body_bytes: %d %s", r.status, r.body)
@@ -311,24 +312,37 @@ func TestRunBodyLimit(t *testing.T) {
 	}
 }
 
-func TestRunWithoutAuthentication(t *testing.T) {
+// TestRunDummy checks acceptance criterion Config of
+// https://github.com/nebari-dev/nebi/issues/744: auth.type dummy starts
+// the server with a warning, a request carries a JWT whose user claim is
+// the caller, and an admin is a member of a group of
+// auth.oidc_admin_groups, whose default is admin.
+func TestRunDummy(t *testing.T) {
 	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
 		t.Parallel()
 		// Only the database and auth.type are set: everything else has
 		// its default.
-		in := start(t, d, "", options{env: map[string]string{"NEBI_AUTH_TYPE": "none"}})
-		me := do(t, http.MethodGet, in.URL+"/api/v1/auth/me", "", nil)
-		if mej := me.json(t); me.status != http.StatusOK || mej["username"] != core.AnonymousUsername || mej["admin"] != true {
-			t.Errorf("auth/me: %d %s", me.status, me.body)
+		in := start(t, d, "", options{env: map[string]string{"NEBI_AUTH_TYPE": "dummy"}})
+		if r := do(t, http.MethodGet, in.URL+"/api/v1/auth/me", "", nil); r.status != http.StatusUnauthorized || r.errorCode(t) != "unauthorized" {
+			t.Errorf("auth/me without a token: %d %s", r.status, r.body)
 		}
-		if r := do(t, http.MethodGet, in.URL+"/api/v1/admin/audit-log", "", nil); r.status != http.StatusOK {
-			t.Errorf("audit log: %d %s", r.status, r.body)
+		alice := api.DummyToken("alice", nil)
+		me := do(t, http.MethodGet, in.URL+"/api/v1/auth/me", alice, nil)
+		if mej := me.json(t); me.status != http.StatusOK || mej["username"] != "alice" || mej["admin"] != false {
+			t.Errorf("auth/me of alice: %d %s", me.status, me.body)
 		}
-		if r := do(t, http.MethodGet, in.URL+"/api/v1/auth/config", "", nil); r.json(t)["type"] != "none" {
-			t.Errorf("auth/config: %s", r.body)
+		if r := do(t, http.MethodGet, in.URL+"/api/v1/admin/audit-log", alice, nil); r.status != http.StatusForbidden {
+			t.Errorf("audit log of alice, in no admin group: %d %s", r.status, r.body)
 		}
-		if !strings.Contains(in.logs.String(), "authentication is disabled") {
-			t.Errorf("no warning that authentication is disabled; logs:\n%s", in.logs)
+		bob := api.DummyToken("bob", []string{"admin"})
+		if r := do(t, http.MethodGet, in.URL+"/api/v1/admin/audit-log", bob, nil); r.status != http.StatusOK {
+			t.Errorf("audit log of bob, in the admin group: %d %s", r.status, r.body)
+		}
+		if r := do(t, http.MethodGet, in.URL+"/api/v1/auth/config", "", nil); r.status != http.StatusOK || strings.TrimSpace(string(r.body)) != `{"type":"dummy"}` {
+			t.Errorf("auth/config: %d %s", r.status, r.body)
+		}
+		if !strings.Contains(in.logs.String(), "auth.type is dummy") {
+			t.Errorf("no warning that the server believes any token; logs:\n%s", in.logs)
 		}
 	})
 }
@@ -343,7 +357,7 @@ server:
   mode: production
   allowed_origins: "https://hub.example.com"
 auth:
-  type: none
+  type: dummy
 worker:
   max_parallel_jobs: 0
 storage:
@@ -399,7 +413,7 @@ func TestRunEnvironmentAndFlagsOverrideTheFile(t *testing.T) {
 			Host:       "127.0.0.1",
 			Port:       port,
 			ConfigFile: path,
-			LookupEnv:  lookupIn(map[string]string{"NEBI_AUTH_TYPE": "none"}),
+			LookupEnv:  lookupIn(map[string]string{"NEBI_AUTH_TYPE": "dummy"}),
 			LogOutput:  logs,
 		})
 	}()
@@ -457,7 +471,7 @@ func TestRunRefusesTheOldServersDatabase(t *testing.T) {
 				before := tables(t, db)
 
 				err := refuse(t, server.Config{
-					ConfigFile: configFile(t, d, "auth:\n  type: none\n"),
+					ConfigFile: configFile(t, d, "auth:\n  type: dummy\n"),
 					LookupEnv:  lookupIn(nil),
 					Listener:   mustListen(t),
 					LogOutput:  io.Discard,
@@ -589,9 +603,14 @@ func pushInBackground(in *instance, token string, body []byte) <-chan response {
 func TestRunLetsARunningRequestFinish(t *testing.T) {
 	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
 		t.Parallel()
-		in := start(t, d, "", options{yaml: "auth:\n  type: none\n"})
+		in := start(t, d, "", options{yaml: "auth:\n  type: dummy\n"})
+		// The user is made before the lock, so the push waits on it.
+		token := api.DummyToken("carol", nil)
+		if r := do(t, http.MethodGet, in.URL+"/api/v1/auth/me", token, nil); r.status != http.StatusOK {
+			t.Fatalf("auth/me: %d %s", r.status, r.body)
+		}
 		lock := lockDatabase(t, d, "projects")
-		answered := pushInBackground(in, "", firstPush(t, "carol"))
+		answered := pushInBackground(in, token, firstPush(t, "carol"))
 		waitForWaiter(t, d)
 
 		in.stop()
@@ -719,7 +738,7 @@ func rawRequest(t *testing.T, in *instance, raw string) time.Duration {
 // before the read timeout of 30 seconds.
 func TestRunReadHeaderTimeout(t *testing.T) {
 	t.Parallel()
-	in := start(t, sqliteDatabase(t), "", options{yaml: "auth:\n  type: none\n"})
+	in := start(t, sqliteDatabase(t), "", options{yaml: "auth:\n  type: dummy\n"})
 	took := rawRequest(t, in, "GET /api/v1/health HTTP/1.1\r\nHost: nebi\r\n")
 	if took < testReadHeaderTimeout {
 		t.Errorf("the server closed the connection after %s, before the read header timeout of %s", took, testReadHeaderTimeout)
@@ -730,7 +749,7 @@ func TestRunReadHeaderTimeout(t *testing.T) {
 // reading it once server.read_timeout_seconds passes.
 func TestRunReadTimeout(t *testing.T) {
 	t.Parallel()
-	in := start(t, sqliteDatabase(t), "", options{yaml: "auth:\n  type: none\nserver:\n  read_timeout_seconds: 1\n"})
+	in := start(t, sqliteDatabase(t), "", options{yaml: "auth:\n  type: dummy\nserver:\n  read_timeout_seconds: 1\n"})
 	took := rawRequest(t, in, "POST /api/v1/projects HTTP/1.1\r\nHost: nebi\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n{")
 	if took < time.Second {
 		t.Errorf("the server answered after %s, before the read timeout of 1s", took)
@@ -743,10 +762,15 @@ func TestRunReadTimeout(t *testing.T) {
 func TestRunWriteTimeout(t *testing.T) {
 	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
 		t.Parallel()
-		in := start(t, d, "", options{yaml: "auth:\n  type: none\nserver:\n  read_timeout_seconds: 1\n"})
+		in := start(t, d, "", options{yaml: "auth:\n  type: dummy\nserver:\n  read_timeout_seconds: 1\n"})
+		// The user is made before the lock, so the push waits on it.
+		token := api.DummyToken("frank", nil)
+		if r := do(t, http.MethodGet, in.URL+"/api/v1/auth/me", token, nil); r.status != http.StatusOK {
+			t.Fatalf("auth/me: %d %s", r.status, r.body)
+		}
 		lock := lockDatabase(t, d, "projects")
 		sent := time.Now()
-		answered := pushInBackground(in, "", firstPush(t, "frank"))
+		answered := pushInBackground(in, token, firstPush(t, "frank"))
 		waitForWaiter(t, d)
 		time.Sleep(time.Until(sent.Add(time.Second + testWriteTimeoutGrace + time.Second)))
 		lock.release()
@@ -846,23 +870,25 @@ func TestRunRefusesAnInvalidConfiguration(t *testing.T) {
 		want string
 	}{
 		{"unknown auth type", "auth:\n  type: basic\n", nil, `auth.type (NEBI_AUTH_TYPE) is "basic"`},
+		{"auth type none, which dummy replaced", "auth:\n  type: none\n", nil, `auth.type (NEBI_AUTH_TYPE) is "none": it must be "oidc" or "dummy"`},
+		{"auth type none from the environment", "", map[string]string{"NEBI_AUTH_TYPE": "none"}, `auth.type (NEBI_AUTH_TYPE) is "none": it must be "oidc" or "dummy"`},
 		{"oidc without an issuer", "auth:\n  type: oidc\n  oidc_client_id: nebi\n", nil, "auth.oidc_issuer_url (NEBI_AUTH_OIDC_ISSUER_URL) must be set"},
 		{"oidc by default without an issuer", "", nil, "auth.oidc_issuer_url (NEBI_AUTH_OIDC_ISSUER_URL) must be set"},
 		{"oidc without a client ID", "auth:\n  oidc_issuer_url: https://idp.example.com\n", nil, "auth.oidc_client_id (NEBI_AUTH_OIDC_CLIENT_ID) must be set"},
 		{"an issuer that is not a URL", "auth:\n  oidc_issuer_url: idp.example.com\n  oidc_client_id: nebi\n", nil, "auth.oidc_issuer_url (NEBI_AUTH_OIDC_ISSUER_URL) is \"idp.example.com\": it must be an http or https URL"},
 		{"a discovery URL that is not a URL", "auth:\n  oidc_issuer_url: https://idp.example.com\n  oidc_client_id: nebi\n  oidc_discovery_url: ftp://idp\n", nil, "auth.oidc_discovery_url"},
-		{"port zero", "auth:\n  type: none\nserver:\n  port: 0\n", nil, "server.port (NEBI_SERVER_PORT) is 0"},
-		{"port too high", "auth:\n  type: none\n", map[string]string{"NEBI_SERVER_PORT": "70000"}, "server.port (NEBI_SERVER_PORT) is 70000"},
-		{"port not a number", "auth:\n  type: none\n", map[string]string{"NEBI_SERVER_PORT": "http"}, "server.port"},
-		{"negative read timeout", "auth:\n  type: none\nserver:\n  read_timeout_seconds: -1\n", nil, "server.read_timeout_seconds"},
-		{"base path that is not a path", "auth:\n  type: none\nserver:\n  base_path: /a b\n", nil, `server.base_path (NEBI_SERVER_BASE_PATH) is not valid: the base path "/a b" is not a plain path`},
-		{"unknown database driver", "auth:\n  type: none\n", map[string]string{"NEBI_DATABASE_DRIVER": "mysql"}, `database.driver (NEBI_DATABASE_DRIVER) is "mysql"`},
-		{"negative pool size", "auth:\n  type: none\n", map[string]string{"NEBI_DATABASE_MAX_OPEN_CONNS": "-1"}, "database.max_open_conns"},
-		{"SQLite DSN with a query", "auth:\n  type: none\n", map[string]string{"NEBI_DATABASE_DSN": "nebi.db?_pragma=foreign_keys(1)"}, "no query string"},
-		{"unknown log level", "auth:\n  type: none\nlog:\n  level: loud\n", nil, `log.level (NEBI_LOG_LEVEL) is "loud"`},
-		{"unknown log format", "auth:\n  type: none\nlog:\n  format: xml\n", nil, `log.format (NEBI_LOG_FORMAT) is "xml"`},
-		{"body limit zero", "auth:\n  type: none\nlimits:\n  request_body_bytes: 0\n", nil, "limits.request_body_bytes (NEBI_LIMITS_REQUEST_BODY_BYTES) is 0"},
-		{"configuration file that is not YAML", "auth: [type: none\n", nil, "reading the configuration file"},
+		{"port zero", "auth:\n  type: dummy\nserver:\n  port: 0\n", nil, "server.port (NEBI_SERVER_PORT) is 0"},
+		{"port too high", "auth:\n  type: dummy\n", map[string]string{"NEBI_SERVER_PORT": "70000"}, "server.port (NEBI_SERVER_PORT) is 70000"},
+		{"port not a number", "auth:\n  type: dummy\n", map[string]string{"NEBI_SERVER_PORT": "http"}, "server.port"},
+		{"negative read timeout", "auth:\n  type: dummy\nserver:\n  read_timeout_seconds: -1\n", nil, "server.read_timeout_seconds"},
+		{"base path that is not a path", "auth:\n  type: dummy\nserver:\n  base_path: /a b\n", nil, `server.base_path (NEBI_SERVER_BASE_PATH) is not valid: the base path "/a b" is not a plain path`},
+		{"unknown database driver", "auth:\n  type: dummy\n", map[string]string{"NEBI_DATABASE_DRIVER": "mysql"}, `database.driver (NEBI_DATABASE_DRIVER) is "mysql"`},
+		{"negative pool size", "auth:\n  type: dummy\n", map[string]string{"NEBI_DATABASE_MAX_OPEN_CONNS": "-1"}, "database.max_open_conns"},
+		{"SQLite DSN with a query", "auth:\n  type: dummy\n", map[string]string{"NEBI_DATABASE_DSN": "nebi.db?_pragma=foreign_keys(1)"}, "no query string"},
+		{"unknown log level", "auth:\n  type: dummy\nlog:\n  level: loud\n", nil, `log.level (NEBI_LOG_LEVEL) is "loud"`},
+		{"unknown log format", "auth:\n  type: dummy\nlog:\n  format: xml\n", nil, `log.format (NEBI_LOG_FORMAT) is "xml"`},
+		{"body limit zero", "auth:\n  type: dummy\nlimits:\n  request_body_bytes: 0\n", nil, "limits.request_body_bytes (NEBI_LIMITS_REQUEST_BODY_BYTES) is 0"},
+		{"configuration file that is not YAML", "auth: [type: dummy\n", nil, "reading the configuration file"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -907,7 +933,7 @@ func TestRunRefusesAnInvalidConfiguration(t *testing.T) {
 		err := refuse(t, server.Config{
 			Host:       "127.0.0.1",
 			Port:       ln.Addr().(*net.TCPAddr).Port,
-			ConfigFile: configFile(t, d, "auth:\n  type: none\n"),
+			ConfigFile: configFile(t, d, "auth:\n  type: dummy\n"),
 			LookupEnv:  lookupIn(nil),
 			LogOutput:  io.Discard,
 		})
@@ -925,7 +951,7 @@ func TestRunRefusesAnInvalidConfiguration(t *testing.T) {
 			DSN:    filepath.Join(dir, "nebi.db"),
 		}}
 		err := refuse(t, server.Config{
-			ConfigFile: configFile(t, d, "auth:\n  type: none\n"),
+			ConfigFile: configFile(t, d, "auth:\n  type: dummy\n"),
 			LookupEnv:  lookupIn(nil),
 			Listener:   mustListen(t),
 			LogOutput:  io.Discard,
@@ -949,7 +975,7 @@ func TestRunRefusesAnInvalidConfiguration(t *testing.T) {
 			DSN:    "postgres://nebi:nebi@" + addr + "/nebi?sslmode=disable&connect_timeout=5",
 		}}
 		err := refuse(t, server.Config{
-			ConfigFile: configFile(t, d, "auth:\n  type: none\n"),
+			ConfigFile: configFile(t, d, "auth:\n  type: dummy\n"),
 			LookupEnv:  lookupIn(nil),
 			Listener:   mustListen(t),
 			LogOutput:  io.Discard,

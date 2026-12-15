@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/secrets"
 	"github.com/nebari-dev/nebi/internal/server/api/apigen"
 	"github.com/nebari-dev/nebi/internal/server/api/apitest"
@@ -26,13 +27,13 @@ func TestProbe(t *testing.T) {
 	h := newHarness(t)
 	ctx := ctxT(t)
 
-	none := newTestServer(t, apigen.AuthTypeNone)
+	none := newTestServer(t, apigen.AuthTypeDummy)
 	info, err := h.svc.Probe(ctx, strings.ToUpper(none.URL())+"/")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.URL != none.URL() || info.Auth != AuthNone {
-		t.Errorf("Probe = %+v, want %s none", info, none.URL())
+	if info.URL != none.URL() || info.Auth != AuthDummy {
+		t.Errorf("Probe = %+v, want %s dummy", info, none.URL())
 	}
 	oidcServer := newTestServer(t, apigen.AuthTypeOIDC)
 	if info, err = h.svc.Probe(ctx, oidcServer.URL()); err != nil || info.Auth != AuthSignIn {
@@ -41,11 +42,15 @@ func TestProbe(t *testing.T) {
 	h.assertNothingStored()
 }
 
-func TestConnectNone(t *testing.T) {
+// TestConnectDummy checks the client half of acceptance criterion Client
+// of https://github.com/nebari-dev/nebi/issues/744: a connection to a
+// dummy server as a user keeps the username and the groups in its row, no
+// secret, and sends an unsigned token for them with each request.
+func TestConnectDummy(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	// A server behind a base path, typed with a trailing slash.
-	ts := newTestServerAt(t, apigen.AuthTypeNone, "/team/nebi")
+	ts := newTestServerAt(t, apigen.AuthTypeDummy, "/team/nebi")
 	var emptied, refreshed atomic.Int32
 	h.svc.emptyProjects = func(tx *gorm.DB) error {
 		if _, ok := tx.Statement.ConnPool.(*sql.Tx); !ok {
@@ -65,29 +70,62 @@ func TestConnectNone(t *testing.T) {
 		return errors.New("the refresh failed")
 	}
 
-	conn, err := h.svc.Connect(ctxT(t), ConnectRequest{URL: ts.URL() + "/team/nebi/"})
+	conn, err := h.svc.Connect(ctxT(t), ConnectRequest{URL: ts.URL() + "/team/nebi/", Username: " Dev ", Groups: []string{"admin", " ml "}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := ts.URL() + "/team/nebi"
-	if conn.URL != want || conn.Auth != AuthNone || conn.Username != "" || conn.Email != "" || conn.SignedInAs() != "" {
+	if conn.URL != want || conn.Auth != AuthDummy || conn.Username != "dev" || conn.Email != "" || conn.SignedInAs() != "dev" ||
+		conn.DummyUser != "dev" || strings.Join(conn.DummyGroups, ",") != "admin,ml" {
 		t.Errorf("connection = %s", describe(conn))
 	}
 	if !conn.ConnectedAt.Equal(h.clock.Now()) || !conn.VerifiedAt.Equal(h.clock.Now()) || conn.TokenExpiry != nil || conn.AuthExpired || conn.UnreachableSince != nil || conn.ProjectsSyncedAt != nil {
 		t.Errorf("connection = %s", describe(conn))
 	}
-	if row := h.row(); row.ID != conn.ID || row.URL != want {
+	if row := h.row(); row.ID != conn.ID || row.URL != want || row.DummyUser != "dev" || strings.Join(row.DummyGroups, ",") != "admin,ml" {
 		t.Errorf("stored %+v", row)
 	}
 	if h.store.Len() != 0 {
-		t.Errorf("%d secrets stored for a server with authentication disabled", h.store.Len())
+		t.Errorf("%d secrets stored for a dummy server", h.store.Len())
 	}
 	if emptied.Load() != 1 || refreshed.Load() != 1 {
 		t.Errorf("seams: emptied %d, refreshed %d, want 1 and 1", emptied.Load(), refreshed.Load())
 	}
-	if got := ts.lastAuthorization(); got != "" {
-		t.Errorf("Authorization = %q sent to a server with authentication disabled", got)
+	token := "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJ1c2VyIjoiZGV2IiwiZ3JvdXBzIjpbImFkbWluIiwibWwiXX0."
+	if got := ts.lastAuthorization(); got != "Bearer "+token {
+		t.Errorf("Authorization = %q sent to a dummy server, want the unsigned token of dev in admin and ml", got)
 	}
+	// Each request makes the token again from the row.
+	if _, err := h.svc.Verify(ctxT(t)); err != nil || ts.lastAuthorization() != "Bearer "+token {
+		t.Errorf("Verify: %v, Authorization %q", err, ts.lastAuthorization())
+	}
+}
+
+// TestConnectDummyToken checks assumption 19 of
+// https://github.com/nebari-dev/nebi/issues/744: a pasted token works on a
+// dummy server as on any other, kept in the secret store and sent as it is,
+// and a sign-in on a dummy server is ErrAuthNotSupported.
+func TestConnectDummyToken(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	ts := newTestServer(t, apigen.AuthTypeDummy)
+	token := dummyToken("carol", []string{"ml"})
+
+	conn, err := h.svc.Connect(ctxT(t), ConnectRequest{URL: ts.URL(), Token: token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if conn.Auth != AuthToken || conn.Username != "carol" || conn.DummyUser != "" || conn.DummyGroups != nil {
+		t.Errorf("connection = %s", describe(conn))
+	}
+	if got, _ := h.store.Stored(secrets.ServerAccessKey(conn.ID)); got != token || h.store.Len() != 1 {
+		t.Errorf("stored %d secrets, the access token %t", h.store.Len(), got == token)
+	}
+	if _, err := h.svc.Verify(ctxT(t)); err != nil || ts.lastAuthorization() != "Bearer "+token {
+		t.Errorf("Verify: %v, Authorization %q", err, ts.lastAuthorization())
+	}
+	_, err = h.svc.StartSignIn(ctxT(t), ts.URL())
+	mustErr(t, err, ErrAuthNotSupported)
 }
 
 func TestConnectToken(t *testing.T) {
@@ -162,7 +200,7 @@ func TestConnectSignIn(t *testing.T) {
 // nothing is stored when it is returned.
 func TestConnectErrors(t *testing.T) {
 	t.Parallel()
-	none := newTestServer(t, apigen.AuthTypeNone)
+	none := newTestServer(t, apigen.AuthTypeDummy)
 	oidcServer := newTestServer(t, apigen.AuthTypeOIDC)
 
 	notNebi := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -176,7 +214,7 @@ func TestConnectErrors(t *testing.T) {
 		_, _ = w.Write([]byte("<html>a web site</html>"))
 	}))
 	t.Cleanup(htmlOK.Close)
-	unknownAuth := newTestServer(t, apigen.AuthTypeNone)
+	unknownAuth := newTestServer(t, apigen.AuthTypeDummy)
 	unknownAuth.auth.Store(apigen.AuthType("saml"))
 	noIssuer := apitest.NewServer(t, &apitest.Stub{
 		GetAuthConfigFunc: func(context.Context, apigen.GetAuthConfigRequestObject) (apigen.GetAuthConfigResponseObject, error) {
@@ -189,7 +227,7 @@ func TestConnectErrors(t *testing.T) {
 	t.Cleanup(proxyDown.Close)
 	noMe := apitest.NewServer(t, &apitest.Stub{
 		GetAuthConfigFunc: func(context.Context, apigen.GetAuthConfigRequestObject) (apigen.GetAuthConfigResponseObject, error) {
-			return apigen.GetAuthConfig200JSONResponse{Type: apigen.AuthTypeNone}, nil
+			return apigen.GetAuthConfig200JSONResponse{Type: apigen.AuthTypeDummy}, nil
 		},
 	})
 
@@ -201,16 +239,24 @@ func TestConnectErrors(t *testing.T) {
 		req  ConnectRequest
 		want error
 	}{
-		{"user info", ConnectRequest{URL: "https://alice:secret@nebi.example.com"}, ErrInvalidURL},
-		{"unreachable", ConnectRequest{URL: closedURL(t)}, ErrUnreachable},
-		{"proxy answers 502", ConnectRequest{URL: proxyDown.URL}, ErrUnreachable},
-		{"no auth/config", ConnectRequest{URL: notNebi.URL}, ErrUnsupportedServer},
-		{"a web site", ConnectRequest{URL: htmlOK.URL}, ErrUnsupportedServer},
-		{"unknown auth type", ConnectRequest{URL: unknownAuth.URL()}, ErrUnsupportedServer},
-		{"oidc with no issuer", ConnectRequest{URL: noIssuer.URL}, ErrUnsupportedServer},
-		{"no auth/me", ConnectRequest{URL: noMe.URL}, ErrUnsupportedServer},
+		{"user info", ConnectRequest{URL: "https://alice:secret@nebi.example.com", Username: "dev"}, ErrInvalidURL},
+		{"unreachable", ConnectRequest{URL: closedURL(t), Username: "dev"}, ErrUnreachable},
+		{"proxy answers 502", ConnectRequest{URL: proxyDown.URL, Username: "dev"}, ErrUnreachable},
+		{"no auth/config", ConnectRequest{URL: notNebi.URL, Username: "dev"}, ErrUnsupportedServer},
+		{"a web site", ConnectRequest{URL: htmlOK.URL, Username: "dev"}, ErrUnsupportedServer},
+		{"unknown auth type", ConnectRequest{URL: unknownAuth.URL(), Username: "dev"}, ErrUnsupportedServer},
+		{"oidc with no issuer", ConnectRequest{URL: noIssuer.URL, Username: "dev"}, ErrUnsupportedServer},
+		{"no auth/me", ConnectRequest{URL: noMe.URL, Username: "dev"}, ErrUnsupportedServer},
 		{"no token for oidc", ConnectRequest{URL: oidcServer.URL()}, ErrAuthRequired},
-		{"token for none", ConnectRequest{URL: none.URL(), Token: "a-token"}, ErrAuthNotSupported},
+		{"a username for oidc", ConnectRequest{URL: oidcServer.URL(), Username: "dev"}, ErrAuthNotSupported},
+		{"groups for oidc", ConnectRequest{URL: oidcServer.URL(), Username: "dev", Groups: []string{"admin"}}, ErrAuthNotSupported},
+		{"no username for dummy", ConnectRequest{URL: none.URL()}, ErrAuthRequired},
+		{"a blank username for dummy", ConnectRequest{URL: none.URL(), Username: "  "}, ErrAuthRequired},
+		{"a token with no user claim for dummy", ConnectRequest{URL: none.URL(), Token: "a-token"}, ErrAuthFailed},
+		{"a token and a username", ConnectRequest{URL: none.URL(), Token: "a-token", Username: "dev"}, local.ErrInvalidRequest},
+		{"groups and no username", ConnectRequest{URL: none.URL(), Groups: []string{"admin"}}, local.ErrInvalidRequest},
+		{"a blank group", ConnectRequest{URL: none.URL(), Username: "dev", Groups: []string{" "}}, local.ErrInvalidRequest},
+		{"a username that is too long", ConnectRequest{URL: none.URL(), Username: strings.Repeat("a", 256)}, local.ErrInvalidRequest},
 		{"token refused", ConnectRequest{URL: oidcServer.URL(), Token: refused}, ErrAuthFailed},
 		{"token not a JWT", ConnectRequest{URL: oidcServer.URL(), Token: "not-a-jwt"}, ErrAuthFailed},
 	} {
@@ -267,7 +313,7 @@ func TestConnectReplaces(t *testing.T) {
 	ts.revoke(refused)
 	_, err = h.svc.Connect(ctx, ConnectRequest{URL: ts.URL(), Token: refused})
 	mustErr(t, err, ErrAuthFailed)
-	_, err = h.svc.Connect(ctx, ConnectRequest{URL: closedURL(t)})
+	_, err = h.svc.Connect(ctx, ConnectRequest{URL: closedURL(t), Username: "dev"})
 	mustErr(t, err, ErrUnreachable)
 	if row := h.row(); row.ID != first.ID {
 		t.Fatalf("a failed connect replaced the connection: %+v", row)
@@ -308,14 +354,14 @@ func TestConnectReplaces(t *testing.T) {
 		t.Errorf("stored %d secrets after replacing", h.store.Len())
 	}
 
-	// Replaced by a server with authentication disabled: no token is left.
-	none := newTestServer(t, apigen.AuthTypeNone)
+	// Replaced by a dummy server: no token is left.
+	none := newTestServer(t, apigen.AuthTypeDummy)
 	var emptied atomic.Int32
 	h.svc.emptyProjects = func(*gorm.DB) error { emptied.Add(1); return nil }
-	if _, err := h.svc.Connect(ctx, ConnectRequest{URL: none.URL()}); err != nil {
+	if _, err := h.svc.Connect(ctx, ConnectRequest{URL: none.URL(), Username: "dev"}); err != nil {
 		t.Fatal(err)
 	}
-	if row := h.row(); row.URL != none.URL() || row.Auth != AuthNone {
+	if row := h.row(); row.URL != none.URL() || row.Auth != AuthDummy {
 		t.Errorf("stored %+v", row)
 	}
 	if h.store.Len() != 0 || emptied.Load() != 1 {
@@ -329,7 +375,7 @@ func TestConnectReplaces(t *testing.T) {
 func TestOldTokensDeletedLater(t *testing.T) {
 	t.Parallel()
 	ts := newTestServer(t, apigen.AuthTypeOIDC)
-	none := newTestServer(t, apigen.AuthTypeNone)
+	none := newTestServer(t, apigen.AuthTypeDummy)
 
 	for _, next := range []string{"disconnect", "connect"} {
 		t.Run(next, func(t *testing.T) {
@@ -357,7 +403,7 @@ func TestOldTokensDeletedLater(t *testing.T) {
 				}
 				h.assertNothingStored()
 			case "connect":
-				if _, err := h.svc.Connect(ctx, ConnectRequest{URL: none.URL()}); err != nil {
+				if _, err := h.svc.Connect(ctx, ConnectRequest{URL: none.URL(), Username: "dev"}); err != nil {
 					t.Fatal(err)
 				}
 				for _, id := range []uuid.UUID{first.ID, second.ID} {
@@ -472,8 +518,8 @@ func TestConnectHalfFailures(t *testing.T) {
 	})
 }
 
-// TestNoSecretStore: with no keyring and no key, a server with
-// authentication disabled connects, and sign-in and a passed token are
+// TestNoSecretStore: with no keyring and no key, a dummy server connects
+// as a user, and sign-in and a passed token are
 // refused with ErrNoSecretStore before anything is stored.
 func TestNoSecretStore(t *testing.T) {
 	t.Parallel()
@@ -495,16 +541,16 @@ func TestNoSecretStore(t *testing.T) {
 		t.Errorf("the identity provider was asked %d times before the store was checked", n)
 	}
 
-	none := newTestServer(t, apigen.AuthTypeNone)
-	conn, err := h.svc.Connect(ctx, ConnectRequest{URL: none.URL()})
+	none := newTestServer(t, apigen.AuthTypeDummy)
+	conn, err := h.svc.Connect(ctx, ConnectRequest{URL: none.URL(), Username: "dev"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if conn.Auth != AuthNone || h.svc.SecretStoreKind() != secrets.KindNone {
+	if conn.Auth != AuthDummy || h.svc.SecretStoreKind() != secrets.KindNone {
 		t.Errorf("connection %s, store %q", describe(conn), h.svc.SecretStoreKind())
 	}
 	if _, err := h.svc.Verify(ctx); err != nil {
-		t.Errorf("Verify of a none connection with no store: %v", err)
+		t.Errorf("Verify of a dummy connection with no store: %v", err)
 	}
 }
 
@@ -517,10 +563,14 @@ func TestConnectRequestMasksToken(t *testing.T) {
 		}
 	}
 	req.URL = "Nebi.Example.com/team/"
-	if got := req.String(); got != "{URL:https://nebi.example.com/team Token:***}" {
+	if got := req.String(); got != "{URL:https://nebi.example.com/team Token:*** Username: Groups:[]}" {
 		t.Errorf("String = %q", got)
 	}
-	if got := (ConnectRequest{}).String(); got != "{URL: Token:}" {
+	req = ConnectRequest{URL: "nebi.example.com", Username: "alice", Groups: []string{"admin"}}
+	if got := req.String(); got != "{URL:https://nebi.example.com Token: Username:alice Groups:[admin]}" {
+		t.Errorf("String of a dummy request = %q", got)
+	}
+	if got := (ConnectRequest{}).String(); got != "{URL: Token: Username: Groups:[]}" {
 		t.Errorf("String of an empty request = %q", got)
 	}
 }

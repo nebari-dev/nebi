@@ -118,7 +118,7 @@ func (h *linkHarness) secondMachine() *linkHarness {
 	m := &linkHarness{harness: newHarness(t), runner: jobs.NewMemory(jobs.Options{}), ts: h.ts, fake: h.fake, token: h.token}
 	m.newLocal("bob")
 	m.svc = m.newService()
-	if _, err := m.svc.Connect(ctxT(t), ConnectRequest{URL: h.ts.URL(), Token: h.token}); err != nil {
+	if _, err := m.svc.Connect(ctxT(t), m.connectRequest()); err != nil {
 		t.Fatal(err)
 	}
 	return m
@@ -128,9 +128,9 @@ func (h *linkHarness) secondMachine() *linkHarness {
 // connection, and returns the fake server behind it.
 func (h *linkHarness) connectTo() (*testServer, *fakeServer) {
 	h.t.Helper()
-	ts := newTestServer(h.t, apigen.AuthTypeNone)
+	ts := newTestServer(h.t, apigen.AuthTypeDummy)
 	fake := newFakeServer(ts, h.clock.Now)
-	if _, err := h.svc.Connect(ctxT(h.t), ConnectRequest{URL: ts.URL()}); err != nil {
+	if _, err := h.svc.Connect(ctxT(h.t), ConnectRequest{URL: ts.URL(), Username: "dev"}); err != nil {
 		h.t.Fatal(err)
 	}
 	return ts, fake
@@ -231,7 +231,7 @@ func TestListLinksInactive(t *testing.T) {
 	}
 
 	// Back to the first server: its link is the active one.
-	if _, err := h.svc.Connect(ctx, ConnectRequest{URL: firstURL}); err != nil {
+	if _, err := h.svc.Connect(ctx, ConnectRequest{URL: firstURL, Username: "dev"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, d := range h.listLinks(p.ID) {
@@ -831,7 +831,7 @@ func TestCountLinkedProjects(t *testing.T) {
 // it, and none for a link that is not active.
 func TestListLinksServerProject(t *testing.T) {
 	t.Parallel()
-	h := newListHarness(t, apigen.AuthTypeNone)
+	h := newListHarness(t, apigen.AuthTypeDummy)
 	ctx := ctxT(t)
 	p, _, serverID := h.linkedProject("demo", "python >=3.12")
 	if d := h.listLinks(p.ID)[0]; d.ServerProject != nil {

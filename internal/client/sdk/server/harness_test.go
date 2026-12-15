@@ -313,7 +313,7 @@ func newTestServerAt(t *testing.T, auth apigen.AuthType, prefix string) *testSer
 			if id, ok := ctx.Value(identityKey{}).(authtest.Identity); ok {
 				return apigen.GetCurrentUser200JSONResponse{ID: "5f1c0f8e-7a43-4b55-9a51-1d3c1b2b0a01", Username: id.Username, Email: id.Email}, nil
 			}
-			return apigen.GetCurrentUser200JSONResponse{ID: "00000000-0000-0000-0000-000000000001", Username: "anonymous", Admin: true}, nil
+			return apigen.GetCurrentUser401JSONResponse{UnauthorizedJSONResponse: apigen.UnauthorizedJSONResponse{Body: apitest.Error(apigen.ErrorCodeUnauthorized, "no caller", nil), Headers: apigen.UnauthorizedResponseHeaders{WWWAuthenticate: "Bearer"}}}, nil
 		},
 	}
 	inner := ts.stub.Handler(prefix + apitest.BasePath)
@@ -336,13 +336,23 @@ func newTestServerAt(t *testing.T, auth apigen.AuthType, prefix string) *testSer
 			(*o)(w, r)
 			return
 		}
-		if !strings.HasSuffix(r.URL.Path, "/auth/config") && ts.auth.Load().(apigen.AuthType) == apigen.AuthTypeOIDC {
-			id, ok := ts.authenticate(r)
-			if !ok {
-				apitest.WriteError(w, http.StatusUnauthorized, apigen.ErrorCodeUnauthorized, "the token is missing, expired or not from the server's identity provider", nil)
-				return
+		if !strings.HasSuffix(r.URL.Path, "/auth/config") {
+			switch ts.auth.Load().(apigen.AuthType) {
+			case apigen.AuthTypeOIDC:
+				id, ok := ts.authenticate(r)
+				if !ok {
+					apitest.WriteError(w, http.StatusUnauthorized, apigen.ErrorCodeUnauthorized, "the token is missing, expired or not from the server's identity provider", nil)
+					return
+				}
+				r = r.WithContext(context.WithValue(r.Context(), identityKey{}, id))
+			case apigen.AuthTypeDummy:
+				user, groups, ok := apitest.DummyCaller(r)
+				if !ok {
+					apitest.WriteError(w, http.StatusUnauthorized, apigen.ErrorCodeUnauthorized, "the token has no user claim", nil)
+					return
+				}
+				r = r.WithContext(context.WithValue(r.Context(), identityKey{}, authtest.Identity{Username: user, Groups: groups}))
 			}
-			r = r.WithContext(context.WithValue(r.Context(), identityKey{}, id))
 		}
 		inner.ServeHTTP(w, r)
 	}))

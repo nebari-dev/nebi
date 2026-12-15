@@ -150,6 +150,9 @@ func TestMain(m *testing.M) {
 	// Tests never touch the real OS keyring, in this process or in the
 	// owner helper.
 	keyring.MockInit()
+	// A connect to a dummy server without --user is as the OS user, which
+	// is dev in every test.
+	osUserName = func() (string, error) { return "dev", nil }
 	if os.Getenv(ownerHelperNoKeyringEnv) != "" {
 		keyring.MockInitWithError(errors.New("no keyring in this test"))
 	}

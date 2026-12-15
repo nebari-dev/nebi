@@ -21,11 +21,12 @@ import (
 )
 
 // Sign-in, as https://github.com/nebari-dev/nebi/issues/737 specifies it
-// under "Sign-in". The server issues nothing: a request carries an access
-// token of the identity provider, which the server verifies (signature,
-// issuer, audience, expiry) and whose claims it applies with
-// core.SignIn. With authentication disabled, no header is read and every
-// request runs as core's built-in user.
+// under "Sign-in", and as https://github.com/nebari-dev/nebi/issues/744
+// changes it. The server issues nothing: a request carries a token whose
+// claims the server applies with core.SignIn. With auth.type oidc it is an
+// access token of the identity provider, which the server verifies
+// (signature, issuer, audience, expiry). With auth.type dummy it is any
+// JWT with a user claim, and nothing in it is verified.
 
 // authenticator works out who a request's caller is.
 type authenticator interface {
@@ -34,27 +35,6 @@ type authenticator interface {
 	// ctx is done. It returns when that has stopped.
 	start(ctx context.Context)
 }
-
-// noAuth is the authenticator of a server with authentication disabled:
-// every request runs as core's built-in user, anonymous, an admin.
-type noAuth struct {
-	core *core.Service
-}
-
-func (a *noAuth) authenticate(r *http.Request) (core.Caller, error) {
-	c, err := a.core.Anonymous(r.Context())
-	if errors.Is(err, core.ErrDatabaseBusy) {
-		return core.Caller{}, toAPIError(err)
-	}
-	if err != nil {
-		return core.Caller{}, internalError(err)
-	}
-	return c, nil
-}
-
-// start has nothing to run. Server.Start logs that authentication is
-// disabled.
-func (a *noAuth) start(context.Context) {}
 
 // errSigningKeysUnavailable refuses a token the server cannot verify
 // because it cannot fetch the identity provider's keys: the provider, or
@@ -88,17 +68,15 @@ const (
 	providerTimeout = 10 * time.Second
 )
 
-// oidcAuth is the authenticator of a server whose identity provider
-// issues the access tokens.
-type oidcAuth struct {
-	opts   AuthOptions
+// tokenSignIn is what both authenticators share: the token cache, and the
+// flight that applies a new token once when requests arrive together with
+// it.
+type tokenSignIn struct {
 	core   *core.Service
 	now    func() time.Time
 	logger *slog.Logger
 
-	// verifier is nil until discovery has succeeded once.
-	verifier atomic.Pointer[oidc.IDTokenVerifier]
-	cache    tokenCache
+	cache tokenCache
 	// flight makes requests that arrive together with the same new token
 	// apply it once. Its key is the token's SHA-256.
 	flight singleflight.Group
@@ -106,14 +84,88 @@ type oidcAuth struct {
 	applied atomic.Int64
 }
 
-func newOIDCAuth(opts AuthOptions, svc *core.Service, now func() time.Time, logger *slog.Logger) *oidcAuth {
-	return &oidcAuth{
-		opts:   opts,
+func newTokenSignIn(svc *core.Service, now func() time.Time, logger *slog.Logger) tokenSignIn {
+	return tokenSignIn{
 		core:   svc,
 		now:    now,
 		logger: logger,
 		cache:  tokenCache{entries: map[[sha256.Size]byte]cachedToken{}},
 	}
+}
+
+// verifyFunc reads a token the cache does not know: it returns the claims
+// to apply and when the token expires (zero for never), or the error to
+// answer with.
+type verifyFunc func(ctx context.Context) (core.Claims, time.Time, error)
+
+// caller returns the caller of the raw token. A token the cache knows is
+// not read again: its user is loaded. Any other is read with verify, and
+// its claims are applied with core.SignIn and remembered until claimsTTL
+// has passed or it expires, whichever is first.
+func (t *tokenSignIn) caller(ctx context.Context, raw string, verify verifyFunc) (core.Caller, error) {
+	// The raw token is never kept: the cache and the flight are keyed by
+	// its SHA-256.
+	key := sha256.Sum256([]byte(raw))
+	if userID, ok := t.cache.get(key, t.now()); ok {
+		return t.loadCaller(ctx, userID)
+	}
+	v, err, _ := t.flight.Do(string(key[:]), func() (any, error) {
+		// The requests of the flight share this call, so one request
+		// that is cancelled does not fail it for the others.
+		ctx := context.WithoutCancel(ctx)
+		// A flight for the same token may have finished just before.
+		if userID, ok := t.cache.get(key, t.now()); ok {
+			return t.loadCaller(ctx, userID)
+		}
+		claims, expiry, err := verify(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return t.signIn(ctx, claims, expiry, key)
+	})
+	if err != nil {
+		return core.Caller{}, err
+	}
+	return v.(core.Caller), nil
+}
+
+// signIn applies the claims of a token with core.SignIn and remembers the
+// token.
+func (t *tokenSignIn) signIn(ctx context.Context, claims core.Claims, expiry time.Time, key [sha256.Size]byte) (core.Caller, error) {
+	t.applied.Add(1)
+	caller, err := t.core.SignIn(ctx, claims)
+	if errors.Is(err, core.ErrInvalidClaims) {
+		t.logger.Debug("request not authenticated", "reason", err)
+		return core.Caller{}, errUnauthorized
+	}
+	if errors.Is(err, core.ErrDatabaseBusy) {
+		// The sign-in writes the user's row, and can be sent again.
+		return core.Caller{}, toAPIError(err)
+	}
+	if err != nil {
+		return core.Caller{}, internalError(err)
+	}
+	now := t.now()
+	until := now.Add(claimsTTL)
+	if !expiry.IsZero() && expiry.Before(until) {
+		until = expiry
+	}
+	t.cache.put(key, caller.User.ID, until, now)
+	return caller, nil
+}
+
+// oidcAuth is the authenticator of a server whose identity provider
+// issues the access tokens.
+type oidcAuth struct {
+	tokenSignIn
+	opts AuthOptions
+
+	// verifier is nil until discovery has succeeded once.
+	verifier atomic.Pointer[oidc.IDTokenVerifier]
+}
+
+func newOIDCAuth(opts AuthOptions, svc *core.Service, now func() time.Time, logger *slog.Logger) *oidcAuth {
+	return &oidcAuth{tokenSignIn: newTokenSignIn(svc, now, logger), opts: opts}
 }
 
 // accessTokenClaims are the claims the server reads besides iss and sub,
@@ -136,33 +188,13 @@ func (a *oidcAuth) authenticate(r *http.Request) (core.Caller, error) {
 		a.logger.Debug("request not authenticated", "reason", err)
 		return core.Caller{}, errUnauthorized
 	}
-	// The raw token is never kept: the cache and the flight are keyed by
-	// its SHA-256.
-	key := sha256.Sum256([]byte(raw))
-	ctx := r.Context()
-	if userID, ok := a.cache.get(key, a.now()); ok {
-		return a.loadCaller(ctx, userID)
-	}
-	v, err, _ := a.flight.Do(string(key[:]), func() (any, error) {
-		// The requests of the flight share this call, so one request
-		// that is cancelled does not fail it for the others.
-		ctx := context.WithoutCancel(ctx)
-		// A flight for the same token may have finished just before.
-		if userID, ok := a.cache.get(key, a.now()); ok {
-			return a.loadCaller(ctx, userID)
-		}
-		return a.signIn(ctx, verifier, raw, key)
+	return a.caller(r.Context(), raw, func(ctx context.Context) (core.Claims, time.Time, error) {
+		return a.verify(ctx, verifier, raw)
 	})
-	if err != nil {
-		return core.Caller{}, err
-	}
-	return v.(core.Caller), nil
 }
 
-// signIn verifies a token the cache does not know, applies its claims
-// with core.SignIn and remembers it until claimsTTL has passed or it
-// expires, whichever is first.
-func (a *oidcAuth) signIn(ctx context.Context, verifier *oidc.IDTokenVerifier, raw string, key [sha256.Size]byte) (core.Caller, error) {
+// verify verifies a token the cache does not know and reads its claims.
+func (a *oidcAuth) verify(ctx context.Context, verifier *oidc.IDTokenVerifier, raw string) (core.Claims, time.Time, error) {
 	// go-oidc wraps the key set's error in text, so the key set records
 	// a failed fetch of the keys here instead.
 	var keysErr error
@@ -171,19 +203,18 @@ func (a *oidcAuth) signIn(ctx context.Context, verifier *oidc.IDTokenVerifier, r
 		// keySet logged the failed fetch, at most once per
 		// keyRefetchInterval.
 		a.logger.Debug("request not authenticated: the identity provider's signing keys cannot be fetched", "reason", keysErr)
-		return core.Caller{}, errSigningKeysUnavailable
+		return core.Claims{}, time.Time{}, errSigningKeysUnavailable
 	}
 	if err != nil {
 		a.logger.Debug("request not authenticated", "reason", err)
-		return core.Caller{}, errUnauthorized
+		return core.Claims{}, time.Time{}, errUnauthorized
 	}
 	var claims accessTokenClaims
 	if err := token.Claims(&claims); err != nil {
 		a.logger.Debug("request not authenticated", "reason", fmt.Errorf("reading the token's claims: %w", err))
-		return core.Caller{}, errUnauthorized
+		return core.Claims{}, time.Time{}, errUnauthorized
 	}
-	a.applied.Add(1)
-	caller, err := a.core.SignIn(ctx, core.Claims{
+	return core.Claims{
 		Issuer:            token.Issuer,
 		Subject:           token.Subject,
 		PreferredUsername: claims.PreferredUsername,
@@ -191,31 +222,13 @@ func (a *oidcAuth) signIn(ctx context.Context, verifier *oidc.IDTokenVerifier, r
 		EmailVerified:     claims.EmailVerified,
 		Picture:           claims.Picture,
 		Groups:            claims.Groups,
-	})
-	if errors.Is(err, core.ErrInvalidClaims) {
-		a.logger.Debug("request not authenticated", "reason", err)
-		return core.Caller{}, errUnauthorized
-	}
-	if errors.Is(err, core.ErrDatabaseBusy) {
-		// The sign-in writes the user's row, and can be sent again.
-		return core.Caller{}, toAPIError(err)
-	}
-	if err != nil {
-		return core.Caller{}, internalError(err)
-	}
-	now := a.now()
-	until := now.Add(claimsTTL)
-	if token.Expiry.Before(until) {
-		until = token.Expiry
-	}
-	a.cache.put(key, caller.User.ID, until, now)
-	return caller, nil
+	}, token.Expiry, nil
 }
 
 // loadCaller is the caller of a token the cache knows: the user, with
 // admin worked out from the group rows as they are now.
-func (a *oidcAuth) loadCaller(ctx context.Context, userID uuid.UUID) (core.Caller, error) {
-	c, err := a.core.LoadCaller(ctx, userID)
+func (t *tokenSignIn) loadCaller(ctx context.Context, userID uuid.UUID) (core.Caller, error) {
+	c, err := t.core.LoadCaller(ctx, userID)
 	if err != nil {
 		// Users are never deleted, so this is not the caller's fault.
 		return core.Caller{}, internalError(err)

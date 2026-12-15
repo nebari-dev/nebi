@@ -88,16 +88,16 @@ type linkHarness struct {
 	token string
 }
 
-// newLinkHarness returns a linkHarness connected to its server, which has
-// authentication disabled.
+// newLinkHarness returns a linkHarness connected to its server, a dummy
+// server, as alice.
 func newLinkHarness(t *testing.T) *linkHarness {
 	t.Helper()
-	return newLinkHarnessAuth(t, apigen.AuthTypeNone)
+	return newLinkHarnessAuth(t, apigen.AuthTypeDummy)
 }
 
 // newLinkHarnessAuth returns a linkHarness connected to its server, whose
 // authentication type is auth. A server with oidc is connected to with a
-// token, h.token, which the test can revoke.
+// token, h.token, which the test can revoke; a dummy server as alice.
 func newLinkHarnessAuth(t *testing.T, auth apigen.AuthType) *linkHarness {
 	t.Helper()
 	h := &linkHarness{harness: newHarness(t), runner: jobs.NewMemory(jobs.Options{})}
@@ -108,10 +108,19 @@ func newLinkHarnessAuth(t *testing.T, auth apigen.AuthType) *linkHarness {
 	if auth == apigen.AuthTypeOIDC {
 		h.token = h.ts.idp.Token(alice)
 	}
-	if _, err := h.svc.Connect(ctxT(t), ConnectRequest{URL: h.ts.URL(), Token: h.token}); err != nil {
+	if _, err := h.svc.Connect(ctxT(t), h.connectRequest()); err != nil {
 		t.Fatal(err)
 	}
 	return h
+}
+
+// connectRequest connects to the harness's server: with h.token on a
+// server with oidc, and as alice on a dummy server.
+func (h *linkHarness) connectRequest() ConnectRequest {
+	if h.token != "" {
+		return ConnectRequest{URL: h.ts.URL(), Token: h.token}
+	}
+	return ConnectRequest{URL: h.ts.URL(), Username: "alice"}
 }
 
 // setRefs sets what Options.Publications returns for the project: the

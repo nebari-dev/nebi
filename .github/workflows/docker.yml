@@ -193,7 +193,7 @@ jobs:
           # Start container with port mapping
           docker run --rm -d --name "${CONTAINER_NAME}" \
             -p 8460:8460 \
-            -e NEBI_AUTH_TYPE=none \
+            -e NEBI_AUTH_TYPE=dummy \
             -e NEBI_DATABASE_DSN=/tmp/test.db \
             "${IMAGE_TAG}" --host 0.0.0.0
 
@@ -208,6 +208,23 @@ jobs:
 
           # Test health endpoint from host (pixi image has no wget/curl)
           curl -sf http://localhost:8460/api/v1/health || exit 1
+
+          # An authenticated route answers the caller of a dummy token, an
+          # unsigned JWT whose payload is {"user":"smoke"}, and refuses a
+          # request without one.
+          DUMMY_TOKEN="eyJhbGciOiJub25lIn0.eyJ1c2VyIjoic21va2UifQ."
+          ME_JSON=$(curl -sf -H "Authorization: Bearer ${DUMMY_TOKEN}" http://localhost:8460/api/v1/auth/me)
+          echo "Current user: ${ME_JSON}"
+          ME=$(echo "${ME_JSON}" | python3 -c 'import sys,json; print(json.load(sys.stdin)["username"])')
+          if [ "${ME}" != "smoke" ]; then
+            echo "ERROR: auth/me answered '${ME}' for the dummy token of smoke"
+            exit 1
+          fi
+          STATUS=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8460/api/v1/auth/me)
+          if [ "${STATUS}" != "401" ]; then
+            echo "ERROR: auth/me without a token answered ${STATUS}, not 401"
+            exit 1
+          fi
 
           # Guard: the image must report a real version, not the "dev" default.
           # Catches a dropped VERSION build-arg (the bug that made the UI show "vdev").

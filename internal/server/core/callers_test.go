@@ -152,8 +152,8 @@ func TestSignInIdentity(t *testing.T) {
 		if u := signIn(t, svc, core.Claims{Issuer: issuer, Subject: "SUB-9", Email: "y@example.com"}).User; u.Username != "sub-9" || u.Email != "" {
 			t.Errorf("no username, unverified email: %+v", u)
 		}
-		// anonymous is reserved, also before the built-in user exists.
-		if u := signIn(t, svc, claims("s-a", "anonymous")).User; u.Username != "anonymous-"+core.IdentitySuffix(issuer, "s-a") {
+		// anonymous is a username like any other.
+		if u := signIn(t, svc, claims("s-a", "anonymous")).User; u.Username != "anonymous" {
 			t.Errorf("a token named anonymous got %q", u.Username)
 		}
 		if n := count(t, db, &core.Identity{}); n != count(t, db, &core.User{}) {
@@ -312,10 +312,6 @@ func TestSignInRefuses(t *testing.T) {
 		if count(t, db, &core.User{}) != 0 {
 			t.Error("a refused token wrote a user")
 		}
-		off, _ := d.Service(t, core.Options{AuthDisabled: true})
-		if _, err := off.SignIn(context.Background(), claims("s", "a")); err == nil {
-			t.Error("SignIn with authentication disabled: want an error")
-		}
 	})
 }
 
@@ -404,60 +400,24 @@ func TestSignInParallel(t *testing.T) {
 	})
 }
 
-// TestAnonymous checks the core half of acceptance criterion No
-// authentication: with authentication disabled the caller is the built-in
-// user, anonymous, an admin, created once on first use; the username is
-// reserved for it.
-func TestAnonymous(t *testing.T) {
+// TestAnonymousIsAUser checks assumptions 10 and 15 of
+// https://github.com/nebari-dev/nebi/issues/744 (TestSignInFirstSight
+// checks that the username anonymous is not reserved): a database that
+// has a user anonymous from an earlier server keeps the row, which no
+// token reaches: a token whose username is anonymous is another identity
+// and gets a suffixed username.
+func TestAnonymousIsAUser(t *testing.T) {
 	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
 		t.Parallel()
 		ctx := context.Background()
-		svc, db := d.Service(t, core.Options{AuthDisabled: true})
-		var wg sync.WaitGroup
-		callers := make([]core.Caller, 8)
-		errs := make([]error, 8)
-		for i := range callers {
-			wg.Go(func() { callers[i], errs[i] = svc.Anonymous(ctx) })
+		svc, db := d.Service(t, core.Options{})
+		old := coretest.AddUser(t, db, "anonymous")
+		u := signIn(t, svc, claims("s-1", "Anonymous")).User
+		if u.ID == old.ID || u.Username != "anonymous-"+core.IdentitySuffix(issuer, "s-1") {
+			t.Errorf("a token named anonymous with the old row there: %+v", u)
 		}
-		wg.Wait()
-		for i, c := range callers {
-			if errs[i] != nil {
-				t.Fatal(errs[i])
-			}
-			if c.User.Username != core.AnonymousUsername || !c.Admin || c.User.ID != callers[0].User.ID {
-				t.Fatalf("anonymous caller %+v", c)
-			}
-		}
-		es := entries(t, db)
-		if len(es) != 1 || es[0].Action != string(core.ActionUserCreate) || es[0].ActorID != callers[0].User.ID || detailsOf(t, es[0])["built_in"] != true {
-			t.Fatalf("entries %+v", es)
-		}
-		if again, err := svc.Anonymous(ctx); err != nil || again.User.ID != callers[0].User.ID || len(entries(t, db)) != 1 {
-			t.Errorf("second use: %+v, %v", again, err)
-		}
-		// With authentication disabled every caller is an admin.
-		other := coretest.AddUser(t, db, "bob")
-		if c, err := svc.LoadCaller(ctx, other.ID); err != nil || !c.Admin {
-			t.Errorf("LoadCaller with authentication disabled: %+v, %v", c, err)
-		}
-
-		// The same database on a server with authentication enabled.
-		on, err := core.New(core.Options{DB: db})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := on.Anonymous(ctx); err == nil {
-			t.Error("Anonymous with authentication enabled: want an error")
-		}
-		u := signIn(t, on, claims("s-1", "Anonymous")).User
-		if u.Username != "anonymous-"+core.IdentitySuffix(issuer, "s-1") {
-			t.Errorf("a token named anonymous got %q", u.Username)
-		}
-		if got := signIn(t, on, claims("s-1", "anonymous")).User; got.Username != u.Username {
-			t.Errorf("reapplied: %q", got.Username)
-		}
-		if count(t, db, &core.User{}, "username = ? AND id = ?", core.AnonymousUsername, callers[0].User.ID) != 1 {
-			t.Error("the built-in user lost its username")
+		if c, err := svc.LoadCaller(ctx, old.ID); err != nil || c.Admin || c.User.Username != "anonymous" {
+			t.Errorf("the old row: %+v, %v", c, err)
 		}
 	})
 }

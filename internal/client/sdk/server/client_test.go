@@ -560,8 +560,8 @@ func TestErrorBodyFallback(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	ctx := ctxT(t)
-	ts := newTestServer(t, apigen.AuthTypeNone)
-	if _, err := h.svc.Connect(ctx, ConnectRequest{URL: ts.URL()}); err != nil {
+	ts := newTestServer(t, apigen.AuthTypeDummy)
+	if _, err := h.svc.Connect(ctx, ConnectRequest{URL: ts.URL(), Username: "dev"}); err != nil {
 		t.Fatal(err)
 	}
 	c, err := h.svc.connected(ctx)
@@ -619,8 +619,8 @@ func TestResponseSizeLimit(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	ctx := ctxT(t)
-	ts := newTestServer(t, apigen.AuthTypeNone)
-	if _, err := h.svc.Connect(ctx, ConnectRequest{URL: ts.URL()}); err != nil {
+	ts := newTestServer(t, apigen.AuthTypeDummy)
+	if _, err := h.svc.Connect(ctx, ConnectRequest{URL: ts.URL(), Username: "dev"}); err != nil {
 		t.Fatal(err)
 	}
 	h.svc.maxResponseBytes = 64
@@ -633,7 +633,7 @@ func TestResponseSizeLimit(t *testing.T) {
 	mustErr(t, err, errResponseTooLarge)
 
 	// A body of exactly the limit is read.
-	body := `{"id":"x","username":"anonymous","email":"","admin":true}`
+	body := `{"id":"x","username":"dev","email":"","admin":false}`
 	h.svc.maxResponseBytes = int64(len(body))
 	ts.answer(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

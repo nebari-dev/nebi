@@ -143,23 +143,19 @@ func (h *linkHarness) fakePubRefs(serverID string) []string {
 
 // A record this machine sent, whose sending it never recorded, is taken as
 // sent here by the next push, which sets it again (changing nothing on the
-// server): an unpublish here then removes it from the server. On a server
-// with authentication disabled, and on one where the record is the
-// signed-in user's.
+// server): an unpublish here then removes it from the server. On a dummy
+// server and on one with oidc, where the record is the signed-in user's.
 func TestPushTakesRecordsItSentBefore(t *testing.T) {
 	t.Parallel()
-	for _, auth := range []apigen.AuthType{apigen.AuthTypeNone, apigen.AuthTypeOIDC} {
+	for _, auth := range []apigen.AuthType{apigen.AuthTypeDummy, apigen.AuthTypeOIDC} {
 		for _, tc := range sentBeforeCases(fakeLinked) {
 			t.Run(string(auth)+": "+tc.name, func(t *testing.T) {
 				t.Parallel()
 				h := realClock(newLinkHarnessAuth(t, auth))
-				if auth == apigen.AuthTypeOIDC {
-					// The fake server runs every request as the signed-in
-					// user.
-					h.fake.mu.Lock()
-					h.fake.user = apigen.UserRef{ID: "5f1c0f8e-7a43-4b55-9a51-1d3c1b2b0a01", Username: alice.Username}
-					h.fake.mu.Unlock()
-				}
+				// The fake server runs every request as the signed-in user.
+				h.fake.mu.Lock()
+				h.fake.user = apigen.UserRef{ID: "5f1c0f8e-7a43-4b55-9a51-1d3c1b2b0a01", Username: alice.Username}
+				h.fake.mu.Unlock()
 				p, r := tc.setup(h)
 				checkSentBeforeIsRemoved(t, h, p, r, func() error { return h.pushNow(PushRequest{ProjectID: p.ID}, nil) }, h.fakePubRefs)
 			})

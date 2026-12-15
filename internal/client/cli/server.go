@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/user"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -41,10 +42,14 @@ approve in a browser, and keeps a refresh token so the connection lasts. A job
 with nobody at a browser passes an access token from the server's identity
 provider on stdin with --token-stdin instead; that token is never refreshed.
 
+A dummy server (auth.type dummy, for development and testing) has no identity
+provider: 'nebi server connect --user <name>' connects to it as that user, and
+the client makes an unsigned token for each request.
+
 Tokens are kept in the OS keyring or, when NEBI_SECRETS_KEY is set, in a file in
 the data directory encrypted with that key. They are never shown, and never
-taken from a flag value. With no keyring and no NEBI_SECRETS_KEY, only a server
-with authentication disabled can be connected.`,
+taken from a flag value. With no keyring and no NEBI_SECRETS_KEY, only a dummy
+server can be connected, with --user.`,
 	}
 
 	cmd.AddCommand(newServerConnectCmd())
@@ -57,7 +62,11 @@ with authentication disabled can be connected.`,
 }
 
 func newServerConnectCmd() *cobra.Command {
-	var tokenStdin bool
+	var (
+		tokenStdin bool
+		user       string
+		groups     []string
+	)
 
 	cmd := &cobra.Command{
 		Use:   "connect <url>",
@@ -68,26 +77,35 @@ func newServerConnectCmd() *cobra.Command {
 https://nebi.example.com/base; with no scheme it is https://. A URL with a user
 name, a password, a query or a fragment is refused: pass a token on stdin.
 
-The command asks the server how it authenticates first. A server with
-authentication disabled is connected without credentials. For any other, it
-starts a sign-in: it prints a page and a code, opens the page in a browser when
-it can, and waits until the sign-in is approved there. Ctrl-C cancels the
-sign-in.
+The command asks the server how it authenticates first. For a server with an
+identity provider, it starts a sign-in: it prints a page and a code, opens the
+page in a browser when it can, and waits until the sign-in is approved there.
+Ctrl-C cancels the sign-in.
+
+A dummy server (auth.type dummy) is for development and testing: it believes
+any token that names a user. The command connects to it as --user, or as the
+OS user name when --user is not given, in each group named by --group, which
+can be repeated. A group the server lists in auth.oidc_admin_groups makes the
+user an admin. The client makes an unsigned token for each request, so nothing
+is kept in the OS keyring or the file of NEBI_SECRETS_KEY. --user and --group
+are an error on any other server.
 
 With --token-stdin it reads an access token from the server's identity provider
-on stdin and connects with it, without a browser. That token is never
-refreshed: once it expires, connect again with a new one.
+on stdin and connects with it, without a browser; on a dummy server any JWT
+with a user claim works. That token is never refreshed: once it expires,
+connect again with a new one.
 
 A connection to another server is replaced only when the new one succeeds.
 Local projects are not touched.
 
 Usage:
-  nebi server connect <url> [--token-stdin]
+  nebi server connect <url> [--token-stdin | --user <name> [--group <name>]...]
 
 Examples:
   nebi server connect nebi.example.com                             # Sign in through a browser
   echo "$ACCESS_TOKEN" | nebi server connect nebi.example.com --token-stdin
-  nebi server connect http://localhost:8460                        # A local server`,
+  nebi server connect http://localhost:8460                        # A local dummy server, as the OS user
+  nebi server connect http://localhost:8460 --user alice --group admin  # As alice, an admin`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
@@ -101,7 +119,7 @@ Examples:
 			}
 
 			err := withHandle(cmd, "server connect", func(ctx context.Context, s handle) error {
-				return runServerConnect(ctx, s, args[0], token)
+				return runServerConnect(ctx, s, args[0], connectCredentials{token: token, user: user, groups: groups})
 			})
 
 			// Ctrl-C outside the wait for a sign-in, which reports its own
@@ -118,6 +136,10 @@ Examples:
 	}
 
 	cmd.Flags().BoolVar(&tokenStdin, "token-stdin", false, "Read an access token from stdin and connect with it, without a sign-in")
+	cmd.Flags().StringVar(&user, "user", "", "The user to connect to a dummy server as (default: the OS user name)")
+	cmd.Flags().StringArrayVar(&groups, "group", nil, "A group the user is in on a dummy server; can be repeated")
+	cmd.MarkFlagsMutuallyExclusive("token-stdin", "user")
+	cmd.MarkFlagsMutuallyExclusive("token-stdin", "group")
 
 	return cmd
 }
@@ -207,9 +229,9 @@ Examples:
 const signInPollWait = api.MaxSignInWait * time.Second
 
 // errConnectInterrupted: Ctrl-C stopped 'nebi server connect' before a
-// sign-in's code was shown. A connect with a token, or to a server with
-// authentication disabled, may have been stored as the interrupt came, so
-// it names the command that tells.
+// sign-in's code was shown. A connect with a token, or to a dummy server,
+// may have been stored as the interrupt came, so it names the command that
+// tells.
 var errConnectInterrupted = errors.New("server connect interrupted; run 'nebi server status' to see the connection")
 
 // errSignInCancelled: Ctrl-C cancelled the sign-in.
@@ -219,10 +241,38 @@ var errSignInCancelled = errors.New("the sign-in was cancelled")
 // reports it, like ExitDetached.
 const exitInterrupted = 130
 
-// runServerConnect connects to the server at rawURL: with token when one
-// was given, and otherwise as the server's probe says, without credentials
-// or by a sign-in.
-func runServerConnect(ctx context.Context, s serverConnection, rawURL, token string) error {
+// connectCredentials are the credentials 'nebi server connect' was given:
+// a token from stdin, or the user and groups for a dummy server.
+type connectCredentials struct {
+	token  string
+	user   string
+	groups []string
+}
+
+// errNoOSUser: a connect to a dummy server without --user, on a machine
+// whose user name cannot be found.
+var errNoOSUser = errors.New("the OS user name cannot be found; pass --user <name>")
+
+// osUserName is the name of the user running the command, without the
+// domain Windows puts before it. Tests replace it.
+var osUserName = func() (string, error) {
+	u, err := user.Current()
+	if err != nil || strings.TrimSpace(u.Username) == "" {
+		return "", errNoOSUser
+	}
+
+	name := u.Username
+	if i := strings.LastIndex(name, `\`); i >= 0 {
+		name = name[i+1:]
+	}
+
+	return name, nil
+}
+
+// runServerConnect connects to the server at rawURL: with the token when
+// one was given, and otherwise as the server's probe says, as a user of a
+// dummy server or by a sign-in.
+func runServerConnect(ctx context.Context, s serverConnection, rawURL string, cred connectCredentials) error {
 	before, err := s.GetServer(ctx)
 	if err != nil {
 		return err
@@ -233,19 +283,32 @@ func runServerConnect(ctx context.Context, s serverConnection, rawURL, token str
 		return err
 	}
 
+	asUser := cred.user != "" || len(cred.groups) > 0
+	if asUser && info.Auth != api.ServerAuthDummy {
+		return fmt.Errorf("%w: %s signs in with an identity provider, and --user and --group are only for a dummy server; "+
+			"run 'nebi server connect %s' without them", sdkserver.ErrAuthNotSupported, info.URL, info.URL)
+	}
+
 	var conn api.ServerConnection
 
 	switch {
-	case token != "":
-		conn, err = s.ConnectServer(ctx, info.URL, token)
-	case info.Auth == api.ServerAuthNone:
-		conn, err = s.ConnectServer(ctx, info.URL, "")
+	case cred.token != "":
+		conn, err = s.ConnectServer(ctx, api.ConnectServerRequest{URL: info.URL, Token: cred.token})
+	case info.Auth == api.ServerAuthDummy:
+		name := cred.user
+		if name == "" {
+			if name, err = osUserName(); err != nil {
+				return err
+			}
+		}
+
+		conn, err = s.ConnectServer(ctx, api.ConnectServerRequest{URL: info.URL, Username: name, Groups: cred.groups})
 	default:
 		conn, err = signIn(ctx, s, info)
 	}
 
 	if err != nil {
-		return connectHint(err, info.URL, token != "")
+		return connectHint(err, info.URL, cred.token != "")
 	}
 
 	if old := before.Connection; old != nil && old.URL != conn.URL {
@@ -253,8 +316,8 @@ func runServerConnect(ctx context.Context, s serverConnection, rawURL, token str
 	}
 
 	switch conn.Auth {
-	case api.ServerAuthNone:
-		fmt.Fprintf(os.Stderr, "Connected to %s, which has authentication disabled\n", conn.URL)
+	case api.ServerAuthDummy:
+		fmt.Fprintf(os.Stderr, "Connected to %s, signed in as %s\n", conn.URL, terminalSafe(conn.SignedInAs))
 	case api.ServerAuthToken:
 		fmt.Fprintf(os.Stderr, "Connected to %s with the access token, signed in as %s\n", conn.URL, terminalSafe(conn.SignedInAs))
 		fmt.Fprintln(os.Stderr, "The token is not refreshed: once it expires, connect again with a new one.")
@@ -390,8 +453,6 @@ func connectHint(err error, url string, withToken bool) error {
 	case errors.Is(err, secrets.ErrNoSecretStore):
 		return fmt.Errorf("%w; to keep server tokens, set %s to a key of at least 32 characters, such as the output of "+
 			"'openssl rand -base64 32', where nebi and the nebi app run", err, setup.EnvSecretsKey)
-	case errors.Is(err, sdkserver.ErrAuthNotSupported) && withToken:
-		return fmt.Errorf("%w; run 'nebi server connect %s' without --token-stdin", err, url)
 	case errors.Is(err, sdkserver.ErrAuthFailed) && withToken:
 		return fmt.Errorf("%w; pass an access token from the server's identity provider that has not expired, "+
 			"or run 'nebi server connect %s' without --token-stdin to sign in", err, url)
@@ -452,7 +513,7 @@ func printServerStatus(out io.Writer, st api.ServerStatus) error {
 	if c == nil {
 		fmt.Fprintln(os.Stderr, "Not connected to a server. Run 'nebi server connect <url>' to connect.")
 		if st.SecretStore == api.SecretStoreNone {
-			fmt.Fprintf(os.Stderr, "Only a server with authentication disabled can be connected: this machine has no OS keyring and %s is not set.\n", setup.EnvSecretsKey)
+			fmt.Fprintf(os.Stderr, "Only a dummy server can be connected, with --user: this machine has no OS keyring and %s is not set.\n", setup.EnvSecretsKey)
 		}
 
 		return nil
@@ -462,10 +523,8 @@ func printServerStatus(out io.Writer, st api.ServerStatus) error {
 	fmt.Fprintf(w, "Server:\t%s\n", c.URL)
 	fmt.Fprintf(w, "Authentication:\t%s\n", authText(c.Auth))
 
-	if c.Auth != api.ServerAuthNone {
-		fmt.Fprintf(w, "Signed in as:\t%s\n", orDash(terminalSafe(c.SignedInAs)))
-		fmt.Fprintf(w, "Credentials:\t%s\n", credentialsText(*c, timeNow()))
-	}
+	fmt.Fprintf(w, "Signed in as:\t%s\n", orDash(terminalSafe(c.SignedInAs)))
+	fmt.Fprintf(w, "Credentials:\t%s\n", credentialsText(*c, timeNow()))
 
 	reachable := "yes, as far as is known"
 	if c.UnreachableSince != nil {
@@ -483,7 +542,9 @@ func printServerStatus(out io.Writer, st api.ServerStatus) error {
 	fmt.Fprintf(w, "Linked projects:\t%d\n", st.LinkedProjects)
 	fmt.Fprintf(w, "Connected:\t%s\n", timeText(&c.ConnectedAt))
 	fmt.Fprintf(w, "Verified:\t%s\n", timeText(&c.VerifiedAt))
-	fmt.Fprintf(w, "Tokens kept in:\t%s\n", secretStoreText(st.SecretStore))
+	if c.Auth != api.ServerAuthDummy {
+		fmt.Fprintf(w, "Tokens kept in:\t%s\n", secretStoreText(st.SecretStore))
+	}
 
 	if err := w.Flush(); err != nil {
 		return fmt.Errorf("unable to write the server connection: %w", err)
@@ -494,8 +555,8 @@ func printServerStatus(out io.Writer, st api.ServerStatus) error {
 
 func authText(auth string) string {
 	switch auth {
-	case api.ServerAuthNone:
-		return "none: the server has authentication disabled"
+	case api.ServerAuthDummy:
+		return "a username, on a dummy server"
 	case api.ServerAuthToken:
 		return "access token, never refreshed"
 	case api.ServerAuthSignIn:

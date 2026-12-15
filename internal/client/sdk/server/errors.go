@@ -29,12 +29,12 @@ var (
 	// client does not know, or answers a request with something other
 	// than the spec's shape.
 	ErrUnsupportedServer = errors.New("not a nebi server this client can use")
-	// ErrAuthRequired: Connect with no token to a server that needs
-	// authentication.
+	// ErrAuthRequired: Connect with no token to a server that needs one,
+	// or with no username and no token to a dummy server.
 	ErrAuthRequired = errors.New("the server requires authentication: sign in or pass a token")
-	// ErrAuthNotSupported: Connect with a token, or StartSignIn, to a
-	// server with authentication disabled.
-	ErrAuthNotSupported = errors.New("the server has authentication disabled: connect without credentials")
+	// ErrAuthNotSupported: Connect with a username or groups to a server
+	// that is not a dummy server, or StartSignIn to a dummy server.
+	ErrAuthNotSupported = errors.New("the server does not take this way of authenticating")
 	// ErrAuthFailed: the server refused the token that was passed to
 	// Connect, or the one a sign-in got.
 	ErrAuthFailed = errors.New("the server refused the token")

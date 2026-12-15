@@ -154,18 +154,30 @@ func TestRealServerProjectListPages(t *testing.T) {
 	})
 }
 
-// A server with authentication disabled lists every project to everyone,
-// with the role owner.
-func TestRealServerProjectListAuthDisabled(t *testing.T) {
+// A dummy server lists every project, with the role owner, to a user who
+// connected in an admin group, and none to a user in no group.
+func TestRealServerProjectListDummyAdmin(t *testing.T) {
 	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
-		srv := servertest.Start(t, d, servertest.Options{AuthDisabled: true})
-		h := newHarness(t)
-		if _, err := h.svc.Connect(ctxT(t), ConnectRequest{URL: srv.URL}); err != nil {
-			t.Fatal(err)
-		}
-		realListRefresh(t, h)
+		srv := servertest.Start(t, d, servertest.Options{Dummy: true, AdminGroups: []string{"admin"}})
 		bob := coretest.AddUser(t, srv.DB, "bob")
 		serverProjectWith(t, srv, "theirs", bob, 1)
+
+		plain := newHarness(t)
+		if _, err := plain.svc.Connect(ctxT(t), ConnectRequest{URL: srv.URL, Username: "dev"}); err != nil {
+			t.Fatal(err)
+		}
+		if l := realListRefresh(t, plain); len(l.Projects) != 0 {
+			t.Fatalf("a user in no group lists %+v", l.Projects)
+		}
+
+		h := newHarness(t)
+		conn, err := h.svc.Connect(ctxT(t), ConnectRequest{URL: srv.URL, Username: "Alice", Groups: []string{"admin"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if conn.Auth != AuthDummy || conn.Username != "alice" || conn.DummyUser != "alice" || !reflect.DeepEqual(conn.DummyGroups, []string{"admin"}) {
+			t.Fatalf("connection %s", describe(conn))
+		}
 		l := realListRefresh(t, h)
 		if len(l.Projects) != 1 || l.Projects[0].Role != RoleOwner || !reflect.DeepEqual(l.Projects[0].Owners, []string{"bob"}) {
 			t.Fatalf("list %+v", l.Projects)

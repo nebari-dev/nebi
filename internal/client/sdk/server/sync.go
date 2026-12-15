@@ -194,12 +194,10 @@ type syncView struct {
 	line []ServerVersion
 	tags []ServerTag
 	pubs []ServerPublication
-	// user is the username the connection is signed in as; noAuth is true
-	// on a server with authentication disabled, where every request runs
-	// as one user. They say which publication records the server has from
-	// this machine's user (reportedByUser).
-	user   string
-	noAuth bool
+	// user is the username the connection is signed in as. It says which
+	// publication records the server has from this machine's user
+	// (reportedByUser).
+	user string
 
 	here     map[string]int // version ID -> index in versions
 	onServer map[string]int // version ID -> index in line
@@ -223,7 +221,7 @@ func (s *Service) loadView(ctx context.Context, projectID uuid.UUID) (*syncView,
 		return nil, err
 	}
 	if conn != nil {
-		v.user, v.noAuth = conn.Username, conn.Auth == AuthNone
+		v.user = conn.Username
 		err = db.Transaction(func(tx *gorm.DB) error {
 			link, err := linkOn(tx, projectID, conn.URL)
 			if err != nil || link == nil {
@@ -436,8 +434,7 @@ func tagState(here, server, synced *string) TagState {
 // here, so an unpublish here removes it with the next push (assumption 48
 // of https://github.com/nebari-dev/nebi/issues/733). A record of the same
 // reference, version and digest that another user reported is not taken as
-// sent here; on a server with authentication disabled every client is the
-// same user, so none can be told apart.
+// sent here.
 func (v *syncView) publicationChanges(refs []PublishedRef) (set []PublishedRef, remove []ServerPublication) {
 	if v.link == nil {
 		return nil, nil
@@ -467,10 +464,9 @@ func (v *syncView) publicationChanges(refs []PublishedRef) (set []PublishedRef, 
 }
 
 // reportedByUser reports whether the server has the record p from the
-// user this machine is signed in as. On a server with authentication
-// disabled every request runs as one user, so every record is.
+// user this machine is signed in as.
 func (v *syncView) reportedByUser(p ServerPublication) bool {
-	return v.noAuth || (v.user != "" && p.ReportedBy == v.user)
+	return v.user != "" && p.ReportedBy == v.user
 }
 
 // rows is ListVersions' list (see ListVersions).

@@ -19,8 +19,8 @@
 // check what a request changed. Clock is the clock the server and core
 // share: advance it to pass the five-minute rules. IdP issues tokens for
 // any identity (TokenFor) and runs the device flow, for a client test that
-// signs in. With Options.AuthDisabled the server runs with auth.type none,
-// needs no token, and has no IdP.
+// signs in. With Options.Dummy the server runs with auth.type dummy and
+// has no IdP: DummyToken (or Token) makes the token of a named user.
 //
 // Everything is stopped and removed when the test ends.
 package servertest
@@ -50,9 +50,9 @@ const ClientID = "nebi"
 
 // Options configure the server Start starts.
 type Options struct {
-	// AuthDisabled starts the server with auth.type none: every request
-	// runs as the built-in admin user, anonymous, and there is no IdP.
-	AuthDisabled bool
+	// Dummy starts the server with auth.type dummy: a request carries any
+	// JWT with a user claim, which is not verified, and there is no IdP.
+	Dummy bool
 	// AdminGroups are the groups whose members are admins
 	// (auth.oidc_admin_groups).
 	AdminGroups []string
@@ -84,7 +84,7 @@ type Server struct {
 	DB   *gorm.DB
 	// API is the HTTP layer.
 	API *api.Server
-	// IdP is the identity provider. Nil with Options.AuthDisabled.
+	// IdP is the identity provider. Nil with Options.Dummy.
 	IdP *authtest.Server
 	// Clock is the clock of the server and core.
 	Clock *coretest.Clock
@@ -107,9 +107,8 @@ func Start(t testing.TB, d coretest.Database, opts Options) *Server {
 		clock = coretest.NewClock(time.Now().UTC().Truncate(time.Microsecond))
 	}
 	svc, db := d.Service(t, core.Options{
-		Now:          clock.Now,
-		AdminGroups:  opts.AdminGroups,
-		AuthDisabled: opts.AuthDisabled,
+		Now:         clock.Now,
+		AdminGroups: opts.AdminGroups,
 	})
 	s := &Server{Core: svc, DB: db, Clock: clock, logs: &syncBuffer{}}
 
@@ -121,8 +120,8 @@ func Start(t testing.TB, d coretest.Database, opts Options) *Server {
 		Logger:    slog.New(slog.NewJSONHandler(s.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		Now:       clock.Now,
 	}
-	if opts.AuthDisabled {
-		apiOpts.Auth = api.AuthOptions{Type: api.AuthNone}
+	if opts.Dummy {
+		apiOpts.Auth = api.AuthOptions{Type: api.AuthDummy}
 	} else {
 		idp, err := authtest.NewServer(ClientID)
 		if err != nil {
@@ -188,18 +187,30 @@ func Identity(username string, groups ...string) authtest.Identity {
 }
 
 // Token returns a valid access token for the user with the username, a
-// member of the groups, as Identity makes it. The first request with it
-// creates the user. It fails the test with Options.AuthDisabled.
+// member of the groups: on an OIDC server one of the IdP, as Identity
+// makes it, and with Options.Dummy a dummy token, as DummyToken makes it.
+// The first request with it creates the user.
 func (s *Server) Token(username string, groups ...string) string {
+	if s.IdP == nil {
+		return DummyToken(username, groups...)
+	}
 	return s.TokenFor(Identity(username, groups...))
 }
 
-// TokenFor returns a valid access token for id.
+// TokenFor returns a valid access token of the IdP for id. It panics with
+// Options.Dummy.
 func (s *Server) TokenFor(id authtest.Identity) string {
 	if s.IdP == nil {
-		panic("servertest: the server has authentication disabled and takes no token")
+		panic("servertest: a dummy server has no identity provider: use DummyToken")
 	}
 	return s.IdP.Token(id)
+}
+
+// DummyToken returns the token of the user with the username, a member of
+// the groups, for a server with auth.type dummy: an unsigned JWT whose
+// payload is {"user": username, "groups": groups}.
+func DummyToken(username string, groups ...string) string {
+	return api.DummyToken(username, groups)
 }
 
 // Client returns an HTTP client for the server.

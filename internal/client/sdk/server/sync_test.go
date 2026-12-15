@@ -149,15 +149,15 @@ func TestNotLinkedWithoutTheConnection(t *testing.T) {
 	_, err := h.svc.Refresh(ctx, p.ID)
 	mustErr(t, err, ErrNotConnected)
 
-	other := newTestServer(t, apigen.AuthTypeNone)
-	if _, err := h.svc.Connect(ctx, ConnectRequest{URL: other.URL()}); err != nil {
+	other := newTestServer(t, apigen.AuthTypeDummy)
+	if _, err := h.svc.Connect(ctx, ConnectRequest{URL: other.URL(), Username: "dev"}); err != nil {
 		t.Fatal(err)
 	}
 	check("connected to another server")
 	_, err = h.svc.Refresh(ctx, p.ID)
 	mustErr(t, err, ErrNotLinked)
 
-	if _, err := h.svc.Connect(ctx, ConnectRequest{URL: h.ts.URL()}); err != nil {
+	if _, err := h.svc.Connect(ctx, ConnectRequest{URL: h.ts.URL(), Username: "dev"}); err != nil {
 		t.Fatal(err)
 	}
 	if ps := h.sync(p.ID); ps.State != StateAhead {

@@ -72,7 +72,7 @@ func newStandIn(t *testing.T, auth apigen.AuthType) *standIn {
 				si.signedIn.Add(1)
 				return apigen.GetCurrentUser200JSONResponse{ID: "5f1c0f8e-7a43-4b55-9a51-1d3c1b2b0a01", Username: id.Username, Email: id.Email}, nil
 			}
-			return apigen.GetCurrentUser200JSONResponse{ID: "00000000-0000-0000-0000-000000000001", Username: "anonymous", Admin: true}, nil
+			return apigen.GetCurrentUser401JSONResponse{UnauthorizedJSONResponse: apigen.UnauthorizedJSONResponse{Body: apitest.Error(apigen.ErrorCodeUnauthorized, "no caller", nil), Headers: apigen.UnauthorizedResponseHeaders{WWWAuthenticate: "Bearer"}}}, nil
 		},
 	}
 	inner := stub.Handler(apitest.BasePath)
@@ -93,6 +93,13 @@ func newStandIn(t *testing.T, auth apigen.AuthType) *standIn {
 					return
 				}
 				r = r.WithContext(context.WithValue(r.Context(), identityKey{}, id))
+			case auth == apigen.AuthTypeDummy:
+				user, groups, ok := apitest.DummyCaller(r)
+				if !ok {
+					apitest.WriteError(w, http.StatusUnauthorized, apigen.ErrorCodeUnauthorized, "the token has no user claim", nil)
+					return
+				}
+				r = r.WithContext(context.WithValue(r.Context(), identityKey{}, authtest.Identity{Username: user, Groups: groups}))
 			}
 		}
 		inner.ServeHTTP(w, r)

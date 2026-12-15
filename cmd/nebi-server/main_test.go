@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nebari-dev/nebi/internal/server/api"
 	"github.com/nebari-dev/nebi/internal/server/core"
 	"github.com/nebari-dev/nebi/internal/server/core/coretest"
 )
@@ -132,9 +133,7 @@ func TestNoOldServerPackage(t *testing.T) {
 	}
 }
 
-// TestServeAndStopOnSignal runs the binary with only auth.type none and a
-// database file set, and stops it with SIGTERM.
-// served is a nebi-server running with auth.type none and a SQLite
+// served is a nebi-server running with auth.type dummy and a SQLite
 // database in a directory of its own.
 type served struct {
 	cmd    *osexec.Cmd
@@ -164,7 +163,7 @@ func serve(t *testing.T) *served {
 	}
 	s.cmd = osexec.Command(bin, "--host", "127.0.0.1", "--port", strconv.Itoa(port))
 	s.cmd.Dir = dir // no config.yaml
-	s.cmd.Env = environ("NEBI_AUTH_TYPE=none", "NEBI_DATABASE_DSN="+s.dbPath)
+	s.cmd.Env = environ("NEBI_AUTH_TYPE=dummy", "NEBI_DATABASE_DSN="+s.dbPath)
 	s.cmd.Stdout = s.logs
 	s.cmd.Stderr = s.logs
 	if err := s.cmd.Start(); err != nil {
@@ -194,6 +193,8 @@ func serve(t *testing.T) *served {
 	}
 }
 
+// TestServeAndStopOnSignal runs the binary with only auth.type dummy and a
+// database file set, and stops it with SIGTERM.
 func TestServeAndStopOnSignal(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no SIGTERM on Windows")
@@ -249,8 +250,14 @@ func TestSecondSignalEndsTheProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	req, err := http.NewRequest(http.MethodPost, s.url+"/projects", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+api.DummyToken("held", nil))
 	go func() {
-		resp, err := http.Post(s.url+"/projects", "application/json", bytes.NewReader(body))
+		resp, err := http.DefaultClient.Do(req)
 		if err == nil {
 			_ = resp.Body.Close()
 		}

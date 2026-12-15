@@ -141,7 +141,7 @@ func TestCancelSignIn(t *testing.T) {
 func TestConnectAndDisconnectDropPendingSignIn(t *testing.T) {
 	t.Parallel()
 	ts := newTestServer(t, apigen.AuthTypeOIDC)
-	none := newTestServer(t, apigen.AuthTypeNone)
+	none := newTestServer(t, apigen.AuthTypeDummy)
 
 	t.Run("connect, then disconnect", func(t *testing.T) {
 		t.Parallel()
@@ -156,7 +156,7 @@ func TestConnectAndDisconnectDropPendingSignIn(t *testing.T) {
 			_, err := h.svc.WaitSignIn(ctx, signIn.ID)
 			waited <- err
 		}()
-		if _, err := h.svc.Connect(ctx, ConnectRequest{URL: none.URL()}); err != nil {
+		if _, err := h.svc.Connect(ctx, ConnectRequest{URL: none.URL(), Username: "dev"}); err != nil {
 			t.Fatal(err)
 		}
 		mustErr(t, wait(t, waited, "the waiter to be released"), ErrSignInNotFound)
@@ -230,7 +230,7 @@ func TestConnectAndDisconnectDropPendingSignIn(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = h.svc.Connect(ctx, ConnectRequest{URL: closedURL(t)})
+		_, err = h.svc.Connect(ctx, ConnectRequest{URL: closedURL(t), Username: "dev"})
 		mustErr(t, err, ErrUnreachable)
 		if err := ts.idp.ApproveDevice(signIn.UserCode, alice); err != nil {
 			t.Fatal(err)

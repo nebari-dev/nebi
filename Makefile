@@ -112,7 +112,7 @@ dev: prepare-frontend-embed swagger ## Run the client UI and nebi-web with hot r
 # runs nebi-web, while keeping the code generation on rebuild.
 	@bash -c 'export PATH="$$PATH:$$(go env GOPATH)/bin"; set -a; [ -f .env ] && source .env; set +a; trap "kill 0" EXIT; (cd frontend && npm run dev:client) & air --build.cmd "make swagger && go build -o ./tmp/nebi-web ./cmd/nebi-web" --build.bin "./tmp/nebi-web"'
 
-# The team server's API, with no UI, from config.yaml (auth.type none).
+# The team server's API, with no UI, from config.yaml (auth.type dummy).
 dev-server: swagger ## Run the team server's API with hot reload
 	@echo "Starting nebi-server with hot reload..."
 	@echo "  API: http://localhost:8460/api/v1 (spec at /api/v1/openapi.yaml)"

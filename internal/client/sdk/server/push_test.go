@@ -183,6 +183,11 @@ func TestFirstPushName(t *testing.T) {
 func TestFirstPushSentAgain(t *testing.T) {
 	t.Parallel()
 	h := newPushHarness(t)
+	// The fake server runs every request as the signed-in user, so the
+	// record it keeps from the first attempt is this machine's.
+	h.fake.mu.Lock()
+	h.fake.user = apigen.UserRef{ID: "5f1c0f8e-7a43-4b55-9a51-1d3c1b2b0a01", Username: alice.Username}
+	h.fake.mu.Unlock()
 	ctx := ctxT(t)
 	p, v1 := h.createProject("demo", "python >=3.12")
 	v2 := h.createVersion(p, "python >=3.12", "numpy >=2")

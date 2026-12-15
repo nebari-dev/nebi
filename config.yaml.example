@@ -33,8 +33,11 @@ auth:
   # "oidc" (default): nebi accepts access tokens issued by an OpenID Connect
   # provider (Keycloak, Okta, Auth0, ...). nebi has no users or passwords of
   # its own; users are created on first sign-in.
-  # "none": no authentication, every request runs as the built-in admin
-  # user, anonymous.
+  # "dummy": for development and testing only, never for a deployment. A
+  # request carries any JWT with a "user" claim, and nothing in it is
+  # verified: anyone who can reach the server can act as any user, admins
+  # included. The "groups" claim of the token and oidc_admin_groups decide
+  # who is an admin, as with oidc.
   type: oidc
 
   # Must match the "iss" claim of access tokens.

@@ -297,7 +297,7 @@ func TestVersionCompareUsage(t *testing.T) {
 // same on both paths, with no request to the server; one whose files no
 // refresh has fetched is refused with files_not_fetched.
 func TestVersionCompareServerOnly(t *testing.T) {
-	si := newStandIn(t, apigen.AuthTypeNone)
+	si := newStandIn(t, apigen.AuthTypeDummy)
 	manifest, lock := readFixture(t, "v7-pixi-0.86.0-two-envs")
 	created := time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)
 

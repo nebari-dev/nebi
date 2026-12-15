@@ -315,7 +315,7 @@ func TestVersionCompareErrors(t *testing.T) {
 // a version here and of one on the server only is ambiguous.
 func TestVersionCompareServerOnly(t *testing.T) {
 	e := newEnvEnv(t)
-	si := newStandIn(t, apigen.AuthTypeNone)
+	si := newStandIn(t, apigen.AuthTypeDummy)
 	p := e.createProject(t, "linked")
 	first, err := e.opts.Service.ResolveVersion(context.Background(), p.ID, "latest")
 	if err != nil {
@@ -323,7 +323,7 @@ func TestVersionCompareServerOnly(t *testing.T) {
 	}
 	manifestA, lockA := readFixture(t, "v7-pixi-0.82.1")
 	a := e.recordFiles(t, p, manifestA, lockA, "mine")
-	if rec := postJSON(e.h, api.Prefix+"/server/connect", `{"url": "`+si.URL()+`"}`); rec.Code != http.StatusOK {
+	if rec := postJSON(e.h, api.Prefix+"/server/connect", `{"url": "`+si.URL()+`", "username": "dev"}`); rec.Code != http.StatusOK {
 		t.Fatalf("connect: %d %s", rec.Code, rec.Body)
 	}
 	var conn sdkserver.Connection

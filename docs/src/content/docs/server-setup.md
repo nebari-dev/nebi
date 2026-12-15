@@ -25,11 +25,11 @@ Configure the provider with these settings (config file keys under `auth:`, or t
 
 | Setting | Environment variable | Description |
 | --- | --- | --- |
-| `type` | `NEBI_AUTH_TYPE` | `oidc` (default) or `none` |
+| `type` | `NEBI_AUTH_TYPE` | `oidc` (default), or `dummy` for development and testing only (see below) |
 | `oidc_issuer_url` | `NEBI_AUTH_OIDC_ISSUER_URL` | Issuer URL; must match the `iss` claim of access tokens |
 | `oidc_client_id` | `NEBI_AUTH_OIDC_CLIENT_ID` | Public client the clients sign in with; access tokens must list it in `aud` |
 | `oidc_scopes` | `NEBI_AUTH_OIDC_SCOPES` | Comma-separated scopes clients request (default `openid,profile,email`). Add `groups` for providers that only put the `groups` claim in tokens when it is requested, such as Dex or Okta |
-| `oidc_admin_groups` | `NEBI_AUTH_OIDC_ADMIN_GROUPS` | Comma-separated identity-provider groups whose members are Nebi admins (default `admin`). An admin can read, push to and delete every project on the server |
+| `oidc_admin_groups` | `NEBI_AUTH_OIDC_ADMIN_GROUPS` | Comma-separated identity-provider groups whose members are Nebi admins (default `admin`). An admin can read, push to and delete every project on the server. It applies to `dummy` too |
 | `oidc_discovery_url` | `NEBI_AUTH_OIDC_DISCOVERY_URL` | Optional: where Nebi fetches the provider configuration when the issuer URL is not reachable from the server (for example an in-cluster Keycloak service) |
 
 With `oidc`, the server does not start without an issuer URL and a client ID. It starts when the identity provider is down, and answers every request that needs a token with `503 identity_provider_unavailable` until it has reached the provider.
@@ -43,13 +43,20 @@ The client in the identity provider must:
 
 The [Docker Compose deployment](#docker-compose-deployment) below sets all of this up.
 
-### Running without authentication
+### The dummy authenticator, for development and testing
 
-Set `NEBI_AUTH_TYPE=none` to turn authentication off. Every request then runs as the built-in admin user, `anonymous`, so only do this on a trusted network, for example for development or evaluation. The server logs a warning when it starts this way.
+`NEBI_AUTH_TYPE=dummy` runs a server with several users and no identity provider. A request carries any JWT with a `user` claim, and the server believes it: it checks no signature, algorithm, issuer, audience or expiry. The `user` claim, trimmed and lowercased, is the caller, and its `groups` and `email` claims are read when present, so `auth.oidc_admin_groups` decides who is an admin, as with `oidc`. A request with no such token is a `401`.
+
+Anyone who can reach such a server can act as any user, admins included. Use it for development and testing only, never for a deployment or an evaluation. The server logs a warning when it starts this way.
 
 ```bash
-export NEBI_AUTH_TYPE=none
+export NEBI_AUTH_TYPE=dummy
+export NEBI_AUTH_OIDC_ADMIN_GROUPS=admin
 ```
+
+The CLI makes the token: `nebi server connect <url> --user alice` connects as `alice` (the OS user name when `--user` is not given), and `--group admin`, which can be repeated, puts the user in a group. Any other client sends a token such as `eyJhbGciOiJub25lIn0.eyJ1c2VyIjoiYWxpY2UifQ.`, an unsigned JWT whose payload is `{"user": "alice"}`.
+
+`none`, which turned authentication off in earlier versions, is no longer a value: a server configured with it does not start.
 
 ## Running the Server
 

@@ -9,7 +9,7 @@
 //
 //	stub := &apitest.Stub{
 //		GetAuthConfigFunc: func(context.Context, apigen.GetAuthConfigRequestObject) (apigen.GetAuthConfigResponseObject, error) {
-//			return apigen.GetAuthConfig200JSONResponse{Type: apigen.AuthTypeNone}, nil
+//			return apigen.GetAuthConfig200JSONResponse{Type: apigen.AuthTypeDummy}, nil
 //		},
 //	}
 //	srv := apitest.NewServer(t, stub)
@@ -17,7 +17,9 @@
 //
 // A test that needs to see or refuse a request before it reaches an
 // operation, such as one that checks the Authorization header, wraps
-// Stub.Handler in its own http.Handler.
+// Stub.Handler in its own http.Handler. A stand-in for a dummy server
+// (auth.type dummy) reads the caller of a request with DummyCaller, as the
+// server does.
 //
 // A test that needs the real server, with its database, sign-in and
 // rules, starts it with internal/server/servertest instead.
@@ -29,8 +31,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/nebari-dev/nebi/internal/server/api"
 	"github.com/nebari-dev/nebi/internal/server/api/apigen"
 )
 
@@ -204,6 +208,23 @@ func WriteError(w http.ResponseWriter, status int, code apigen.ErrorCode, messag
 	}
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(Error(code, message, details))
+}
+
+// DummyCaller reads the caller of a request to a dummy server, as the
+// server reads it: the user claim of the bearer token, trimmed and
+// lowercased, and its groups claim. ok is false when the request has no
+// bearer token with a usable user claim, which a dummy server answers 401
+// unauthorized.
+func DummyCaller(r *http.Request) (user string, groups []string, ok bool) {
+	scheme, token, found := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !found || !strings.EqualFold(scheme, "Bearer") {
+		return "", nil, false
+	}
+	claims, err := api.DummyClaims(strings.TrimSpace(token))
+	if err != nil {
+		return "", nil, false
+	}
+	return claims.Subject, claims.Groups, true
 }
 
 // writeParamError answers a parameter the generated code could not bind.

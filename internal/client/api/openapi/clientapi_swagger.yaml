@@ -90,17 +90,31 @@ definitions:
     type: object
   api.ConnectServerRequest:
     properties:
+      groups:
+        example:
+        - admin
+        items:
+          type: string
+        type: array
       token:
         description: |-
-          Token is an access token from the server's identity provider. It is
-          write-only: no response returns it. Missing or empty connects with
-          no credentials, to a server with authentication disabled. It is
-          never refreshed: the connection reads as expired once it expires.
+          Token is an access token from the server's identity provider, or
+          any JWT with a user claim for a dummy server. It is write-only: no
+          response returns it. It is never refreshed: the connection reads as
+          expired once it expires. Leave it out to connect to a dummy server
+          as username.
         format: password
         type: string
       url:
         description: URL is the server's URL, as in POST /server/probe.
         example: https://nebi.example.com
+        type: string
+      username:
+        description: |-
+          Username is the user to connect to a dummy server as, and Groups the
+          groups the user is in there. Only for a dummy server, and not with a
+          token. They are kept in the connection, not in the secret store.
+        example: alice
         type: string
     type: object
   api.CreateProjectRequest:
@@ -1609,10 +1623,11 @@ definitions:
     properties:
       auth:
         description: |-
-          Auth is how the client authenticates: none, oidc (signed in, with a
-          refresh token) or token (an access token it was given).
+          Auth is how the client authenticates: dummy (as a username, to a
+          dummy server), oidc (signed in, with a refresh token) or token (an
+          access token it was given).
         enum:
-        - none
+        - dummy
         - oidc
         - token
         example: oidc
@@ -1638,7 +1653,7 @@ definitions:
       signed_in_as:
         description: |-
           SignedInAs is the email the server returned, or the username when it
-          returned none. It is empty when auth is none.
+          returned none.
         example: alice@example.com
         type: string
       token_expiry:
@@ -1660,7 +1675,7 @@ definitions:
       username:
         description: |-
           Username and Email are who the server says the client is, as of
-          verified_at. Both are empty when auth is none.
+          verified_at.
         example: alice
         type: string
       verified_at:
@@ -1672,10 +1687,11 @@ definitions:
     properties:
       auth:
         description: |-
-          Auth is how the server authenticates: none, or oidc for a server
-          that needs a sign-in or a token.
+          Auth is how the server authenticates: dummy, for a server that takes
+          a username or a token, or oidc for a server that needs a sign-in or a
+          token.
         enum:
-        - none
+        - dummy
         - oidc
         example: oidc
         type: string
@@ -1943,7 +1959,7 @@ definitions:
       secret_store:
         description: |-
           SecretStore is where the server tokens are kept. With none, only a
-          server with authentication disabled can be connected, until
+          dummy server can be connected, with a username, until
           NEBI_SECRETS_KEY is set.
         enum:
         - keyring
@@ -5530,15 +5546,18 @@ paths:
     post:
       consumes:
       - application/json
-      description: 'Connects with no credentials, to a server with authentication
-        disabled, or with an access token from the server''s identity provider, which
-        is never refreshed. The token is write-only: no response returns it, and it
-        is never logged. Nothing is stored until the server has accepted the credentials.
-        A stored connection, to this server or another, is replaced only when this
-        succeeds; a failed attempt leaves it as it was. Projects and their links are
-        not touched. To connect by signing in, use POST /server/sign-ins.'
+      description: 'Connects to a dummy server (auth.type dummy, for development and
+        testing) as username, in groups, or to any server with an access token from
+        its identity provider (any JWT with a user claim for a dummy server), which
+        is never refreshed. A username connection keeps no secret: the client makes
+        an unsigned token for each request. The token is write-only: no response returns
+        it, and it is never logged. Nothing is stored until the server has accepted
+        the credentials. A stored connection, to this server or another, is replaced
+        only when this succeeds; a failed attempt leaves it as it was. Projects and
+        their links are not touched. To connect by signing in, use POST /server/sign-ins.'
       parameters:
-      - description: The server's URL, and a token for a server that needs one
+      - description: The server's URL, and a token, or a username and groups for a
+          dummy server
         in: body
         name: body
         required: true
@@ -5565,10 +5584,11 @@ paths:
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "409":
-          description: server_auth_required (no token, and the server needs one),
-            server_auth_not_supported (a token, and the server has authentication
-            disabled), server_auth_failed (the server refused the token), secret_store_not_configured
-            (a token, and there is no OS keyring and no NEBI_SECRETS_KEY), or secret_key_invalid
+          description: server_auth_required (no token, and the server needs one; or
+            no username and no token, and the server is a dummy server), server_auth_not_supported
+            (a username or groups, and the server is not a dummy server), server_auth_failed
+            (the server refused the token), secret_store_not_configured (a token,
+            and there is no OS keyring and no NEBI_SECRETS_KEY), or secret_key_invalid
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "413":
@@ -5576,7 +5596,9 @@ paths:
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "422":
-          description: invalid_server_url
+          description: invalid_server_url, or invalid_request (a token with a username
+            or groups, groups without a username, a username of more than 255 bytes,
+            or a blank group)
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "500":
@@ -5596,9 +5618,9 @@ paths:
     post:
       consumes:
       - application/json
-      description: 'Normalizes the URL and asks the server how it authenticates: none
-        (authentication disabled: connect without a token) or oidc (start a sign-in,
-        or connect with an access token). It stores nothing.'
+      description: 'Normalizes the URL and asks the server how it authenticates: dummy
+        (a server for development and testing: connect with a username or a token)
+        or oidc (start a sign-in, or connect with an access token). It stores nothing.'
       parameters:
       - description: The server's URL
         in: body
@@ -5821,9 +5843,10 @@ paths:
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "409":
-          description: 'server_auth_not_supported (the server has authentication disabled:
-            connect without a token), secret_store_not_configured (there is no OS
-            keyring and no NEBI_SECRETS_KEY to keep the tokens in), or secret_key_invalid'
+          description: 'server_auth_not_supported (a dummy server, which has no identity
+            provider: connect with a username or a token), secret_store_not_configured
+            (there is no OS keyring and no NEBI_SECRETS_KEY to keep the tokens in),
+            or secret_key_invalid'
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "413":

@@ -88,8 +88,8 @@ func TestDisconnect(t *testing.T) {
 	h.net.forbid.Store(false)
 
 	// A connection with no tokens disconnects too.
-	none := newTestServer(t, apigen.AuthTypeNone)
-	if _, err := h.svc.Connect(ctx, ConnectRequest{URL: none.URL()}); err != nil {
+	none := newTestServer(t, apigen.AuthTypeDummy)
+	if _, err := h.svc.Connect(ctx, ConnectRequest{URL: none.URL(), Username: "dev"}); err != nil {
 		t.Fatal(err)
 	}
 	h.net.forbid.Store(true)

@@ -124,7 +124,7 @@ func TestSignInCtrlC(t *testing.T) {
 // both paths with the same output.
 func TestServerSignInCtrlCAfterApproval(t *testing.T) {
 	si := newStandIn(t, apigen.AuthTypeOIDC)
-	none := newStandIn(t, apigen.AuthTypeNone)
+	none := newStandIn(t, apigen.AuthTypeDummy)
 	results := map[bool]commandResult{}
 
 	for _, path := range serverPaths {

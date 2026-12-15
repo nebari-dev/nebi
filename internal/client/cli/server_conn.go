@@ -21,9 +21,9 @@ type serverConnection interface {
 	// ProbeServer asks the server at url how it authenticates. It stores
 	// nothing.
 	ProbeServer(ctx context.Context, url string) (api.ServerInfo, error)
-	// ConnectServer connects with no credentials when token is empty, and
-	// with the access token otherwise.
-	ConnectServer(ctx context.Context, url, token string) (api.ServerConnection, error)
+	// ConnectServer connects with the request's access token, or to a
+	// dummy server as its username, in its groups.
+	ConnectServer(ctx context.Context, req api.ConnectServerRequest) (api.ServerConnection, error)
 	// StartSignIn starts a device sign-in to the server at url, dropping a
 	// sign-in that is pending.
 	StartSignIn(ctx context.Context, url string) (api.SignIn, error)

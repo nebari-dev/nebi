@@ -351,8 +351,8 @@ func (f *fakeAuth) start(context.Context) {}
 
 func TestAuthenticateMiddleware(t *testing.T) {
 	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
-		svc, db := d.Service(t, core.Options{AuthDisabled: true})
-		s, err := New(Options{Core: svc, Auth: AuthOptions{Type: AuthNone}, Logger: slog.New(slog.DiscardHandler)})
+		svc, db := d.Service(t, core.Options{})
+		s, err := New(Options{Core: svc, Auth: AuthOptions{Type: AuthDummy}, Logger: slog.New(slog.DiscardHandler)})
 		if err != nil {
 			t.Fatal(err)
 		}

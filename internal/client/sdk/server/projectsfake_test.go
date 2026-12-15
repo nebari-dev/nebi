@@ -190,7 +190,7 @@ func newListHarness(t *testing.T, auth apigen.AuthType) *listHarness {
 	t.Helper()
 	lh := newLinkHarnessAuth(t, auth)
 	h := &listHarness{linkHarness: lh, list: installProjectList(lh.ts, lh.fake)}
-	if _, err := h.svc.Connect(ctxT(t), ConnectRequest{URL: h.ts.URL(), Token: h.token}); err != nil {
+	if _, err := h.svc.Connect(ctxT(t), h.connectRequest()); err != nil {
 		t.Fatal(err)
 	}
 	return h

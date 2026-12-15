@@ -520,7 +520,7 @@ func TestRunWithoutConnection(t *testing.T) {
 		t.Fatalf("%d calls with no connection", n)
 	}
 	rt.quiet()
-	if _, err := h.svc.Connect(ctxT(t), ConnectRequest{URL: url}); err != nil {
+	if _, err := h.svc.Connect(ctxT(t), ConnectRequest{URL: url, Username: "dev"}); err != nil {
 		t.Fatal(err)
 	}
 	rt.next()
@@ -543,7 +543,7 @@ func TestRunConnectionReplaced(t *testing.T) {
 		pa, pb, a, b = pb, pa, b, a // a is refreshed first
 	}
 	oldURL := h.row().URL
-	other := newTestServer(t, apigen.AuthTypeNone)
+	other := newTestServer(t, apigen.AuthTypeDummy)
 	newFakeServer(other, h.clock.Now)
 	calls := h.countCalls(nil)
 	vb := h.fake.commit(b, testManifest(pb.Name, "python >=3.12", "numpy >=2"), "")
@@ -557,7 +557,7 @@ func TestRunConnectionReplaced(t *testing.T) {
 	h.net.onRequest(func(r *http.Request) {
 		// Connect's own requests go to the other server.
 		if strings.Contains(r.URL.Path, "/projects/"+a+"/") && replaced.CompareAndSwap(false, true) {
-			if _, err := h.svc.Connect(context.Background(), ConnectRequest{URL: other.URL()}); err != nil {
+			if _, err := h.svc.Connect(context.Background(), ConnectRequest{URL: other.URL(), Username: "dev"}); err != nil {
 				t.Errorf("Connect: %v", err)
 			}
 		}
@@ -574,7 +574,7 @@ func TestRunConnectionReplaced(t *testing.T) {
 		t.Fatalf("b's versions %v", got)
 	}
 
-	if _, err := h.svc.Connect(ctxT(t), ConnectRequest{URL: oldURL}); err != nil {
+	if _, err := h.svc.Connect(ctxT(t), ConnectRequest{URL: oldURL, Username: "dev"}); err != nil {
 		t.Fatal(err)
 	}
 	rt.next()

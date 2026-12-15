@@ -1,7 +1,7 @@
 // Package core is the data and the rules of the team server, as
 // https://github.com/nebari-dev/nebi/issues/737 specifies them: the models,
-// the database and its migration, who a caller is (SignIn, LoadCaller,
-// Anonymous), what role they have on a project (Authorize,
+// the database and its migration, who a caller is (SignIn, LoadCaller),
+// what role they have on a project (Authorize,
 // VisibleProjects) and the audit log (writeAudit, AuditLog), and, as
 // https://github.com/nebari-dev/nebi/issues/733 specifies them, a
 // project's line of versions with the line rule (CreateProject,

@@ -95,8 +95,8 @@ func failAuditInserts(t *testing.T, db *gorm.DB) *atomic.Bool {
 }
 
 // TestFailedEntryRollsBack checks that a change does not happen when its
-// entry cannot be written: the first sight of a token, a change of the
-// user and of the groups, and the built-in user.
+// entry cannot be written: the first sight of a token, and a change of
+// the user and of the groups.
 func TestFailedEntryRollsBack(t *testing.T) {
 	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
 		t.Parallel()
@@ -133,17 +133,6 @@ func TestFailedEntryRollsBack(t *testing.T) {
 		}
 		if got := groupsOf(t, db, u.ID); len(got) != 1 || got[0] != "data" {
 			t.Errorf("groups after a failed entry: %v", got)
-		}
-
-		off, err := core.New(core.Options{DB: db, AuthDisabled: true})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := off.Anonymous(ctx); err == nil {
-			t.Fatal("Anonymous with the entry failing: want an error")
-		}
-		if n := count(t, db, &core.User{}, "username = ?", core.AnonymousUsername); n != 0 {
-			t.Errorf("the built-in user was created without its entry")
 		}
 	})
 }

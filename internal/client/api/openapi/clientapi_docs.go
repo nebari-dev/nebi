@@ -4104,7 +4104,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Connects with no credentials, to a server with authentication disabled, or with an access token from the server's identity provider, which is never refreshed. The token is write-only: no response returns it, and it is never logged. Nothing is stored until the server has accepted the credentials. A stored connection, to this server or another, is replaced only when this succeeds; a failed attempt leaves it as it was. Projects and their links are not touched. To connect by signing in, use POST /server/sign-ins.",
+                "description": "Connects to a dummy server (auth.type dummy, for development and testing) as username, in groups, or to any server with an access token from its identity provider (any JWT with a user claim for a dummy server), which is never refreshed. A username connection keeps no secret: the client makes an unsigned token for each request. The token is write-only: no response returns it, and it is never logged. Nothing is stored until the server has accepted the credentials. A stored connection, to this server or another, is replaced only when this succeeds; a failed attempt leaves it as it was. Projects and their links are not touched. To connect by signing in, use POST /server/sign-ins.",
                 "consumes": [
                     "application/json"
                 ],
@@ -4117,7 +4117,7 @@ const docTemplateclientapi = `{
                 "summary": "Connect to a server",
                 "parameters": [
                     {
-                        "description": "The server's URL, and a token for a server that needs one",
+                        "description": "The server's URL, and a token, or a username and groups for a dummy server",
                         "name": "body",
                         "in": "body",
                         "required": true,
@@ -4152,7 +4152,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "409": {
-                        "description": "server_auth_required (no token, and the server needs one), server_auth_not_supported (a token, and the server has authentication disabled), server_auth_failed (the server refused the token), secret_store_not_configured (a token, and there is no OS keyring and no NEBI_SECRETS_KEY), or secret_key_invalid",
+                        "description": "server_auth_required (no token, and the server needs one; or no username and no token, and the server is a dummy server), server_auth_not_supported (a username or groups, and the server is not a dummy server), server_auth_failed (the server refused the token), secret_store_not_configured (a token, and there is no OS keyring and no NEBI_SECRETS_KEY), or secret_key_invalid",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -4164,7 +4164,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "422": {
-                        "description": "invalid_server_url",
+                        "description": "invalid_server_url, or invalid_request (a token with a username or groups, groups without a username, a username of more than 255 bytes, or a blank group)",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -4191,7 +4191,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Normalizes the URL and asks the server how it authenticates: none (authentication disabled: connect without a token) or oidc (start a sign-in, or connect with an access token). It stores nothing.",
+                "description": "Normalizes the URL and asks the server how it authenticates: dummy (a server for development and testing: connect with a username or a token) or oidc (start a sign-in, or connect with an access token). It stores nothing.",
                 "consumes": [
                     "application/json"
                 ],
@@ -4491,7 +4491,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "409": {
-                        "description": "server_auth_not_supported (the server has authentication disabled: connect without a token), secret_store_not_configured (there is no OS keyring and no NEBI_SECRETS_KEY to keep the tokens in), or secret_key_invalid",
+                        "description": "server_auth_not_supported (a dummy server, which has no identity provider: connect with a username or a token), secret_store_not_configured (there is no OS keyring and no NEBI_SECRETS_KEY to keep the tokens in), or secret_key_invalid",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -4846,8 +4846,17 @@ const docTemplateclientapi = `{
         "api.ConnectServerRequest": {
             "type": "object",
             "properties": {
+                "groups": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "admin"
+                    ]
+                },
                 "token": {
-                    "description": "Token is an access token from the server's identity provider. It is\nwrite-only: no response returns it. Missing or empty connects with\nno credentials, to a server with authentication disabled. It is\nnever refreshed: the connection reads as expired once it expires.",
+                    "description": "Token is an access token from the server's identity provider, or\nany JWT with a user claim for a dummy server. It is write-only: no\nresponse returns it. It is never refreshed: the connection reads as\nexpired once it expires. Leave it out to connect to a dummy server\nas username.",
                     "type": "string",
                     "format": "password"
                 },
@@ -4855,6 +4864,11 @@ const docTemplateclientapi = `{
                     "description": "URL is the server's URL, as in POST /server/probe.",
                     "type": "string",
                     "example": "https://nebi.example.com"
+                },
+                "username": {
+                    "description": "Username is the user to connect to a dummy server as, and Groups the\ngroups the user is in there. Only for a dummy server, and not with a\ntoken. They are kept in the connection, not in the secret store.",
+                    "type": "string",
+                    "example": "alice"
                 }
             }
         },
@@ -6505,10 +6519,10 @@ const docTemplateclientapi = `{
             "type": "object",
             "properties": {
                 "auth": {
-                    "description": "Auth is how the client authenticates: none, oidc (signed in, with a\nrefresh token) or token (an access token it was given).",
+                    "description": "Auth is how the client authenticates: dummy (as a username, to a\ndummy server), oidc (signed in, with a refresh token) or token (an\naccess token it was given).",
                     "type": "string",
                     "enum": [
-                        "none",
+                        "dummy",
                         "oidc",
                         "token"
                     ],
@@ -6533,7 +6547,7 @@ const docTemplateclientapi = `{
                     "example": "2026-12-11T10:00:05Z"
                 },
                 "signed_in_as": {
-                    "description": "SignedInAs is the email the server returned, or the username when it\nreturned none. It is empty when auth is none.",
+                    "description": "SignedInAs is the email the server returned, or the username when it\nreturned none.",
                     "type": "string",
                     "example": "alice@example.com"
                 },
@@ -6553,7 +6567,7 @@ const docTemplateclientapi = `{
                     "example": "https://nebi.example.com"
                 },
                 "username": {
-                    "description": "Username and Email are who the server says the client is, as of\nverified_at. Both are empty when auth is none.",
+                    "description": "Username and Email are who the server says the client is, as of\nverified_at.",
                     "type": "string",
                     "example": "alice"
                 },
@@ -6568,10 +6582,10 @@ const docTemplateclientapi = `{
             "type": "object",
             "properties": {
                 "auth": {
-                    "description": "Auth is how the server authenticates: none, or oidc for a server\nthat needs a sign-in or a token.",
+                    "description": "Auth is how the server authenticates: dummy, for a server that takes\na username or a token, or oidc for a server that needs a sign-in or a\ntoken.",
                     "type": "string",
                     "enum": [
-                        "none",
+                        "dummy",
                         "oidc"
                     ],
                     "example": "oidc"
@@ -6869,7 +6883,7 @@ const docTemplateclientapi = `{
                     "example": 2
                 },
                 "secret_store": {
-                    "description": "SecretStore is where the server tokens are kept. With none, only a\nserver with authentication disabled can be connected, until\nNEBI_SECRETS_KEY is set.",
+                    "description": "SecretStore is where the server tokens are kept. With none, only a\ndummy server can be connected, with a username, until\nNEBI_SECRETS_KEY is set.",
                     "type": "string",
                     "enum": [
                         "keyring",

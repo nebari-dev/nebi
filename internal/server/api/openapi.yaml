@@ -28,8 +28,8 @@ info:
     A request authenticates with `Authorization: Bearer <access token>`,
     a token issued by the identity provider that `GET /auth/config` names.
     The server issues no token. On a server whose authentication type is
-    `none`, no header is read and every request runs as the built-in user
-    `anonymous`, who is an admin.
+    `dummy`, for development and testing only, the token is any JWT with a
+    `user` claim, and nothing in it is verified.
 
     Errors have one shape, `{"error": {"code", "message", "details"}}`
     (ErrorResponse). `code` is stable and part of the contract, `message`
@@ -150,10 +150,12 @@ paths:
       operationId: getAuthConfig
       summary: How the server authenticates
       description: |
-        Says how a client authenticates to this server: with no credentials
-        (`type: none`), or with an access token from the identity provider
-        named here (`type: oidc`). A client calls it before it has any
-        credentials, so it needs no token and never answers 401.
+        Says how a client authenticates to this server: with a JWT it makes
+        itself, whose `user` claim names the caller and which is not
+        verified (`type: dummy`, for development and testing), or with an
+        access token from the identity provider named here (`type: oidc`).
+        A client calls it before it has any credentials, so it needs no
+        token and never answers 401.
       security: []
       responses:
         "200":
@@ -174,8 +176,8 @@ paths:
       summary: Who the caller is
       description: |
         Returns the user the request runs as. Needs a valid access token,
-        or nothing on a server whose authentication type is `none`, where it
-        returns the built-in user `anonymous`, an admin.
+        or on a server whose authentication type is `dummy`, a JWT with a
+        `user` claim.
 
         This is the only response that holds an email, and only the
         caller's own.
@@ -1042,8 +1044,14 @@ components:
         issuer, audience and expiry. A missing or refused token is a 401
         `unauthorized` with `WWW-Authenticate: Bearer`.
 
-        On a server whose authentication type is `none`, no header is read
-        and every request runs as the built-in user `anonymous`, an admin.
+        On a server whose authentication type is `dummy`, the token is any
+        JWT of three base64url parts, of which the third may be empty, whose
+        second part is a JSON object with a `user` claim: a string that is
+        not blank, at most 255 bytes once trimmed and lowercased. Nothing
+        else is checked: not the signature, the algorithm, the issuer, the
+        audience or the expiry. The `user` value, trimmed and lowercased, is
+        the caller, and the `groups` and `email` claims are read when
+        present.
 
   parameters:
     Limit:
@@ -1307,11 +1315,11 @@ components:
     AuthType:
       type: string
       description: |
-        How the server authenticates: `none` (no credentials; every request
-        runs as the built-in admin `anonymous`) or `oidc` (an access token
-        from the identity provider).
+        How the server authenticates: `dummy` (any JWT with a `user` claim,
+        not verified; for development and testing only) or `oidc` (an access
+        token from the identity provider).
       enum:
-        - none
+        - dummy
         - oidc
 
     AuthConfig:
@@ -1364,8 +1372,8 @@ components:
           type: boolean
           description: |
             Whether the user is a server admin: a member of a group in
-            `auth.oidc_admin_groups`, or every request on a server whose
-            authentication type is `none`. Worked out on each request.
+            `auth.oidc_admin_groups`, on either authentication type. Worked
+            out on each request.
 
     UserRef:
       type: object

@@ -16,12 +16,6 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// AnonymousUsername is the username of the built-in user every request
-// runs as on a server with authentication disabled (assumption 37 of
-// https://github.com/nebari-dev/nebi/issues/737). It is reserved: a token
-// whose username is anonymous gets a suffix, as a taken username does.
-const AnonymousUsername = "anonymous"
-
 // Claims are the claims of a verified access token that core reads. The
 // HTTP layer verifies the token and fills them in; core never sees the
 // token. The name claim is not read.
@@ -75,7 +69,7 @@ const (
 type Caller struct {
 	User User
 	// Admin is worked out on each request, from the user's group rows and
-	// Options.AdminGroups, or from Options.AuthDisabled. It is not stored.
+	// Options.AdminGroups. It is not stored.
 	Admin bool
 }
 
@@ -104,9 +98,6 @@ func (u User) Ref() UserRef { return UserRef{ID: u.ID, Username: u.Username} }
 // subject is empty or only whitespace, or does not fit the limits of
 // Claims.
 func (s *Service) SignIn(ctx context.Context, claims Claims) (Caller, error) {
-	if s.authDisabled {
-		return Caller{}, errors.New("core: SignIn on a server with authentication disabled: use Anonymous")
-	}
 	c := normalizeClaims(claims)
 	if !validIdentityPart(c.Issuer, MaxIssuerBytes) || !validIdentityPart(c.Subject, MaxSubjectBytes) {
 		return Caller{}, fmt.Errorf("%w: the issuer and the subject must be valid UTF-8 with no NUL byte, not blank, and at most %d and %d bytes",
@@ -156,51 +147,8 @@ func (s *Service) LoadCaller(ctx context.Context, userID uuid.UUID) (Caller, err
 	return Caller{User: u, Admin: s.isAdmin(names)}, nil
 }
 
-// Anonymous returns the caller of every request on a server with
-// authentication disabled: the built-in user, anonymous, as an admin. It
-// creates the user on first use. It refuses when authentication is
-// enabled.
-func (s *Service) Anonymous(ctx context.Context) (Caller, error) {
-	if !s.authDisabled {
-		return Caller{}, errors.New("core: Anonymous on a server with authentication enabled")
-	}
-	var u User
-	err := s.db.WithContext(ctx).Take(&u, "username = ?", AnonymousUsername).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		err = s.transactRetrying(ctx, func(t tx) error {
-			// Read into a new value: gorm adds the primary key of a value
-			// that has one to the query.
-			var found User
-			err := t.Take(&found, "username = ?", AnonymousUsername).Error
-			if !errors.Is(err, gorm.ErrRecordNotFound) {
-				u = found
-				return err
-			}
-			u = User{ID: uuid.New(), Username: AnonymousUsername}
-			created, err := insertUnlessExists(t.DB, &u)
-			if err != nil {
-				return err
-			}
-			if !created {
-				return errRetry
-			}
-			return writeAudit(t, u.ID, ActionUserCreate, userTarget(u), Details{
-				"username": u.Username,
-				"built_in": true,
-			})
-		})
-	}
-	if err != nil {
-		return Caller{}, fmt.Errorf("the built-in user: %w", err)
-	}
-	return Caller{User: u, Admin: true}, nil
-}
-
 // isAdmin says whether a user in the named groups is an admin.
 func (s *Service) isAdmin(groupNames []string) bool {
-	if s.authDisabled {
-		return true
-	}
 	for _, g := range groupNames {
 		if s.adminGroups[g] {
 			return true
@@ -308,7 +256,7 @@ func identitySuffix(issuer, subject string) string {
 const maxUsernameCandidates = 100
 
 // usernameCandidate is the i-th username an identity may get for base, in
-// the order they are tried: base itself (unless it is reserved), then
+// the order they are tried: base itself, then
 // base-<suffix>, then base-<suffix>-2, -3 and so on.
 func usernameCandidate(base, suffix string, i int) string {
 	switch {
@@ -327,7 +275,7 @@ func usernameCandidate(base, suffix string, i int) string {
 // when the base later becomes free.
 func usernameFits(current, base, suffix string) bool {
 	if current == base {
-		return base != AnonymousUsername
+		return true
 	}
 	rest, ok := strings.CutPrefix(current, base+"-"+suffix)
 	if !ok {
@@ -347,9 +295,6 @@ func usernameFits(current, base, suffix string) bool {
 // is run again.
 func freeUsername(db *gorm.DB, base, suffix string, self uuid.UUID) (string, error) {
 	for i := range maxUsernameCandidates {
-		if i == 0 && base == AnonymousUsername {
-			continue
-		}
 		name := usernameCandidate(base, suffix, i)
 		var n int64
 		if err := db.Model(&User{}).Where("username = ? AND id <> ?", name, self).Count(&n).Error; err != nil {

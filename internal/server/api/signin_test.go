@@ -324,28 +324,3 @@ func TestIdentityProviderDownAtStart(t *testing.T) {
 		}
 	})
 }
-
-// TestAuthDisabled checks auth.type none: no header is read, every request
-// runs as the built-in admin user, and a warning is logged at start.
-func TestAuthDisabled(t *testing.T) {
-	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
-		t.Parallel()
-		srv := servertest.Start(t, d, servertest.Options{AuthDisabled: true})
-		for _, header := range []string{"", "Bearer garbage", "Basic x"} {
-			req := newRequest(t, http.MethodGet, srv.BaseURL+"/admin/audit-log", "", nil)
-			if header != "" {
-				req.Header.Set("Authorization", header)
-			}
-			if r := send(t, srv, req); !passed(r) {
-				t.Errorf("header %q: %d %s", header, r.status, r.body)
-			}
-		}
-		c := mustAuthenticate(t, srv, "anything")
-		if c.User.Username != core.AnonymousUsername || !c.Admin {
-			t.Errorf("caller = %+v", c)
-		}
-		if !strings.Contains(srv.Logs(), "authentication is disabled") {
-			t.Error("no warning at start")
-		}
-	})
-}

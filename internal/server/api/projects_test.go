@@ -496,21 +496,26 @@ func TestProjectsThroughTheClient(t *testing.T) {
 	})
 }
 
-// TestProjectsWithAuthenticationDisabled checks that on a server with
-// authentication disabled every request runs as an admin, who lists,
-// reads and deletes every project as owner.
-func TestProjectsWithAuthenticationDisabled(t *testing.T) {
+// TestProjectsOnADummyServer checks that on a dummy server a user in an
+// admin group lists, reads and deletes every project as owner, and a user
+// in none sees none of them.
+func TestProjectsOnADummyServer(t *testing.T) {
 	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
 		t.Parallel()
-		srv := servertest.Start(t, d, servertest.Options{AuthDisabled: true})
+		srv := servertest.Start(t, d, servertest.Options{Dummy: true, AdminGroups: []string{"admins"}})
 		ada := core.Caller{User: coretest.AddUser(t, srv.DB, "ada")}
 		p, _ := coretest.PushLine(t, srv.Core, ada, "demo", 2)
 		var page apigen.ProjectList
-		decode(t, "list", call(t, srv, http.MethodGet, "/projects", ""), &page)
+		decode(t, "list as a stranger", call(t, srv, http.MethodGet, "/projects", srv.Token("st")), &page)
+		if len(page.Projects) != 0 {
+			t.Errorf("a stranger lists %+v", page)
+		}
+		admin := srv.Token("root", "admins")
+		decode(t, "list", call(t, srv, http.MethodGet, "/projects", admin), &page)
 		if len(page.Projects) != 1 || page.Projects[0].Role != apigen.RoleOwner || page.Projects[0].Owners[0].Username != "ada" {
 			t.Errorf("list: %+v", page)
 		}
-		if r := call(t, srv, http.MethodDelete, "/projects/"+p.ID.String(), ""); r.status != http.StatusNoContent {
+		if r := call(t, srv, http.MethodDelete, "/projects/"+p.ID.String(), admin); r.status != http.StatusNoContent {
 			t.Errorf("delete: %d %s", r.status, r.body)
 		}
 	})

@@ -38,9 +38,10 @@ const (
 	// AuthOIDC: a request carries an access token of the identity
 	// provider. The default.
 	AuthOIDC AuthType = "oidc"
-	// AuthNone: no header is read, and every request runs as core's
-	// built-in user, anonymous, an admin.
-	AuthNone AuthType = "none"
+	// AuthDummy: a request carries any JWT with a user claim, which is
+	// believed without verifying anything. For development and testing
+	// only (https://github.com/nebari-dev/nebi/issues/744).
+	AuthDummy AuthType = "dummy"
 )
 
 // DefaultScopes are the scopes GET /auth/config tells a client to request
@@ -49,7 +50,7 @@ var DefaultScopes = []string{"openid", "profile", "email"}
 
 // AuthOptions say how the server authenticates (the auth.* keys).
 type AuthOptions struct {
-	// Type is AuthOIDC or AuthNone. Empty means AuthOIDC.
+	// Type is AuthOIDC or AuthDummy. Empty means AuthOIDC.
 	Type AuthType
 	// IssuerURL is the identity provider's issuer
 	// (auth.oidc_issuer_url). Required for AuthOIDC.
@@ -85,8 +86,7 @@ type BuildInfo struct {
 // configuration: this package reads no environment variable and no
 // configuration file.
 type Options struct {
-	// Core is the server's data and rules. Required. Its AuthDisabled
-	// must agree with Auth.Type.
+	// Core is the server's data and rules. Required.
 	Core *core.Service
 	Auth AuthOptions
 	// BasePath is server.base_path, for a server behind a prefix, such as
@@ -141,18 +141,12 @@ func New(opts Options) (*Server, error) {
 		if auth.IssuerURL == "" || auth.ClientID == "" {
 			return nil, errors.New("api: auth.type oidc needs auth.oidc_issuer_url and auth.oidc_client_id")
 		}
-		if opts.Core.AuthDisabled() {
-			return nil, errors.New("api: auth.type is oidc, and core was made with authentication disabled")
-		}
 		if len(auth.Scopes) == 0 {
 			auth.Scopes = slices.Clone(DefaultScopes)
 		}
-	case AuthNone:
-		if !opts.Core.AuthDisabled() {
-			return nil, errors.New("api: auth.type is none, and core was made with authentication enabled")
-		}
+	case AuthDummy:
 	default:
-		return nil, fmt.Errorf("api: auth.type %q is not oidc or none", auth.Type)
+		return nil, fmt.Errorf("api: auth.type %q is not oidc or dummy", auth.Type)
 	}
 	basePath, err := CleanBasePath(opts.BasePath)
 	if err != nil {
@@ -177,8 +171,8 @@ func New(opts Options) (*Server, error) {
 		now = time.Now
 	}
 	s.errors = errorWriter{logger: s.logger}
-	if auth.Type == AuthNone {
-		s.auth = &noAuth{core: opts.Core}
+	if auth.Type == AuthDummy {
+		s.auth = newDummyAuth(opts.Core, now, s.logger)
 	} else {
 		s.auth = newOIDCAuth(auth, opts.Core, now, s.logger)
 	}
@@ -248,14 +242,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // Start starts what the server runs in the background until ctx is done
 // or Stop is called: with AuthOIDC, the identity provider's discovery,
 // retried until it succeeds; ctx must live as long as the server, as the
-// provider's keys are fetched with it later. With AuthNone it logs a
-// warning that authentication is disabled. Calls after the first do
+// provider's keys are fetched with it later. With AuthDummy it logs a
+// warning that the server believes any token. Calls after the first do
 // nothing.
 func (s *Server) Start(ctx context.Context) {
 	s.startOnce.Do(func() {
-		if s.authType == AuthNone {
-			s.logger.Warn("authentication is disabled (auth.type: none): every request runs as the built-in admin user " +
-				core.AnonymousUsername + ", who can read and change every project")
+		if s.authType == AuthDummy {
+			s.logger.Warn("auth.type is dummy: tokens are not verified, so anyone who can reach the server " +
+				"can act as any user, admins included; use it for development and testing only, never for a deployment")
 		}
 		ctx, s.cancel = context.WithCancel(ctx)
 		s.done = make(chan struct{})
@@ -277,7 +271,7 @@ func (s *Server) Stop() {
 }
 
 // Ready says whether the server can authenticate requests: always with
-// AuthNone, and with AuthOIDC once discovery has succeeded.
+// AuthDummy, and with AuthOIDC once discovery has succeeded.
 func (s *Server) Ready() bool {
 	if a, ok := s.auth.(*oidcAuth); ok {
 		return a.verifier.Load() != nil

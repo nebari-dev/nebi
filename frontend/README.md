@@ -165,7 +165,8 @@ Open http://localhost:8461 while the corresponding Vite server is running.
   between local and remote views.
 - **Server:** With `auth.type: oidc`, `/login` sends you to the identity provider,
   which redirects back to `/auth/callback` once you have signed in. With
-  `auth.type: none`, access requires no login. See
+  `auth.type: dummy`, for development and testing only, the server believes
+  any JWT with a `user` claim. See
   [Server Setup](../docs/src/content/docs/server-setup.md#authentication) for the
   provider configuration.
   Both apps retain `/settings` and `/remote/projects/:id` routes, although their
@@ -212,7 +213,7 @@ Both apps communicate with their backend through REST APIs:
 
 Both apps use Axios interceptors to attach the access token as a Bearer header
 and redirect to login on authentication failures. Authentication-error redirects
-are bypassed in local mode and when the team server has authentication disabled.
+are bypassed in local mode.
 
 ## Styling
 

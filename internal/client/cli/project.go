@@ -371,7 +371,7 @@ func runProjectList(ctx context.Context, s projects, outputJson bool) error {
 	}
 
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "NAME\tSTATE\tSERVER\tSERVER_PROJECT\tID\tPATH")
+	fmt.Fprintln(w, "NAME\tSTATE\tINSTALLED_VERSION\tINSTALL_LATEST\tSERVER\tSERVER_PROJECT\tID\tPATH")
 
 	for _, p := range projects {
 		// The project's server links: the servers, and the server
@@ -382,8 +382,19 @@ func runProjectList(ctx context.Context, s projects, outputJson bool) error {
 			urls[i], names[i] = l.ServerURL, l.ServerProjectName
 		}
 
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
-			p.Name, p.State, orDash(safeJoin(urls)), orDash(safeJoin(names)), p.ID, p.Path)
+		// The installed version only while it is installed, and the
+		// latest version when the app offers to install it in its place.
+		installed, latest := "-", "-"
+		if p.State == string(local.StateInstalled) {
+			installed = versionName(p.InstalledVersion)
+		}
+
+		if p.OfferInstallLatest {
+			latest = versionName(p.LatestVersion)
+		}
+
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			p.Name, p.State, installed, latest, orDash(safeJoin(urls)), orDash(safeJoin(names)), p.ID, p.Path)
 	}
 
 	if err := w.Flush(); err != nil {
@@ -425,8 +436,9 @@ func runProjectShow(ctx context.Context, s projects, name string, outputJson boo
 	}
 
 	fmt.Fprintf(w, "Versions:\t%d\n", p.VersionCount)
-	fmt.Fprintf(w, "Latest version:\t%s\n", versionText(p.LatestVersionID))
-	fmt.Fprintf(w, "Installed version:\t%s\n", versionText(p.InstalledVersionID))
+	fmt.Fprintf(w, "Latest version:\t%s\n", versionName(p.LatestVersion))
+	fmt.Fprintf(w, "Installed version:\t%s\n", versionName(p.InstalledVersion))
+	fmt.Fprintf(w, "Install latest offered:\t%s\n", yesNo(p.OfferInstallLatest))
 	fmt.Fprintf(w, "Last installed version:\t%s\n", versionText(p.LastInstalledVersionID))
 	fmt.Fprintf(w, "Server links:\t%s\n", serverLinksText(p.ServerLinks))
 	fmt.Fprintf(w, "Created:\t%s\n", p.CreatedAt.Local().Format(time.DateTime))
@@ -755,6 +767,24 @@ func versionText(id *string) string {
 	}
 
 	return local.ShortID(*id)
+}
+
+// versionName names a version in running text, as the app does (answer 8
+// of https://github.com/nebari-dev/nebi/issues/739): its description in
+// quotes and the short form of its ID in brackets, such as
+// “Added seaborn” (4a2e9f1). A version with no description is named by its
+// ID alone, and no version is "-".
+func versionName(v *api.VersionBrief) string {
+	if v == nil {
+		return "-"
+	}
+
+	id := "(" + local.ShortID(v.ID) + ")"
+	if d := terminalSafe(oneLine(v.Description)); d != "" {
+		return "“" + d + "” " + id
+	}
+
+	return id
 }
 
 // serverLinksText names a project's server links: the server project and

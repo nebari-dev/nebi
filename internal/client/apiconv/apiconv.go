@@ -64,14 +64,29 @@ func ProjectSummary(p local.ProjectSummary) api.ProjectSummary {
 		Path:                   p.Path,
 		State:                  string(p.State),
 		JobID:                  nullableID(p.JobID),
-		InstalledVersionID:     p.InstalledVersion,
-		LastInstalledVersionID: p.LastInstalledVersion,
-		LatestVersionID:        p.LatestVersion,
+		InstalledVersionID:     p.InstalledVersionID,
+		LastInstalledVersionID: p.LastInstalledVersionID,
+		LatestVersionID:        p.LatestVersionID,
+		InstalledVersion:       versionBrief(p.InstalledVersion),
+		LatestVersion:          versionBrief(p.LatestVersion),
+		OfferInstallLatest:     p.OfferInstallLatest,
 		SizeBytes:              p.SizeBytes,
 		ServerLinks:            []api.ProjectServerLink{},
 		CreatedAt:              p.CreatedAt,
 		SyncState:              string(sdkserver.StateNotLinked),
 	}
+}
+
+// versionBrief returns v as the API's version brief, or nil when v is nil.
+func versionBrief(v *local.VersionBrief) *api.VersionBrief {
+	if v == nil {
+		return nil
+	}
+	tags := v.Tags
+	if tags == nil {
+		tags = []string{}
+	}
+	return &api.VersionBrief{ID: v.ID, Description: v.Description, Tags: tags, CreatedAt: v.CreatedAt}
 }
 
 // ProjectDetail returns p as the API's project detail.

@@ -72,16 +72,16 @@ func (h *harness) wantLatest(p *Project, want string) {
 			h.t.Fatalf("version %s has tags %v; the latest tag must be on %s only", ShortID(s.ID), s.Tags, ShortID(want))
 		}
 	}
-	if d := h.detail(p.ID); d.LatestVersion == nil || *d.LatestVersion != want {
-		h.t.Fatalf("GetProject latest = %v, want %s", deref(d.LatestVersion), ShortID(want))
+	if d := h.detail(p.ID); d.LatestVersionID == nil || *d.LatestVersionID != want {
+		h.t.Fatalf("GetProject latest = %v, want %s", deref(d.LatestVersionID), ShortID(want))
 	}
 	projects, err := h.svc.ListProjects(ctx)
 	if err != nil {
 		h.t.Fatal(err)
 	}
 	for _, s := range projects {
-		if s.ID == p.ID && (s.LatestVersion == nil || *s.LatestVersion != want) {
-			h.t.Fatalf("ListProjects latest = %v, want %s", deref(s.LatestVersion), ShortID(want))
+		if s.ID == p.ID && (s.LatestVersionID == nil || *s.LatestVersionID != want) {
+			h.t.Fatalf("ListProjects latest = %v, want %s", deref(s.LatestVersionID), ShortID(want))
 		}
 	}
 }
@@ -244,8 +244,8 @@ func TestLatestAndOrderFollowTheChainNotTheClock(t *testing.T) {
 	if done := h.install(InstallRequest{ProjectID: p.ID}); done.Status != jobs.StatusCompleted {
 		t.Fatalf("install: %+v", done)
 	}
-	if d := h.detail(p.ID); d.InstalledVersion == nil || *d.InstalledVersion != head {
-		t.Fatalf("the install must fall back to the latest version %s, got %v", ShortID(head), deref(d.InstalledVersion))
+	if d := h.detail(p.ID); d.InstalledVersionID == nil || *d.InstalledVersionID != head {
+		t.Fatalf("the install must fall back to the latest version %s, got %v", ShortID(head), deref(d.InstalledVersionID))
 	}
 }
 

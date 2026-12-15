@@ -185,6 +185,59 @@ func TestProjectCommandsInProcess(t *testing.T) {
 	}
 }
 
+// project list names the installed version, and the latest version when
+// Install latest is offered, in its table and its --json.
+func TestProjectListShowsInstalledAndLatestVersions(t *testing.T) {
+	setupCLI(t)
+
+	mustRun(t, "project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge", "--install")
+
+	stdout, _ := mustRun(t, "project", "show", "demo", "--json")
+
+	var shown api.ProjectDetail
+	if err := json.Unmarshal([]byte(stdout), &shown); err != nil {
+		t.Fatal(err)
+	}
+
+	// The fake pixi installs nothing: the environment is made here.
+	if err := os.MkdirAll(filepath.Join(shown.Path, ".pixi", "envs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	mustRun(t, "project", "version", "create", "demo", "--from", "latest", "-m", "Added seaborn")
+
+	stdout, _ = mustRun(t, "project", "list", "--json")
+
+	var listed api.ProjectList
+	if err := json.Unmarshal([]byte(stdout), &listed); err != nil {
+		t.Fatal(err)
+	}
+
+	p := listed.Projects[0]
+	if !p.OfferInstallLatest || p.InstalledVersion == nil || p.LatestVersion == nil || p.LatestVersion.Description != "Added seaborn" {
+		t.Fatalf("list --json = %+v, want Install latest offered for “Added seaborn”", p)
+	}
+
+	stdout, _ = mustRun(t, "project", "list")
+
+	installed := "(" + local.ShortID(p.InstalledVersion.ID) + ")"
+	latest := "“Added seaborn” (" + local.ShortID(p.LatestVersion.ID) + ")"
+
+	if !strings.Contains(stdout, "INSTALLED_VERSION") || !strings.Contains(stdout, "INSTALL_LATEST") ||
+		!strings.Contains(stdout, installed) || !strings.Contains(stdout, latest) {
+		t.Fatalf("list wrote %q, want the installed version %s and the latest %s", stdout, installed, latest)
+	}
+
+	// Installing the latest takes the offer away: the row names it as
+	// installed and offers nothing.
+	mustRun(t, "project", "install", "demo", "--version", "latest")
+
+	stdout, _ = mustRun(t, "project", "list")
+	if strings.Contains(stdout, installed) || strings.Count(stdout, latest) != 1 {
+		t.Fatalf("list wrote %q, want %s installed and nothing offered", stdout, latest)
+	}
+}
+
 // TestProjectCommandsWaitWhileLockHeld: while another CLI command owns
 // the database, a command waits for it, names its PID, and never runs the
 // SDK in this process. Here the owner never lets go, so each command waits

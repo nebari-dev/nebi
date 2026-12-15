@@ -150,6 +150,24 @@ type ProjectSummary struct {
 	// LatestVersionID is the ID of the latest version, the one no other
 	// version of the project is based on; null with no versions.
 	LatestVersionID *string `json:"latest_version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
+	// InstalledVersion is the version installed_version_id names, with its
+	// description, tags and creation time; null when installed_version_id
+	// is null.
+	InstalledVersion *VersionBrief `json:"installed_version"`
+	// LatestVersion is the version latest_version_id names, with its
+	// description, tags and creation time; null when the project has no
+	// versions.
+	LatestVersion *VersionBrief `json:"latest_version"`
+	// OfferInstallLatest is true when the projects list offers Install
+	// latest in place of Uninstall: state is installed, latest_version_id
+	// is not installed_version_id, and the latest version is not one the
+	// user passed over by installing an older version on purpose. An
+	// install of a version that is not the latest when it starts passes
+	// the latest over; an install of the latest clears that, and a version
+	// recorded after it, pulled or made on this machine, is offered again.
+	// A version that is on the server only does not count until it is
+	// pulled.
+	OfferInstallLatest bool `json:"offer_install_latest" example:"false"`
 	// SizeBytes is the cached size on disk; null until it is computed.
 	SizeBytes *int64 `json:"size_bytes" example:"734003200"`
 	// ServerLinks are the project's links to projects on nebi servers,
@@ -163,6 +181,17 @@ type ProjectSummary struct {
 	// for a broken copy: the list and the project are still answered, and
 	// GET /projects/{id}/sync answers with the error.
 	SyncState string `json:"sync_state" enums:"not_linked,in_sync,ahead,behind,diverged,gone,denied,unknown" example:"not_linked"`
+}
+
+// VersionBrief is a version as the projects list shows it.
+type VersionBrief struct {
+	// ID is the version's full ID, 64 lowercase hex characters.
+	ID          string `json:"id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
+	Description string `json:"description" example:"Added seaborn"`
+	// Tags are the version's tags ordered by name, with latest first on the
+	// latest version, as GET /projects/{id}/versions has them. Never null.
+	Tags      []string  `json:"tags" example:"latest,v2"`
+	CreatedAt time.Time `json:"created_at" example:"2026-11-30T10:00:00Z"`
 }
 
 // ProjectDetail is one project with everything the list shows and more.

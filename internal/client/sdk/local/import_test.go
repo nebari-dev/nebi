@@ -127,7 +127,7 @@ func TestImportProject(t *testing.T) {
 	if d.Name != "renamed-in-tx" {
 		t.Errorf("the write Recorded made was not committed: name %q", d.Name)
 	}
-	if d.State != StateNotInstalled || d.LatestVersion == nil || *d.LatestVersion != v.ID {
+	if d.State != StateNotInstalled || d.LatestVersionID == nil || *d.LatestVersionID != v.ID {
 		t.Errorf("detail = %+v", d.ProjectSummary)
 	}
 	var row Project
@@ -162,7 +162,7 @@ func TestImportProjectWithInstall(t *testing.T) {
 		t.Fatalf("job = %+v", job)
 	}
 	d := h.detail(p.ID)
-	if d.State != StateInstalled || d.InstalledVersion == nil || *d.InstalledVersion != *job.VersionID {
+	if d.State != StateInstalled || d.InstalledVersionID == nil || *d.InstalledVersionID != *job.VersionID {
 		t.Errorf("detail = %+v", d.ProjectSummary)
 	}
 }

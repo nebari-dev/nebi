@@ -45,7 +45,7 @@ func TestMigrateCreatesClientProjectsTable(t *testing.T) {
 		names = append(names, c.Name())
 	}
 	sort.Strings(names)
-	want := []string{"created_at", "id", "installed_version_id", "installing_version_id", "last_installed_version_id", "name", "path", "working_copy_version_id"}
+	want := []string{"created_at", "id", "installed_version_id", "installing_version_id", "last_installed_version_id", "name", "passed_over_version_id", "path", "working_copy_version_id"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("columns = %v, want exactly %v (no owner, status, source, size, origin or soft-delete columns)", names, want)
 	}

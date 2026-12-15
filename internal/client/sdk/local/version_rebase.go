@@ -71,7 +71,8 @@ type RebasedVersion struct {
 //     nothing, so they need not be later than the server's;
 //  5. puts the tags back on the new IDs, and moves every project pointer
 //     that names an old ID (InstalledVersionID, LastInstalledVersionID,
-//     InstallingVersionID, WorkingCopyVersionID) to the new one;
+//     InstallingVersionID, WorkingCopyVersionID, PassedOverVersionID) to
+//     the new one;
 //  6. runs Options.VersionHooks with each pair of old and new ID, in the
 //     order of the chain, and then req.Then.
 //
@@ -101,7 +102,7 @@ func (s *Service) RebaseVersions(ctx context.Context, req RebaseRequest) ([]Reba
 }
 
 // projectPointers are the columns of a project row that name a version.
-var projectPointers = []string{"installed_version_id", "last_installed_version_id", "installing_version_id", "working_copy_version_id"}
+var projectPointers = []string{"installed_version_id", "last_installed_version_id", "installing_version_id", "working_copy_version_id", "passed_over_version_id"}
 
 // rebase is RebaseVersions' transaction.
 func (s *Service) rebase(tx *gorm.DB, req RebaseRequest) ([]RebasedVersion, error) {

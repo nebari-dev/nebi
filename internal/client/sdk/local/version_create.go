@@ -602,8 +602,10 @@ func (s *Service) recordedVersionID(ctx context.Context, projectID uuid.UUID, wc
 // so it counts as a refusal
 // and the state is the same before and after a restart. It writes the version's pixi.toml and pixi.lock with atomic renames and
 // runs pixi install, which never changes pixi.lock. On success it sets
-// InstalledVersionID and LastInstalledVersionID to v and clears
-// InstallingVersionID in one statement. A failed, cancelled or interrupted
+// InstalledVersionID and LastInstalledVersionID to v, clears
+// InstallingVersionID and sets PassedOverVersionID to the version that was
+// the latest when the step started, or clears it when that was v, in one
+// statement. A failed, cancelled or interrupted
 // install leaves InstalledVersionID nil, InstallingVersionID set,
 // LastInstalledVersionID as it was and v's files in place. When writing
 // the files fails and leaves them as they were, and they are not v's, or
@@ -621,6 +623,17 @@ func (s *Service) installStep(ctx context.Context, projectID uuid.UUID, dir stri
 	p, err := projectIn(s.db.WithContext(ctx), projectID)
 	if err != nil {
 		return err
+	}
+	// Installing a version that is not the latest when the install starts
+	// passes the latest over on purpose; installing the latest clears it
+	// (see PassedOverVersionID). It is recorded with the success.
+	latest, err := latestVersion(s.db.WithContext(ctx), projectID, "id")
+	if err != nil {
+		return err
+	}
+	var passedOver *string
+	if latest != nil && latest.ID != v.ID {
+		passedOver = &latest.ID
 	}
 	before, beforeErr := readWorkingCopy(dir)
 	if err := s.db.WithContext(ctx).Model(&Project{}).Where("id = ?", projectID).
@@ -653,12 +666,13 @@ func (s *Service) installStep(ctx context.Context, projectID uuid.UUID, dir stri
 	}
 	// The environment is installed: record it even if the job is
 	// cancelled now, or a complete install would look failed. One UPDATE
-	// sets all three columns, so they cannot disagree.
+	// sets all four columns, so they cannot disagree.
 	if err := s.db.WithContext(context.WithoutCancel(ctx)).Model(&Project{}).Where("id = ?", projectID).
 		Updates(map[string]any{
 			"installed_version_id":      v.ID,
 			"last_installed_version_id": v.ID,
 			"installing_version_id":     nil,
+			"passed_over_version_id":    passedOver,
 		}).Error; err != nil {
 		return fmt.Errorf("marking version %s installed: %w", ShortID(v.ID), err)
 	}

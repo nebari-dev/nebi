@@ -5667,6 +5667,14 @@
                     "format": "uuid",
                     "example": "1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50"
                 },
+                "installed_version": {
+                    "description": "InstalledVersion is the version installed_version_id names, with its\ndescription, tags and creation time; null when installed_version_id\nis null.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.VersionBrief"
+                        }
+                    ]
+                },
                 "installed_version_id": {
                     "description": "InstalledVersionID is the ID of the version nebi last installed: the\nversion's hash, 64 lowercase hex characters. Null when none is\nrecorded. Check State to know whether it is on disk now.",
                     "type": "string",
@@ -5682,6 +5690,14 @@
                     "type": "string",
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
+                "latest_version": {
+                    "description": "LatestVersion is the version latest_version_id names, with its\ndescription, tags and creation time; null when the project has no\nversions.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.VersionBrief"
+                        }
+                    ]
+                },
                 "latest_version_id": {
                     "description": "LatestVersionID is the ID of the latest version, the one no other\nversion of the project is based on; null with no versions.",
                     "type": "string",
@@ -5690,6 +5706,11 @@
                 "name": {
                     "type": "string",
                     "example": "data-science"
+                },
+                "offer_install_latest": {
+                    "description": "OfferInstallLatest is true when the projects list offers Install\nlatest in place of Uninstall: state is installed, latest_version_id\nis not installed_version_id, and the latest version is not one the\nuser passed over by installing an older version on purpose. An\ninstall of a version that is not the latest when it starts passes\nthe latest over; an install of the latest clears that, and a version\nrecorded after it, pulled or made on this machine, is offered again.\nA version that is on the server only does not count until it is\npulled.",
+                    "type": "boolean",
+                    "example": false
                 },
                 "path": {
                     "type": "string",
@@ -5857,6 +5878,14 @@
                     "format": "uuid",
                     "example": "1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50"
                 },
+                "installed_version": {
+                    "description": "InstalledVersion is the version installed_version_id names, with its\ndescription, tags and creation time; null when installed_version_id\nis null.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.VersionBrief"
+                        }
+                    ]
+                },
                 "installed_version_id": {
                     "description": "InstalledVersionID is the ID of the version nebi last installed: the\nversion's hash, 64 lowercase hex characters. Null when none is\nrecorded. Check State to know whether it is on disk now.",
                     "type": "string",
@@ -5872,6 +5901,14 @@
                     "type": "string",
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
+                "latest_version": {
+                    "description": "LatestVersion is the version latest_version_id names, with its\ndescription, tags and creation time; null when the project has no\nversions.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.VersionBrief"
+                        }
+                    ]
+                },
                 "latest_version_id": {
                     "description": "LatestVersionID is the ID of the latest version, the one no other\nversion of the project is based on; null with no versions.",
                     "type": "string",
@@ -5880,6 +5917,11 @@
                 "name": {
                     "type": "string",
                     "example": "data-science"
+                },
+                "offer_install_latest": {
+                    "description": "OfferInstallLatest is true when the projects list offers Install\nlatest in place of Uninstall: state is installed, latest_version_id\nis not installed_version_id, and the latest version is not one the\nuser passed over by installing an older version on purpose. An\ninstall of a version that is not the latest when it starts passes\nthe latest over; an install of the latest clears that, and a version\nrecorded after it, pulled or made on this machine, is offered again.\nA version that is on the server only does not count until it is\npulled.",
+                    "type": "boolean",
+                    "example": false
                 },
                 "path": {
                     "type": "string",
@@ -7404,6 +7446,35 @@
                     "example": [
                         "latest",
                         "v1"
+                    ]
+                }
+            }
+        },
+        "api.VersionBrief": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string",
+                    "example": "2026-11-30T10:00:00Z"
+                },
+                "description": {
+                    "type": "string",
+                    "example": "Added seaborn"
+                },
+                "id": {
+                    "description": "ID is the version's full ID, 64 lowercase hex characters.",
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+                },
+                "tags": {
+                    "description": "Tags are the version's tags ordered by name, with latest first on the\nlatest version, as GET /projects/{id}/versions has them. Never null.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "latest",
+                        "v2"
                     ]
                 }
             }

@@ -66,6 +66,21 @@ type Project struct {
 	// moves it to the version's new ID.
 	WorkingCopyVersionID *string `gorm:"type:text" json:"working_copy_version_id,omitempty"`
 
+	// PassedOverVersionID remembers an older version installed on purpose
+	// (answer 4 of https://github.com/nebari-dev/nebi/issues/739): it is
+	// the version that was the latest when the installed version, which
+	// was not the latest, was installed. Nil when the latest version was
+	// installed, or nothing was. installStep writes it with the success of
+	// an install, from the latest version when the install started: an
+	// install of the latest version clears it. While the latest version is
+	// the one it names, the projects list does not offer to install the
+	// latest version (ProjectSummary.OfferInstallLatest); a version
+	// recorded after it, pulled or made here, becomes the latest and is
+	// offered. RebaseVersions moves it to the version's new ID, and
+	// DeleteVersions moves it to the base of the version it deletes, the
+	// newest version that was passed over with it. Nothing else writes it.
+	PassedOverVersionID *string `gorm:"type:text" json:"passed_over_version_id,omitempty"`
+
 	CreatedAt time.Time `json:"created_at"`
 }
 

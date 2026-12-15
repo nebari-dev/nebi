@@ -208,11 +208,11 @@ func checkAfterRestart(t *testing.T, h *harness, id uuid.UUID, want State, wantI
 		if got.JobID != nil {
 			t.Errorf("%s: JobID = %s, want none", got.from, got.JobID)
 		}
-		if !reflect.DeepEqual(got.InstalledVersion, wantInstalled) {
-			t.Errorf("%s: InstalledVersion = %v, want %v", got.from, deref(got.InstalledVersion), deref(wantInstalled))
+		if !reflect.DeepEqual(got.InstalledVersionID, wantInstalled) {
+			t.Errorf("%s: InstalledVersion = %v, want %v", got.from, deref(got.InstalledVersionID), deref(wantInstalled))
 		}
-		if only := h.versions.versionsOf(t, id); got.LatestVersion == nil || *got.LatestVersion != only[0].ID {
-			t.Errorf("%s: LatestVersion = %v, want version 1", got.from, deref(got.LatestVersion))
+		if only := h.versions.versionsOf(t, id); got.LatestVersionID == nil || *got.LatestVersionID != only[0].ID {
+			t.Errorf("%s: LatestVersion = %v, want version 1", got.from, deref(got.LatestVersionID))
 		}
 	}
 	if d.VersionCount != 1 {
@@ -243,14 +243,14 @@ func TestStateAfterRestartFollowingFailedInstall(t *testing.T) {
 	if !envInstalled(p.Path) {
 		t.Fatal("precondition: the failed install must leave .pixi/envs behind")
 	}
-	if d := h.detail(p.ID); d.State != StateInstallFailed || d.InstalledVersion != nil {
+	if d := h.detail(p.ID); d.State != StateInstallFailed || d.InstalledVersionID != nil {
 		t.Fatalf("precondition: before the restart want install_failed and no installed version, got %+v", d)
 	}
 
 	r := h.restarted()
 	checkAfterRestart(t, r, p.ID, StateInstallFailed, nil)
-	if d := r.detail(p.ID); d.InstalledVersion != nil {
-		t.Fatalf("InstalledVersion = %s, want nil", *d.InstalledVersion)
+	if d := r.detail(p.ID); d.InstalledVersionID != nil {
+		t.Fatalf("InstalledVersion = %s, want nil", *d.InstalledVersionID)
 	}
 }
 
@@ -309,7 +309,7 @@ func TestStateOfEnvInstalledOutsideNebi(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := h.detail(p.ID)
-	if d.State != StateNotInstalled || d.InstalledVersion != nil || d.JobID != nil {
+	if d.State != StateNotInstalled || d.InstalledVersionID != nil || d.JobID != nil {
 		t.Fatalf("want not_installed with no installed version, got %+v", d)
 	}
 }
@@ -332,8 +332,8 @@ func TestStateOfInstalledEnvRemovedFromDisk(t *testing.T) {
 	if d.State != StateNotInstalled {
 		t.Fatalf("want not_installed once .pixi is removed, got %s", d.State)
 	}
-	if d.InstalledVersion == nil || *d.InstalledVersion != h.versions.versionsOf(t, p.ID)[0].ID {
-		t.Fatalf("InstalledVersion = %v, want version 1, the version nebi last recorded as installed", deref(d.InstalledVersion))
+	if d.InstalledVersionID == nil || *d.InstalledVersionID != h.versions.versionsOf(t, p.ID)[0].ID {
+		t.Fatalf("InstalledVersion = %v, want version 1, the version nebi last recorded as installed", deref(d.InstalledVersionID))
 	}
 }
 
@@ -482,10 +482,10 @@ func TestStateWhenInstallStartsDuringRead(t *testing.T) {
 				req.Install = true
 				p, _ := h.mustCreate(req)
 				installed := h.detail(p.ID)
-				if installed.State != StateInstalled || installed.InstalledVersion == nil {
+				if installed.State != StateInstalled || installed.InstalledVersionID == nil {
 					t.Fatalf("setup: want installed, got %+v", installed)
 				}
-				versionID := *installed.InstalledVersion
+				versionID := *installed.InstalledVersionID
 
 				gate := make(chan struct{})
 				var reinstall *jobs.Job
@@ -653,7 +653,7 @@ func TestListProjects(t *testing.T) {
 	}
 	b := list[1]
 	if b.ID != beta.ID || b.Path != beta.Path || b.State != StateNotInstalled ||
-		b.LatestVersion == nil || *b.LatestVersion != h.versions.versionsOf(t, beta.ID)[0].ID || b.InstalledVersion != nil {
+		b.LatestVersionID == nil || *b.LatestVersionID != h.versions.versionsOf(t, beta.ID)[0].ID || b.InstalledVersionID != nil {
 		t.Fatalf("beta: unexpected summary %+v", b)
 	}
 

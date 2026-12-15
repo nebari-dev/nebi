@@ -743,6 +743,13 @@ definitions:
         example: 1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50
         format: uuid
         type: string
+      installed_version:
+        allOf:
+        - $ref: '#/definitions/api.VersionBrief'
+        description: |-
+          InstalledVersion is the version installed_version_id names, with its
+          description, tags and creation time; null when installed_version_id
+          is null.
       installed_version_id:
         description: |-
           InstalledVersionID is the ID of the version nebi last installed: the
@@ -763,6 +770,13 @@ definitions:
           Null when none was.
         example: 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
         type: string
+      latest_version:
+        allOf:
+        - $ref: '#/definitions/api.VersionBrief'
+        description: |-
+          LatestVersion is the version latest_version_id names, with its
+          description, tags and creation time; null when the project has no
+          versions.
       latest_version_id:
         description: |-
           LatestVersionID is the ID of the latest version, the one no other
@@ -772,6 +786,19 @@ definitions:
       name:
         example: data-science
         type: string
+      offer_install_latest:
+        description: |-
+          OfferInstallLatest is true when the projects list offers Install
+          latest in place of Uninstall: state is installed, latest_version_id
+          is not installed_version_id, and the latest version is not one the
+          user passed over by installing an older version on purpose. An
+          install of a version that is not the latest when it starts passes
+          the latest over; an install of the latest clears that, and a version
+          recorded after it, pulled or made on this machine, is offered again.
+          A version that is on the server only does not count until it is
+          pulled.
+        example: false
+        type: boolean
       path:
         example: /home/me/nebi-projects/data-science
         type: string
@@ -910,6 +937,13 @@ definitions:
         example: 1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50
         format: uuid
         type: string
+      installed_version:
+        allOf:
+        - $ref: '#/definitions/api.VersionBrief'
+        description: |-
+          InstalledVersion is the version installed_version_id names, with its
+          description, tags and creation time; null when installed_version_id
+          is null.
       installed_version_id:
         description: |-
           InstalledVersionID is the ID of the version nebi last installed: the
@@ -930,6 +964,13 @@ definitions:
           Null when none was.
         example: 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
         type: string
+      latest_version:
+        allOf:
+        - $ref: '#/definitions/api.VersionBrief'
+        description: |-
+          LatestVersion is the version latest_version_id names, with its
+          description, tags and creation time; null when the project has no
+          versions.
       latest_version_id:
         description: |-
           LatestVersionID is the ID of the latest version, the one no other
@@ -939,6 +980,19 @@ definitions:
       name:
         example: data-science
         type: string
+      offer_install_latest:
+        description: |-
+          OfferInstallLatest is true when the projects list offers Install
+          latest in place of Uninstall: state is installed, latest_version_id
+          is not installed_version_id, and the latest version is not one the
+          user passed over by installing an older version on purpose. An
+          install of a version that is not the latest when it starts passes
+          the latest over; an install of the latest clears that, and a version
+          recorded after it, pulled or made on this machine, is offered again.
+          A version that is on the server only does not count until it is
+          pulled.
+        example: false
+        type: boolean
       path:
         example: /home/me/nebi-projects/data-science
         type: string
@@ -2322,6 +2376,29 @@ definitions:
         example:
         - latest
         - v1
+        items:
+          type: string
+        type: array
+    type: object
+  api.VersionBrief:
+    properties:
+      created_at:
+        example: "2026-11-30T10:00:00Z"
+        type: string
+      description:
+        example: Added seaborn
+        type: string
+      id:
+        description: ID is the version's full ID, 64 lowercase hex characters.
+        example: 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
+        type: string
+      tags:
+        description: |-
+          Tags are the version's tags ordered by name, with latest first on the
+          latest version, as GET /projects/{id}/versions has them. Never null.
+        example:
+        - latest
+        - v2
         items:
           type: string
         type: array

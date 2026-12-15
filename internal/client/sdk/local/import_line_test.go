@@ -179,7 +179,7 @@ func TestImportLine(t *testing.T) {
 		t.Errorf("job version = %v, want %s", done.VersionID, latest.ID)
 	}
 	d := h.detail(p.ID)
-	if d.State != StateNotInstalled || d.VersionCount != 4 || d.LatestVersion == nil || *d.LatestVersion != latest.ID {
+	if d.State != StateNotInstalled || d.VersionCount != 4 || d.LatestVersionID == nil || *d.LatestVersionID != latest.ID {
 		t.Errorf("detail = %+v", d.ProjectSummary)
 	}
 	if status, err := h.svc.WorkingCopyStatus(context.Background(), p.ID); err != nil || status != WorkingCopyNoBase {

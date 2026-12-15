@@ -228,7 +228,7 @@ func TestImportServerProjectVersion(t *testing.T) {
 		h.wantLine(p.ID, line)
 		wantOnDisk(t, p.Path, c.want)
 		d, err := h.local.GetProject(ctxT(t), p.ID)
-		if err != nil || d.State != local.StateInstalled || deref(d.InstalledVersion) != c.want.ID {
+		if err != nil || d.State != local.StateInstalled || deref(d.InstalledVersionID) != c.want.ID {
 			t.Fatalf("%q: project %+v, %v", c.ref, d, err)
 		}
 		if ps := h.sync(p.ID); ps.State != StateInSync {

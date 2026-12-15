@@ -125,7 +125,7 @@ func TestCreateVersionFromSpec(t *testing.T) {
 	if got := readFile(t, filepath.Join(p.Path, artifact.LockFile)); got != v1.Lock {
 		t.Fatal("the project's pixi.lock must not change until install")
 	}
-	if d := h.detail(p.ID); d.LatestVersion == nil || *d.LatestVersion != v2.ID || d.InstalledVersion != nil {
+	if d := h.detail(p.ID); d.LatestVersionID == nil || *d.LatestVersionID != v2.ID || d.InstalledVersionID != nil {
 		t.Fatalf("project after create version: %+v", d.ProjectSummary)
 	}
 }
@@ -304,7 +304,7 @@ func TestCreateVersionAndInstall(t *testing.T) {
 		t.Fatal("install must write the new version's pixi.lock")
 	}
 	d := h.detail(p.ID)
-	if d.State != StateInstalled || d.InstalledVersion == nil || *d.InstalledVersion != v2.ID {
+	if d.State != StateInstalled || d.InstalledVersionID == nil || *d.InstalledVersionID != v2.ID {
 		t.Fatalf("want version 2 installed, got %+v", d.ProjectSummary)
 	}
 	if st, _ := h.svc.WorkingCopyStatus(context.Background(), p.ID); st != WorkingCopyClean {
@@ -319,7 +319,7 @@ func TestCreateVersionAndInstall(t *testing.T) {
 	if res.Version == nil || res.Version.ID != h.versions.nth(t, p.ID, 3).ID || res.Job == nil || res.Job.Type != jobs.TypeInstall {
 		t.Fatalf("want version 3 and an install job, got %+v", res)
 	}
-	if d := h.detail(p.ID); d.InstalledVersion == nil || *d.InstalledVersion != res.Version.ID {
+	if d := h.detail(p.ID); d.InstalledVersionID == nil || *d.InstalledVersionID != res.Version.ID {
 		t.Fatalf("want version 3 installed, got %+v", d.ProjectSummary)
 	}
 }
@@ -368,7 +368,7 @@ func TestCreateVersionInstallFailure(t *testing.T) {
 		t.Fatalf("want a job that recorded version 2 and failed installing it, got %+v", done)
 	}
 	d := h.detail(p.ID)
-	if d.VersionCount != 2 || d.State != StateInstallFailed || d.JobID == nil || *d.JobID != done.ID || d.InstalledVersion != nil {
+	if d.VersionCount != 2 || d.State != StateInstallFailed || d.JobID == nil || *d.JobID != done.ID || d.InstalledVersionID != nil {
 		t.Fatalf("want install_failed linked to the job, got %+v", d)
 	}
 }
@@ -612,8 +612,8 @@ func TestCreateVersionWithInstallWhileASolveRuns(t *testing.T) {
 	if done := h.wait(copied.Job); done.Status != jobs.StatusCompleted {
 		t.Fatalf("install: %+v", done)
 	}
-	if d := h.detail(p.ID); d.InstalledVersion == nil || *d.InstalledVersion != copied.Version.ID {
-		t.Fatalf("version 2 must be installed, got %+v", d.InstalledVersion)
+	if d := h.detail(p.ID); d.InstalledVersionID == nil || *d.InstalledVersionID != copied.Version.ID {
+		t.Fatalf("version 2 must be installed, got %+v", d.InstalledVersionID)
 	}
 }
 
@@ -673,8 +673,8 @@ func TestQueuedCreatesRefuseAnEditMadeWhileAJobRuns(t *testing.T) {
 	if got := readFile(t, manifestPath); got != edit {
 		t.Fatalf("the edit must be left on disk, got:\n%s", got)
 	}
-	if d := h.detail(p.ID); d.InstalledVersion == nil || *d.InstalledVersion != v1.ID {
-		t.Fatalf("version 1 must stay installed, got %+v", d.InstalledVersion)
+	if d := h.detail(p.ID); d.InstalledVersionID == nil || *d.InstalledVersionID != v1.ID {
+		t.Fatalf("version 1 must stay installed, got %+v", d.InstalledVersionID)
 	}
 }
 
@@ -1141,7 +1141,7 @@ func TestCreateResolvedVersion(t *testing.T) {
 		t.Fatalf("tags = %v", tags)
 	}
 	d := h.detail(p.ID)
-	if d.InstalledVersion == nil || *d.InstalledVersion != v1.ID {
+	if d.InstalledVersionID == nil || *d.InstalledVersionID != v1.ID {
 		t.Fatal("a resolved version must not change InstalledVersionID")
 	}
 
@@ -1246,7 +1246,7 @@ func TestResolvedVersionAfterAnOlderInstallIsRecordedOnTheLatest(t *testing.T) {
 		t.Fatalf("the resolved version must be version 3, the latest, of %d", len(list))
 	}
 	d := h.detail(p.ID)
-	if d.LatestVersion == nil || *d.LatestVersion != res.Version.ID || d.InstalledVersion == nil || *d.InstalledVersion != v1.ID {
+	if d.LatestVersionID == nil || *d.LatestVersionID != res.Version.ID || d.InstalledVersionID == nil || *d.InstalledVersionID != v1.ID {
 		t.Fatalf("project after the resolved version: %+v", d.ProjectSummary)
 	}
 }

@@ -143,13 +143,15 @@ func TestCreateProject_Spec(t *testing.T) {
 	wantNull(t, "project", got, "installed_version_id", "last_installed_version_id", "job_id")
 
 	// The project record, the detail and the list name the version IDs
-	// alike, with the _id suffix, and carry each once.
-	for what, obj := range map[string]map[string]json.RawMessage{"created project": created["project"], "project": got} {
-		for _, k := range []string{"installed_version", "last_installed_version", "latest_version"} {
-			if _, ok := obj[k]; ok {
-				t.Errorf("%s has %s, want it named %s_id", what, k, k)
-			}
+	// alike, with the _id suffix. The record carries no version object.
+	for _, k := range []string{"installed_version", "last_installed_version", "latest_version"} {
+		if _, ok := created["project"][k]; ok {
+			t.Errorf("created project has %s, want only %s_id", k, k)
 		}
+	}
+
+	if _, ok := got["last_installed_version"]; ok {
+		t.Error("project has last_installed_version, want it named last_installed_version_id")
 	}
 
 	if detail.State != string(local.StateNotInstalled) || detail.VersionCount != 1 || detail.LatestVersionID == nil || *detail.LatestVersionID != first {
@@ -157,14 +159,22 @@ func TestCreateProject_Spec(t *testing.T) {
 	}
 
 	listed, rawListed := e.listedProject(t, out.Project.ID)
-	wantNull(t, "listed project", rawListed, "installed_version_id", "last_installed_version_id", "job_id")
-
-	if _, ok := rawListed["latest_version"]; ok {
-		t.Error("listed project has latest_version, want it named latest_version_id")
-	}
+	wantNull(t, "listed project", rawListed, "installed_version_id", "last_installed_version_id", "job_id", "installed_version")
 
 	if listed.LatestVersionID == nil || *listed.LatestVersionID != first {
 		t.Fatalf("listed project %+v, want latest_version_id %s", listed, first)
+	}
+
+	// latest_version is the version latest_version_id names, with its
+	// description and tags.
+	for what, p := range map[string]api.ProjectSummary{"project": detail.ProjectSummary, "listed project": listed} {
+		if v := p.LatestVersion; v == nil || v.ID != first || !slices.Equal(v.Tags, []string{"latest", "first"}) || v.CreatedAt.IsZero() {
+			t.Errorf("%s latest_version = %+v, want version %s tagged latest and first", what, v, first)
+		}
+
+		if p.OfferInstallLatest {
+			t.Errorf("%s offers Install latest with nothing installed", what)
+		}
 	}
 }
 
@@ -350,6 +360,54 @@ func TestGetProject_Found(t *testing.T) {
 		after.LastInstalledVersionID == nil || *after.LastInstalledVersionID != *after.InstalledVersionID ||
 		after.LatestVersionID == nil || *after.LatestVersionID != *after.InstalledVersionID {
 		t.Fatalf("after install %+v, want installed_version_id, last_installed_version_id and latest_version_id to be the one version's hash", after)
+	}
+}
+
+// offer_install_latest follows the installs: a newer version is offered,
+// an older version installed on purpose takes the offer away, and the
+// installed and latest versions come with the list.
+func TestListProjects_InstallLatest(t *testing.T) {
+	e := newJobEnv(t)
+	p := e.createProject(t, "offered")
+	id := p.ID.String()
+
+	// The fake pixi installs nothing: the environment is made here.
+	if err := os.MkdirAll(filepath.Join(p.Path, ".pixi", "envs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	install := func(versionID string) {
+		t.Helper()
+
+		out := decodeResponse[api.JobResponse](t, do(e.h, http.MethodPost, api.Prefix+"/projects/"+id+"/install",
+			withBody(`{"version_id": "`+versionID+`"}`)), http.StatusAccepted)
+		if j := e.wait(t, parseTestID(t, out.Job.ID)); j.Status != jobs.StatusCompleted {
+			t.Fatalf("install job %+v", j)
+		}
+	}
+
+	first, _ := e.listedProject(t, id)
+	install(*first.LatestVersionID)
+
+	copied := decodeResponse[api.CreatedVersion](t, do(e.h, http.MethodPost, api.Prefix+"/projects/"+id+"/versions",
+		withBody(`{"from_version_id": "`+*first.LatestVersionID+`", "description": "Added seaborn"}`)), http.StatusCreated)
+
+	listed, _ := e.listedProject(t, id)
+	if !listed.OfferInstallLatest || listed.InstalledVersion == nil || listed.InstalledVersion.ID != *first.LatestVersionID ||
+		listed.LatestVersion == nil || listed.LatestVersion.ID != copied.Version.ID || listed.LatestVersion.Description != "Added seaborn" {
+		t.Fatalf("listed %+v, want Install latest offered for the copy", listed)
+	}
+
+	// The older version again, on purpose.
+	install(*first.LatestVersionID)
+
+	if listed, _ = e.listedProject(t, id); listed.OfferInstallLatest {
+		t.Fatalf("listed %+v, want no Install latest after an older version is installed on purpose", listed)
+	}
+
+	detail := decodeResponse[api.ProjectDetail](t, do(e.h, http.MethodGet, api.Prefix+"/projects/"+id), http.StatusOK)
+	if detail.OfferInstallLatest || detail.InstalledVersion == nil || !slices.Equal(detail.InstalledVersion.Tags, []string{}) {
+		t.Fatalf("project %+v, want the first version installed with no tag and no offer", detail)
 	}
 }
 

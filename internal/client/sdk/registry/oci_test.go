@@ -3,6 +3,8 @@ package registry
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -20,11 +23,20 @@ import (
 	"time"
 
 	"github.com/nebari-dev/nebi/internal/limits"
-	"github.com/nebari-dev/nebi/internal/oci"
 	"github.com/opencontainers/go-digest"
 	specs "github.com/opencontainers/image-spec/specs-go"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"oras.land/oras-go/v2/registry/remote"
+)
+
+// The media types of the bundle format, written out here rather than taken
+// from oci.go, so that the tests hold what the code stores and reads to the
+// format and not to itself.
+const (
+	formatConfigMediaType = "application/vnd.pixi.config.v1+toml"
+	formatTomlMediaType   = "application/vnd.pixi.toml.v1+toml"
+	formatLockMediaType   = "application/vnd.pixi.lock.v1+yaml"
+	formatAssetMediaType  = "application/vnd.nebi.asset.v1"
 )
 
 func newOCIEnv(t *testing.T) contractEnv {
@@ -56,9 +68,9 @@ func ociEnv(t *testing.T, reg *testRegistry) contractEnv {
 		refuseDeletes: func() { reg.set(func(r *testRegistry) { r.deletesDisabled = true }) },
 		refuseBrowse:  func() { reg.set(func(r *testRegistry) { r.noCatalog = true }) },
 		store: func(repository, tag string, b Bundle) {
-			reg.pushManifestTo(repository, tag, oci.MediaTypePixiConfig,
-				testLayer{oci.MediaTypePixiToml, "pixi.toml", b.Manifest},
-				testLayer{oci.MediaTypePixiLock, "pixi.lock", b.Lock})
+			reg.pushManifestTo(repository, tag, formatConfigMediaType,
+				testLayer{formatTomlMediaType, "pixi.toml", b.Manifest},
+				testLayer{formatLockMediaType, "pixi.lock", b.Lock})
 		},
 	}
 }
@@ -87,8 +99,9 @@ func (r *testRegistry) pushManifest(tag, configMediaType string, layers ...testL
 	r.pushManifestTo("env", tag, configMediaType, layers...)
 }
 
-// pushManifestTo is pushManifest into the given repository.
-func (r *testRegistry) pushManifestTo(repository, tag, configMediaType string, layers ...testLayer) {
+// pushManifestTo is pushManifest into the given repository. It returns the
+// manifest's digest.
+func (r *testRegistry) pushManifestTo(repository, tag, configMediaType string, layers ...testLayer) string {
 	r.t.Helper()
 	ctx := context.Background()
 	repo := r.repository(repository)
@@ -111,6 +124,120 @@ func (r *testRegistry) pushManifestTo(repository, tag, configMediaType string, l
 	desc := ocispec.Descriptor{MediaType: ocispec.MediaTypeImageManifest, Digest: digest.FromBytes(data), Size: int64(len(data))}
 	if err := repo.PushReference(ctx, desc, bytes.NewReader(data), tag); err != nil {
 		r.t.Fatalf("pushing manifest: %v", err)
+	}
+	return desc.Digest.String()
+}
+
+// checkStoredArtifact reads repository:tag from reg over plain HTTP, as
+// any other OCI client would, and checks that it is the bundle format
+// holding b and nothing else: an OCI image manifest with the digest
+// wantDigest, the nebi config, the pixi.toml and pixi.lock layers with
+// their titles, sizes and digests, blobs that hold b's bytes, and the
+// description and created annotations. stored is a time before the bundle
+// was stored.
+func checkStoredArtifact(t *testing.T, reg *testRegistry, repository, tag string, b Bundle, wantDigest string, stored time.Time) {
+	t.Helper()
+	get := func(path, accept string) (*http.Response, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, "http://"+reg.host+"/v2/"+repository+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if accept != "" {
+			req.Header.Set("Accept", accept)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s = %s: %s", path, resp.Status, body)
+		}
+		return resp, body
+	}
+	sha := func(data []byte) string {
+		sum := sha256.Sum256(data)
+		return "sha256:" + hex.EncodeToString(sum[:])
+	}
+
+	const imageManifest = "application/vnd.oci.image.manifest.v1+json"
+	resp, body := get("/manifests/"+tag, imageManifest)
+	if got := resp.Header.Get("Content-Type"); got != imageManifest {
+		t.Errorf("manifest Content-Type = %q, want %q", got, imageManifest)
+	}
+	if got := sha(body); got != wantDigest {
+		t.Fatalf("the manifest under %s has the digest %s, want %s", tag, got, wantDigest)
+	}
+	if got := resp.Header.Get("Docker-Content-Digest"); got != "" && got != wantDigest {
+		t.Errorf("Docker-Content-Digest = %s, want %s", got, wantDigest)
+	}
+	if _, byDigest := get("/manifests/"+wantDigest, imageManifest); !bytes.Equal(byDigest, body) {
+		t.Error("the manifest by digest is not the manifest by tag")
+	}
+
+	type desc struct {
+		MediaType   string            `json:"mediaType"`
+		Digest      string            `json:"digest"`
+		Size        int64             `json:"size"`
+		Annotations map[string]string `json:"annotations,omitempty"`
+	}
+	var m struct {
+		SchemaVersion int               `json:"schemaVersion"`
+		MediaType     string            `json:"mediaType"`
+		Config        desc              `json:"config"`
+		Layers        []desc            `json:"layers"`
+		Annotations   map[string]string `json:"annotations"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&m); err != nil {
+		t.Fatalf("the manifest has other fields than the format's: %v\n%s", err, body)
+	}
+	if m.SchemaVersion != 2 || m.MediaType != imageManifest {
+		t.Errorf("schemaVersion %d, mediaType %q; want 2 and %q", m.SchemaVersion, m.MediaType, imageManifest)
+	}
+
+	config := []byte("{}")
+	wantConfig := desc{MediaType: formatConfigMediaType, Digest: sha(config), Size: int64(len(config))}
+	if !reflect.DeepEqual(m.Config, wantConfig) {
+		t.Errorf("config = %+v, want %+v", m.Config, wantConfig)
+	}
+	wantLayers := []desc{
+		{MediaType: formatTomlMediaType, Digest: sha(b.Manifest), Size: int64(len(b.Manifest)), Annotations: map[string]string{"org.opencontainers.image.title": "pixi.toml"}},
+		{MediaType: formatLockMediaType, Digest: sha(b.Lock), Size: int64(len(b.Lock)), Annotations: map[string]string{"org.opencontainers.image.title": "pixi.lock"}},
+	}
+	if !reflect.DeepEqual(m.Layers, wantLayers) {
+		t.Errorf("layers = %+v, want %+v", m.Layers, wantLayers)
+	}
+	for _, blob := range []struct {
+		name string
+		desc desc
+		want []byte
+	}{{"config", m.Config, config}, {"pixi.toml", wantLayers[0], b.Manifest}, {"pixi.lock", wantLayers[1], b.Lock}} {
+		if len(blob.want) == 0 {
+			continue // some registries do not serve the empty blob
+		}
+		if _, got := get("/blobs/"+blob.desc.Digest, ""); !bytes.Equal(got, blob.want) {
+			t.Errorf("the %s blob holds %q, want %q", blob.name, got, blob.want)
+		}
+	}
+
+	if len(m.Annotations) != 2 {
+		t.Errorf("manifest annotations = %v, want the description and created only", m.Annotations)
+	}
+	if got, want := m.Annotations["org.opencontainers.image.description"], reg.host+"/"+repository+":"+tag; got != want {
+		t.Errorf("description = %q, want %q", got, want)
+	}
+	created, err := time.Parse(time.RFC3339, m.Annotations["org.opencontainers.image.created"])
+	if err != nil {
+		t.Errorf("created is not RFC 3339: %v", err)
+	} else if created.Location() != time.UTC || created.Before(stored.Truncate(time.Second)) || created.After(time.Now()) {
+		t.Errorf("created = %s, want a UTC time since %s", created, stored)
 	}
 }
 
@@ -542,32 +669,32 @@ func TestOCITypedErrors(t *testing.T) {
 	})
 	t.Run("not a nebi bundle", func(t *testing.T) {
 		reg := newTestRegistry(t)
-		toml := testLayer{oci.MediaTypePixiToml, "pixi.toml", bundle("a").Manifest}
-		lock := testLayer{oci.MediaTypePixiLock, "pixi.lock", bundle("a").Lock}
+		toml := testLayer{formatTomlMediaType, "pixi.toml", bundle("a").Manifest}
+		lock := testLayer{formatLockMediaType, "pixi.lock", bundle("a").Lock}
 		reg.pushManifest("image", ocispec.MediaTypeImageConfig, testLayer{ocispec.MediaTypeImageLayer, "layer", []byte("x")})
 		reg.pushManifest("wrong-config", ocispec.MediaTypeImageConfig, toml, lock)
-		reg.pushManifest("no-lock", oci.MediaTypePixiConfig, toml)
-		reg.pushManifest("two-tomls", oci.MediaTypePixiConfig, toml, toml, lock)
-		reg.pushManifest("unknown-layer", oci.MediaTypePixiConfig, toml, lock, testLayer{"application/x-other", "x", []byte("x")})
-		reg.pushManifest("wrong-title", oci.MediaTypePixiConfig, testLayer{oci.MediaTypePixiToml, "other.toml", bundle("a").Manifest}, lock)
+		reg.pushManifest("no-lock", formatConfigMediaType, toml)
+		reg.pushManifest("two-tomls", formatConfigMediaType, toml, toml, lock)
+		reg.pushManifest("unknown-layer", formatConfigMediaType, toml, lock, testLayer{"application/x-other", "x", []byte("x")})
+		reg.pushManifest("wrong-title", formatConfigMediaType, testLayer{formatTomlMediaType, "other.toml", bundle("a").Manifest}, lock)
 		// A Docker schema 1 manifest's digest is not the digest of the
 		// body served, because the signature is stripped.
 		sha512Manifest, _ := json.Marshal(ocispec.Manifest{
 			Versioned: specs.Versioned{SchemaVersion: 2},
 			MediaType: ocispec.MediaTypeImageManifest,
-			Config:    descriptor(oci.MediaTypePixiConfig, []byte("{}"), ""),
+			Config:    descriptor(formatConfigMediaType, []byte("{}"), ""),
 			Layers: []ocispec.Descriptor{
-				{MediaType: oci.MediaTypePixiToml, Digest: digest.SHA512.FromBytes(bundle("a").Manifest), Size: int64(len(bundle("a").Manifest)), Annotations: map[string]string{ocispec.AnnotationTitle: "pixi.toml"}},
-				descriptor(oci.MediaTypePixiLock, bundle("a").Lock, "pixi.lock"),
+				{MediaType: formatTomlMediaType, Digest: digest.SHA512.FromBytes(bundle("a").Manifest), Size: int64(len(bundle("a").Manifest)), Annotations: map[string]string{ocispec.AnnotationTitle: "pixi.toml"}},
+				descriptor(formatLockMediaType, bundle("a").Lock, "pixi.lock"),
 			},
 		})
-		negativeLock := descriptor(oci.MediaTypePixiLock, bundle("a").Lock, "pixi.lock")
+		negativeLock := descriptor(formatLockMediaType, bundle("a").Lock, "pixi.lock")
 		negativeLock.Size = -1
 		negativeManifest, _ := json.Marshal(ocispec.Manifest{
 			Versioned: specs.Versioned{SchemaVersion: 2},
 			MediaType: ocispec.MediaTypeImageManifest,
-			Config:    descriptor(oci.MediaTypePixiConfig, []byte("{}"), ""),
-			Layers:    []ocispec.Descriptor{descriptor(oci.MediaTypePixiToml, bundle("a").Manifest, "pixi.toml"), negativeLock},
+			Config:    descriptor(formatConfigMediaType, []byte("{}"), ""),
+			Layers:    []ocispec.Descriptor{descriptor(formatTomlMediaType, bundle("a").Manifest, "pixi.toml"), negativeLock},
 		})
 		reg.set(func(r *testRegistry) {
 			r.manifests["negative-size"] = fakeManifest{ocispec.MediaTypeImageManifest, negativeManifest, digest.FromBytes(negativeManifest).String()}
@@ -1176,37 +1303,24 @@ func TestOCIIgnoresAssetLayers(t *testing.T) {
 	b := reg.open("", "")
 	a := bundle("a")
 
-	// Today's nebi publish, which adds the project's other files as
-	// assets.
-	project := t.TempDir()
-	writeFile(t, filepath.Join(project, "pixi.toml"), a.Manifest)
-	writeFile(t, filepath.Join(project, "pixi.lock"), a.Lock)
+	// A bundle as older clients published it, with the project's other
+	// files as asset layers after the pixi files.
 	asset := []byte("x,y\n1,2\n")
-	writeFile(t, filepath.Join(project, "data", "points.csv"), asset)
-	if _, err := oci.Publish(ctx, project, oci.Registry{Host: reg.host, PlainHTTP: true}, "env", "published"); err != nil {
-		t.Fatalf("Publish: %v", err)
-	}
-	_, rc, err := reg.repository("env").FetchReference(ctx, "published")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var published ocispec.Manifest
-	err = json.NewDecoder(rc).Decode(&published)
-	rc.Close()
-	if err != nil || len(published.Layers) != 3 || published.Layers[2].MediaType != oci.MediaTypeNebiAsset {
-		t.Fatalf("today's publish stored %+v, %v; want an asset layer after the pixi files", published.Layers, err)
-	}
+	reg.pushManifest("published", formatConfigMediaType,
+		testLayer{formatTomlMediaType, "pixi.toml", a.Manifest},
+		testLayer{formatLockMediaType, "pixi.lock", a.Lock},
+		testLayer{formatAssetMediaType, "data/points.csv", asset})
 	reg.set(func(r *testRegistry) { r.missingBlobs[digest.FromBytes(asset).String()] = true })
 
 	// An asset descriptor whose digest is not one.
 	malformed, _ := json.Marshal(ocispec.Manifest{
 		Versioned: specs.Versioned{SchemaVersion: 2},
 		MediaType: ocispec.MediaTypeImageManifest,
-		Config:    descriptor(oci.MediaTypePixiConfig, []byte("{}"), ""),
+		Config:    descriptor(formatConfigMediaType, []byte("{}"), ""),
 		Layers: []ocispec.Descriptor{
-			descriptor(oci.MediaTypePixiToml, a.Manifest, "pixi.toml"),
-			descriptor(oci.MediaTypePixiLock, a.Lock, "pixi.lock"),
-			{MediaType: oci.MediaTypeNebiAsset, Digest: "nocolon", Size: -1, Annotations: map[string]string{ocispec.AnnotationTitle: "../../etc/passwd"}},
+			descriptor(formatTomlMediaType, a.Manifest, "pixi.toml"),
+			descriptor(formatLockMediaType, a.Lock, "pixi.lock"),
+			{MediaType: formatAssetMediaType, Digest: "nocolon", Size: -1, Annotations: map[string]string{ocispec.AnnotationTitle: "../../etc/passwd"}},
 		},
 	})
 	mustPut(t, b, "env", "base", a) // stores the pixi blobs the manifest names
@@ -1338,57 +1452,40 @@ func TestOCINoSecretLeaks(t *testing.T) {
 	}
 }
 
-// Bundles published by today's nebi publish are read by the OCI
-// implementation, and today's nebi import reads what it stored.
-func TestOCICompatibility(t *testing.T) {
-	testCompatibility(t, newTestRegistry(t))
+// The bundle format against a registry: what Put stores is the format and
+// nothing else, read by a plain HTTP client, and Get reads a bundle another
+// client stored in the format.
+func TestOCIArtifactFormat(t *testing.T) {
+	testArtifactFormat(t, newTestRegistry(t))
 }
 
-func TestRealRegistryCompatibility(t *testing.T) {
-	testCompatibility(t, newRealTestRegistry(t))
+func TestRealRegistryArtifactFormat(t *testing.T) {
+	testArtifactFormat(t, newRealTestRegistry(t))
 }
 
-func testCompatibility(t *testing.T, reg *testRegistry) {
-	ctx := context.Background()
+func testArtifactFormat(t *testing.T, reg *testRegistry) {
 	b := reg.open("", "")
 	a := bundle("a")
 
-	t.Run("reads today's publish", func(t *testing.T) {
-		dir := t.TempDir()
-		writeFile(t, filepath.Join(dir, "pixi.toml"), a.Manifest)
-		writeFile(t, filepath.Join(dir, "pixi.lock"), a.Lock)
-		res, err := oci.PublishPixiOnly(ctx, dir, oci.Registry{Host: reg.host, PlainHTTP: true}, "old/env", "v1")
-		if err != nil {
-			t.Fatalf("PublishPixiOnly: %v", err)
+	t.Run("Put stores the format", func(t *testing.T) {
+		before := time.Now()
+		obj := mustPut(t, b, "new/env", "v1", a)
+		if obj.ManifestSHA256 != sha256Hex(a.Manifest) || obj.LockSHA256 != sha256Hex(a.Lock) {
+			t.Errorf("object = %+v", obj)
 		}
-		got, obj := mustGet(t, b, Ref{Repository: "old/env", Tag: "v1"})
-		if !bytes.Equal(got.Manifest, a.Manifest) || !bytes.Equal(got.Lock, a.Lock) {
-			t.Error("Get returned other bytes than today's publish stored")
-		}
-		if obj.ID != res.Digest || obj.ManifestSHA256 != sha256Hex(a.Manifest) || obj.LockSHA256 != sha256Hex(a.Lock) {
-			t.Errorf("object = %+v, publish digest %s", obj, res.Digest)
-		}
+		checkStoredArtifact(t, reg, "new/env", "v1", a, obj.ID, before)
 	})
 
-	t.Run("today's import reads it", func(t *testing.T) {
-		obj := mustPut(t, b, "new/env", "v1", a)
-		dir := t.TempDir()
-		peek, err := oci.PullBundle(ctx, reg.host+"/new/env", "v1", oci.PullOptions{PlainHTTP: true})
-		if err != nil || peek.Digest != obj.ID || peek.PixiToml != strings.TrimSpace(string(a.Manifest)) {
-			t.Fatalf("PullBundle = %+v, %v", peek, err)
+	t.Run("Get reads the format", func(t *testing.T) {
+		id := reg.pushManifestTo("other/env", "v1", formatConfigMediaType,
+			testLayer{formatTomlMediaType, "pixi.toml", a.Manifest},
+			testLayer{formatLockMediaType, "pixi.lock", a.Lock})
+		got, obj := mustGet(t, b, Ref{Repository: "other/env", Tag: "v1"})
+		if !bytes.Equal(got.Manifest, a.Manifest) || !bytes.Equal(got.Lock, a.Lock) {
+			t.Error("Get returned other bytes than the other client stored")
 		}
-		res, err := oci.ExtractBundle(ctx, reg.host+"/new/env", "v1", dir, oci.PullOptions{PlainHTTP: true})
-		if err != nil {
-			t.Fatalf("ExtractBundle: %v", err)
-		}
-		if res.Digest != obj.ID || len(res.Assets) != 0 {
-			t.Errorf("import result = %+v, want digest %s and no assets", res, obj.ID)
-		}
-		for name, want := range map[string][]byte{"pixi.toml": a.Manifest, "pixi.lock": a.Lock} {
-			got, err := os.ReadFile(filepath.Join(dir, name))
-			if err != nil || !bytes.Equal(got, want) {
-				t.Errorf("imported %s = %q, %v", name, got, err)
-			}
+		if obj.ID != id || obj.ManifestSHA256 != sha256Hex(a.Manifest) || obj.LockSHA256 != sha256Hex(a.Lock) {
+			t.Errorf("object = %+v, stored digest %s", obj, id)
 		}
 	})
 }

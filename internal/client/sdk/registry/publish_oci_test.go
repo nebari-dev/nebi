@@ -3,15 +3,14 @@ package registry
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
+	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"oras.land/oras-go/v2/registry/remote"
 
 	"github.com/nebari-dev/nebi/internal/client/jobs"
-	"github.com/nebari-dev/nebi/internal/oci"
 )
 
 // Publish and unpublish through the OCI implementation, end to end: the
@@ -60,11 +59,12 @@ func publishToOCI(t *testing.T, reg *testRegistry) (*testEnv, *RegistrySummary, 
 }
 
 // testPublishRoundTrip publishes, reads the bundle back with the OCI
-// implementation and with today's nebi import (internal/oci), gives the
-// manifest a second tag as another client would, unpublishes, and checks
-// that neither tag nor the digest resolves any more.
+// implementation and checks what the registry holds over plain HTTP, gives
+// the manifest a second tag as another client would, unpublishes, and
+// checks that neither tag nor the digest resolves any more.
 func testPublishRoundTrip(t *testing.T, reg *testRegistry) {
 	ctx := context.Background()
+	before := time.Now()
 	e, saved, pub := publishToOCI(t, reg)
 	var version struct{ Manifest, Lock string }
 	if err := e.db.Table("client_project_versions").Select("manifest", "lock").Where("id = ?", pub.VersionID).Take(&version).Error; err != nil {
@@ -86,21 +86,8 @@ func testPublishRoundTrip(t *testing.T, reg *testRegistry) {
 		t.Errorf("tags = %+v, %v; want only v1", tags, err)
 	}
 
-	t.Run("today's import reads it", func(t *testing.T) {
-		dir := t.TempDir()
-		res, err := oci.ExtractBundle(ctx, reg.host+"/team/env", "v1", dir, oci.PullOptions{PlainHTTP: true})
-		if err != nil {
-			t.Fatalf("ExtractBundle: %v", err)
-		}
-		if res.Digest != pub.Digest || len(res.Assets) != 0 {
-			t.Errorf("import result = %+v, want digest %s and no assets", res, pub.Digest)
-		}
-		for name, want := range map[string]string{"pixi.toml": version.Manifest, "pixi.lock": version.Lock} {
-			got, err := os.ReadFile(filepath.Join(dir, name))
-			if err != nil || string(got) != want {
-				t.Errorf("imported %s = %q, %v", name, got, err)
-			}
-		}
+	t.Run("the stored artifact", func(t *testing.T) {
+		checkStoredArtifact(t, reg, "team/env", "v1", Bundle{Manifest: []byte(version.Manifest), Lock: []byte(version.Lock)}, pub.Digest, before)
 	})
 
 	// Another client adds its own tag to the same manifest.
@@ -131,8 +118,15 @@ func testPublishRoundTrip(t *testing.T, reg *testRegistry) {
 			t.Errorf("Get %s after unpublish = %v, want ErrReferenceNotFound", refString(ref), err)
 		}
 	}
-	if _, err := oci.PullBundle(ctx, reg.host+"/team/env", "v1", oci.PullOptions{PlainHTTP: true}); err == nil {
-		t.Error("today's import still pulls the tag")
+	for _, ref := range []string{"v1", "extra", pub.Digest} {
+		resp, err := http.Get("http://" + reg.host + "/v2/team/env/manifests/" + ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Errorf("GET of the manifest %s after unpublish = %s, want 404", ref, resp.Status)
+		}
 	}
 	if n := len(e.rows()); n != 0 {
 		t.Errorf("%d publication rows left", n)

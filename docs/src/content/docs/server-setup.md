@@ -35,7 +35,7 @@ With `oidc`, the server does not start without an issuer URL and a client ID. It
 The client in the identity provider must:
 
 - be a **public** client (no secret) with the authorization code flow, PKCE (`S256`) and the device authorization grant enabled
-- for the server's web UI: allow the redirect URI `https://<nebi-host>/auth/callback`, the post-logout redirect URI `https://<nebi-host>/login`, and the web origin `https://<nebi-host>`, each with `server.base_path` after the host when one is set. The browser signs in at the provider itself and calls its token endpoint directly, which must be on the issuer URL's origin: the UI's content security policy allows no other. The page keeps its tokens in memory only
+- for the server's web UI: allow the redirect URI `https://<nebi-host>/auth/callback`, the post-logout redirect URI `https://<nebi-host>/login`, and the web origin `https://<nebi-host>`, each with `server.base_path` after the host when one is set. The browser signs in at the provider itself and calls its token endpoint directly: the UI's content security policy allows requests to the issuer URL's origin and, once the server has read the provider's discovery document, to the origin of the token endpoint it names, and to no other. The page keeps its tokens in memory only
 - issue **JWT access tokens** that carry the client ID in `aud` and the user's groups in a `groups` claim (a list of group names). In Keycloak, add an *Audience* mapper for the client and a *Group Membership* mapper with *Add to access token* enabled.
 - allow the `offline_access` scope, so CLI and desktop logins get a refresh token that outlives the browser session
 
@@ -45,7 +45,7 @@ The [Docker Compose deployment](#docker-compose-deployment) below sets all of th
 
 `NEBI_AUTH_TYPE=dummy` runs a server with several users and no identity provider. A request carries any JWT with a `user` claim, and the server believes it: it checks no signature, algorithm, issuer, audience or expiry. The `user` claim, trimmed and lowercased, is the caller, and its `groups` and `email` claims are read when present, so `auth.oidc_admin_groups` decides who is an admin, as with `oidc`. A request with no such token is a `401`.
 
-Anyone who can reach such a server can act as any user, admins included. Use it for development and testing only, never for a deployment or an evaluation. The server logs a warning when it starts this way.
+Anyone who can reach such a server can act as any user, admins included. Use it for development and testing only, never for a deployment or an evaluation. The server logs a warning when it starts this way, whatever `log.level` is.
 
 ```bash
 export NEBI_AUTH_TYPE=dummy

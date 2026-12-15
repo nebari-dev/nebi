@@ -53,6 +53,13 @@ describe('the Server page, not connected', () => {
     ).toBeInTheDocument();
   });
 
+  it('opens the connect dialog for /server?dialog=connect', async () => {
+    renderApp('/server?dialog=connect');
+    expect(
+      await screen.findByRole('dialog', { name: 'Connect server' }),
+    ).toBeInTheDocument();
+  });
+
   it('shows the loading state, then a failure with Try again', async () => {
     let fail = true;
     const { user } = renderApp('/server', [

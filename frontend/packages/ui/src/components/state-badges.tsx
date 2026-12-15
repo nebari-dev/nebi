@@ -155,7 +155,8 @@ const jobStatusClassNames: Record<JobStatus, string> = {
   running: 'border-transparent bg-info text-info-foreground',
   completed: 'border-transparent bg-success text-success-foreground',
   failed: '',
-  cancelled: 'border-transparent bg-muted text-muted-foreground',
+  // The stronger muted text: the plain one is under 4.5:1 on bg-muted.
+  cancelled: 'border-transparent bg-muted text-muted-foreground-strong',
 };
 
 /** A job's status badge: Queued, Running, Succeeded, Failed, Cancelled. */

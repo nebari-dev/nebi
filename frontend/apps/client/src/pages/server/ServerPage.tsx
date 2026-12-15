@@ -25,6 +25,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { RefreshCw, TriangleAlert, WifiOff } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { isApiError } from '@/api/errors';
 import type { ServerConnection } from '@/api/types';
 import { ListPage, PageHeading } from '@/components/layout/PageHeading';
@@ -72,7 +73,10 @@ export function ServerPage() {
 }
 
 function NotConnected() {
-  const [open, setOpen] = useState(false);
+  // /server?dialog=connect opens the dialog: the projects list's
+  // "Connect to server" links here.
+  const [params] = useSearchParams();
+  const [open, setOpen] = useState(() => params.get('dialog') === 'connect');
   return (
     <>
       <PageHeading title="Server" description="Not connected" />

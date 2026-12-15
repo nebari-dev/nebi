@@ -35,8 +35,12 @@ interface Job {
 export interface Nebi {
   /** What the setup started: URLs, directories. */
   state: E2EState;
-  /** Opens nebi-web's one-time sign-in URL: the page lands on /projects. */
-  signIn: (page: Page) => Promise<void>;
+  /**
+   * Opens nebi-web's one-time sign-in URL: the page lands on /projects.
+   * Every page tour counts as seen, so no tour prompt covers a page, unless
+   * the spec is about the tours ({ tours: true }).
+   */
+  signIn: (page: Page, options?: { tours?: boolean }) => Promise<void>;
   /** POST /projects with a small spec; returns the project and its create job. */
   createProject: (
     name: string,
@@ -81,9 +85,15 @@ export const test = base.extend<{ nebi: Nebi }>({
         return readState();
       },
       api,
-      signIn: async (page) => {
+      signIn: async (page, options = {}) => {
         await page.goto(readState().signInUrl);
         await expect(page).toHaveURL(/\/projects$/);
+        if (!options.tours) {
+          // TOUR_SEEN_KEY of apps/client/src/lib/preferences.ts.
+          await page.evaluate(() =>
+            window.localStorage.setItem('nebi:tourSeen', 'project'),
+          );
+        }
       },
       createProject: async (name) => {
         const client = await api();

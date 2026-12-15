@@ -9,14 +9,16 @@ import { HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vitest';
 import type { Job } from '@/api/types';
 import { useInstall } from '@/hooks/useProjects';
-import { useWatchedJobs } from '@/store/watchedJobs';
+import { type JobMessages, useWatchedJobs } from '@/store/watchedJobs';
 import { server } from '@/test/msw';
-import { api, renderApp, withQueryClient } from '@/test/render';
+import { api, refusal, renderApp, withQueryClient } from '@/test/render';
+import { endAction } from './endToast';
 
 const running = (id: string, project_name: string): Job => ({
   id,
   type: 'install',
   status: 'running',
+  stage: 'install',
   project_id: 'p-1',
   project_name,
 });
@@ -43,10 +45,10 @@ describe('useStartJob', () => {
 });
 
 describe('the toast of a watched job', () => {
-  it('shows the running job with Cancel, which cancels it; then says it was cancelled and links to the job', async () => {
+  it('shows the running job with Cancel, which cancels it; then says it was cancelled, with no action (x59)', async () => {
     let job = running('job-1', 'ml-baseline');
     let cancels = 0;
-    const { user, router } = renderApp('/projects', [
+    const { user } = renderApp('/projects', [
       http.get(api('/jobs/job-1'), () => HttpResponse.json(job)),
       http.post(api('/jobs/job-1/cancel'), () => {
         cancels += 1;
@@ -54,12 +56,14 @@ describe('the toast of a watched job', () => {
         return HttpResponse.json(job);
       }),
     ]);
-    await screen.findByRole('heading', { level: 1, name: 'Projects' });
+    await screen.findByRole('heading', { level: 1, name: 'Projects' }, slow);
     act(() => useWatchedJobs.getState().watch(job));
 
     const toast = await within(region()).findByText('Installing ml-baseline…');
     const item = toast.closest('[data-slot="toast"]') as HTMLElement;
     expect(item).toHaveAttribute('data-variant', 'loading');
+    // The title alone: the backend's stage name is not the user's text.
+    expect(item).not.toHaveTextContent('install');
     await user.click(
       within(item).getByRole('button', { name: 'Cancel', hidden: true }),
     );
@@ -72,12 +76,15 @@ describe('the toast of a watched job', () => {
       within(region()).getByText('Install on ml-baseline. Nothing changed.'),
     ).toBeInTheDocument();
     expect(useWatchedJobs.getState().jobs).toEqual({});
-    await user.click(
-      within(region()).getByRole('button', { name: 'View job', hidden: true }),
-    );
-    await waitFor(() =>
-      expect(router.state.location.pathname).toBe('/jobs/job-1'),
-    );
+    const ended = within(region())
+      .getByText('Job cancelled')
+      .closest('[data-slot="toast"]') as HTMLElement;
+    expect(
+      within(ended).queryByRole('button', { name: 'Cancel', hidden: true }),
+    ).toBeNull();
+    expect(
+      within(ended).queryByRole('button', { name: 'View job', hidden: true }),
+    ).toBeNull();
   });
 
   it('reports a failure with the error map’s text, and invalidates the job type’s keys when it ends', async () => {
@@ -90,7 +97,7 @@ describe('the toast of a watched job', () => {
       }),
       http.get(api('/jobs/job-2'), () => HttpResponse.json(job)),
     ]);
-    await screen.findByRole('heading', { name: 'No projects yet' });
+    await screen.findByRole('heading', { name: 'No projects yet' }, slow);
     const before = projectReads;
     act(() => useWatchedJobs.getState().watch(job));
     await within(region()).findByText('Installing forecasting…');
@@ -112,12 +119,13 @@ describe('the toast of a watched job', () => {
     await waitFor(() => expect(projectReads).toBeGreaterThan(before));
   });
 
-  it('reports success', async () => {
+  it('reports success with Open project for a job that changed a project (c28)', async () => {
     let job = running('job-3', 'sandbox');
-    renderApp('/projects', [
+    const { user, router } = renderApp('/projects', [
       http.get(api('/jobs/job-3'), () => HttpResponse.json(job)),
+      http.get(api('/projects/p-1'), () => refusal(404, 'not_found')),
     ]);
-    await screen.findByRole('heading', { level: 1, name: 'Projects' });
+    await screen.findByRole('heading', { level: 1, name: 'Projects' }, slow);
     act(() => useWatchedJobs.getState().watch(job));
     await within(region()).findByText('Installing sandbox…');
     job = { ...job, status: 'completed' };
@@ -126,9 +134,145 @@ describe('the toast of a watched job', () => {
       {},
       slow,
     );
-    expect(done.closest('[data-slot="toast"]')).toHaveAttribute(
-      'data-variant',
-      'success',
+    const item = done.closest('[data-slot="toast"]') as HTMLElement;
+    expect(item).toHaveAttribute('data-variant', 'success');
+    expect(
+      within(item).queryByRole('button', { name: 'View job', hidden: true }),
+    ).toBeNull();
+    await user.click(
+      within(item).getByRole('button', { name: 'Open project', hidden: true }),
     );
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe('/projects/p-1'),
+    );
+  });
+});
+
+describe('the end of a watched job', () => {
+  async function endWith(
+    path: string,
+    start: Job,
+    end: Partial<Job>,
+    messages?: JobMessages,
+  ) {
+    let job = start;
+    const view = renderApp(path, [
+      http.get(api(`/jobs/${start.id}`), () => HttpResponse.json(job)),
+      http.get(api('/projects/p-1'), () => refusal(404, 'not_found')),
+      http.get(api('/projects/p-1/versions'), () => refusal(404, 'not_found')),
+      http.get(api('/jobs'), () => HttpResponse.json({ jobs: [] })),
+    ]);
+    act(() => useWatchedJobs.getState().watch(start, messages));
+    await waitFor(() =>
+      expect(within(region()).getAllByText(/…$/).length).toBeGreaterThan(0),
+    );
+    job = { ...start, ...end };
+    await waitFor(() => expect(useWatchedJobs.getState().jobs).toEqual({}), {
+      timeout: 4000,
+    });
+    const item = await waitFor(() => {
+      const found = region().querySelector('[data-slot="toast"]');
+      expect(found).not.toHaveAttribute('data-variant', 'loading');
+      return found as HTMLElement;
+    }, slow);
+    return { ...view, item };
+  }
+
+  it('shows no raw message for a failure without an error_code, and links to the job', async () => {
+    const { user, router, item } = await endWith(
+      '/projects',
+      running('job-4', 'forecasting'),
+      { status: 'failed', error: 'exec: "pixi": executable file not found' },
+    );
+    expect(item).toHaveAttribute('data-variant', 'error');
+    expect(within(item).getByText('Install failed')).toBeInTheDocument();
+    expect(item).not.toHaveTextContent('pixi');
+    expect(item).not.toHaveTextContent('Something went wrong');
+    await user.click(
+      within(item).getByRole('button', { name: 'View job', hidden: true }),
+    );
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe('/jobs/job-4'),
+    );
+  });
+
+  it('shows no raw message for an error_code the error map does not know', async () => {
+    const { item } = await endWith(
+      '/projects',
+      running('job-5', 'forecasting'),
+      { status: 'failed', error_code: 'brand_new_code', error: 'raw words' },
+    );
+    expect(within(item).getByText('Install failed')).toBeInTheDocument();
+    expect(item).not.toHaveTextContent('raw words');
+  });
+
+  it('keeps the title a screen gave for a failure', async () => {
+    const { item } = await endWith(
+      '/projects',
+      running('job-6', 'forecasting'),
+      { status: 'failed', error_code: 'project_busy' },
+      { failed: 'Version couldn’t install' },
+    );
+    expect(
+      within(item).getByText('Version couldn’t install'),
+    ).toBeInTheDocument();
+    expect(
+      within(item).getByText(
+        'This project has a job running. Wait for it, or cancel it.',
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(item).getByRole('button', { name: 'View job', hidden: true }),
+    ).toBeInTheDocument();
+  });
+
+  it('offers View job, not Open project, for a publish', async () => {
+    const { item } = await endWith(
+      '/projects',
+      { ...running('job-7', 'forecasting'), type: 'publish' },
+      { status: 'completed' },
+    );
+    expect(
+      within(item).getByRole('button', { name: 'View job', hidden: true }),
+    ).toBeInTheDocument();
+    expect(
+      within(item).queryByRole('button', {
+        name: 'Open project',
+        hidden: true,
+      }),
+    ).toBeNull();
+  });
+
+  it('offers Open project on another page, and View job on the project’s own page', async () => {
+    const { item } = await endWith('/jobs', running('job-8', 'forecasting'), {
+      status: 'completed',
+    });
+    expect(
+      within(item).getByRole('button', { name: 'Open project', hidden: true }),
+    ).toBeInTheDocument();
+    expect(
+      endAction({ ...running('j', 'x'), status: 'completed' }, '/projects/p-1'),
+    ).toEqual({ label: 'View job', to: '/jobs/j' });
+    expect(
+      endAction(
+        { ...running('j', 'x'), status: 'completed' },
+        '/projects/p-1/versions/v-1',
+      ),
+    ).toEqual({ label: 'View job', to: '/jobs/j' });
+    expect(
+      endAction(
+        { ...running('j', 'x'), status: 'completed' },
+        '/projects/p-10',
+      ),
+    ).toEqual({ label: 'Open project', to: '/projects/p-1' });
+    expect(
+      endAction(
+        { ...running('j', 'x'), type: 'delete_files', status: 'completed' },
+        '/projects',
+      ),
+    ).toEqual({ label: 'View job', to: '/jobs/j' });
+    expect(
+      endAction({ ...running('j', 'x'), status: 'cancelled' }, '/projects'),
+    ).toBeUndefined();
   });
 });

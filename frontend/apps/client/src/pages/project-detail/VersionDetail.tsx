@@ -131,7 +131,11 @@ export function VersionDetail({
               />
             )}
             <PublishedBadge projectId={projectId} versionId={version.id} />
-            {version.installed ? <InstalledBadge /> : null}
+            {version.installed ? (
+              <span data-tour="installed" className="inline-flex">
+                <InstalledBadge />
+              </span>
+            ) : null}
           </div>
           <MetaLine project={project} version={version} />
         </div>
@@ -152,6 +156,7 @@ export function VersionDetail({
             <Button
               variant="secondary"
               size="sm"
+              data-tour="create-version"
               render={
                 <Link
                   to={`/projects/${projectId}/versions/new?from=${version.id}`}
@@ -386,6 +391,7 @@ function InstallControl({
           loading={install.isPending}
           loadingText="Installing…"
           onClick={() => run()}
+          data-tour="install"
         >
           <PackagePlus aria-hidden="true" />
           Install

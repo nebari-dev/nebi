@@ -1,19 +1,27 @@
-// The toasts of the watched jobs (src/store/watchedJobs.ts). Mounted once,
+// The toasts of the watched jobs (src/store/watchedJobs.ts), as the
+// prototype has them (screens/c28-import-toasts--*, x59). Mounted once,
 // in the frame, so a toast survives navigation. Each watched job polls
-// GET /jobs/{id}; while it runs its toast is a loading toast with Cancel
-// (POST /jobs/{id}/cancel); when it ends the toast says how, with View
-// job, and the keys of src/lib/jobs.ts for its type are invalidated.
+// GET /jobs/{id}; while it runs its toast is a loading toast, its title
+// alone, with Cancel (POST /jobs/{id}/cancel, assumption 25 of
+// https://github.com/nebari-dev/nebi/issues/740). When it ends, the keys
+// of src/lib/jobs.ts for its type are invalidated and the toast says how:
+// - completed: the screen's words, with "Open project" when the job made
+//   or changed a project (c28), else "View job";
+// - failed: the screen's title or "<type> failed", the error map's text
+//   for its error_code and never the backend's raw message, "View job";
+// - cancelled: "Job cancelled", "<type> on <project>. Nothing changed."
+//   and no action (x59).
 
 import { toast } from '@nebi/ui/components/ui/toast';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import type { Job } from '@/api/types';
 import { useCancelJob, useJob } from '@/hooks/useJobs';
-import { jobErrorText } from '@/lib/errors';
-import { jobTypeLabel, keysToInvalidate, runningTitle } from '@/lib/jobs';
+import { keysToInvalidate, runningTitle } from '@/lib/jobs';
 import { isActiveStatus } from '@/lib/polling';
 import { type JobMessages, useWatchedJobs } from '@/store/watchedJobs';
+import { ENDED_TIMEOUT, endAction, endToast } from './endToast';
 
 export function JobToasts() {
   const jobs = useWatchedJobs((s) => s.jobs);
@@ -24,34 +32,6 @@ export function JobToasts() {
       ))}
     </>
   );
-}
-
-function endToast(job: Job, messages: JobMessages | undefined) {
-  const subject = job.project_name ? ` on ${job.project_name}` : '';
-  switch (job.status) {
-    case 'completed': {
-      const custom = messages?.completed?.(job);
-      return {
-        type: 'success' as const,
-        title: custom?.title ?? `${jobTypeLabel(job.type)} finished`,
-        description:
-          custom?.description ??
-          (job.project_name ? `${job.project_name} is ready.` : undefined),
-      };
-    }
-    case 'cancelled':
-      return {
-        type: 'default' as const,
-        title: 'Job cancelled',
-        description: `${jobTypeLabel(job.type)}${subject}. Nothing changed.`,
-      };
-    default:
-      return {
-        type: 'error' as const,
-        title: messages?.failed ?? `${jobTypeLabel(job.type)} failed`,
-        description: jobErrorText(job),
-      };
-  }
 }
 
 function WatchedJobToast({
@@ -66,11 +46,14 @@ function WatchedJobToast({
   const job = data ?? initial;
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const unwatch = useWatchedJobs((s) => s.unwatch);
   const cancel = useCancelJob();
   const toastId = useRef<string | null>(null);
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
   const cancelRef = useRef(cancel.mutate);
   cancelRef.current = cancel.mutate;
 
@@ -80,8 +63,9 @@ function WatchedJobToast({
     if (toastId.current) return;
     toastId.current = toast.add({
       type: 'loading',
+      // The title alone, as the prototype's: the job's stage ("lock",
+      // "install") is the backend's word, shown on the job's page.
       title: messages?.running ?? runningTitle(job),
-      description: job.stage ?? undefined,
       actionProps:
         job.type === 'delete_files'
           ? undefined
@@ -100,22 +84,20 @@ function WatchedJobToast({
     for (const queryKey of keysToInvalidate(job)) {
       void queryClient.invalidateQueries({ queryKey });
     }
-    const end = endToast(job, messages);
+    const action = endAction(job, pathnameRef.current);
     toast.update(toastId.current, {
-      ...end,
-      actionProps: {
-        children: 'View job',
-        onClick: () => navigateRef.current(`/jobs/${id}`),
-      },
+      ...endToast(job, messages),
+      // Each key is set, so nothing of the running toast is left over.
+      actionProps: action
+        ? {
+            children: action.label,
+            onClick: () => navigateRef.current(action.to),
+          }
+        : undefined,
+      ...(action ? {} : { timeout: ENDED_TIMEOUT }),
     });
     unwatch(id);
   }, [ended]);
-
-  // A running job's stage changes the toast's text.
-  useEffect(() => {
-    if (ended || !toastId.current || !job.stage) return;
-    toast.update(toastId.current, { description: job.stage });
-  }, [ended, job.stage]);
 
   return null;
 }

@@ -5,6 +5,7 @@ import { Outlet, useLocation } from 'react-router-dom';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { JobToasts } from '@/components/jobs/JobToasts';
 import { PageLoading } from '@/components/QueryState';
+import { PageTour } from '@/features/tour/PageTour';
 import { AppHeader } from './AppHeader';
 
 /**
@@ -31,6 +32,7 @@ export function AppFrame({ children }: { children?: ReactNode }) {
           </Suspense>
         </ErrorBoundary>
         <JobToasts />
+        <PageTour />
         <Toaster />
       </div>
     </TooltipProvider>

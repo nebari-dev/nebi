@@ -10,6 +10,7 @@ import type { ReactNode } from 'react';
 import { createMemoryRouter } from 'react-router-dom';
 import App from '@/App';
 import type { Schemas } from '@/api/types';
+import { markAllToursSeen } from '@/features/tour/tours';
 import { THEME_KEY } from '@/lib/preferences';
 import { routes } from '@/routes';
 import { server } from './msw';
@@ -53,8 +54,16 @@ export function testQueryClient() {
   });
 }
 
-/** Opens the app at path. */
-export function renderApp(path: string, handlers: RequestHandler[] = []) {
+/**
+ * Opens the app at path. Every page tour counts as seen, so no tour prompt
+ * covers the page, unless the test is about the tours ({ tours: true }).
+ */
+export function renderApp(
+  path: string,
+  handlers: RequestHandler[] = [],
+  options: { tours?: boolean } = {},
+) {
+  if (!options.tours) markAllToursSeen();
   server.use(...handlers, ...defaultHandlers);
   const router = createMemoryRouter(routes, { initialEntries: [path] });
   const queryClient = testQueryClient();

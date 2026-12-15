@@ -1,7 +1,8 @@
-// The top bar's Help menu, as the prototype has it. The page tours are
-// part 10 of https://github.com/nebari-dev/nebi/issues/740: until then no
-// page has one, so "Take the page tour" reads "No tour for this page yet"
-// and is disabled. Part 10 fills TOURS and starts the tour.
+// The top bar's Help menu, as the prototype has it (screens/x51, x52):
+// "Take the page tour" on a page that has a tour (src/features/tour), else
+// "No tour for this page yet", disabled; then Docs, in a new tab. No
+// notifications bell sits beside it (assumption 40 of
+// https://github.com/nebari-dev/nebi/issues/740).
 import { headerActionTriggerClassName } from '@nebi/ui/components/theme-menu';
 import {
   DropdownMenu,
@@ -13,15 +14,15 @@ import {
 import { cn } from '@nebi/ui/lib/utils';
 import { CircleQuestionMark, ExternalLink, Route } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
+import { useTourState } from '@/features/tour/store';
+import { tourFor } from '@/features/tour/tours';
 
 export const DOCS_URL = 'https://github.com/nebari-dev/nebi';
 
-/** The pages that have a tour, by path pattern. Part 10 adds them. */
-const TOURS: RegExp[] = [];
-
 export function HelpMenu() {
   const { pathname } = useLocation();
-  const hasTour = TOURS.some((pattern) => pattern.test(pathname));
+  const tour = tourFor(pathname);
+  const start = useTourState((s) => s.start);
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger
@@ -34,9 +35,14 @@ export function HelpMenu() {
       </DropdownMenuTrigger>
       <DropdownMenuPortal>
         <DropdownMenuContent align="end" className="w-60">
-          <DropdownMenuItem disabled={!hasTour}>
+          <DropdownMenuItem
+            disabled={!tour}
+            onClick={() => {
+              if (tour) start(tour.id);
+            }}
+          >
             <Route aria-hidden="true" />
-            {hasTour ? 'Take the page tour' : 'No tour for this page yet'}
+            {tour ? 'Take the page tour' : 'No tour for this page yet'}
           </DropdownMenuItem>
           <DropdownMenuItem
             render={<a href={DOCS_URL} target="_blank" rel="noreferrer" />}

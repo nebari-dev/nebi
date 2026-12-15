@@ -89,7 +89,7 @@ export function VersionsRail(props: VersionsRailProps) {
   const graph = buildGraph(props.versions, props.linked);
   if (hidden) {
     return (
-      <aside aria-label="Versions" className={cn(RAIL, 'w-8')}>
+      <aside aria-label="Versions" data-tour="rail" className={cn(RAIL, 'w-8')}>
         <div className="flex min-h-0 w-8 flex-1 flex-col items-center gap-3">
           {toggleButton}
           <nav
@@ -149,7 +149,11 @@ function OpenRail({
       ?.scrollIntoView?.({ block: 'nearest' });
   }, []);
   return (
-    <aside aria-label="Versions" className={cn(RAIL, '-ml-9 w-[410px] pl-9')}>
+    <aside
+      aria-label="Versions"
+      data-tour="rail"
+      className={cn(RAIL, '-ml-9 w-[410px] pl-9')}
+    >
       <div className="flex w-[374px] flex-col gap-3">
         <div className="flex items-center justify-between">
           <h2 className="font-semibold text-base text-foreground leading-5">

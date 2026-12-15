@@ -38,7 +38,7 @@ export function TomlEditor({
       )}
     >
       <div className="flex items-center justify-between py-0.5 pr-0.5 pl-1.5">
-        <span className="font-mono text-muted-foreground-strong text-xs! leading-4">
+        <span className="font-mono text-muted-foreground-strong text-xs leading-4">
           pixi.toml
         </span>
         <Button
@@ -57,7 +57,7 @@ export function TomlEditor({
           {copied ? <Check /> : <Copy />}
         </Button>
       </div>
-      <div className="flex gap-2.5 border-border border-t bg-card p-1.5 font-mono text-xs! leading-4">
+      <div className="flex gap-2.5 border-border border-t bg-card p-1.5 font-mono text-xs leading-4">
         <div
           aria-hidden
           className="select-none text-right text-muted-foreground tabular-nums"

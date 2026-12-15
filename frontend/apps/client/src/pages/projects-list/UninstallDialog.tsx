@@ -106,8 +106,7 @@ function VersionRow({
         <span className="shrink-0 text-muted-foreground text-xs">
           {[author, when].filter(Boolean).join(' · ')}
         </span>
-        {/* text-xs! wins over the 14px of packages/ui's unlayered code rule. */}
-        <code className="shrink-0 font-mono text-muted-foreground text-xs!">
+        <code className="shrink-0 font-mono text-muted-foreground text-xs">
           {shortId(version.id ?? '')}
         </code>
       </li>

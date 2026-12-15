@@ -262,15 +262,19 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-pre,
-code,
-.font-mono {
-  font-family: var(--font-mono);
-  font-size: 0.875rem; /* 14px */
-}
+/* In the base layer, so a size utility (text-xs on a mono ID, a log) wins
+   over these defaults. */
+@layer base {
+  pre,
+  code,
+  .font-mono {
+    font-family: var(--font-mono);
+    font-size: 0.875rem; /* 14px */
+  }
 
-pre {
-  font-size: 0.9375rem; /* 15px for better readability in logs */
+  pre {
+    font-size: 0.9375rem; /* 15px for better readability in logs */
+  }
 }
 
 /* Hide scrollbars while keeping scroll behavior */

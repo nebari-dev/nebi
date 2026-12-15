@@ -81,7 +81,7 @@ export function DeleteProjectDialog({
               {name}
             </span>
             <code
-              className="min-w-0 flex-1 truncate text-right font-mono text-muted-foreground text-xs!"
+              className="min-w-0 flex-1 truncate text-right font-mono text-muted-foreground text-xs"
               title={project.path}
             >
               {project.path}

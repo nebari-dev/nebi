@@ -81,10 +81,7 @@ export function JobLog({ job, text, skippedBytes, running }: JobLogProps) {
         </Button>
         <DownloadLog jobId={job.id ?? ''} disabled={empty} />
       </div>
-      {/* text-xs! because the shared stylesheet sizes .font-mono at 14px
-          and pre at 15px outside a layer, which beats a utility; the
-          prototype's log is 12px/16px. */}
-      <div className="flex flex-col gap-3 rounded-md border border-border bg-card px-4 py-3 font-mono text-card-foreground text-xs! leading-4">
+      <div className="flex flex-col gap-3 rounded-md border border-border bg-card px-4 py-3 font-mono text-card-foreground text-xs leading-4">
         {skippedBytes > 0 ? (
           <p className="text-muted-foreground">
             The first {formatBytes(skippedBytes)} of this log aren’t kept: Nebi
@@ -95,7 +92,7 @@ export function JobLog({ job, text, skippedBytes, running }: JobLogProps) {
           <pre
             role="log"
             aria-label="Job log"
-            className="whitespace-pre-wrap break-words font-mono text-xs!"
+            className="whitespace-pre-wrap break-words font-mono text-xs"
           >
             {lines.map((line, index) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: a log line is its position; lines are only ever added at the end.

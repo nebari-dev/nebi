@@ -278,6 +278,49 @@ test('publish a version from the project page, and see where it is published', a
   expect(unexpected()).toEqual([]);
 });
 
+test('the Publish dialog keeps a long reference inside itself', async ({
+  page,
+  nebi,
+}) => {
+  const api = await nebi.api();
+  const added = await api.post('registries', {
+    data: {
+      name: 'E2E long',
+      url: 'registry.example.com/an-organization-with-a-long-name/and-a-team-with-a-longer-name-still',
+    },
+  });
+  expect(added.ok(), await added.text()).toBe(true);
+  const { project, job } = await nebi.createProject('e2e-publish-long');
+  await nebi.waitForJob(job.id);
+
+  await nebi.signIn(page);
+  await page.goto(`projects/${project.id}`);
+  await page.getByRole('button', { name: 'Publish' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Publish this version' });
+  await dialog.getByRole('switch', { name: 'E2E long' }).click();
+  await expect(
+    dialog.getByText(/and-a-team-with-a-longer-name-still\/e2e-publish-long:/),
+  ).toBeVisible();
+
+  // Nothing is wider than the dialog, and its title and buttons are in it.
+  const box = await dialog.boundingBox();
+  if (!box) throw new Error('the dialog has no box');
+  expect(
+    await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
+  ).toBe(true);
+  for (const inside of [
+    dialog.getByRole('heading', { name: 'Publish this version' }),
+    dialog.getByRole('button', { name: 'Save' }),
+    dialog.getByRole('button', { name: 'Cancel' }),
+  ]) {
+    const b = await inside.boundingBox();
+    if (!b) throw new Error('an element of the dialog has no box');
+    expect(b.x).toBeGreaterThanOrEqual(box.x);
+    expect(b.x + b.width).toBeLessThanOrEqual(box.x + box.width);
+  }
+  expect(unexpected()).toEqual([]);
+});
+
 test('the Registries page and its dialogs pass axe in light and dark @a11y', async ({
   page,
   nebi,

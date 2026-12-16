@@ -259,8 +259,8 @@ function RegistryRow({
         {editing ? (
           <ReferenceEditor row={row} choice={choice} onDone={onEdited} />
         ) : (
-          <span className="flex items-center gap-3">
-            <code className="truncate font-mono text-muted-foreground text-xs">
+          <span className="flex min-w-0 items-center gap-3">
+            <code className="min-w-0 break-all font-mono text-muted-foreground text-xs">
               {referenceOf({
                 host: row.host,
                 repository: choice.repository,

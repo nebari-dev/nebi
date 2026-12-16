@@ -181,7 +181,7 @@ func (s *Service) Uninstall(ctx context.Context, projectID uuid.UUID) (*jobs.Job
 			break
 		}
 	}
-	job, err := s.jobs.Submit(ctx, p.ID, jobs.TypeUninstall, s.uninstallJob(p.ID, envs), opts...)
+	job, err := s.jobs.Submit(ctx, p.ID, jobs.TypeUninstall, s.uninstallJob(p.ID, p.Path, envs), opts...)
 	if err != nil {
 		return nil, fmt.Errorf("submitting uninstall job: %w", err)
 	}
@@ -194,8 +194,10 @@ func (s *Service) Uninstall(ctx context.Context, projectID uuid.UUID) (*jobs.Job
 // installed or install_failed, then removes envs.
 // A removal that fails part way leaves the project not installed; running
 // Uninstall again removes the rest.
-func (s *Service) uninstallJob(projectID uuid.UUID, envs string) jobs.Func {
+func (s *Service) uninstallJob(projectID uuid.UUID, dir, envs string) jobs.Func {
 	return func(ctx context.Context, log io.Writer) error {
+		// The directory's size changes with the uninstall, however it ends.
+		defer s.remeasure(ctx, projectID, dir)
 		if err := s.db.WithContext(ctx).Model(&Project{}).Where("id = ?", projectID).
 			Updates(map[string]any{
 				"installed_version_id":  nil,

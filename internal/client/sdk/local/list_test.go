@@ -830,6 +830,56 @@ func TestProjectNames(t *testing.T) {
 	}
 }
 
+// An install and an uninstall change what the directory holds, so each
+// leaves the size measured after it in the cache: a list within the TTL
+// must not answer the size from before the job.
+func TestSizeIsMeasuredAgainByInstallAndUninstall(t *testing.T) {
+	h := newHarness(t, func(o *Options) { o.SizeTTL = time.Hour })
+	p, _ := h.newProject("sized", false)
+
+	var walks atomic.Int32
+	h.svc.measureDir = func(context.Context, string) (int64, error) {
+		return int64(100 * walks.Add(1)), nil
+	}
+	listed := func() int64 {
+		t.Helper()
+		got, err := h.svc.ListProjects(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.svc.bg.Wait()
+		if got[0].SizeBytes == nil {
+			got, err = h.svc.ListProjects(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got[0].SizeBytes == nil {
+			t.Fatal("no size after a measured listing")
+		}
+		return *got[0].SizeBytes
+	}
+
+	before := listed()
+	if done := h.install(InstallRequest{ProjectID: p.ID}); done.Status != jobs.StatusCompleted {
+		t.Fatalf("install: %+v", done)
+	}
+	installed := listed()
+	if installed <= before {
+		t.Fatalf("after the install the list answers %d, the size from before it (%d)", installed, before)
+	}
+	if done := h.uninstall(p.ID); done.Status != jobs.StatusCompleted {
+		t.Fatalf("uninstall: %+v", done)
+	}
+	if after := listed(); after <= installed {
+		t.Fatalf("after the uninstall the list answers %d, the size from before it (%d)", after, installed)
+	}
+	// Within the TTL nothing but the two jobs measured again.
+	if n := walks.Load(); n != 3 {
+		t.Fatalf("%d walks, want 3: one for the list, one for each job", n)
+	}
+}
+
 func TestProjectSize(t *testing.T) {
 	h := newHarness(t)
 	dir := filepath.Join(t.TempDir(), "sized")

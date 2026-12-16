@@ -93,6 +93,20 @@ func (s *Service) refreshSizes(projects []Project) {
 	}()
 }
 
+// remeasure replaces the cached size of a project whose directory a job has
+// just changed, so that the size read after the job is the size after it
+// and not one measured before. It runs in the job, also when the job was
+// cancelled. When the directory cannot be measured the cached size is
+// dropped, and the next list measures it.
+func (s *Service) remeasure(ctx context.Context, projectID uuid.UUID, dir string) {
+	size, err := s.measureDir(context.WithoutCancel(ctx), dir)
+	if err != nil {
+		s.sizes.forget(projectID)
+		return
+	}
+	s.sizes.store(projectID, size, s.now())
+}
+
 // measureDir returns the total size of the regular files under dir.
 // Symlinks are not followed or counted, unreadable entries are skipped, and
 // a missing dir has size 0.

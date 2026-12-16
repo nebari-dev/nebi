@@ -619,6 +619,8 @@ func (s *Service) recordedVersionID(ctx context.Context, projectID uuid.UUID, wc
 // WorkingCopyVersionID back, since the directory still holds what it held
 // before.
 func (s *Service) installStep(ctx context.Context, projectID uuid.UUID, dir string, v *ProjectVersion, force bool, log io.Writer) error {
+	// The directory's size changes with the install, however it ends.
+	defer s.remeasure(ctx, projectID, dir)
 	v, err := s.jobVersion(ctx, projectID, v.ID, "choose the version to install again from the project's versions")
 	if err != nil {
 		return err

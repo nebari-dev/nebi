@@ -10,7 +10,7 @@ The split-binary codebase builds four executables, but Nebi currently publishes 
 - **`nebi-cli`** — the CLI-only package; it builds the CLI entry point and installs the `nebi` executable, not a `nebi-cli` executable (pure Go, `go-nocgo`)
 - **`nebi-desktop`** — the Wails desktop app (`go-cgo` + GTK3 + WebKit2GTK on Linux)
 
-TODO for the split-binary release: decide and publish packages for `nebi-server` and `nebi-web`.
+TODO for the split-binary release: decide and publish packages for `nebi-server` and `nebi-web` (https://github.com/nebari-dev/nebi/issues/749).
 
 ## How releases work
 

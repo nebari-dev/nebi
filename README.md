@@ -69,7 +69,7 @@ pixi global install nebi-cli
 pixi global install nebi-desktop
 ```
 
-> TODO for the split-binary release: publish/verify Pixi packages for `nebi-server` and `nebi-web` before documenting them as installable with Pixi.
+> TODO for the split-binary release: publish/verify Pixi packages for `nebi-server` and `nebi-web` before documenting them as installable with Pixi (https://github.com/nebari-dev/nebi/issues/749).
 
 [Alternative installation methods](#alternative-installation-methods) are also available.
 

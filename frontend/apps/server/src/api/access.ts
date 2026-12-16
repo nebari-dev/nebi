@@ -33,9 +33,13 @@ export const accessApi = {
       body: { role },
     }),
 
-  /** Removes the share of the user or the group. */
+  /**
+   * Removes the share of the user or the group. The answer holds the
+   * access list after it, left out when the caller can no longer view the
+   * project.
+   */
   remove: (projectId: string, kind: SubjectKind, subjectId: string) =>
-    request<void>(sharePath(projectId, kind, subjectId), {
+    request<AccessWriteResult>(sharePath(projectId, kind, subjectId), {
       method: 'DELETE',
     }),
 

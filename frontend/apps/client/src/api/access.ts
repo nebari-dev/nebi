@@ -61,7 +61,7 @@ export const accessApi = {
   /**
    * PUT /projects/{id}/access/{kind}/{subject_id} or
    * PUT /server/projects/{id}/access/{kind}/{subject_id}: gives a user or
-   * a group a role.
+   * a group a role. The answer holds the access after the write.
    */
   set: (
     target: AccessTarget,
@@ -77,10 +77,13 @@ export const accessApi = {
   /**
    * DELETE /projects/{id}/access/{kind}/{subject_id} or
    * DELETE /server/projects/{id}/access/{kind}/{subject_id}: removes a
-   * user's or a group's access.
+   * user's or a group's access. The answer holds the access after the
+   * write, or access null when the caller can no longer view the project.
    */
   remove: (target: AccessTarget, kind: SubjectKind, subjectId: string) =>
-    request<void>(subjectPath(target, kind, subjectId), { method: 'DELETE' }),
+    request<AccessWrite>(subjectPath(target, kind, subjectId), {
+      method: 'DELETE',
+    }),
 
   /** GET /server/users: the server's users matching search. */
   searchUsers: (query: SubjectSearchQuery, signal?: AbortSignal) =>

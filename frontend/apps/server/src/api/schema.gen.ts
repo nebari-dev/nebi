@@ -701,6 +701,10 @@ export interface paths {
          *     before) or `share.change`, with the subject and the old and the new
          *     role, are one transaction.
          *
+         *     The answer holds the project's access after the write, the body of
+         *     `GET /projects/{id}/access`, read in the write's transaction, so a
+         *     client needs no second request.
+         *
          *     A project always keeps an owner: lowering the project's last share
          *     with Owner, of a user or of a group, is refused. Two writes to one
          *     project's access run one after the other, so two owners lowering
@@ -738,8 +742,14 @@ export interface paths {
          *     pushed stay. The change takes effect at the next request of
          *     everyone it touches.
          *
-         *     Answers 204 also when the subject has no share: that delete changes
-         *     nothing and writes no audit entry.
+         *     A subject with no share is no error: that delete changes nothing,
+         *     writes no audit entry and answers `changed` false.
+         *
+         *     The answer holds the project's access after the write, the body of
+         *     `GET /projects/{id}/access`, read in the write's transaction. When
+         *     the caller removed the share that let them view the project, they
+         *     can no longer read that list: the answer leaves `access` out, and
+         *     is still a 200, as the removal succeeded.
          *
          *     Removing the project's last share with Owner, of a user or of a
          *     group, is refused, for an admin too.
@@ -1493,17 +1503,31 @@ export interface components {
             role: components["schemas"]["Role"];
         };
         /**
-         * @description The share after a `PUT`, and what the write changed: `changed` is
-         *     false when the subject already had the role. `previous_role` tells a
-         *     give (left out) from a change.
+         * @description What a `PUT` or a `DELETE` of a share did, and the project's access
+         *     after it.
+         *
+         *     - `previous_role` is the role the subject had before the write, left
+         *       out when it had no share: it tells a give from a change, and names
+         *       the role a `DELETE` removed.
+         *     - `share` is the share after a `PUT`; when `changed` is false its
+         *       `given_by` and `given_at` are those of the write before. A
+         *       `DELETE` leaves it out.
+         *     - `access` is the project's access after the write, as `GET
+         *       /projects/{id}/access` answers it to the caller. It is left out
+         *       only when the caller can no longer view the project: a `DELETE`
+         *       of the caller's own share, when no other share or admin status
+         *       lets them view it.
          */
-        AccessWriteResult: components["schemas"]["Share"] & {
+        AccessWriteResult: {
             /**
-             * @description Whether the write changed the share. When false, `given_by`
-             *     and `given_at` are those of the write before.
+             * @description Whether the write changed the share: false for a `PUT` of the
+             *     role the subject already had, and for a `DELETE` of a subject
+             *     with no share.
              */
             changed: boolean;
             previous_role?: components["schemas"]["Role"];
+            share?: components["schemas"]["Share"];
+            access?: components["schemas"]["AccessList"];
         };
         /** @description One page of the users that match a search. */
         UserList: {
@@ -2528,7 +2552,10 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The share as it is after the write, and what the write changed. */
+            /**
+             * @description The share as it is after the write, what the write changed, and
+             *     the project's access after it.
+             */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2570,12 +2597,17 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The subject has no share of the project now. */
-            204: {
+            /**
+             * @description The subject has no share of the project now: what the write
+             *     changed, and the project's access after it.
+             */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["AccessWriteResult"];
+                };
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];

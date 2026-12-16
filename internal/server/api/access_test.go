@@ -1,10 +1,12 @@
 package api_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -223,8 +225,16 @@ func TestSetAccessEndpoint(t *testing.T) {
 			checkNoEmail(t, what, r.body)
 			var w apigen.AccessWriteResult
 			decode(t, what, r, &w)
-			if string(w.Subject.Kind) != kind || w.Subject.Name != name || w.Subject.ID != s.subjectID(kind, name) || w.Role != role {
+			if w.Share == nil {
+				t.Fatalf("%s: no share in %s", what, r.body)
+			}
+			if sh := w.Share; string(sh.Subject.Kind) != kind || sh.Subject.Name != name || sh.Subject.ID != s.subjectID(kind, name) || sh.Role != role {
 				t.Errorf("%s: %+v", what, w)
+			}
+			// The answer holds the access list after the write, the body
+			// of GET for the same caller.
+			if list := s.list(t, token); w.Access == nil || !reflect.DeepEqual(*w.Access, list) {
+				t.Errorf("%s: access %+v, GET answers %+v", what, w.Access, list)
 			}
 			return w
 		}
@@ -238,19 +248,19 @@ func TestSetAccessEndpoint(t *testing.T) {
 		// Give: st gets Can view from ada, at the server's clock.
 		s.srv.Clock.Advance(time.Second)
 		w := write("give st view", s.ada, "user", "st", apigen.RoleView)
-		if !w.Changed || w.PreviousRole != nil || w.GivenBy.Username != "ada" || !w.GivenAt.Equal(s.srv.Clock.Now()) {
+		if !w.Changed || w.PreviousRole != nil || w.Share.GivenBy.Username != "ada" || !w.Share.GivenAt.Equal(s.srv.Clock.Now()) {
 			t.Errorf("give: %+v", w)
 		}
 		// The same role again changes nothing, and says who gave it and
 		// when.
 		s.srv.Clock.Advance(time.Second)
 		again := write("give st view again", s.root, "user", "st", apigen.RoleView)
-		if again.Changed || prev(again) != "view" || again.GivenBy.Username != "ada" || !again.GivenAt.Equal(w.GivenAt) {
+		if again.Changed || prev(again) != "view" || again.Share.GivenBy.Username != "ada" || !again.Share.GivenAt.Equal(w.Share.GivenAt) {
 			t.Errorf("again: %+v", again)
 		}
 		// Change: the admin, with no share, raises st to Can edit.
 		w = write("change st to edit", s.root, "user", "st", apigen.RoleEdit)
-		if !w.Changed || prev(w) != "view" || w.GivenBy.Username != "root" {
+		if !w.Changed || prev(w) != "view" || w.Share.GivenBy.Username != "root" {
 			t.Errorf("change: %+v", w)
 		}
 		// Each role to a group, Owner included.
@@ -260,7 +270,7 @@ func TestSetAccessEndpoint(t *testing.T) {
 			}
 		}
 		// olga, an owner through ops, gives Owner to a user.
-		if w := write("olga gives ed owner", s.olga, "user", "ed", apigen.RoleOwner); !w.Changed || prev(w) != "edit" || w.GivenBy.Username != "olga" {
+		if w := write("olga gives ed owner", s.olga, "user", "ed", apigen.RoleOwner); !w.Changed || prev(w) != "edit" || w.Share.GivenBy.Username != "olga" {
 			t.Errorf("olga: %+v", w)
 		}
 		wantShares := []string{"user ada owner", "user ed owner", "user st edit", "user vi view", "group data edit", "group ops owner"}
@@ -337,17 +347,33 @@ func (s *accessServer) callersToken(t *testing.T, name string) string {
 
 // TestRemoveAccessEndpoint checks DELETE
 // /projects/{id}/access/{kind}/{subject_id}: an owner or an admin removes
-// any share, anyone else only their own; a share that is not there is a
-// 204 that writes nothing; the last owner stays, for an admin too; and
-// the refusals.
+// any share, anyone else only their own; a share that is not there
+// changes nothing and writes nothing; the answer holds the access list
+// after the write, or none when the caller removed the share that let
+// them view the project; the last owner stays, for an admin too; and the
+// refusals.
 func TestRemoveAccessEndpoint(t *testing.T) {
 	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
 		t.Parallel()
 		s := startAccess(t, d)
-		noContent := func(what string, r result) {
+		// removed checks the answer: changed, the role removed ("" for
+		// none), and the access list after, which is GET's for the caller
+		// when they can still view the project.
+		removed := func(what, token string, r result, previous string, canView bool) {
 			t.Helper()
-			if r.status != http.StatusNoContent || len(r.body) != 0 {
-				t.Fatalf("%s: %d %s", what, r.status, r.body)
+			var w apigen.AccessWriteResult
+			decode(t, what, r, &w)
+			if got := string(ptrOr(w.PreviousRole)); w.Changed != (previous != "") || got != previous || w.Share != nil {
+				t.Errorf("%s: %s", what, r.body)
+			}
+			if !canView {
+				if w.Access != nil || bytes.Contains(r.body, []byte(`"access"`)) {
+					t.Errorf("%s: the caller cannot view the project, and has access %s", what, r.body)
+				}
+				return
+			}
+			if list := s.list(t, token); w.Access == nil || !reflect.DeepEqual(*w.Access, list) {
+				t.Errorf("%s: access %+v, GET answers %+v", what, w.Access, list)
 			}
 		}
 		for _, tc := range []struct {
@@ -390,18 +416,21 @@ func TestRemoveAccessEndpoint(t *testing.T) {
 		}
 
 		// Anyone removes their own share: Can view and Can edit.
-		noContent("vi removes her own", s.remove(t, s.vi, "user", "vi"))
-		noContent("ed removes his own", s.remove(t, s.ed, "user", "ed"))
+		// Their share was all that let them view the project, so the
+		// answer has no access list, and is no 403.
+		removed("vi removes her own", s.vi, s.remove(t, s.vi, "user", "vi"), "view", false)
+		removed("ed removes his own", s.ed, s.remove(t, s.ed, "user", "ed"), "edit", false)
 		// An owner removes a group's; a share that is not there changes
 		// nothing.
-		noContent("ada removes data", s.remove(t, s.ada, "group", "data"))
-		noContent("ada removes ops, which has none", s.remove(t, s.ada, "group", "ops"))
-		noContent("ada removes st, who has none", s.remove(t, s.ada, "user", "st"))
+		removed("ada removes data", s.ada, s.remove(t, s.ada, "group", "data"), "edit", true)
+		removed("ada removes ops, which has none", s.ada, s.remove(t, s.ada, "group", "ops"), "", true)
+		removed("ada removes st, who has none", s.ada, s.remove(t, s.ada, "user", "st"), "", true)
 		// The admin removes an owner who is not the last.
 		if r := s.set(t, s.ada, "user", "olga", apigen.RoleOwner); r.status != http.StatusOK {
 			t.Fatalf("give olga owner: %d %s", r.status, r.body)
 		}
-		noContent("root removes ada", s.remove(t, s.root, "user", "ada"))
+		// An admin views every project.
+		removed("root removes ada", s.root, s.remove(t, s.root, "user", "ada"), "owner", true)
 		if got, want := s.shares(t), []string{"user olga owner"}; !slices.Equal(got, want) {
 			t.Errorf("shares %v, want %v", got, want)
 		}
@@ -450,7 +479,7 @@ func TestAccessTakesEffectAtTheNextRequest(t *testing.T) {
 
 		// Removed: vi directly, gus through his group.
 		for _, sub := range [][2]string{{"user", "vi"}, {"group", "data"}} {
-			if r := s.remove(t, s.ada, sub[0], sub[1]); r.status != http.StatusNoContent {
+			if r := s.remove(t, s.ada, sub[0], sub[1]); r.status != http.StatusOK {
 				t.Fatalf("remove %v: %d %s", sub, r.status, r.body)
 			}
 		}
@@ -725,7 +754,7 @@ func TestAccessThroughTheClient(t *testing.T) {
 		}
 		st := found.JSON200.Users[0]
 		set, err := ada.SetAccessWithResponse(ctx, id, serverapi.SubjectKindUser, st.ID, serverapi.SetAccessRequest{Role: serverapi.RoleEdit})
-		if err != nil || set.JSON200 == nil || !set.JSON200.Changed || set.JSON200.Subject.Name != "st" {
+		if err != nil || set.JSON200 == nil || !set.JSON200.Changed || set.JSON200.Share == nil || set.JSON200.Share.Subject.Name != "st" || set.JSON200.Access == nil {
 			t.Fatalf("give st edit: %v, %d %s", err, set.StatusCode(), set.Body)
 		}
 		groups, err := ada.SearchGroupsWithResponse(ctx, &serverapi.SearchGroupsParams{Search: new("ops")})
@@ -743,7 +772,7 @@ func TestAccessThroughTheClient(t *testing.T) {
 		if err != nil || denied.JSON403 == nil || denied.JSON403.Error.Code != serverapi.ErrorCodeForbidden {
 			t.Fatalf("st gives: %v, %d %s", err, denied.StatusCode(), denied.Body)
 		}
-		if r, err := ada.RemoveAccessWithResponse(ctx, id, serverapi.SubjectKindGroup, groups.JSON200.Groups[0].ID); err != nil || r.StatusCode() != http.StatusNoContent {
+		if r, err := ada.RemoveAccessWithResponse(ctx, id, serverapi.SubjectKindGroup, groups.JSON200.Groups[0].ID); err != nil || r.StatusCode() != http.StatusOK || r.JSON200 == nil || r.JSON200.Access == nil {
 			t.Fatalf("remove ops: %v", err)
 		}
 		last, err := ada.RemoveAccessWithResponse(ctx, id, serverapi.SubjectKindUser, s.subjectID("user", "ada"))
@@ -755,4 +784,13 @@ func TestAccessThroughTheClient(t *testing.T) {
 			t.Fatalf("an unknown user: %v, %d %s", err, missing.StatusCode(), missing.Body)
 		}
 	})
+}
+
+// ptrOr is *p, or the zero value when p is nil.
+func ptrOr[T any](p *T) T {
+	var zero T
+	if p == nil {
+		return zero
+	}
+	return *p
 }

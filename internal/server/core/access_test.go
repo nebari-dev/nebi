@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -213,13 +214,18 @@ func TestSetAccess(t *testing.T) {
 		if !w.Changed || w.PreviousRole != "" || w.Share != want || want.Role != core.RoleView || want.GivenBy != f.ada.User.Ref() || !want.GivenAt.After(at) {
 			t.Errorf("give: %+v, listed %+v", w, want)
 		}
+		// The answer holds the access after the write, as ListAccess
+		// answers it to the caller.
+		if list, err := f.svc.ListAccess(ctx, f.ada, f.project.ID); err != nil || w.Access == nil || !reflect.DeepEqual(*w.Access, *list) {
+			t.Errorf("give: access %+v, listed %+v, %v", w.Access, list, err)
+		}
 		if _, _, err := f.svc.Authorize(ctx, f.eve, f.project.ID, core.RoleView); err != nil {
 			t.Errorf("eve after the give: %v", err)
 		}
 
 		// The same role again changes nothing and writes nothing.
 		w, err = f.svc.SetAccess(ctx, f.ada, f.project.ID, core.SubjectUser, f.eve.User.ID, core.RoleView)
-		if err != nil || w.Changed || w.PreviousRole != core.RoleView || w.Share != want || listed(userOf(f.eve)) != want {
+		if err != nil || w.Changed || w.PreviousRole != core.RoleView || w.Share != want || listed(userOf(f.eve)) != want || w.Access == nil {
 			t.Errorf("the same role again: %+v, %v", w, err)
 		}
 
@@ -228,7 +234,8 @@ func TestSetAccess(t *testing.T) {
 		at = f.clock.Now()
 		w, err = f.svc.SetAccess(ctx, f.admin, f.project.ID, core.SubjectUser, f.bob.User.ID, core.RoleView)
 		if err != nil || !w.Changed || w.PreviousRole != core.RoleEdit || w.Share != listed(userOf(f.bob)) ||
-			w.Share.Role != core.RoleView || w.Share.GivenBy != f.admin.User.Ref() || !w.Share.GivenAt.After(at) {
+			w.Share.Role != core.RoleView || w.Share.GivenBy != f.admin.User.Ref() || !w.Share.GivenAt.After(at) ||
+			w.Access == nil || w.Access.Role != core.RoleOwner {
 			t.Errorf("change: %+v, %v", w, err)
 		}
 		if _, _, err := f.svc.Authorize(ctx, f.bob, f.project.ID, core.RoleEdit); !errors.Is(err, core.ErrForbidden) {
@@ -376,11 +383,11 @@ func TestRemoveAccess(t *testing.T) {
 		}
 
 		// No share: nothing is removed or written.
-		if role, err := f.svc.RemoveAccess(ctx, f.ada, f.project.ID, core.SubjectUser, f.eve.User.ID); err != nil || role != "" {
-			t.Errorf("no share: %q, %v", role, err)
+		if w, err := f.svc.RemoveAccess(ctx, f.ada, f.project.ID, core.SubjectUser, f.eve.User.ID); err != nil || w.PreviousRole != "" || w.Changed || w.Access == nil {
+			t.Errorf("no share: %+v, %v", w, err)
 		}
-		if role, err := f.svc.RemoveAccess(ctx, f.ada, f.project.ID, core.SubjectGroup, uuid.New()); err != nil || role != "" {
-			t.Errorf("no group: %q, %v", role, err)
+		if w, err := f.svc.RemoveAccess(ctx, f.ada, f.project.ID, core.SubjectGroup, uuid.New()); err != nil || w.PreviousRole != "" || w.Changed {
+			t.Errorf("no group: %+v, %v", w, err)
 		}
 
 		// Effect: bob can read the project; after his access is removed,
@@ -388,8 +395,8 @@ func TestRemoveAccess(t *testing.T) {
 		if _, err := f.svc.GetProject(ctx, f.bob, f.project.ID); err != nil {
 			t.Fatal(err)
 		}
-		if role, err := f.svc.RemoveAccess(ctx, f.ada, f.project.ID, core.SubjectUser, f.bob.User.ID); err != nil || role != core.RoleEdit {
-			t.Fatalf("the owner removes Can edit: %q, %v", role, err)
+		if w, err := f.svc.RemoveAccess(ctx, f.ada, f.project.ID, core.SubjectUser, f.bob.User.ID); err != nil || w.PreviousRole != core.RoleEdit {
+			t.Fatalf("the owner removes Can edit: %+v, %v", w, err)
 		}
 		if _, err := f.svc.GetProject(ctx, f.bob, f.project.ID); !errors.Is(err, core.ErrForbidden) {
 			t.Errorf("bob reads after the removal: %v, want ErrForbidden", err)
@@ -404,19 +411,22 @@ func TestRemoveAccess(t *testing.T) {
 		// A user removes their own access; a member of a group that has a
 		// role keeps that role.
 		coretest.AddUserShare(t, f.db, f.project, f.dan.User, core.RoleEdit)
-		if role, err := f.svc.RemoveAccess(ctx, f.cy, f.project.ID, core.SubjectUser, f.cy.User.ID); err != nil || role != core.RoleView {
-			t.Errorf("Can view removes its own: %q, %v", role, err)
+		// cy's share was all that let cy view the project: the answer has
+		// no access list. dan still views it through data.
+		if w, err := f.svc.RemoveAccess(ctx, f.cy, f.project.ID, core.SubjectUser, f.cy.User.ID); err != nil || w.PreviousRole != core.RoleView || !w.Changed || w.Access != nil {
+			t.Errorf("Can view removes its own: %+v, %v", w, err)
 		}
-		if role, err := f.svc.RemoveAccess(ctx, f.dan, f.project.ID, core.SubjectUser, f.dan.User.ID); err != nil || role != core.RoleEdit {
-			t.Errorf("Can edit removes its own: %q, %v", role, err)
+		if w, err := f.svc.RemoveAccess(ctx, f.dan, f.project.ID, core.SubjectUser, f.dan.User.ID); err != nil || w.PreviousRole != core.RoleEdit ||
+			w.Access == nil || w.Access.Role != core.RoleView || slices.ContainsFunc(w.Access.Shares, func(sh core.Share) bool { return sh.Subject == userOf(f.dan) }) {
+			t.Errorf("Can edit removes its own: %+v, %v", w, err)
 		}
 		if _, role, err := f.svc.Authorize(ctx, f.dan, f.project.ID, core.RoleView); err != nil || role != core.RoleView {
 			t.Errorf("dan keeps data's role: %q, %v", role, err)
 		}
 
 		// An admin removes a group's share.
-		if role, err := f.svc.RemoveAccess(ctx, f.admin, f.project.ID, core.SubjectGroup, f.data.ID); err != nil || role != core.RoleView {
-			t.Errorf("the admin removes a group's share: %q, %v", role, err)
+		if w, err := f.svc.RemoveAccess(ctx, f.admin, f.project.ID, core.SubjectGroup, f.data.ID); err != nil || w.PreviousRole != core.RoleView {
+			t.Errorf("the admin removes a group's share: %+v, %v", w, err)
 		}
 
 		es := shareEntries(t, f.db)
@@ -497,8 +507,8 @@ func TestLastOwner(t *testing.T) {
 		if _, err := f.svc.SetAccess(ctx, f.admin, f.project.ID, core.SubjectUser, f.bob.User.ID, core.RoleOwner); err != nil {
 			t.Fatal(err)
 		}
-		if role, err := f.svc.RemoveAccess(ctx, f.admin, f.project.ID, core.SubjectGroup, f.ops.ID); err != nil || role != core.RoleOwner {
-			t.Errorf("the group goes once bob owns the project: %q, %v", role, err)
+		if w, err := f.svc.RemoveAccess(ctx, f.admin, f.project.ID, core.SubjectGroup, f.ops.ID); err != nil || w.PreviousRole != core.RoleOwner {
+			t.Errorf("the group goes once bob owns the project: %+v, %v", w, err)
 		}
 		if got := owners(); !slices.Equal(got, []string{"bob"}) {
 			t.Errorf("owners %v", got)

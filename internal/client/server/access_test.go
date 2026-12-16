@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -147,8 +148,13 @@ func TestAccessRoutes(t *testing.T) {
 	// by the server project's ID.
 	bobPath := byLocal + "/user/" + bob.ID.String()
 	w := decodeResponse[api.ServerAccessWrite](t, putRole(h, bobPath, "edit"), http.StatusOK)
-	if !w.Changed || w.PreviousRole != nil || w.Role != api.ServerRoleEdit || w.Subject != (api.ServerSubject{Kind: "user", ID: bob.ID.String(), Name: "bob"}) || w.GivenBy.Username != "alice" {
+	if !w.Changed || w.PreviousRole != nil || w.Share == nil || w.Share.Role != api.ServerRoleEdit ||
+		w.Share.Subject != (api.ServerSubject{Kind: "user", ID: bob.ID.String(), Name: "bob"}) || w.Share.GivenBy.Username != "alice" {
 		t.Fatalf("PUT bob = %+v", w)
+	}
+	// The answer holds the access after the write: GET's body.
+	if w.Access == nil || !reflect.DeepEqual(*w.Access, decodeResponse[api.ServerAccess](t, do(h, http.MethodGet, byLocal), http.StatusOK)) {
+		t.Fatalf("PUT bob access = %+v", w.Access)
 	}
 	w = decodeResponse[api.ServerAccessWrite](t, putRole(h, bobPath, "edit"), http.StatusOK)
 	if w.Changed || w.PreviousRole == nil || *w.PreviousRole != api.ServerRoleEdit {
@@ -209,10 +215,13 @@ func TestAccessRoutes(t *testing.T) {
 	wantError(t, do(h, http.MethodDelete, alicePath), http.StatusConflict, api.CodeLastOwner)
 	wantError(t, putRole(h, alicePath, "view"), http.StatusConflict, api.CodeLastOwner)
 
-	// Remove bob, twice: a missing share is no error.
-	for range 2 {
-		if rec := do(h, http.MethodDelete, strings.Replace(bobPath, byLocal, byServer, 1)); rec.Code != http.StatusNoContent {
-			t.Fatalf("DELETE bob = %d %s", rec.Code, rec.Body)
+	// Remove bob, twice: a missing share is no error. The answer holds
+	// the access after it.
+	for i := range 2 {
+		w := decodeResponse[api.ServerAccessWrite](t, do(h, http.MethodDelete, strings.Replace(bobPath, byLocal, byServer, 1)), http.StatusOK)
+		removed := w.PreviousRole != nil && *w.PreviousRole == api.ServerRoleEdit
+		if w.Changed != (i == 0) || removed != (i == 0) || w.Share != nil || w.Access == nil || !slices.Equal(sharesOf(*w.Access), []string{"user alice owner", "group team view"}) {
+			t.Fatalf("DELETE bob, %d = %+v", i, w)
 		}
 	}
 

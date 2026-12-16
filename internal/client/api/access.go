@@ -92,16 +92,25 @@ type SetServerAccessRequest struct {
 	Role string `json:"role" enums:"owner,edit,view" example:"edit"`
 }
 
-// ServerAccessWrite is the body of a PUT of access: the share as it is
-// after the write.
+// ServerAccessWrite is the body of a PUT and of a DELETE of access: what
+// the write did, and who has access to the project after it, so a client
+// needs no second request.
 type ServerAccessWrite struct {
-	ServerShare
-	// Changed is false when the subject already had the role: nothing was
-	// written, and given_by and given_at are the share's.
+	// Share is the share as it is after a PUT, and null after a DELETE.
+	Share *ServerShare `json:"share" extensions:"x-nullable"`
+	// Changed is false when the write changed nothing: a PUT of the role
+	// the subject already had (share's given_by and given_at are then the
+	// write before's) or a DELETE of a subject with no share.
 	Changed bool `json:"changed" example:"true"`
 	// PreviousRole is the role the subject had, or null when it had no
-	// share.
+	// share: after a DELETE, the role removed.
 	PreviousRole *string `json:"previous_role" enums:"owner,edit,view" example:"view" extensions:"x-nullable"`
+	// Access is who has access to the project after the write, the body
+	// of GET .../access. It is null when the signed-in user can no longer
+	// view the project: a DELETE of their own share, when no other share
+	// or admin status lets them view it. That is the answer, not a
+	// refusal: the removal succeeded, and the list is theirs no more.
+	Access *ServerAccess `json:"access" extensions:"x-nullable"`
 }
 
 // ServerUserList is the body of GET /server/users.

@@ -53,11 +53,11 @@ func newAccessFake(stub *apitest.Stub) *accessFake {
 		}
 		sh := validShare(apigen.SubjectKind(req.Kind), "bob", req.Body.Role)
 		sh.Subject.ID = req.SubjectID
-		return apigen.SetAccess200JSONResponse{Subject: sh.Subject, Role: sh.Role, GivenBy: sh.GivenBy, GivenAt: sh.GivenAt, Changed: true}, nil
+		return apigen.SetAccess200JSONResponse{Share: &sh, Changed: true, Access: f.list.Load()}, nil
 	}
 	stub.RemoveAccessFunc = func(context.Context, apigen.RemoveAccessRequestObject) (apigen.RemoveAccessResponseObject, error) {
 		f.requests.Add(1)
-		return apigen.RemoveAccess204Response{}, nil
+		return apigen.RemoveAccess200JSONResponse{Access: f.list.Load()}, nil
 	}
 	stub.SearchUsersFunc = func(context.Context, apigen.SearchUsersRequestObject) (apigen.SearchUsersResponseObject, error) {
 		f.requests.Add(1)
@@ -165,19 +165,24 @@ func TestAccessRefusesBadAnswers(t *testing.T) {
 		}
 	}
 
-	// A write that answers another share, or a previous role that is not
-	// one.
+	// A write that answers another share, no share, a previous role that
+	// is not one, a bad access list, or none after a give.
 	bob := uuid.NewString()
+	good := &apigen.AccessList{Role: apigen.RoleOwner, Shares: []apigen.Share{validShare(apigen.SubjectKindUser, "alice", apigen.RoleOwner)}}
 	other := validShare(apigen.SubjectKindUser, "carol", apigen.RoleEdit)
-	f.write.Store(&apigen.AccessWriteResult{Subject: other.Subject, Role: other.Role, GivenBy: other.GivenBy, GivenAt: other.GivenAt, Changed: true})
-	if _, err := h.svc.SetAccess(ctxT(t), target, SubjectUser, bob, RoleEdit); !errors.Is(err, ErrUnsupportedServer) {
-		t.Errorf("another share: %v", err)
-	}
 	same := validShare(apigen.SubjectKindUser, "bob", apigen.RoleEdit)
 	same.Subject.ID = bob
-	f.write.Store(&apigen.AccessWriteResult{Subject: same.Subject, Role: same.Role, GivenBy: same.GivenBy, GivenAt: same.GivenAt, PreviousRole: new(apigen.Role("admin"))})
-	if _, err := h.svc.SetAccess(ctxT(t), target, SubjectUser, bob, RoleEdit); !errors.Is(err, ErrUnsupportedServer) {
-		t.Errorf("previous role: %v", err)
+	for name, w := range map[string]apigen.AccessWriteResult{
+		"another share":         {Share: &other, Changed: true, Access: good},
+		"no share":              {Changed: true, Access: good},
+		"previous role":         {Share: &same, PreviousRole: new(apigen.Role("admin")), Access: good},
+		"a bad access list":     {Share: &same, Changed: true, Access: &apigen.AccessList{Role: "admin", Shares: good.Shares}},
+		"no access after a PUT": {Share: &same, Changed: true},
+	} {
+		f.write.Store(&w)
+		if _, err := h.svc.SetAccess(ctxT(t), target, SubjectUser, bob, RoleEdit); !errors.Is(err, ErrUnsupportedServer) {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 
 	users := map[string]apigen.UserList{

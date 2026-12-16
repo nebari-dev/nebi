@@ -39,16 +39,21 @@ func (s *service) SetServerAccess(ctx context.Context, serverProjectID, kind, su
 		return api.ServerAccessWrite{}, err
 	}
 
-	return apiconv.ServerAccessWrite(w), nil
+	return apiconv.ServerAccessWrite(w, true), nil
 }
 
-func (s *service) RemoveServerAccess(ctx context.Context, serverProjectID, kind, subjectID string) error {
+func (s *service) RemoveServerAccess(ctx context.Context, serverProjectID, kind, subjectID string) (api.ServerAccessWrite, error) {
 	conn, err := s.serverSDK()
 	if err != nil {
-		return err
+		return api.ServerAccessWrite{}, err
 	}
 
-	return conn.RemoveAccess(ctx, sdkserver.AccessTarget{ServerProjectID: serverProjectID}, sdkserver.SubjectKind(kind), subjectID)
+	w, err := conn.RemoveAccess(ctx, sdkserver.AccessTarget{ServerProjectID: serverProjectID}, sdkserver.SubjectKind(kind), subjectID)
+	if err != nil {
+		return api.ServerAccessWrite{}, err
+	}
+
+	return apiconv.ServerAccessWrite(w, false), nil
 }
 
 func (s *service) SearchServerUsers(ctx context.Context, req sdkserver.SearchRequest) (api.ServerUserList, error) {

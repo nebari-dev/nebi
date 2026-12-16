@@ -27,7 +27,7 @@ import (
 type serverAccess interface {
 	ListServerAccess(ctx context.Context, serverProjectID string) (api.ServerAccess, error)
 	SetServerAccess(ctx context.Context, serverProjectID, kind, subjectID, role string) (api.ServerAccessWrite, error)
-	RemoveServerAccess(ctx context.Context, serverProjectID, kind, subjectID string) error
+	RemoveServerAccess(ctx context.Context, serverProjectID, kind, subjectID string) (api.ServerAccessWrite, error)
 	SearchServerUsers(ctx context.Context, req sdkserver.SearchRequest) (api.ServerUserList, error)
 	SearchServerGroups(ctx context.Context, req sdkserver.SearchRequest) (api.ServerGroupList, error)
 }
@@ -309,15 +309,18 @@ func runServerAccessSet(ctx context.Context, s handle, arg, kind, name, role str
 		return writeJSON(out)
 	}
 
-	who := subjectText(out.Subject)
+	if out.Share == nil {
+		return fmt.Errorf("the client API answered the write with no share")
+	}
+	who, granted := subjectText(out.Share.Subject), roleText(out.Share.Role)
 	switch {
 	case !out.Changed:
-		fmt.Fprintf(os.Stderr, "The %s already has %s on server project %s; nothing changed.\n", who, roleText(out.Role), terminalSafe(p.Name))
+		fmt.Fprintf(os.Stderr, "The %s already has %s on server project %s; nothing changed.\n", who, granted, terminalSafe(p.Name))
 	case out.PreviousRole == nil:
-		fmt.Fprintf(os.Stderr, "Gave the %s %s on server project %s.\n", who, roleText(out.Role), terminalSafe(p.Name))
+		fmt.Fprintf(os.Stderr, "Gave the %s %s on server project %s.\n", who, granted, terminalSafe(p.Name))
 	default:
 		fmt.Fprintf(os.Stderr, "Changed the role of the %s on server project %s from %s to %s.\n",
-			who, terminalSafe(p.Name), roleText(*out.PreviousRole), roleText(out.Role))
+			who, terminalSafe(p.Name), roleText(*out.PreviousRole), granted)
 	}
 
 	return nil
@@ -436,12 +439,18 @@ func runServerAccessRemove(ctx context.Context, stdin io.Reader, arg, kind, name
 		return nil
 	}
 
-	if err := s.RemoveServerAccess(ctx, found.project.ID, found.subject.Kind, found.subject.ID); err != nil {
+	out, err := s.RemoveServerAccess(ctx, found.project.ID, found.subject.Kind, found.subject.ID)
+	if err != nil {
 		return withExpiredHint(ctx, s, err)
 	}
 
 	fmt.Fprintf(os.Stderr, "Removed the role %s of the %s on server project %s.\n",
 		roleText(found.share.Role), subjectText(found.subject), terminalSafe(found.project.Name))
+	// The answer has no access list when the user can no longer view the
+	// project.
+	if out.Access == nil {
+		fmt.Fprintln(os.Stderr, "You can no longer view the project.")
+	}
 
 	return nil
 }

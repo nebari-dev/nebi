@@ -169,32 +169,35 @@ type AccessList struct {
 	Shares []Share `json:"shares"`
 }
 
-// AccessWriteResult The share after a `PUT`, and what the write changed: `changed` is
-// false when the subject already had the role. `previous_role` tells a
-// give (left out) from a change.
+// AccessWriteResult What a `PUT` or a `DELETE` of a share did, and the project's access
+// after it.
+//
+//   - `previous_role` is the role the subject had before the write, left
+//     out when it had no share: it tells a give from a change, and names
+//     the role a `DELETE` removed.
+//   - `share` is the share after a `PUT`; when `changed` is false its
+//     `given_by` and `given_at` are those of the write before. A
+//     `DELETE` leaves it out.
+//   - `access` is the project's access after the write, as `GET
+//     /projects/{id}/access` answers it to the caller. It is left out
+//     only when the caller can no longer view the project: a `DELETE`
+//     of the caller's own share, when no other share or admin status
+//     lets them view it.
 type AccessWriteResult struct {
-	// Changed Whether the write changed the share. When false, `given_by`
-	// and `given_at` are those of the write before.
+	// Access Who has access to a project, and the caller's own role on it.
+	Access *AccessList `json:"access,omitempty"`
+
+	// Changed Whether the write changed the share: false for a `PUT` of the
+	// role the subject already had, and for a `DELETE` of a subject
+	// with no share.
 	Changed bool `json:"changed"`
-
-	// GivenAt When the share was given its role, by the server's clock.
-	GivenAt time.Time `json:"given_at"`
-
-	// GivenBy How every response names a user, other than the caller in `GET
-	// /auth/me`. It never holds an email.
-	GivenBy UserRef `json:"given_by"`
 
 	// PreviousRole A role on a project: `owner` (Owner), `edit` (Can edit) or `view`
 	// (Can view). Owner is above Can edit, and Can edit above Can view.
 	PreviousRole *Role `json:"previous_role,omitempty"`
 
-	// Role A role on a project: `owner` (Owner), `edit` (Can edit) or `view`
-	// (Can view). Owner is above Can edit, and Can edit above Can view.
-	Role Role `json:"role"`
-
-	// Subject A user or a group as a share names it. A user's `name` is its
-	// username, a group's its name. It never holds an email.
-	Subject Subject `json:"subject"`
+	// Share One share of a project, a role given to a user or a group.
+	Share *Share `json:"share,omitempty"`
 }
 
 // AuditEntry One entry of the audit log.
@@ -3527,12 +3530,18 @@ type RemoveAccessResponseObject interface {
 	VisitRemoveAccessResponse(w http.ResponseWriter) error
 }
 
-type RemoveAccess204Response struct {
-}
+type RemoveAccess200JSONResponse AccessWriteResult
 
-func (response RemoveAccess204Response) VisitRemoveAccessResponse(w http.ResponseWriter) error {
-	w.WriteHeader(204)
-	return nil
+func (response RemoveAccess200JSONResponse) VisitRemoveAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type RemoveAccess401JSONResponse struct{ UnauthorizedJSONResponse }

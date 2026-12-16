@@ -1624,7 +1624,7 @@ export interface paths {
         get?: never;
         /**
          * Give a user or a group a role on a project on the server
-         * @description Asks the connected server to give the user or the group subject_id a role on the server project the local project is linked to, or to change the role it has: owner (Owner), edit (Can edit) or view (Can view). It needs Owner on the project, or a server admin. Giving the role the subject has changes nothing, and changed is false. Lowering the project's last owner, a user or a group, is refused with last_owner. Find the subject's ID with GET /server/users or GET /server/groups. Nothing is stored here.
+         * @description Asks the connected server to give the user or the group subject_id a role on the server project the local project is linked to, or to change the role it has: owner (Owner), edit (Can edit) or view (Can view). It needs Owner on the project, or a server admin. Giving the role the subject has changes nothing, and changed is false. The answer holds the share, what changed, and access: who has access to the project after the write, the body of GET /projects/{id}/access, so no second request is needed. Lowering the project's last owner, a user or a group, is refused with last_owner. Find the subject's ID with GET /server/users or GET /server/groups. Nothing is stored here.
          */
         put: {
             parameters: {
@@ -1737,7 +1737,7 @@ export interface paths {
         post?: never;
         /**
          * Remove a user's or a group's access to a project on the server
-         * @description Asks the connected server to remove the share of the user or the group subject_id from the server project the local project is linked to. It needs Owner on the project, or a server admin, except for the signed-in user's own share, which anyone can remove. A subject with no share is no error. Removing the project's last owner is refused with last_owner. The API does not ask for confirmation. Nothing is stored here: the local project keeps its link, and the next sync says when the user can no longer view the project.
+         * @description Asks the connected server to remove the share of the user or the group subject_id from the server project the local project is linked to. It needs Owner on the project, or a server admin, except for the signed-in user's own share, which anyone can remove. A subject with no share is no error: changed is false. The answer holds previous_role, the role removed, and access: who has access to the project after the write, or null when the signed-in user removed the share that let them view the project (a 200, not a 403: the removal succeeded, and the list is theirs no more). Removing the project's last owner is refused with last_owner. The API does not ask for confirmation. Nothing is stored here: the local project keeps its link, and the next sync says when the user can no longer view the project.
          */
         delete: {
             parameters: {
@@ -1755,12 +1755,14 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description No Content */
-                204: {
+                /** @description OK */
+                200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["api.ServerAccessWrite"];
+                    };
                 };
                 /** @description unauthorized: the session token, never the server's credentials */
                 401: {
@@ -6403,12 +6405,14 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description No Content */
-                204: {
+                /** @description OK */
+                200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["api.ServerAccessWrite"];
+                    };
                 };
                 /** @description unauthorized: the session token, never the server's credentials */
                 401: {
@@ -8691,32 +8695,29 @@ export interface components {
         };
         "api.ServerAccessWrite": {
             /**
-             * @description Changed is false when the subject already had the role: nothing was
-             *     written, and given_by and given_at are the share's.
+             * @description Access is who has access to the project after the write, the body
+             *     of GET .../access. It is null when the signed-in user can no longer
+             *     view the project: a DELETE of their own share, when no other share
+             *     or admin status lets them view it. That is the answer, not a
+             *     refusal: the removal succeeded, and the list is theirs no more.
+             */
+            access?: components["schemas"]["api.ServerAccess"] | null;
+            /**
+             * @description Changed is false when the write changed nothing: a PUT of the role
+             *     the subject already had (share's given_by and given_at are then the
+             *     write before's) or a DELETE of a subject with no share.
              * @example true
              */
             changed?: boolean;
-            /** @example 2026-12-11T10:00:00Z */
-            given_at?: string;
-            /**
-             * @description GivenBy is who gave the share its role, and GivenAt when, by the
-             *     server's clock.
-             */
-            given_by?: components["schemas"]["api.ServerUser"];
             /**
              * @description PreviousRole is the role the subject had, or null when it had no
-             *     share.
+             *     share: after a DELETE, the role removed.
              * @example view
              * @enum {string|null}
              */
             previous_role?: "owner" | "edit" | "view" | null;
-            /**
-             * @description Role is owner (shown as Owner), edit (Can edit) or view (Can view).
-             * @example edit
-             * @enum {string}
-             */
-            role?: "owner" | "edit" | "view";
-            subject?: components["schemas"]["api.ServerSubject"];
+            /** @description Share is the share as it is after a PUT, and null after a DELETE. */
+            share?: components["schemas"]["api.ServerShare"] | null;
         };
         "api.ServerConnection": {
             /**

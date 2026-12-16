@@ -43,12 +43,19 @@ func ServerAccess(a *sdkserver.Access) api.ServerAccess {
 	return out
 }
 
-// ServerAccessWrite returns w as the body of PUT
-// /projects/{id}/access/{kind}/{subject_id}.
-func ServerAccessWrite(w *sdkserver.AccessWrite) api.ServerAccessWrite {
-	out := api.ServerAccessWrite{ServerShare: serverShare(w.Share), Changed: w.Changed}
+// ServerAccessWrite returns w as the body of PUT and DELETE
+// /projects/{id}/access/{kind}/{subject_id}: share is false for a DELETE,
+// whose answer names none.
+func ServerAccessWrite(w *sdkserver.AccessWrite, share bool) api.ServerAccessWrite {
+	out := api.ServerAccessWrite{Changed: w.Changed}
+	if share {
+		out.Share = new(serverShare(w.Share))
+	}
 	if w.PreviousRole != "" {
 		out.PreviousRole = new(string(w.PreviousRole))
+	}
+	if w.Access != nil {
+		out.Access = new(ServerAccess(w.Access))
 	}
 	return out
 }

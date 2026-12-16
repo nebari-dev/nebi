@@ -169,32 +169,35 @@ type AccessList struct {
 	Shares []Share `json:"shares"`
 }
 
-// AccessWriteResult The share after a `PUT`, and what the write changed: `changed` is
-// false when the subject already had the role. `previous_role` tells a
-// give (left out) from a change.
+// AccessWriteResult What a `PUT` or a `DELETE` of a share did, and the project's access
+// after it.
+//
+//   - `previous_role` is the role the subject had before the write, left
+//     out when it had no share: it tells a give from a change, and names
+//     the role a `DELETE` removed.
+//   - `share` is the share after a `PUT`; when `changed` is false its
+//     `given_by` and `given_at` are those of the write before. A
+//     `DELETE` leaves it out.
+//   - `access` is the project's access after the write, as `GET
+//     /projects/{id}/access` answers it to the caller. It is left out
+//     only when the caller can no longer view the project: a `DELETE`
+//     of the caller's own share, when no other share or admin status
+//     lets them view it.
 type AccessWriteResult struct {
-	// Changed Whether the write changed the share. When false, `given_by`
-	// and `given_at` are those of the write before.
+	// Access Who has access to a project, and the caller's own role on it.
+	Access *AccessList `json:"access,omitempty"`
+
+	// Changed Whether the write changed the share: false for a `PUT` of the
+	// role the subject already had, and for a `DELETE` of a subject
+	// with no share.
 	Changed bool `json:"changed"`
-
-	// GivenAt When the share was given its role, by the server's clock.
-	GivenAt time.Time `json:"given_at"`
-
-	// GivenBy How every response names a user, other than the caller in `GET
-	// /auth/me`. It never holds an email.
-	GivenBy UserRef `json:"given_by"`
 
 	// PreviousRole A role on a project: `owner` (Owner), `edit` (Can edit) or `view`
 	// (Can view). Owner is above Can edit, and Can edit above Can view.
 	PreviousRole *Role `json:"previous_role,omitempty"`
 
-	// Role A role on a project: `owner` (Owner), `edit` (Can edit) or `view`
-	// (Can view). Owner is above Can edit, and Can edit above Can view.
-	Role Role `json:"role"`
-
-	// Subject A user or a group as a share names it. A user's `name` is its
-	// username, a group's its name. It never holds an email.
-	Subject Subject `json:"subject"`
+	// Share One share of a project, a role given to a user or a group.
+	Share *Share `json:"share,omitempty"`
 }
 
 // AuditEntry One entry of the audit log.
@@ -1572,8 +1575,14 @@ type ClientInterface interface {
 	// pushed stay. The change takes effect at the next request of
 	// everyone it touches.
 	//
-	// Answers 204 also when the subject has no share: that delete changes
-	// nothing and writes no audit entry.
+	// A subject with no share is no error: that delete changes nothing,
+	// writes no audit entry and answers `changed` false.
+	//
+	// The answer holds the project's access after the write, the body of
+	// `GET /projects/{id}/access`, read in the write's transaction. When
+	// the caller removed the share that let them view the project, they
+	// can no longer read that list: the answer leaves `access` out, and
+	// is still a 200, as the removal succeeded.
 	//
 	// Removing the project's last share with Owner, of a user or of a
 	// group, is refused, for an admin too.
@@ -1612,6 +1621,10 @@ type ClientInterface interface {
 	// was. Otherwise the write and its audit entry, `share.give` (no share
 	// before) or `share.change`, with the subject and the old and the new
 	// role, are one transaction.
+	//
+	// The answer holds the project's access after the write, the body of
+	// `GET /projects/{id}/access`, read in the write's transaction, so a
+	// client needs no second request.
 	//
 	// A project always keeps an owner: lowering the project's last share
 	// with Owner, of a user or of a group, is refused. Two writes to one
@@ -1658,6 +1671,10 @@ type ClientInterface interface {
 	// was. Otherwise the write and its audit entry, `share.give` (no share
 	// before) or `share.change`, with the subject and the old and the new
 	// role, are one transaction.
+	//
+	// The answer holds the project's access after the write, the body of
+	// `GET /projects/{id}/access`, read in the write's transaction, so a
+	// client needs no second request.
 	//
 	// A project always keeps an owner: lowering the project's last share
 	// with Owner, of a user or of a group, is refused. Two writes to one
@@ -2556,8 +2573,14 @@ func (c *Client) ListAccess(ctx context.Context, id ProjectID, reqEditors ...Req
 // pushed stay. The change takes effect at the next request of
 // everyone it touches.
 //
-// Answers 204 also when the subject has no share: that delete changes
-// nothing and writes no audit entry.
+// A subject with no share is no error: that delete changes nothing,
+// writes no audit entry and answers `changed` false.
+//
+// The answer holds the project's access after the write, the body of
+// `GET /projects/{id}/access`, read in the write's transaction. When
+// the caller removed the share that let them view the project, they
+// can no longer read that list: the answer leaves `access` out, and
+// is still a 200, as the removal succeeded.
 //
 // Removing the project's last share with Owner, of a user or of a
 // group, is refused, for an admin too.
@@ -2606,6 +2629,10 @@ func (c *Client) RemoveAccess(ctx context.Context, id ProjectID, kind SubjectKin
 // was. Otherwise the write and its audit entry, `share.give` (no share
 // before) or `share.change`, with the subject and the old and the new
 // role, are one transaction.
+//
+// The answer holds the project's access after the write, the body of
+// `GET /projects/{id}/access`, read in the write's transaction, so a
+// client needs no second request.
 //
 // A project always keeps an owner: lowering the project's last share
 // with Owner, of a user or of a group, is refused. Two writes to one
@@ -2662,6 +2689,10 @@ func (c *Client) SetAccessWithBody(ctx context.Context, id ProjectID, kind Subje
 // was. Otherwise the write and its audit entry, `share.give` (no share
 // before) or `share.change`, with the subject and the old and the new
 // role, are one transaction.
+//
+// The answer holds the project's access after the write, the body of
+// `GET /projects/{id}/access`, read in the write's transaction, so a
+// client needs no second request.
 //
 // A project always keeps an owner: lowering the project's last share
 // with Owner, of a user or of a group, is refused. Two writes to one
@@ -4900,8 +4931,14 @@ type ClientWithResponsesInterface interface {
 	// pushed stay. The change takes effect at the next request of
 	// everyone it touches.
 	//
-	// Answers 204 also when the subject has no share: that delete changes
-	// nothing and writes no audit entry.
+	// A subject with no share is no error: that delete changes nothing,
+	// writes no audit entry and answers `changed` false.
+	//
+	// The answer holds the project's access after the write, the body of
+	// `GET /projects/{id}/access`, read in the write's transaction. When
+	// the caller removed the share that let them view the project, they
+	// can no longer read that list: the answer leaves `access` out, and
+	// is still a 200, as the removal succeeded.
 	//
 	// Removing the project's last share with Owner, of a user or of a
 	// group, is refused, for an admin too.
@@ -4942,6 +4979,10 @@ type ClientWithResponsesInterface interface {
 	// was. Otherwise the write and its audit entry, `share.give` (no share
 	// before) or `share.change`, with the subject and the old and the new
 	// role, are one transaction.
+	//
+	// The answer holds the project's access after the write, the body of
+	// `GET /projects/{id}/access`, read in the write's transaction, so a
+	// client needs no second request.
 	//
 	// A project always keeps an owner: lowering the project's last share
 	// with Owner, of a user or of a group, is refused. Two writes to one
@@ -4988,6 +5029,10 @@ type ClientWithResponsesInterface interface {
 	// was. Otherwise the write and its audit entry, `share.give` (no share
 	// before) or `share.change`, with the subject and the old and the new
 	// role, are one transaction.
+	//
+	// The answer holds the project's access after the write, the body of
+	// `GET /projects/{id}/access`, read in the write's transaction, so a
+	// client needs no second request.
 	//
 	// A project always keeps an owner: lowering the project's last share
 	// with Owner, of a user or of a group, is refused. Two writes to one
@@ -6388,6 +6433,8 @@ type RemoveAccessResponse401Headers struct {
 type RemoveAccessResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AccessWriteResult
 	// JSON401 the response for an HTTP 401 `application/json` response
 	JSON401 *Unauthorized
 	// JSON403 the response for an HTTP 403 `application/json` response
@@ -6406,6 +6453,11 @@ type RemoveAccessResponse struct {
 	JSONDefault *UnexpectedError
 	// Headers401 the parsed response headers for an HTTP 401 response
 	Headers401 *RemoveAccessResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RemoveAccessResponse) GetJSON200() *AccessWriteResult {
+	return r.JSON200
 }
 
 // GetJSON401 returns the response for an HTTP 401 `application/json` response
@@ -8041,8 +8093,14 @@ func (c *ClientWithResponses) ListAccessWithResponse(ctx context.Context, id Pro
 // pushed stay. The change takes effect at the next request of
 // everyone it touches.
 //
-// Answers 204 also when the subject has no share: that delete changes
-// nothing and writes no audit entry.
+// A subject with no share is no error: that delete changes nothing,
+// writes no audit entry and answers `changed` false.
+//
+// The answer holds the project's access after the write, the body of
+// `GET /projects/{id}/access`, read in the write's transaction. When
+// the caller removed the share that let them view the project, they
+// can no longer read that list: the answer leaves `access` out, and
+// is still a 200, as the removal succeeded.
 //
 // Removing the project's last share with Owner, of a user or of a
 // group, is refused, for an admin too.
@@ -8089,6 +8147,10 @@ func (c *ClientWithResponses) RemoveAccessWithResponse(ctx context.Context, id P
 // was. Otherwise the write and its audit entry, `share.give` (no share
 // before) or `share.change`, with the subject and the old and the new
 // role, are one transaction.
+//
+// The answer holds the project's access after the write, the body of
+// `GET /projects/{id}/access`, read in the write's transaction, so a
+// client needs no second request.
 //
 // A project always keeps an owner: lowering the project's last share
 // with Owner, of a user or of a group, is refused. Two writes to one
@@ -8141,6 +8203,10 @@ func (c *ClientWithResponses) SetAccessWithBodyWithResponse(ctx context.Context,
 // was. Otherwise the write and its audit entry, `share.give` (no share
 // before) or `share.change`, with the subject and the old and the new
 // role, are one transaction.
+//
+// The answer holds the project's access after the write, the body of
+// `GET /projects/{id}/access`, read in the write's transaction, so a
+// client needs no second request.
 //
 // A project always keeps an owner: lowering the project's last share
 // with Owner, of a user or of a group, is refused. Two writes to one
@@ -9528,8 +9594,12 @@ func ParseRemoveAccessResponse(rsp *http.Response) (*RemoveAccessResponse, error
 	}
 
 	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AccessWriteResult
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Unauthorized

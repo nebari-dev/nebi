@@ -1277,7 +1277,7 @@
                         "SessionToken": []
                     }
                 ],
-                "description": "Asks the connected server to give the user or the group subject_id a role on the server project the local project is linked to, or to change the role it has: owner (Owner), edit (Can edit) or view (Can view). It needs Owner on the project, or a server admin. Giving the role the subject has changes nothing, and changed is false. Lowering the project's last owner, a user or a group, is refused with last_owner. Find the subject's ID with GET /server/users or GET /server/groups. Nothing is stored here.",
+                "description": "Asks the connected server to give the user or the group subject_id a role on the server project the local project is linked to, or to change the role it has: owner (Owner), edit (Can edit) or view (Can view). It needs Owner on the project, or a server admin. Giving the role the subject has changes nothing, and changed is false. The answer holds the share, what changed, and access: who has access to the project after the write, the body of GET /projects/{id}/access, so no second request is needed. Lowering the project's last owner, a user or a group, is refused with last_owner. Find the subject's ID with GET /server/users or GET /server/groups. Nothing is stored here.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1395,7 +1395,7 @@
                         "SessionToken": []
                     }
                 ],
-                "description": "Asks the connected server to remove the share of the user or the group subject_id from the server project the local project is linked to. It needs Owner on the project, or a server admin, except for the signed-in user's own share, which anyone can remove. A subject with no share is no error. Removing the project's last owner is refused with last_owner. The API does not ask for confirmation. Nothing is stored here: the local project keeps its link, and the next sync says when the user can no longer view the project.",
+                "description": "Asks the connected server to remove the share of the user or the group subject_id from the server project the local project is linked to. It needs Owner on the project, or a server admin, except for the signed-in user's own share, which anyone can remove. A subject with no share is no error: changed is false. The answer holds previous_role, the role removed, and access: who has access to the project after the write, or null when the signed-in user removed the share that let them view the project (a 200, not a 403: the removal succeeded, and the list is theirs no more). Removing the project's last owner is refused with last_owner. The API does not ask for confirmation. Nothing is stored here: the local project keeps its link, and the next sync says when the user can no longer view the project.",
                 "produces": [
                     "application/json"
                 ],
@@ -1433,8 +1433,11 @@
                     }
                 ],
                 "responses": {
-                    "204": {
-                        "description": "No Content"
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ServerAccessWrite"
+                        }
                     },
                     "401": {
                         "description": "unauthorized: the session token, never the server's credentials",
@@ -5195,8 +5198,11 @@
                     }
                 ],
                 "responses": {
-                    "204": {
-                        "description": "No Content"
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ServerAccessWrite"
+                        }
                     },
                     "401": {
                         "description": "unauthorized: the session token, never the server's credentials",
@@ -7775,25 +7781,22 @@
         "api.ServerAccessWrite": {
             "type": "object",
             "properties": {
+                "access": {
+                    "description": "Access is who has access to the project after the write, the body\nof GET .../access. It is null when the signed-in user can no longer\nview the project: a DELETE of their own share, when no other share\nor admin status lets them view it. That is the answer, not a\nrefusal: the removal succeeded, and the list is theirs no more.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.ServerAccess"
+                        }
+                    ],
+                    "x-nullable": true
+                },
                 "changed": {
-                    "description": "Changed is false when the subject already had the role: nothing was\nwritten, and given_by and given_at are the share's.",
+                    "description": "Changed is false when the write changed nothing: a PUT of the role\nthe subject already had (share's given_by and given_at are then the\nwrite before's) or a DELETE of a subject with no share.",
                     "type": "boolean",
                     "example": true
                 },
-                "given_at": {
-                    "type": "string",
-                    "example": "2026-12-11T10:00:00Z"
-                },
-                "given_by": {
-                    "description": "GivenBy is who gave the share its role, and GivenAt when, by the\nserver's clock.",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/api.ServerUser"
-                        }
-                    ]
-                },
                 "previous_role": {
-                    "description": "PreviousRole is the role the subject had, or null when it had no\nshare.",
+                    "description": "PreviousRole is the role the subject had, or null when it had no\nshare: after a DELETE, the role removed.",
                     "type": "string",
                     "enum": [
                         "owner",
@@ -7803,18 +7806,14 @@
                     "x-nullable": true,
                     "example": "view"
                 },
-                "role": {
-                    "description": "Role is owner (shown as Owner), edit (Can edit) or view (Can view).",
-                    "type": "string",
-                    "enum": [
-                        "owner",
-                        "edit",
-                        "view"
+                "share": {
+                    "description": "Share is the share as it is after a PUT, and null after a DELETE.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.ServerShare"
+                        }
                     ],
-                    "example": "edit"
-                },
-                "subject": {
-                    "$ref": "#/definitions/api.ServerSubject"
+                    "x-nullable": true
                 }
             }
         },

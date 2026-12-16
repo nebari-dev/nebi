@@ -15,7 +15,11 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { type AccessList, accessApi } from '@/api/access';
+import {
+  type AccessList,
+  type AccessWriteResult,
+  accessApi,
+} from '@/api/access';
 import {
   accessRefusal,
   isApiError,
@@ -154,25 +158,20 @@ function goneToast(toasts: Toasts, project: Project, error: unknown) {
 
 interface AccessWritesOptions {
   project: Project;
-  /** The caller's user ID, to tell their own share. */
-  viewerId: string | undefined;
   /** Closes the dialog: the project is gone for the caller. */
   close: () => void;
 }
 
 /**
- * Give, change and remove access, each followed by a read of the access
- * list, the owners column updated, and the prototype's toast with Undo
+ * Give, change and remove access, each answering the access list after it
+ * (no second read), the owners column updated, and the prototype's toast
+ * with Undo
  * (https://github.com/nebari-dev/nebi/issues/742, assumption 39). A write
  * rejects with the words to show in the dialog. When the project turns out
  * to be gone for the caller (deleted, or their access removed, their own
  * removal included) the dialog closes and the row leaves the list.
  */
-export function useAccessWrites({
-  project,
-  viewerId,
-  close,
-}: AccessWritesOptions) {
+export function useAccessWrites({ project, close }: AccessWritesOptions) {
   const queryClient = useQueryClient();
   const toasts = useToastManager();
   const projectId = project.id;
@@ -213,18 +212,21 @@ export function useAccessWrites({
   }, [queryClient, projectId]);
 
   /**
-   * One write, then a read of the list. A refusal that may come from a
-   * change in between (the project deleted, the caller's role lowered, the
-   * subject gone, another owner removed) reads the list again too: when the
-   * project is gone for the caller, the dialog closes and the write
-   * resolves as `gone`; otherwise it rejects with the refusal's words.
+   * One write, whose answer holds the list after it. A refusal that may
+   * come from a change in between (the project deleted, the caller's role
+   * lowered, the subject gone, another owner removed) reads the list
+   * again: when the project is gone for the caller, the dialog closes and
+   * the write resolves as `gone`; otherwise it rejects with the refusal's
+   * words. An answer with no list means the caller removed the share that
+   * let them view the project.
    */
   const write = useCallback(
     async (subject: ShareSubject, role: Role | null): Promise<After> => {
+      let answer: AccessWriteResult;
       try {
-        if (role)
-          await accessApi.set(projectId, subject.kind, subject.id, role);
-        else await accessApi.remove(projectId, subject.kind, subject.id);
+        answer = role
+          ? await accessApi.set(projectId, subject.kind, subject.id, role)
+          : await accessApi.remove(projectId, subject.kind, subject.id);
       } catch (error) {
         if (
           isApiError(error) &&
@@ -238,26 +240,23 @@ export function useAccessWrites({
         }
         throw new Error(accessRefusal(error, subjectLabel(subject)));
       }
-      const after = await refresh();
-      if (after.kind === 'gone') {
-        const ownRemoval =
-          role === null && subject.kind === 'user' && subject.id === viewerId;
-        if (ownRemoval) {
-          // The caller removed their own share and can no longer see the
-          // project.
-          gone(after.error, false);
-          toasts.add({
-            type: 'success',
-            title: 'Access removed',
-            description: `You can no longer open ${project.name}.`,
-          });
-        } else {
-          gone(after.error);
-        }
+      const list = answer.access;
+      if (!list) {
+        // The caller removed their own share and can no longer see the
+        // project.
+        gone(undefined, false);
+        toasts.add({
+          type: 'success',
+          title: 'Access removed',
+          description: `You can no longer open ${project.name}.`,
+        });
+        return { kind: 'gone', error: undefined };
       }
-      return after;
+      queryClient.setQueryData(accessKeys.project(projectId), list);
+      patchProject(queryClient, projectId, list);
+      return { kind: 'read', list };
     },
-    [projectId, refresh, gone, viewerId, toasts, project.name],
+    [projectId, refresh, gone, toasts, project.name, queryClient],
   );
 
   const undo = useCallback(

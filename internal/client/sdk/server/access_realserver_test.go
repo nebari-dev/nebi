@@ -121,10 +121,15 @@ func TestRealServerAccess(t *testing.T) {
 		if a, err := h.svc.ListAccess(ctxT(t), byLocal); err != nil || len(a.Shares) != 4 {
 			t.Fatalf("after carol's share was given on the server: %+v, %v", a, err)
 		}
-		// Removing it twice: a missing share is no error.
-		for range 2 {
-			if err := h.svc.RemoveAccess(ctxT(t), byServer, SubjectUser, carol.ID.String()); err != nil {
+		// Removing it twice: a missing share is no error. Each answer
+		// holds the access after it.
+		for i := range 2 {
+			w, err := h.svc.RemoveAccess(ctxT(t), byServer, SubjectUser, carol.ID.String())
+			if err != nil {
 				t.Fatal(err)
+			}
+			if w.Changed != (i == 0) || (i == 0) != (w.PreviousRole == RoleView) || w.Access == nil || !reflect.DeepEqual(sharesText(w.Access), want) {
+				t.Fatalf("remove carol, %d: %+v", i, w)
 			}
 		}
 		if a, err := h.svc.ListAccess(ctxT(t), byLocal); err != nil || !reflect.DeepEqual(sharesText(a), want) {
@@ -132,7 +137,8 @@ func TestRealServerAccess(t *testing.T) {
 		}
 
 		// The last owner: alice cannot remove or lower herself.
-		ae := accessErr(t, h.svc.RemoveAccess(ctxT(t), byLocal, SubjectUser, alice.ID.String()), ErrLastOwner)
+		_, err = h.svc.RemoveAccess(ctxT(t), byLocal, SubjectUser, alice.ID.String())
+		ae := accessErr(t, err, ErrLastOwner)
 		if ae.Host == "" || ae.ServerProjectID != serverID {
 			t.Fatalf("last owner %+v", ae)
 		}
@@ -156,9 +162,10 @@ func TestRealServerAccess(t *testing.T) {
 		if a, err := h.svc.ListAccess(ctxT(t), byLocal); err != nil || a.Role != RoleView || a.CanManage() {
 			t.Fatalf("alice's access as Can view: %+v, %v", a, err)
 		}
-		// Anyone removes their own share.
-		if err := h.svc.RemoveAccess(ctxT(t), byLocal, SubjectUser, alice.ID.String()); err != nil {
-			t.Fatal(err)
+		// Anyone removes their own share. alice's was all that let her
+		// view the project: the answer has no access list.
+		if w, err := h.svc.RemoveAccess(ctxT(t), byLocal, SubjectUser, alice.ID.String()); err != nil || !w.Changed || w.PreviousRole != RoleView || w.Access != nil {
+			t.Fatalf("alice removes her own: %+v, %v", w, err)
 		}
 		// Now alice cannot view the project: forbidden.
 		_, err = h.svc.ListAccess(ctxT(t), byLocal)
@@ -200,7 +207,7 @@ func TestRealServerAccessRefusals(t *testing.T) {
 		if ae := accessErr(t, err, ErrInvalidParameter); ae.Parameter != "kind" || ae.Host != "" {
 			t.Fatalf("bad kind %+v", ae)
 		}
-		err = h.svc.RemoveAccess(ctxT(t), byLocal, SubjectUser, "bob")
+		_, err = h.svc.RemoveAccess(ctxT(t), byLocal, SubjectUser, "bob")
 		if ae := accessErr(t, err, ErrInvalidParameter); ae.Parameter != "subject_id" || ae.Value != "bob" {
 			t.Fatalf("bad subject %+v", ae)
 		}

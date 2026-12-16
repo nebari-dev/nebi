@@ -210,7 +210,13 @@ test('an owner shares with a user and a group, changes and removes access, and i
   const gaveUp = await pat.delete(
     `projects/${serverProjectId}/access/user/${patId}`,
   );
-  expect(gaveUp.status()).toBe(204);
+  // The answer says what the write did (and the access after it, when
+  // pat can still view the project).
+  expect(gaveUp.status()).toBe(200);
+  expect(await gaveUp.json()).toMatchObject({
+    changed: true,
+    previous_role: 'owner',
+  });
   await rowOf(dialog, OWNER)
     .getByRole('button', { name: `Access for ${OWNER}: Owner` })
     .click();

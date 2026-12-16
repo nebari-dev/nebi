@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/google/uuid"
+
 	"github.com/nebari-dev/nebi/internal/server/api/apigen"
 	"github.com/nebari-dev/nebi/internal/server/core"
 )
@@ -28,19 +30,56 @@ func (h *handlers) ListAccess(ctx context.Context, req apigen.ListAccessRequestO
 	if err != nil {
 		return nil, err
 	}
+	out, err := toAccessList(id, list)
+	if err != nil {
+		return nil, err
+	}
+	return apigen.ListAccess200JSONResponse(out), nil
+}
+
+// toAccessList is the body of GET /projects/{id}/access.
+func toAccessList(id uuid.UUID, list *core.AccessList) (apigen.AccessList, error) {
 	role, err := specRole(list.Role)
 	if err != nil {
-		return nil, fmt.Errorf("project %s: the caller's %w", id, err)
+		return apigen.AccessList{}, fmt.Errorf("project %s: the caller's %w", id, err)
 	}
 	shares := make([]apigen.Share, 0, len(list.Shares))
 	for _, s := range list.Shares {
 		sh, err := toShare(s)
 		if err != nil {
-			return nil, fmt.Errorf("project %s: %w", id, err)
+			return apigen.AccessList{}, fmt.Errorf("project %s: %w", id, err)
 		}
 		shares = append(shares, sh)
 	}
-	return apigen.ListAccess200JSONResponse{Role: role, Shares: shares}, nil
+	return apigen.AccessList{Role: role, Shares: shares}, nil
+}
+
+// toAccessWrite is the body of a PUT or a DELETE of a share: share is
+// false for a DELETE, whose answer names none.
+func toAccessWrite(id uuid.UUID, w *core.AccessWrite, share bool) (apigen.AccessWriteResult, error) {
+	out := apigen.AccessWriteResult{Changed: w.Changed}
+	if share {
+		sh, err := toShare(w.Share)
+		if err != nil {
+			return out, fmt.Errorf("project %s: %w", id, err)
+		}
+		out.Share = &sh
+	}
+	if w.PreviousRole != "" {
+		previous, err := specRole(w.PreviousRole)
+		if err != nil {
+			return out, fmt.Errorf("project %s: the previous %w", id, err)
+		}
+		out.PreviousRole = &previous
+	}
+	if w.Access != nil {
+		access, err := toAccessList(id, w.Access)
+		if err != nil {
+			return out, err
+		}
+		out.Access = &access
+	}
+	return out, nil
 }
 
 // SetAccess gives the subject a role, or changes it.
@@ -61,29 +100,15 @@ func (h *handlers) SetAccess(ctx context.Context, req apigen.SetAccessRequestObj
 	if err != nil {
 		return nil, err
 	}
-	sh, err := toShare(w.Share)
+	out, err := toAccessWrite(id, w, true)
 	if err != nil {
-		return nil, fmt.Errorf("project %s: %w", id, err)
+		return nil, err
 	}
-	out := apigen.SetAccess200JSONResponse{
-		Subject: sh.Subject,
-		Role:    sh.Role,
-		GivenBy: sh.GivenBy,
-		GivenAt: sh.GivenAt,
-		Changed: w.Changed,
-	}
-	if w.PreviousRole != "" {
-		previous, err := specRole(w.PreviousRole)
-		if err != nil {
-			return nil, fmt.Errorf("project %s: the previous %w", id, err)
-		}
-		out.PreviousRole = &previous
-	}
-	return out, nil
+	return apigen.SetAccess200JSONResponse(out), nil
 }
 
-// RemoveAccess removes the subject's share. It answers 204 also when the
-// subject had none.
+// RemoveAccess removes the subject's share, and answers the project's
+// access after it. A subject with no share is no error.
 func (h *handlers) RemoveAccess(ctx context.Context, req apigen.RemoveAccessRequestObject) (apigen.RemoveAccessResponseObject, error) {
 	caller, err := callerFrom(ctx)
 	if err != nil {
@@ -97,10 +122,15 @@ func (h *handlers) RemoveAccess(ctx context.Context, req apigen.RemoveAccessRequ
 	if err != nil {
 		return nil, err
 	}
-	if _, err := h.core.RemoveAccess(ctx, caller, id, string(req.Kind), subjectID); err != nil {
+	w, err := h.core.RemoveAccess(ctx, caller, id, string(req.Kind), subjectID)
+	if err != nil {
 		return nil, err
 	}
-	return apigen.RemoveAccess204Response{}, nil
+	out, err := toAccessWrite(id, w, false)
+	if err != nil {
+		return nil, err
+	}
+	return apigen.RemoveAccess200JSONResponse(out), nil
 }
 
 // SearchUsers returns a page of the users whose username holds the search.

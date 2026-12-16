@@ -18,7 +18,7 @@ func (o *ownerAPI) SetServerAccess(ctx context.Context, serverProjectID, kind, s
 	return o.c.SetServerAccess(ctx, serverProjectID, kind, subjectID, role)
 }
 
-func (o *ownerAPI) RemoveServerAccess(ctx context.Context, serverProjectID, kind, subjectID string) error {
+func (o *ownerAPI) RemoveServerAccess(ctx context.Context, serverProjectID, kind, subjectID string) (api.ServerAccessWrite, error) {
 	return o.c.RemoveServerAccess(ctx, serverProjectID, kind, subjectID)
 }
 

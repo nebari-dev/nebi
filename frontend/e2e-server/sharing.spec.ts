@@ -345,9 +345,9 @@ test('a Can view user sees who has access read-only, and leaves the project', as
     await seed.setAccessAs(carol, [], viewedId, 'user', bobId, 'view'),
   ).toEqual({ status: 403, code: 'forbidden' });
 
-  // Their own row offers Remove access, and nothing else. After it, the list
-  // is read again to learn whether a group still gives access: it is refused.
-  expectedRefusals = [`403 /api/v1/projects/${viewedId}/access`];
+  // Their own row offers Remove access, and nothing else. The removal's
+  // answer holds no access list, as carol can no longer view the project,
+  // so the list is not read again and nothing is refused.
   await row(dialog, carol)
     .getByRole('button', { name: `Access for ${carol}: Can view` })
     .click();

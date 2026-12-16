@@ -20,7 +20,12 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { type AccessTarget, accessApi, type ServerAccess } from '@/api/access';
+import {
+  type AccessTarget,
+  type AccessWrite,
+  accessApi,
+  type ServerAccess,
+} from '@/api/access';
 import { isApiError } from '@/api/errors';
 import { serverProjectsApi } from '@/api/serverProjects';
 import { syncApi } from '@/api/sync';
@@ -134,16 +139,6 @@ function mayBeStale(error: unknown): boolean {
   );
 }
 
-/** Whether a read of the list says the caller can no longer see the project. */
-function isLockedOut(error: unknown): boolean {
-  return (
-    isApiError(error) &&
-    (error.code === 'forbidden' ||
-      (error.code === 'not_found' &&
-        typeof error.details.subject_id !== 'string'))
-  );
-}
-
 /**
  * Reads the server's state again after a write that touched an owner or
  * the caller's own access: the owners and the role in this machine's copy
@@ -187,13 +182,14 @@ interface AccessWritesOptions {
 }
 
 /**
- * Give, change and remove access. Each write is followed by a read of the
- * list, so the dialog shows what the server has, and by the prototype's
- * toast with Undo (assumption 39) while the caller can still change
- * access. A refused write rejects with the error map's words, which the
- * dialog shows under the field or on the row, and no toast says it went
- * through. Removing your own access closes the dialog, and its toast has
- * no Undo.
+ * Give, change and remove access. Each write answers the list after it,
+ * which the dialog shows (no second read), and is followed by the
+ * prototype's toast with Undo (assumption 39) while the caller can still
+ * change access. A refused write rejects with the error map's words, which
+ * the dialog shows under the field or on the row, and no toast says it
+ * went through. Removing your own access, when nothing else lets you view
+ * the project, answers no list: the dialog closes, and its toast has no
+ * Undo.
  */
 export function useAccessWrites({
   target: given,
@@ -212,67 +208,67 @@ export function useAccessWrites({
     [local, server],
   );
 
-  /** Reads the list again, into the dialog. */
-  const reread = useCallback(async (): Promise<After> => {
+  /**
+   * Reads the list again, into the dialog: only after a refused write,
+   * whose answer holds no list, when the refusal may come from a change
+   * made in between.
+   */
+  const reread = useCallback(async () => {
     try {
-      const access = await queryClient.fetchQuery({
+      await queryClient.fetchQuery({
         queryKey: accessKeys.target(target),
         queryFn: ({ signal }) => accessApi.list(target, signal),
         staleTime: 0,
       });
-      return { kind: 'read', access };
-    } catch (error) {
-      return isLockedOut(error) ? { kind: 'locked_out' } : { kind: 'unknown' };
+    } catch {
+      // The dialog shows the refusal of the write; the list stays.
     }
   }, [queryClient, target]);
 
   /**
    * One write. Resolves with the role the subject had before it (null: no
-   * share), as the server answered it for a PUT and as the dialog showed
-   * it for a DELETE, and whether anything changed. A refusal rejects with
-   * the error map's words, after the list is read again when the refusal
-   * may come from a change made in between.
+   * share) and whether anything changed, as the server answered, and the
+   * list after it, which goes into the dialog. A refusal rejects with the
+   * error map's words, after the list is read again when the refusal may
+   * come from a change made in between.
    */
   const write = useCallback(
     async (
       subject: ShareSubject,
       role: Role | null,
-      shown: Role | null,
-    ): Promise<{ previous: Role | null; changed: boolean }> => {
+    ): Promise<{ previous: Role | null; changed: boolean; after: After }> => {
+      let answer: AccessWrite;
       try {
-        if (role) {
-          const answer = await accessApi.set(target, subject.kind, subject.id, {
-            role,
-          });
-          return {
-            previous: roleOf(answer.previous_role),
-            changed: answer.changed !== false,
-          };
-        }
-        await accessApi.remove(target, subject.kind, subject.id);
-        return { previous: shown, changed: true };
+        answer = role
+          ? await accessApi.set(target, subject.kind, subject.id, { role })
+          : await accessApi.remove(target, subject.kind, subject.id);
       } catch (error) {
         if (mayBeStale(error)) await reread();
         throw new Error(errorText(error));
       }
+      const access = answer.access;
+      if (access) queryClient.setQueryData(accessKeys.target(target), access);
+      return {
+        previous: roleOf(answer.previous_role),
+        changed: answer.changed !== false,
+        after: access ? { kind: 'read', access } : { kind: 'locked_out' },
+      };
     },
-    [target, reread],
+    [target, reread, queryClient],
   );
 
   /**
-   * After a write that went through: the list again, and the owners, the
-   * caller's role and the link when the write touched an owner or the
-   * caller's own access, or the caller lost the project.
+   * After a write that went through: the owners, the caller's role and
+   * the link when the write touched an owner or the caller's own access,
+   * or the caller lost the project.
    */
   const settle = useCallback(
-    async (wide: boolean): Promise<After> => {
-      const after = await reread();
+    (wide: boolean, after: After) => {
       if (wide || after.kind === 'locked_out') {
         void refreshAround(queryClient, target);
       }
-      return after;
     },
-    [reread, queryClient, target],
+    [queryClient, target],
   );
 
   const isMine = useCallback(
@@ -285,8 +281,8 @@ export function useAccessWrites({
   const undo = useCallback(
     async (subject: ShareSubject, back: Role | null, now: Role | null) => {
       try {
-        await write(subject, back, now);
-        await settle(isMine(subject) || back === 'owner' || now === 'owner');
+        const { after } = await write(subject, back);
+        settle(isMine(subject) || back === 'owner' || now === 'owner', after);
       } catch (error) {
         toast.add({
           type: 'error',
@@ -302,23 +298,22 @@ export function useAccessWrites({
     async (change: ShareChange) => {
       const { subject } = change;
       const role = change.kind === 'removed' ? null : change.role;
-      const shown = change.kind === 'given' ? null : change.previous;
-      const { previous, changed } = await write(subject, role, shown);
+      const { previous, changed, after } = await write(subject, role);
       if (!changed) {
-        // The subject already had the role: nothing was written, so no
-        // toast says something changed, and there is nothing to undo.
-        await reread();
+        // The subject already had the role, or had no share to remove:
+        // nothing was written, so no toast says something changed, and
+        // there is nothing to undo.
         toast.add({
           type: 'info',
           title: 'Nothing changed',
-          description: `${subjectLabel(subject)} already had this role.`,
+          description: role
+            ? `${subjectLabel(subject)} already had this role.`
+            : `${subjectLabel(subject)} had no access to remove.`,
         });
         return;
       }
       const mine = isMine(subject);
-      const after = await settle(
-        mine || role === 'owner' || previous === 'owner',
-      );
+      settle(mine || role === 'owner' || previous === 'owner', after);
       if (mine && role === null && after.kind === 'locked_out') {
         // The caller removed their own share and can no longer see the
         // project: the dialog closes, with nothing to undo from here.
@@ -343,7 +338,7 @@ export function useAccessWrites({
           : undefined,
       });
     },
-    [write, reread, settle, undo, isMine, projectName, queryClient, target],
+    [write, settle, undo, isMine, projectName, queryClient, target],
   );
 
   return {

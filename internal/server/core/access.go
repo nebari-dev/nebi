@@ -47,16 +47,41 @@ type Share struct {
 	GivenAt time.Time
 }
 
-// AccessWrite is the answer to SetAccess.
+// AccessWrite is the answer to SetAccess and RemoveAccess.
 type AccessWrite struct {
-	// Share is the share as it is after the write.
+	// Share is the share as it is after a SetAccess. RemoveAccess leaves
+	// it zero.
 	Share Share
-	// Changed is false when the subject already had the role: nothing was
-	// written.
+	// Changed is false when the write changed nothing: SetAccess of the
+	// role the subject already had, or RemoveAccess of a subject with no
+	// share.
 	Changed bool
 	// PreviousRole is the role the subject had before the write: "" when
-	// it had no share, and the role itself when nothing changed.
+	// it had no share, and the role itself when a SetAccess changed
+	// nothing.
 	PreviousRole Role
+	// Access is the project's access as ListAccess returns it to the
+	// caller, read in the write's transaction, so it holds the write. Nil
+	// when the caller can no longer view the project: the share they
+	// removed was what let them.
+	Access *AccessList
+}
+
+// accessAfter is the project's access for the caller inside a write's
+// transaction, or nil when the caller can no longer view the project.
+func accessAfter(db *gorm.DB, caller Caller, projectID uuid.UUID) (*AccessList, error) {
+	_, role, err := authorize(db, caller, projectID, RoleView)
+	if errors.Is(err, ErrForbidden) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	shares, err := scanShares(shareQuery(db, projectID))
+	if err != nil {
+		return nil, err
+	}
+	return &AccessList{Role: role, Shares: shares}, nil
 }
 
 // subjectName is the name of a share's subject: the user's username or
@@ -184,7 +209,8 @@ func (s *Service) ListAccess(ctx context.Context, caller Caller, projectID uuid.
 //
 // Every write to a project's shares locks the project's row first (see
 // lockForShares), so two of them run one after the other, and the
-// last-owner check counts what the other committed.
+// last-owner check counts what the other committed. The answer holds the
+// project's access after the write (see AccessWrite.Access).
 func (s *Service) SetAccess(ctx context.Context, caller Caller, projectID uuid.UUID, kind string, subjectID uuid.UUID, role Role) (*AccessWrite, error) {
 	var out *AccessWrite
 	err := s.transactRetrying(ctx, func(t tx) error {
@@ -215,7 +241,11 @@ func (s *Service) SetAccess(ctx context.Context, caller Caller, projectID uuid.U
 		}
 		if previous == role {
 			sh, err := readAccessShare(t.DB, p.ID, kind, subjectID)
-			out = &AccessWrite{Share: sh, PreviousRole: previous}
+			if err != nil {
+				return err
+			}
+			access, err := accessAfter(t.DB, caller, p.ID)
+			out = &AccessWrite{Share: sh, PreviousRole: previous, Access: access}
 			return err
 		}
 		if previous == RoleOwner {
@@ -247,10 +277,15 @@ func (s *Service) SetAccess(ctx context.Context, caller Caller, projectID uuid.U
 		if err := writeAudit(t, caller.User.ID, action, projectTarget(*p), shareDetails(subject, previous, role)); err != nil {
 			return err
 		}
+		access, err := accessAfter(t.DB, caller, p.ID)
+		if err != nil {
+			return err
+		}
 		out = &AccessWrite{
 			Share:        Share{Subject: subject, Role: role, GivenBy: caller.User.Ref(), GivenAt: now},
 			Changed:      true,
 			PreviousRole: previous,
+			Access:       access,
 		}
 		return nil
 	})
@@ -260,9 +295,11 @@ func (s *Service) SetAccess(ctx context.Context, caller Caller, projectID uuid.U
 	return out, nil
 }
 
-// RemoveAccess removes the share of a user or a group from the project,
-// and returns the role it had: "" when the subject had no share, and then
-// nothing is written. It needs Owner, or an admin, unless the share is the
+// RemoveAccess removes the share of a user or a group from the project.
+// Its answer's PreviousRole is the role the share had: "" when the
+// subject had no share, and then nothing is written. Its Access is the
+// project's access after the write, nil when the caller removed the share
+// that let them view the project. It needs Owner, or an admin, unless the share is the
 // caller's own (a user share with the caller's ID), which needs only Can
 // view: a user can always remove their own access (assumption 16 of
 // https://github.com/nebari-dev/nebi/issues/742). ErrNotFound when no
@@ -274,10 +311,10 @@ func (s *Service) SetAccess(ctx context.Context, caller Caller, projectID uuid.U
 // one transaction with the last-owner check, after the lock of
 // lockForShares. Nothing else goes with the share: the versions the
 // subject pushed stay (assumption 19).
-func (s *Service) RemoveAccess(ctx context.Context, caller Caller, projectID uuid.UUID, kind string, subjectID uuid.UUID) (Role, error) {
-	var removed Role
+func (s *Service) RemoveAccess(ctx context.Context, caller Caller, projectID uuid.UUID, kind string, subjectID uuid.UUID) (*AccessWrite, error) {
+	var out *AccessWrite
 	err := s.transactRetrying(ctx, func(t tx) error {
-		removed = ""
+		out = nil
 		if err := lockForShares(t, projectID); err != nil {
 			return err
 		}
@@ -293,7 +330,12 @@ func (s *Service) RemoveAccess(ctx context.Context, caller Caller, projectID uui
 			return invalidParameter("kind", kind, "a share is given to a user or a group")
 		}
 		cur, err := readShare(t.DB, p.ID, kind, subjectID)
-		if err != nil || cur == nil {
+		if err != nil {
+			return err
+		}
+		if cur == nil {
+			access, err := accessAfter(t.DB, caller, p.ID)
+			out = &AccessWrite{Access: access}
 			return err
 		}
 		if cur.Role == RoleOwner {
@@ -318,13 +360,20 @@ func (s *Service) RemoveAccess(ctx context.Context, caller Caller, projectID uui
 		if res.RowsAffected != 1 {
 			return errRetry
 		}
-		removed = cur.Role
-		return writeAudit(t, caller.User.ID, ActionShareRemove, projectTarget(*p), shareDetails(subject, cur.Role, ""))
+		if err := writeAudit(t, caller.User.ID, ActionShareRemove, projectTarget(*p), shareDetails(subject, cur.Role, "")); err != nil {
+			return err
+		}
+		access, err := accessAfter(t.DB, caller, p.ID)
+		if err != nil {
+			return err
+		}
+		out = &AccessWrite{Changed: true, PreviousRole: cur.Role, Access: access}
+		return nil
 	})
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	return removed, nil
+	return out, nil
 }
 
 // shareDetails are the details of a share.* entry: the subject, and the

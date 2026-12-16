@@ -81,9 +81,10 @@ function fakeServer(options: FakeOptions = {}) {
     locked: false,
   };
   const calls: string[] = [];
-  const list = () => {
-    if (state.locked) return refusal(409, 'forbidden');
-    return HttpResponse.json({
+  /** The access list as the caller may read it: null when they cannot. */
+  const access = () => {
+    if (state.locked) return null;
+    return {
       server_project_id: 'sp-1',
       role: state.canManage ? 'owner' : 'view',
       can_manage: state.canManage,
@@ -101,7 +102,11 @@ function fakeServer(options: FakeOptions = {}) {
           given_by: { id: 'u-sam', username: 'sam.garcia' },
           given_at: '2026-12-11T10:00:00Z',
         })),
-    });
+    };
+  };
+  const list = () => {
+    const body = access();
+    return body ? HttpResponse.json(body) : refusal(409, 'forbidden');
   };
   const handlers = [
     http.get(api('/server'), () =>
@@ -147,13 +152,17 @@ function fakeServer(options: FakeOptions = {}) {
           ...state.shares.filter((s) => !(s.kind === kind && s.id === id)),
           { kind, id, name, role },
         ];
+        // The answer holds the list after the write.
         return HttpResponse.json({
-          subject: { kind, id, name },
-          role,
-          given_by: { id: 'u-sam', username: 'sam.garcia' },
-          given_at: '2026-12-15T10:00:00Z',
+          share: {
+            subject: { kind, id, name },
+            role,
+            given_by: { id: 'u-sam', username: 'sam.garcia' },
+            given_at: '2026-12-15T10:00:00Z',
+          },
           changed: before?.role !== role,
           previous_role: before?.role ?? null,
+          access: access(),
         });
       },
     ),
@@ -164,11 +173,19 @@ function fakeServer(options: FakeOptions = {}) {
         state.refuse = undefined;
         return answer;
       }
-      state.shares = state.shares.filter(
-        (s) => !(s.kind === params.kind && s.id === params.id),
+      const before = state.shares.find(
+        (s) => s.kind === params.kind && s.id === params.id,
       );
+      state.shares = state.shares.filter((s) => s !== before);
       if (options.lockOutWhenMine && params.id === 'u-sam') state.locked = true;
-      return new HttpResponse(null, { status: 204 });
+      // The answer holds the list after the write, or null when the
+      // caller can no longer view the project.
+      return HttpResponse.json({
+        share: null,
+        changed: !!before,
+        previous_role: before?.role ?? null,
+        access: access(),
+      });
     }),
     http.get(api('/server/users'), ({ request }) => {
       const url = new URL(request.url);
@@ -277,6 +294,7 @@ describe('Manage access from the project page', () => {
       'GET users jo 10',
     ]);
     await user.click(option);
+    const reads = fake.calls.filter((c) => c === 'GET access').length;
     await user.click(within(dialog).getByRole('button', { name: 'Share' }));
     const toast = await within(notifications()).findByText('Shared Project_1');
     expect(fake.calls).toContain('PUT user/u-jordan view');
@@ -293,6 +311,8 @@ describe('Manage access from the project page', () => {
     await waitFor(() =>
       expect(within(dialog).queryByText('jordan.lee')).not.toBeInTheDocument(),
     );
+    // Each write answers the list after it: the dialog reads it no more.
+    expect(fake.calls.filter((c) => c === 'GET access').length).toBe(reads);
   });
 
   it('gives Owner to a group, and Undo puts the old role back', async () => {
@@ -528,6 +548,11 @@ describe('Manage access from the project page', () => {
     ).not.toBeInTheDocument();
     expect(fake.calls).toContain('DELETE user/u-sam');
     await waitFor(() => expect(fake.calls).toContain('POST sync/refresh'));
+    // The answer said so (no list): the dialog asked for none, and got no
+    // refusal.
+    expect(
+      fake.calls.slice(fake.calls.indexOf('DELETE user/u-sam')),
+    ).not.toContain('GET access');
   });
 
   it('says why the list could not be read, and reads it again', async () => {

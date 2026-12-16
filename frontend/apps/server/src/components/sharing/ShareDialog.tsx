@@ -34,7 +34,6 @@ export function ShareDialog({ project, open, onOpenChange }: ShareDialogProps) {
   const search = useSubjectSearch(typed);
   const writes = useAccessWrites({
     project,
-    viewerId: me.data?.id,
     close: () => onOpenChange(false),
   });
 

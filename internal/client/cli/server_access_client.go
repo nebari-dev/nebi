@@ -39,9 +39,10 @@ func (c *Client) SetServerAccess(ctx context.Context, serverProjectID, kind, sub
 
 // RemoveServerAccess calls DELETE
 // /server/projects/{id}/access/{kind}/{subject_id}.
-func (c *Client) RemoveServerAccess(ctx context.Context, serverProjectID, kind, subjectID string) error {
-	_, err := c.doJSON(ctx, http.MethodDelete, serverAccessPath(serverProjectID, kind, subjectID), nil, nil)
-	return err
+func (c *Client) RemoveServerAccess(ctx context.Context, serverProjectID, kind, subjectID string) (api.ServerAccessWrite, error) {
+	var out api.ServerAccessWrite
+	_, err := c.doJSON(ctx, http.MethodDelete, serverAccessPath(serverProjectID, kind, subjectID), nil, &out)
+	return out, err
 }
 
 // searchQuery is the query of a user or a group search.

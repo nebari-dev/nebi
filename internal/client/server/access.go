@@ -76,7 +76,7 @@ func (s *server) serverProjectAccessList(w http.ResponseWriter, r *http.Request)
 // accessSet godoc
 //
 //	@Summary		Give a user or a group a role on a project on the server
-//	@Description	Asks the connected server to give the user or the group subject_id a role on the server project the local project is linked to, or to change the role it has: owner (Owner), edit (Can edit) or view (Can view). It needs Owner on the project, or a server admin. Giving the role the subject has changes nothing, and changed is false. Lowering the project's last owner, a user or a group, is refused with last_owner. Find the subject's ID with GET /server/users or GET /server/groups. Nothing is stored here.
+//	@Description	Asks the connected server to give the user or the group subject_id a role on the server project the local project is linked to, or to change the role it has: owner (Owner), edit (Can edit) or view (Can view). It needs Owner on the project, or a server admin. Giving the role the subject has changes nothing, and changed is false. The answer holds the share, what changed, and access: who has access to the project after the write, the body of GET /projects/{id}/access, so no second request is needed. Lowering the project's last owner, a user or a group, is refused with last_owner. Find the subject's ID with GET /server/users or GET /server/groups. Nothing is stored here.
 //	@Tags			projects
 //	@Accept			json
 //	@Produce		json
@@ -130,14 +130,14 @@ func (s *server) serverProjectAccessSet(w http.ResponseWriter, r *http.Request) 
 // accessRemove godoc
 //
 //	@Summary		Remove a user's or a group's access to a project on the server
-//	@Description	Asks the connected server to remove the share of the user or the group subject_id from the server project the local project is linked to. It needs Owner on the project, or a server admin, except for the signed-in user's own share, which anyone can remove. A subject with no share is no error. Removing the project's last owner is refused with last_owner. The API does not ask for confirmation. Nothing is stored here: the local project keeps its link, and the next sync says when the user can no longer view the project.
+//	@Description	Asks the connected server to remove the share of the user or the group subject_id from the server project the local project is linked to. It needs Owner on the project, or a server admin, except for the signed-in user's own share, which anyone can remove. A subject with no share is no error: changed is false. The answer holds previous_role, the role removed, and access: who has access to the project after the write, or null when the signed-in user removed the share that let them view the project (a 200, not a 403: the removal succeeded, and the list is theirs no more). Removing the project's last owner is refused with last_owner. The API does not ask for confirmation. Nothing is stored here: the local project keeps its link, and the next sync says when the user can no longer view the project.
 //	@Tags			projects
 //	@Produce		json
 //	@Security		SessionToken
 //	@Param			id			path	string	true	"Local project ID"				format(uuid)
 //	@Param			kind		path	string	true	"Whose share"					Enums(user, group)
 //	@Param			subject_id	path	string	true	"The user's or the group's ID"	format(uuid)
-//	@Success		204
+//	@Success		200	{object}	api.ServerAccessWrite
 //	@Failure		401	{object}	api.ErrorResponse	"unauthorized: the session token, never the server's credentials"
 //	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found: no local project has that ID (no details), or the server has no such project (details server_project_id)"
@@ -160,7 +160,7 @@ func (s *server) accessRemove(w http.ResponseWriter, r *http.Request) error {
 //	@Param			id			path	string	true	"The project's ID on the server"	format(uuid)
 //	@Param			kind		path	string	true	"Whose share"						Enums(user, group)
 //	@Param			subject_id	path	string	true	"The user's or the group's ID"		format(uuid)
-//	@Success		204
+//	@Success		200	{object}	api.ServerAccessWrite
 //	@Failure		401	{object}	api.ErrorResponse	"unauthorized: the session token, never the server's credentials"
 //	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found: the server has no such project, or id is not a UUID (details server_project_id)"
@@ -268,7 +268,7 @@ func (s *server) setAccess(w http.ResponseWriter, r *http.Request, targetOf acce
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, apiconv.ServerAccessWrite(out))
+	writeJSON(w, http.StatusOK, apiconv.ServerAccessWrite(out, true))
 	return nil
 }
 
@@ -277,10 +277,11 @@ func (s *server) removeAccess(w http.ResponseWriter, r *http.Request, targetOf a
 	if err != nil {
 		return err
 	}
-	if err := s.opts.Server.RemoveAccess(r.Context(), t, sdkserver.SubjectKind(r.PathValue("kind")), r.PathValue("subject_id")); err != nil {
+	out, err := s.opts.Server.RemoveAccess(r.Context(), t, sdkserver.SubjectKind(r.PathValue("kind")), r.PathValue("subject_id"))
+	if err != nil {
 		return err
 	}
-	w.WriteHeader(http.StatusNoContent)
+	writeJSON(w, http.StatusOK, apiconv.ServerAccessWrite(out, false))
 	return nil
 }
 

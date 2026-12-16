@@ -209,6 +209,25 @@ export class FakeServer {
     return null;
   }
 
+  /**
+   * The access list after a write, as the caller reads it: undefined when
+   * they can no longer view the project.
+   */
+  private accessAfter(
+    id: string,
+    who: { user: { username: string; admin: boolean }; groups: string[] },
+  ) {
+    const project = this.projects.find((p) => p.id === id);
+    if (!project) return undefined;
+    const role = this.roleOf(
+      project,
+      who.user.username,
+      who.groups,
+      who.user.admin,
+    );
+    return role ? this.accessList(project, role) : undefined;
+  }
+
   /** The shares as GET /projects/{id}/access lists them. */
   private accessList(project: FakeProject, role: Role) {
     const shares = [...project.shares]
@@ -494,13 +513,17 @@ export class FakeServer {
           }
           this.accessWrites.push(`PUT ${kind}:${name} ${body.role}`);
           this.setShare(project.name, { kind, name, role: body.role });
+          // The answer holds the access list after the write.
           return HttpResponse.json({
-            subject: { kind, id: String(params.subject), name },
-            role: body.role,
-            given_by: { id: who.user.id, username: who.user.username },
-            given_at: new Date().toISOString(),
+            share: {
+              subject: { kind, id: String(params.subject), name },
+              role: body.role,
+              given_by: { id: who.user.id, username: who.user.username },
+              given_at: new Date().toISOString(),
+            },
             changed: before?.role !== body.role,
             ...(before ? { previous_role: before.role } : {}),
+            access: this.accessAfter(project.id, who),
           });
         },
       ),
@@ -531,14 +554,25 @@ export class FakeServer {
           const before = project.shares.find(
             (s) => s.kind === kind && s.name === name,
           );
-          if (!name || !before) return new HttpResponse(null, { status: 204 });
+          if (!name || !before) {
+            return HttpResponse.json({
+              changed: false,
+              access: this.accessAfter(project.id, who),
+            });
+          }
           const owners = project.shares.filter((s) => s.role === 'owner');
           if (before.role === 'owner' && owners.length === 1) {
             return refusal(409, 'last_owner', 'the last owner');
           }
           this.accessWrites.push(`DELETE ${kind}:${name}`);
           this.removeShare(project.name, kind, name);
-          return new HttpResponse(null, { status: 204 });
+          // The answer holds the access list after the write, left out
+          // when the caller can no longer view the project.
+          return HttpResponse.json({
+            changed: true,
+            previous_role: before.role,
+            access: this.accessAfter(project.id, who),
+          });
         },
       ),
       http.get(`${api}/users`, ({ request }) => {

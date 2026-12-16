@@ -84,13 +84,20 @@ func (a *Access) CanManage() bool { return a.Role == RoleOwner }
 
 // AccessWrite is the answer to SetAccess.
 type AccessWrite struct {
-	// Share is the share as it is after the write.
+	// Share is the share as it is after a SetAccess; RemoveAccess leaves it
+	// zero.
 	Share Share
-	// Changed is false when the subject already had the role: nothing was
-	// written, and Share says who gave it and when.
+	// Changed is false when the write changed nothing: a SetAccess of the
+	// role the subject already had (Share then says who gave it and when)
+	// or a RemoveAccess of a subject with no share.
 	Changed bool
 	// PreviousRole is the role the subject had: "" for no share.
 	PreviousRole Role
+	// Access is who has access to the project after the write, as
+	// ListAccess would answer: the server sends it with the write. Nil
+	// when the signed-in user can no longer view the project: the share
+	// they removed was what let them.
+	Access *Access
 }
 
 // AccessTarget names the server project an access call is about: by its
@@ -303,13 +310,19 @@ func (s *Service) ListAccess(ctx context.Context, t AccessTarget) (*Access, erro
 	if err != nil {
 		return nil, accessError(c, err, id)
 	}
+	return accessOf(c.host, id, *list)
+}
+
+// accessOf checks a project's access list, of a GET or of a write's
+// answer, and returns it.
+func accessOf(host, id string, list serverapi.AccessList) (*Access, error) {
 	role := Role(list.Role)
 	if !role.Valid() || list.Shares == nil {
-		return nil, fmt.Errorf("%w: %s answered the access to project %s with no shares or the role %.16q", ErrUnsupportedServer, c.host, id, string(list.Role))
+		return nil, fmt.Errorf("%w: %s answered the access to project %s with no shares or the role %.16q", ErrUnsupportedServer, host, id, string(list.Role))
 	}
 	out := &Access{ServerProjectID: id, Role: role, Shares: make([]Share, 0, len(list.Shares))}
 	for _, sh := range list.Shares {
-		share, err := shareOf(c.host, sh)
+		share, err := shareOf(host, sh)
 		if err != nil {
 			return nil, err
 		}
@@ -318,10 +331,31 @@ func (s *Service) ListAccess(ctx context.Context, t AccessTarget) (*Access, erro
 	return out, nil
 }
 
+// accessWriteOf checks what the server answered a write of access: the
+// role the subject had and, unless the signed-in user can no longer view
+// the project, its access list.
+func accessWriteOf(host, id string, w serverapi.AccessWriteResult) (*AccessWrite, error) {
+	out := &AccessWrite{Changed: w.Changed}
+	if w.PreviousRole != nil {
+		if out.PreviousRole = Role(*w.PreviousRole); !out.PreviousRole.Valid() {
+			return nil, fmt.Errorf("%w: %s answered the previous role %.16q", ErrUnsupportedServer, host, string(*w.PreviousRole))
+		}
+	}
+	if w.Access != nil {
+		access, err := accessOf(host, id, *w.Access)
+		if err != nil {
+			return nil, err
+		}
+		out.Access = access
+	}
+	return out, nil
+}
+
 // SetAccess gives a user or a group a role on the project t names, or
 // changes the role it has. It needs Owner on the project, or a server
 // admin. Giving the role the subject has changes nothing and says so
-// (AccessWrite.Changed).
+// (AccessWrite.Changed). The answer holds the project's access after the
+// write.
 //
 // Before it asks the server it refuses, with an *AccessError for
 // ErrInvalidParameter, a kind that is not user or group, a subject ID that
@@ -350,47 +384,58 @@ func (s *Service) SetAccess(ctx context.Context, t AccessTarget, kind SubjectKin
 	if err != nil {
 		return nil, accessError(c, err, id)
 	}
-	share, err := shareOf(c.host, serverapi.Share{Subject: w.Subject, Role: w.Role, GivenBy: w.GivenBy, GivenAt: w.GivenAt})
+	if w.Share == nil {
+		return nil, fmt.Errorf("%w: %s answered a write of the access of %s %s with no share", ErrUnsupportedServer, c.host, kind, subjectID)
+	}
+	share, err := shareOf(c.host, *w.Share)
 	if err != nil {
 		return nil, err
 	}
 	if share.Subject.Kind != kind || share.Subject.ID != subjectID || share.Role != role {
 		return nil, fmt.Errorf("%w: %s answered a write of the access of %s %s with another share", ErrUnsupportedServer, c.host, kind, subjectID)
 	}
-	out := &AccessWrite{Share: share, Changed: w.Changed}
-	if w.PreviousRole != nil {
-		if out.PreviousRole = Role(*w.PreviousRole); !out.PreviousRole.Valid() {
-			return nil, fmt.Errorf("%w: %s answered the previous role %.16q", ErrUnsupportedServer, c.host, string(*w.PreviousRole))
-		}
+	out, err := accessWriteOf(c.host, id, *w)
+	if err != nil {
+		return nil, err
 	}
+	// A role on a project lets its holder view it: after a give or a
+	// change, the signed-in user can view the project.
+	if out.Access == nil {
+		return nil, fmt.Errorf("%w: %s answered a write of the access of %s %s with no access list", ErrUnsupportedServer, c.host, kind, subjectID)
+	}
+	out.Share = share
 	return out, nil
 }
 
 // RemoveAccess removes the share of a user or a group from the project t
 // names. It needs Owner on the project, or a server admin, unless the
-// share is the signed-in user's own. A subject with no share is no error.
+// share is the signed-in user's own. A subject with no share is no error:
+// Changed is false. The answer holds the project's access after the
+// write, or none (Access nil) when the signed-in user removed the share
+// that let them view the project.
 //
 // It refuses a bad kind or subject ID as SetAccess does, and returns the
 // errors of ListAccess and an *AccessError for ErrLastOwner when the share
 // is the project's last owner.
-func (s *Service) RemoveAccess(ctx context.Context, t AccessTarget, kind SubjectKind, subjectID string) error {
+func (s *Service) RemoveAccess(ctx context.Context, t AccessTarget, kind SubjectKind, subjectID string) (*AccessWrite, error) {
 	subjectID, err := checkSubject(kind, subjectID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	c, err := s.connected(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	id, err := s.accessProject(ctx, c, t)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	resp, err := c.api.RemoveAccessWithResponse(ctx, id, serverapi.SubjectKind(kind), subjectID)
-	if err := c.check(resp, err); err != nil {
-		return accessError(c, err, id)
+	w, err := decoded(c, resp, err, func() *serverapi.AccessWriteResult { return resp.JSON200 })
+	if err != nil {
+		return nil, accessError(c, err, id)
 	}
-	return nil
+	return accessWriteOf(c.host, id, *w)
 }
 
 // SearchUsers asks the server for a page of the users whose username holds

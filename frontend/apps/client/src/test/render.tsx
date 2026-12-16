@@ -31,6 +31,7 @@ export function refusal(
 export const connection: Schemas['api.ServerConnection'] = {
   url: 'https://nebi.example.org',
   auth: 'dummy',
+  user_id: 'u-jordan',
   username: 'jordan.lee',
 };
 

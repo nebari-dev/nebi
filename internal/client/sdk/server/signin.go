@@ -190,6 +190,7 @@ func (s *Service) completeSignIn(ctx context.Context, p *pendingSignIn, u server
 		ID:          uuid.New(),
 		URL:         u.String(),
 		Auth:        AuthSignIn,
+		UserID:      user.ID,
 		Username:    user.Username,
 		Email:       user.Email,
 		IssuerURL:   cfg.IssuerURL,

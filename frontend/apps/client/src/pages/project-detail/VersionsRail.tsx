@@ -17,6 +17,7 @@ import { shortId, versionName } from '@nebi/ui/lib/version-name';
 import { Check, ChevronsLeft, ChevronsRight } from 'lucide-react';
 import { type ReactNode, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
+import { useMyServerUserId } from '@/hooks/useServer';
 import { rowDate } from '@/lib/dates';
 import { buildGraph, type GraphNode, type Line } from './graph';
 import {
@@ -234,7 +235,8 @@ function VersionRow({
     tags.length <= room ? tags : tags.slice(0, Math.max(1, room - 1));
   const more = tags.slice(visible.length);
   const marker = rowMarker(v);
-  const who = isYours(v) ? 'You' : v.author || v.pushed_by || '';
+  const me = useMyServerUserId();
+  const who = isYours(v, me) ? 'You' : v.author || v.pushed_by || '';
   return (
     <Link
       to={versionHref(projectId, v)}

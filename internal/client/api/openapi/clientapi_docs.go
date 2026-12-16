@@ -6280,9 +6280,13 @@ const docTemplateclientapi = `{
                     "example": "2026-12-11T10:00:00Z"
                 },
                 "pushed_by": {
-                    "description": "PushedBy is the username of the user who pushed it, and PushedAt the\nserver's clock then.",
+                    "description": "PushedBy is the username of the user who pushed it, PushedByID\ntheir ID on the server, and PushedAt the server's clock then.",
                     "type": "string",
                     "example": "bob"
+                },
+                "pushed_by_id": {
+                    "type": "string",
+                    "example": "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b"
                 },
                 "removed": {
                     "type": "array",
@@ -7875,8 +7879,12 @@ const docTemplateclientapi = `{
                     "type": "string",
                     "example": "https://nebi.example.com"
                 },
+                "user_id": {
+                    "description": "UserID is the signed-in user's ID on the server, from its\n/auth/me: compare it with the IDs of users (owners, shares,\npushed_by_id) to find \"you\", never the username. Username and Email\nare who the server says the client is too, as of verified_at.",
+                    "type": "string",
+                    "example": "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b"
+                },
                 "username": {
-                    "description": "Username and Email are who the server says the client is, as of\nverified_at.",
                     "type": "string",
                     "example": "alice"
                 },
@@ -8113,6 +8121,11 @@ const docTemplateclientapi = `{
                     "description": "LatestPushedBy is the username of who pushed that version.",
                     "type": "string",
                     "example": "alice"
+                },
+                "latest_pushed_by_id": {
+                    "description": "LatestPushedByID is their ID on the server: the connection's\nuser_id when it was you.",
+                    "type": "string",
+                    "example": "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b"
                 },
                 "latest_version_id": {
                     "description": "LatestVersionID is the last version of the project's line on the\nserver.",
@@ -8649,9 +8662,13 @@ const docTemplateclientapi = `{
                     "example": "2026-12-11T10:00:00Z"
                 },
                 "pushed_by": {
-                    "description": "PushedBy is the username of the user who pushed the version to the\nserver, and PushedAt the server's clock then. Absent for a version\nthat is not on the server.",
+                    "description": "PushedBy is the username of the user who pushed the version to the\nserver, PushedByID their ID on the server (the connection's user_id\nwhen it was you), and PushedAt the server's clock then. Absent for a\nversion that is not on the server.",
                     "type": "string",
                     "example": "alice"
+                },
+                "pushed_by_id": {
+                    "type": "string",
+                    "example": "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b"
                 },
                 "server_publications": {
                     "description": "ServerPublications are the publication records the server has for\nthe version, as last read.",

@@ -48,12 +48,14 @@ type ServerProject struct {
 	Owners []Subject `gorm:"type:text;serializer:json" json:"owners"`
 	Role   Role      `gorm:"not null" json:"role"`
 	// LatestVersionID is the last version in the project's line.
-	LatestVersionID   string    `gorm:"type:text;not null" json:"latest_version_id"`
-	LatestDescription string    `gorm:"type:text" json:"latest_description,omitempty"`
-	LatestPushedBy    string    `json:"latest_pushed_by"`
-	LatestPushedAt    time.Time `json:"latest_pushed_at"`
-	VersionCount      int       `gorm:"not null" json:"version_count"`
-	CreatedAt         time.Time `json:"created_at"`
+	LatestVersionID   string `gorm:"type:text;not null" json:"latest_version_id"`
+	LatestDescription string `gorm:"type:text" json:"latest_description,omitempty"`
+	LatestPushedBy    string `json:"latest_pushed_by"`
+	// LatestPushedByID is the ID on the server of who pushed it.
+	LatestPushedByID string    `gorm:"type:text" json:"latest_pushed_by_id"`
+	LatestPushedAt   time.Time `json:"latest_pushed_at"`
+	VersionCount     int       `gorm:"not null" json:"version_count"`
+	CreatedAt        time.Time `json:"created_at"`
 }
 
 // TableName keeps the client table apart from the server's tables.
@@ -473,6 +475,7 @@ func serverProjectOf(host string, p serverapi.Project) (ServerProject, error) {
 		LatestVersionID:   p.LatestVersion.ID,
 		LatestDescription: p.LatestVersion.Description,
 		LatestPushedBy:    p.LatestVersion.PushedBy.Username,
+		LatestPushedByID:  canonicalID(p.LatestVersion.PushedBy.ID),
 		LatestPushedAt:    p.LatestVersion.PushedAt.UTC(),
 		VersionCount:      p.VersionCount,
 		CreatedAt:         p.CreatedAt.UTC(),

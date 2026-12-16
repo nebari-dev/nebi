@@ -14,6 +14,7 @@ func ServerConnection(c *sdkserver.Connection) api.ServerConnection {
 		URL:              c.URL,
 		Auth:             string(c.Auth),
 		SignedInAs:       c.SignedInAs(),
+		UserID:           c.UserID,
 		Username:         c.Username,
 		Email:            c.Email,
 		AuthExpired:      c.AuthExpired,

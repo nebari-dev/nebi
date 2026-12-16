@@ -35,7 +35,7 @@ func MissingVersions(list []sdkserver.MissingVersion) []api.MissingVersion {
 		out[i] = api.MissingVersion{
 			ID: m.ID, BaseVersionID: m.BaseVersionID, ContentHash: m.ContentHash,
 			Author: m.Author, Description: m.Description, CreatedAt: m.CreatedAt,
-			PushedBy: m.PushedBy, PushedAt: m.PushedAt,
+			PushedBy: m.PushedBy, PushedByID: m.PushedByID, PushedAt: m.PushedAt,
 			Added: nonNilStrings(m.Added), Removed: nonNilStrings(m.Removed), Changed: nonNilStrings(m.Changed),
 		}
 	}
@@ -103,7 +103,7 @@ func VersionSync(projectID uuid.UUID, row *sdkserver.VersionSync) api.Version {
 	}
 	if sv := row.Server; sv != nil {
 		at := sv.PushedAt
-		out.PushedBy, out.PushedAt = sv.PushedBy, &at
+		out.PushedBy, out.PushedByID, out.PushedAt = sv.PushedBy, sv.PushedByID, &at
 	}
 	return out
 }

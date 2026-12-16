@@ -83,10 +83,12 @@ type Version struct {
 	// the version, as last read.
 	ServerPublications []ServerPublication `json:"server_publications"`
 	// PushedBy is the username of the user who pushed the version to the
-	// server, and PushedAt the server's clock then. Absent for a version
-	// that is not on the server.
-	PushedBy string     `json:"pushed_by,omitempty" example:"alice"`
-	PushedAt *time.Time `json:"pushed_at,omitempty" example:"2026-12-11T10:00:00Z"`
+	// server, PushedByID their ID on the server (the connection's user_id
+	// when it was you), and PushedAt the server's clock then. Absent for a
+	// version that is not on the server.
+	PushedBy   string     `json:"pushed_by,omitempty" example:"alice"`
+	PushedByID string     `json:"pushed_by_id,omitempty" example:"6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b"`
+	PushedAt   *time.Time `json:"pushed_at,omitempty" example:"2026-12-11T10:00:00Z"`
 }
 
 // VersionList is the body of GET /projects/{id}/versions.

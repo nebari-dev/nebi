@@ -166,8 +166,11 @@ type ServerConnection struct {
 	// SignedInAs is the email the server returned, or the username when it
 	// returned none.
 	SignedInAs string `json:"signed_in_as" example:"alice@example.com"`
-	// Username and Email are who the server says the client is, as of
-	// verified_at.
+	// UserID is the signed-in user's ID on the server, from its
+	// /auth/me: compare it with the IDs of users (owners, shares,
+	// pushed_by_id) to find "you", never the username. Username and Email
+	// are who the server says the client is too, as of verified_at.
+	UserID   string `json:"user_id" example:"6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b"`
 	Username string `json:"username" example:"alice"`
 	Email    string `json:"email" example:"alice@example.com"`
 	// AuthExpired is true when the server refused the stored credentials

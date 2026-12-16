@@ -16,6 +16,7 @@ func ServerProject(p sdkserver.ServerProjectSummary) api.ServerProject {
 		LatestVersionID:   p.LatestVersionID,
 		LatestDescription: p.LatestDescription,
 		LatestPushedBy:    p.LatestPushedBy,
+		LatestPushedByID:  p.LatestPushedByID,
 		LatestPushedAt:    p.LatestPushedAt,
 		VersionCount:      p.VersionCount,
 		CreatedAt:         p.CreatedAt,

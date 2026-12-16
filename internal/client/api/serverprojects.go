@@ -60,8 +60,11 @@ type ServerProject struct {
 	// it; empty when it has none.
 	LatestDescription string `json:"latest_description" example:"Add pandas"`
 	// LatestPushedBy is the username of who pushed that version.
-	LatestPushedBy string    `json:"latest_pushed_by" example:"alice"`
-	LatestPushedAt time.Time `json:"latest_pushed_at" example:"2026-12-11T10:00:00Z"`
+	LatestPushedBy string `json:"latest_pushed_by" example:"alice"`
+	// LatestPushedByID is their ID on the server: the connection's
+	// user_id when it was you.
+	LatestPushedByID string    `json:"latest_pushed_by_id" example:"6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b"`
+	LatestPushedAt   time.Time `json:"latest_pushed_at" example:"2026-12-11T10:00:00Z"`
 	// VersionCount is how many versions the project's line has.
 	VersionCount int       `json:"version_count" example:"4"`
 	CreatedAt    time.Time `json:"created_at" example:"2026-11-30T10:00:00Z"`

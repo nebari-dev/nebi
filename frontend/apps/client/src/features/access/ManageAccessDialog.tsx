@@ -9,14 +9,13 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import type { AccessTarget } from '@/api/access';
 import { accessKeys } from '@/hooks/useAccess';
-import { useServerStatus } from '@/hooks/useServer';
+import { useMyServerUserId } from '@/hooks/useServer';
 import { errorText } from '@/lib/errors';
 import {
   shareEntries,
   useAccessWrites,
   useProjectAccess,
   useSubjectSearch,
-  viewerIdOf,
 } from './hooks';
 
 export interface ManageAccessDialogProps {
@@ -43,11 +42,10 @@ export function ManageAccessDialog({
 }: ManageAccessDialogProps) {
   const queryClient = useQueryClient();
   const access = useProjectAccess(target, open);
-  const { data: status } = useServerStatus();
+  const viewerId = useMyServerUserId();
   const [typed, setTyped] = useState('');
   const search = useSubjectSearch(typed);
   const shares = shareEntries(access.data);
-  const viewerId = viewerIdOf(shares, status?.connection?.username);
   const changeOpen = (next: boolean) => {
     if (!next) {
       setTyped('');

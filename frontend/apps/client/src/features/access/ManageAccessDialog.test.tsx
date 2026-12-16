@@ -56,6 +56,7 @@ const GROUPS = [{ id: 'g-jobs', name: 'team-jobs' }];
 const connection: Schemas['api.ServerConnection'] = {
   url: 'https://nebi.openteams.ai',
   auth: 'dummy',
+  user_id: 'u-sam',
   username: 'sam.garcia',
   signed_in_as: 'sam.garcia',
 };

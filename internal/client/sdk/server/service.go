@@ -74,8 +74,11 @@ type Connection struct {
 	// optional path, with no trailing slash.
 	URL  string   `gorm:"not null" json:"url"`
 	Auth AuthKind `gorm:"not null" json:"auth"`
-	// Username and Email are who the server says the client is, as of
-	// VerifiedAt.
+	// UserID, Username and Email are who the server's /auth/me says the
+	// client is, as of VerifiedAt. UserID is the user's ID on the server,
+	// the only safe key for a user: compare it with the IDs of the users
+	// the server returns, never a username.
+	UserID   string `gorm:"type:text" json:"user_id"`
 	Username string `json:"username"`
 	Email    string `json:"email"`
 	// DummyUser and DummyGroups are the user and groups claims of the

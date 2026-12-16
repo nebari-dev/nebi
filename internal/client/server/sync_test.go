@@ -405,6 +405,15 @@ func TestSyncRoutesRealServer(t *testing.T) {
 			list[1].PushedBy != "bob" || list[1].PushedAt == nil || !list[1].NewestOnServer || list[1].Origin != "" || list[2].SyncState != api.SyncOnServer {
 			t.Fatalf("versions %+v", list)
 		}
+		// Who pushed it is known by their ID on the server, the user_id of
+		// bob's own connection.
+		bobConn, err := bob.opts.Server.GetConnection(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bobConn.UserID == "" || list[1].PushedByID != bobConn.UserID || ps.Missing[0].PushedByID != bobConn.UserID {
+			t.Fatalf("pushed_by_id %q and %q, want bob's %q", list[1].PushedByID, ps.Missing[0].PushedByID, bobConn.UserID)
+		}
 
 		// A version on the server only is named and read like any other,
 		// and the routes that need it here say to pull it.

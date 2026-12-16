@@ -19,7 +19,7 @@ function accessHandlers(calls: string[]) {
             role: 'owner',
           },
           {
-            subject: { kind: 'user', id: 'u-sam', name: 'sam.garcia' },
+            subject: { kind: 'user', id: 'u-sam.garcia', name: 'sam.garcia' },
             role: 'edit',
           },
           {
@@ -36,7 +36,7 @@ function accessHandlers(calls: string[]) {
         can_manage: true,
         shares: [
           {
-            subject: { kind: 'user', id: 'u-sam', name: 'sam.garcia' },
+            subject: { kind: 'user', id: 'u-sam.garcia', name: 'sam.garcia' },
             role: 'owner',
           },
         ],

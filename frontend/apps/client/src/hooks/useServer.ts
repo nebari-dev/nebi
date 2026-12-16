@@ -25,6 +25,16 @@ export function useServerStatus() {
   });
 }
 
+/**
+ * The signed-in user's ID on the server (GET /server's user_id), or
+ * undefined when there is no connection. "You" is matched by it, never by
+ * a username.
+ */
+export function useMyServerUserId(): string | undefined {
+  const status = useServerStatus();
+  return status.data?.connection?.user_id || undefined;
+}
+
 function useInvalidateEverything() {
   const queryClient = useQueryClient();
   // A connection change changes every project's sync state and links.

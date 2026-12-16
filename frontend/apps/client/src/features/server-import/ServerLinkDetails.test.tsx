@@ -19,7 +19,7 @@ const link: ServerLink = {
   server_project_name: 'Project_1',
   role: 'owner',
   owners: [
-    { kind: 'user', id: 'u-sam', name: 'sam.garcia' },
+    { kind: 'user', id: 'u-sam.garcia', name: 'sam.garcia' },
     { kind: 'group', id: 'g-ml', name: 'ml-platform' },
   ],
   server_versions: 6,

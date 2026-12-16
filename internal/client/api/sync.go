@@ -144,10 +144,11 @@ type MissingVersion struct {
 	Author        string    `json:"author" example:"bob"`
 	Description   string    `json:"description" example:"Added seaborn"`
 	CreatedAt     time.Time `json:"created_at" example:"2026-12-11T09:58:00Z"`
-	// PushedBy is the username of the user who pushed it, and PushedAt the
-	// server's clock then.
-	PushedBy string    `json:"pushed_by" example:"bob"`
-	PushedAt time.Time `json:"pushed_at" example:"2026-12-11T10:00:00Z"`
+	// PushedBy is the username of the user who pushed it, PushedByID
+	// their ID on the server, and PushedAt the server's clock then.
+	PushedBy   string    `json:"pushed_by" example:"bob"`
+	PushedByID string    `json:"pushed_by_id" example:"6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b"`
+	PushedAt   time.Time `json:"pushed_at" example:"2026-12-11T10:00:00Z"`
 	// Added, Removed and Changed are the requested packages that differ
 	// from the version's base. All three are empty while a refresh has not
 	// fetched the files of the version or of its base.

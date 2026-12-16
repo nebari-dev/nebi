@@ -30,6 +30,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { ApiError } from '@/api/errors';
 import type { Job, ProjectDetail } from '@/api/types';
 import { useJob } from '@/hooks/useJobs';
+import { useMyServerUserId } from '@/hooks/useServer';
 import { errorText } from '@/lib/errors';
 import { DeleteVersionDialog } from './DeleteVersionDialog';
 import { EditTagsPopover } from './EditTagsPopover';
@@ -270,13 +271,14 @@ function MetaLine({
 }) {
   const projectId = project.id ?? '';
   const author = version.author || version.pushed_by || '';
+  const me = useMyServerUserId();
   const marker = isLinked(project) ? syncMarker(version) : null;
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground-strong text-sm">
       <span className="flex items-center gap-1.5">
         <Avatar name={author} focusable />
         {author}
-        {isYours(version) ? ' (you)' : null}
+        {isYours(version, me) ? ' (you)' : null}
         {' · '}
         {fullDate(version.created_at)}
       </span>

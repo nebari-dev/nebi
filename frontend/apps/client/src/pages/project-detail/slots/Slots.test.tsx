@@ -96,7 +96,7 @@ describe('the slots', () => {
           can_manage: true,
           shares: [
             {
-              subject: { kind: 'user', id: 'u-1', name: 'jordan.lee' },
+              subject: { kind: 'user', id: 'u-jordan', name: 'jordan.lee' },
               role: 'owner',
             },
           ],

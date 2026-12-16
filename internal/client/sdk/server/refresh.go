@@ -567,6 +567,16 @@ func (s *Service) projectError(ctx context.Context, link *ProjectLink, err error
 	return err
 }
 
+// canonicalID is id in its canonical form, or "" when it is not a UUID:
+// a user ID that matches no one.
+func canonicalID(id string) string {
+	u, err := uuid.Parse(id)
+	if err != nil {
+		return ""
+	}
+	return u.String()
+}
+
 // serverVersionOf is the copy's row for a version the server returned,
 // without its link and files.
 func serverVersionOf(v serverapi.Version) ServerVersion {
@@ -578,6 +588,7 @@ func serverVersionOf(v serverapi.Version) ServerVersion {
 		Description:   v.Description,
 		CreatedAt:     v.CreatedAt.UTC().Truncate(time.Microsecond),
 		PushedBy:      v.PushedBy.Username,
+		PushedByID:    canonicalID(v.PushedBy.ID),
 		PushedAt:      v.PushedAt.UTC(),
 	}
 }

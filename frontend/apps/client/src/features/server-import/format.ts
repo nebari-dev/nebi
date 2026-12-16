@@ -93,8 +93,9 @@ export function clockTime(
 
 /**
  * An owner (or any user or group of the server) by name: the user's
- * username, "(you)" after the signed-in user, "(group)" after a group,
- * and for one the server no longer has, "unknown user" or "unknown group".
+ * username, "(you)" after the signed-in user (me is their server user
+ * ID), "(group)" after a group, and for one the server no longer has,
+ * "unknown user" or "unknown group".
  */
 export function subjectName(
   subject: ServerSubject,
@@ -103,7 +104,7 @@ export function subjectName(
   const group = subject.kind === 'group';
   const name = subject.name || (group ? 'unknown group' : 'unknown user');
   if (group) return `${name} (group)`;
-  if (me && subject.name && subject.name === me) return `${name} (you)`;
+  if (me && subject.id === me) return `${name} (you)`;
   return name;
 }
 

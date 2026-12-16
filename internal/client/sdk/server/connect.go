@@ -80,7 +80,17 @@ func whoAmI(ctx context.Context, c *apiClient) (*serverapi.CurrentUser, error) {
 	if errors.As(err, &serverErr) {
 		return nil, fmt.Errorf("%w: %w", ErrUnsupportedServer, err)
 	}
-	return user, err
+	if err != nil {
+		return nil, err
+	}
+	// The ID is what "you" is matched by, so it is stored canonical, as
+	// the IDs of the users in the server's other answers are.
+	id, err := uuid.Parse(user.ID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s answered /auth/me with a user ID %.64q that is not a UUID", ErrUnsupportedServer, c.host, user.ID)
+	}
+	user.ID = id.String()
+	return user, nil
 }
 
 // ConnectRequest connects to a server with a token, or to a dummy server
@@ -192,7 +202,7 @@ func (s *Service) Connect(ctx context.Context, req ConnectRequest) (*Connection,
 	}
 	now := s.now()
 	conn := &Connection{ID: uuid.New(), URL: u.String(), Auth: auth, ConnectedAt: now, VerifiedAt: now,
-		Username: user.Username, Email: user.Email}
+		UserID: user.ID, Username: user.Username, Email: user.Email}
 	if auth == AuthToken {
 		conn.TokenExpiry = jwtExpiry(req.Token)
 	} else {
@@ -374,7 +384,7 @@ func (s *Service) GetConnection(ctx context.Context) (*Connection, error) {
 }
 
 // Verify asks the server who the client is, with the stored credentials,
-// and updates Username, Email, VerifiedAt and AuthExpired. It returns
+// and updates UserID, Username, Email, VerifiedAt and AuthExpired. It returns
 // ErrNotConnected, ErrAuthExpired, ErrUnreachable, ErrUnsupportedServer
 // and the secret store's errors.
 func (s *Service) Verify(ctx context.Context) (*Connection, error) {
@@ -387,7 +397,7 @@ func (s *Service) Verify(ctx context.Context) (*Connection, error) {
 		return nil, err
 	}
 	// The server's answer already cleared AuthExpired and UnreachableSince.
-	updates := map[string]any{"verified_at": s.now(), "username": user.Username, "email": user.Email}
+	updates := map[string]any{"verified_at": s.now(), "user_id": user.ID, "username": user.Username, "email": user.Email}
 	if err := s.db.WithContext(ctx).Model(&Connection{}).Where("id = ?", c.conn.ID).Updates(updates).Error; err != nil {
 		return nil, fmt.Errorf("updating the server connection: %w", err)
 	}

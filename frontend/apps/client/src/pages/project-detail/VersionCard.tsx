@@ -1,12 +1,18 @@
 import { shortId } from '@nebi/ui/lib/version-name';
 import type { Version } from '@/api/types';
+import { useMyServerUserId } from '@/hooks/useServer';
 import { rowDate } from '@/lib/dates';
 import { isYours } from './model';
 
 /** What a version card shows: the fields of the API's version it reads. */
 export type CardVersion = Pick<
   Version,
-  'description' | 'created_at' | 'author' | 'pushed_by' | 'origin'
+  | 'description'
+  | 'created_at'
+  | 'author'
+  | 'pushed_by'
+  | 'pushed_by_id'
+  | 'origin'
 > & { id: string };
 
 /**
@@ -15,7 +21,10 @@ export type CardVersion = Pick<
  * Dec" and the short ID on the right.
  */
 export function VersionCard({ version }: { version: CardVersion }) {
-  const who = isYours(version) ? 'You' : version.author || version.pushed_by;
+  const me = useMyServerUserId();
+  const who = isYours(version, me)
+    ? 'You'
+    : version.author || version.pushed_by;
   return (
     <div className="flex min-w-0 items-center gap-3 rounded-md border border-border-strong px-3 py-2.5">
       <span className="min-w-0 flex-1 truncate text-foreground text-sm">

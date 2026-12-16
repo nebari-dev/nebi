@@ -198,6 +198,12 @@ func TestServerProjectsAndLinks(t *testing.T) {
 		demo.LatestPushedBy != "alice" || demo.LocalProjects == nil || len(demo.LocalProjects) != 0 || demo.LatestVersionID == "" {
 		t.Fatalf("demo = %+v", demo)
 	}
+	// Who pushed it is known by ID too: the connection's user_id, as
+	// alice is the one connected.
+	if conn := getServer(t, h).Connection; demo.LatestPushedByID != alice.ID.String() || conn.UserID != alice.ID.String() {
+		t.Fatalf("demo latest_pushed_by_id = %q, connection user_id = %q, want alice's %s",
+			demo.LatestPushedByID, conn.UserID, alice.ID)
+	}
 	e.gate.offline(func() {
 		got := decodeResponse[api.ServerProjectList](t, do(h, http.MethodGet, "/api/v1/server/projects?search=%20DEM%20"), http.StatusOK)
 		if len(got.Projects) != 1 || got.Projects[0].ID != demoID {

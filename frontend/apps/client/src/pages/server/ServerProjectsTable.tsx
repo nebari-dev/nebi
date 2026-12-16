@@ -35,7 +35,7 @@ type SortColumn = ServerProjectsListState['sort']['column'];
 
 interface ServerProjectsTableProps {
   projects: ServerProject[];
-  /** The signed-in user's username, for "(you)" and "you". */
+  /** The signed-in user's server user ID, for "(you)" and "you". */
   me?: string;
   /** The Actions cell of a row. */
   actions: (project: ServerProject) => ReactNode;
@@ -188,7 +188,7 @@ function LatestVersion({
     );
   }
   const by = project.latest_pushed_by;
-  const who = by && me && by === me ? 'you' : by;
+  const who = me && project.latest_pushed_by_id === me ? 'you' : by;
   const when = ago(project.latest_pushed_at);
   return (
     <TwoLines

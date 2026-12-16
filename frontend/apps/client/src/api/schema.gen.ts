@@ -7541,11 +7541,13 @@ export interface components {
             /** @example 2026-12-11T10:00:00Z */
             pushed_at?: string;
             /**
-             * @description PushedBy is the username of the user who pushed it, and PushedAt the
-             *     server's clock then.
+             * @description PushedBy is the username of the user who pushed it, PushedByID
+             *     their ID on the server, and PushedAt the server's clock then.
              * @example bob
              */
             pushed_by?: string;
+            /** @example 6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b */
+            pushed_by_id?: string;
             /**
              * @example [
              *       ""
@@ -8765,10 +8767,14 @@ export interface components {
              */
             url?: string;
             /**
-             * @description Username and Email are who the server says the client is, as of
-             *     verified_at.
-             * @example alice
+             * @description UserID is the signed-in user's ID on the server, from its
+             *     /auth/me: compare it with the IDs of users (owners, shares,
+             *     pushed_by_id) to find "you", never the username. Username and Email
+             *     are who the server says the client is too, as of verified_at.
+             * @example 6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b
              */
+            user_id?: string;
+            /** @example alice */
             username?: string;
             /**
              * @description VerifiedAt is when the server last confirmed who the client is.
@@ -8954,6 +8960,12 @@ export interface components {
              * @example alice
              */
             latest_pushed_by?: string;
+            /**
+             * @description LatestPushedByID is their ID on the server: the connection's
+             *     user_id when it was you.
+             * @example 6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b
+             */
+            latest_pushed_by_id?: string;
             /**
              * @description LatestVersionID is the last version of the project's line on the
              *     server.
@@ -9334,11 +9346,14 @@ export interface components {
             pushed_at?: string;
             /**
              * @description PushedBy is the username of the user who pushed the version to the
-             *     server, and PushedAt the server's clock then. Absent for a version
-             *     that is not on the server.
+             *     server, PushedByID their ID on the server (the connection's user_id
+             *     when it was you), and PushedAt the server's clock then. Absent for a
+             *     version that is not on the server.
              * @example alice
              */
             pushed_by?: string;
+            /** @example 6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b */
+            pushed_by_id?: string;
             /**
              * @description ServerPublications are the publication records the server has for
              *     the version, as last read.

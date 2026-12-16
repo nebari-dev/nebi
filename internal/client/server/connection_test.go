@@ -24,6 +24,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/google/uuid"
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	sdkserver "github.com/nebari-dev/nebi/internal/client/sdk/server"
@@ -35,7 +36,7 @@ import (
 // these, and never a token.
 var connectionKeys = []string{
 	"auth", "auth_expired", "connected_at", "email", "projects_synced_at", "signed_in_as",
-	"token_expiry", "unreachable_since", "url", "username", "verified_at",
+	"token_expiry", "unreachable_since", "url", "user_id", "username", "verified_at",
 }
 
 // connectionHandler returns a handler over a fresh database whose server
@@ -123,6 +124,10 @@ func TestServerConnectVerifyDisconnect(t *testing.T) {
 	if conn.URL != none.URL() || conn.Auth != api.ServerAuthDummy || conn.SignedInAs != "alice" || conn.Username != "alice" ||
 		conn.AuthExpired || conn.ConnectedAt.IsZero() || conn.TokenExpiry != nil {
 		t.Fatalf("connect = %+v", conn)
+	}
+	// The user's ID is the server's, from /auth/me.
+	if id, err := uuid.Parse(conn.UserID); err != nil || id.String() != conn.UserID {
+		t.Fatalf("connect user_id = %q, want the server's user ID", conn.UserID)
 	}
 
 	// GET /server returns it, and makes no call to the server.

@@ -43,7 +43,7 @@ export function ServerLinkDetails({ projectId }: { projectId: string }) {
   const links = useServerLinks(projectId);
   const project = useProject(projectId);
   const server = useServerStatus();
-  const me = server.data?.connection?.username;
+  const me = server.data?.connection?.user_id;
   const [unlinking, setUnlinking] = useState<ServerLink | null>(null);
 
   return (

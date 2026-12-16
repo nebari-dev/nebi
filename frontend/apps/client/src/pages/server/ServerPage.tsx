@@ -293,7 +293,7 @@ function Connected({ connection }: { connection: ServerConnection }) {
             return (
               <ServerProjectsTable
                 projects={rows.map((r) => r.project)}
-                me={connection.username}
+                me={connection.user_id}
                 actions={(project) => (
                   <ServerProjectActions
                     project={project}

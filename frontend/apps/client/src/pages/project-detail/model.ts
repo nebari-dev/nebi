@@ -22,11 +22,17 @@ export function isLocal(v: Version): boolean {
 }
 
 /**
- * Whether this machine's user made the version. The client API names no
- * current user: a version created or recorded here is "You", one pulled or
- * imported from a registry is its author's.
+ * Whether the version is yours. A version on the server is yours when you
+ * pushed it: its pushed_by_id is me, the signed-in user's server user ID.
+ * Any other version, or any version while no server is connected, is
+ * yours when it was created or recorded here; one pulled or imported from
+ * a registry is its author's.
  */
-export function isYours(v: Version): boolean {
+export function isYours(
+  v: Pick<Version, 'origin' | 'pushed_by_id'>,
+  me: string | undefined,
+): boolean {
+  if (v.pushed_by_id && me) return v.pushed_by_id === me;
   return v.origin === 'created' || v.origin === 'resolved';
 }
 

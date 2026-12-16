@@ -63,21 +63,6 @@ export function shareEntries(
   return entries;
 }
 
-/**
- * The signed-in user's ID on the server, found by their username among the
- * user shares. The client API names the connection's username but not the
- * user's server ID, and a username names one user on a server.
- */
-export function viewerIdOf(
-  shares: ShareEntry[] | undefined,
-  username: string | undefined,
-): string | undefined {
-  if (!username) return undefined;
-  return shares?.find(
-    (s) => s.subject.kind === 'user' && s.subject.name === username,
-  )?.subject.id;
-}
-
 /** Who has access to the project, read while the dialog is open. */
 export function useProjectAccess(target: AccessTarget, enabled: boolean) {
   return useQuery({

@@ -7,6 +7,7 @@ import {
   findVersion,
   initials,
   installFailureText,
+  isYours,
   matchesSearch,
   type PageVersion,
   syncMarker,
@@ -215,5 +216,27 @@ describe('installFailureText', () => {
     expect(installFailureText({})).toBe(
       'The install didn’t finish. See the job’s log for details.',
     );
+  });
+});
+
+describe('isYours', () => {
+  it('takes a version on the server by who pushed it, by ID', () => {
+    const pushed = { origin: 'created' as const, pushed_by_id: 'u-sam' };
+    expect(isYours(pushed, 'u-sam')).toBe(true);
+    // Made here, but pushed by whoever was signed in then.
+    expect(isYours(pushed, 'u-alex')).toBe(false);
+    expect(isYours({ origin: 'pulled', pushed_by_id: 'u-sam' }, 'u-sam')).toBe(
+      true,
+    );
+  });
+
+  it('takes any other version by where it came from', () => {
+    expect(isYours({ origin: 'created' }, 'u-sam')).toBe(true);
+    expect(isYours({ origin: 'resolved' }, undefined)).toBe(true);
+    expect(isYours({ origin: 'registry' }, 'u-sam')).toBe(false);
+    // No server connection: who pushed it cannot be matched.
+    expect(
+      isYours({ origin: 'created', pushed_by_id: 'u-sam' }, undefined),
+    ).toBe(true);
   });
 });

@@ -63,6 +63,9 @@ type JobRunner interface {
 	RetireProject(ctx context.Context, projectID uuid.UUID, allow ...jobs.Type) ([]uuid.UUID, error)
 	// RestoreProject undoes RetireProject.
 	RestoreProject(ctx context.Context, projectID uuid.UUID) error
+	// RenameProject gives the project's jobs the runner keeps name as
+	// their ProjectName.
+	RenameProject(ctx context.Context, projectID uuid.UUID, name string) error
 	// ProjectDeleted reports that the project's delete has committed, after
 	// any job the delete still runs for it was submitted. It ends the
 	// retirement, and the runner no longer keeps the project's finished
@@ -275,4 +278,10 @@ func versionAuthor(author string) string {
 		return u.Username
 	}
 	return "unknown"
+}
+
+// submit submits a job for p that carries p's name (jobs.WithProjectName),
+// so the job keeps naming the project after it is deleted.
+func (s *Service) submit(ctx context.Context, p *Project, typ jobs.Type, run jobs.Func, opts ...jobs.SubmitOption) (*jobs.Job, error) {
+	return s.jobs.Submit(ctx, p.ID, typ, run, append(opts, jobs.WithProjectName(p.Name))...)
 }

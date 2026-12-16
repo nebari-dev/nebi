@@ -6101,7 +6101,7 @@ const docTemplateclientapi = `{
                     "example": "1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50"
                 },
                 "project_name": {
-                    "description": "ProjectName is the project's name, when the project still exists.",
+                    "description": "ProjectName is the project's name, recorded on the job when it was\nsubmitted. A rename of the project changes it on all the project's\njobs, running and ended; a deleted project's jobs keep the name it\nhad last. Absent for a job submitted with no name, such as the file\nremoval that resumes a delete after a restart.",
                     "type": "string",
                     "example": "data-science"
                 },

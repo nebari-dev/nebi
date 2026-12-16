@@ -102,7 +102,7 @@ func (s *server) projectImportFromRegistry(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusAccepted, api.CreatedProject{Project: apiconv.Project(p), Job: apiconv.Job(*j, p.Name)})
+	writeJSON(w, http.StatusAccepted, api.CreatedProject{Project: apiconv.Project(p), Job: apiconv.Job(*j)})
 	return nil
 }
 

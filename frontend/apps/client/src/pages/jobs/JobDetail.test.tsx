@@ -8,6 +8,7 @@ import {
   aJob,
   FakeEventSource,
   PROJECT,
+  projectsHandler,
   VERSION,
   versionHandler,
 } from './testing';
@@ -40,6 +41,7 @@ describe('a job’s page', () => {
     let job: Job = running;
     let cancels = 0;
     const { user } = renderApp('/jobs/job-1', [
+      projectsHandler,
       http.get(api('/jobs/job-1'), () => HttpResponse.json(job)),
       http.post(api('/jobs/job-1/cancel'), () => {
         cancels += 1;
@@ -91,6 +93,7 @@ describe('a job’s page', () => {
   it('leaves the toast of a watched job to the job’s own toast', async () => {
     let job: Job = running;
     const { user } = renderApp('/jobs/job-1', [
+      projectsHandler,
       http.get(api('/jobs/job-1'), () => HttpResponse.json(job)),
       http.post(api('/jobs/job-1/cancel'), () => {
         job = { ...job, status: 'cancelled' };
@@ -111,6 +114,7 @@ describe('a job’s page', () => {
     ['unknown_job', 404, 'That job isn’t on this machine any more.'],
   ])('shows a cancel refused with %s', async (code, status, words) => {
     const { user } = renderApp('/jobs/job-1', [
+      projectsHandler,
       http.get(api('/jobs/job-1'), () => HttpResponse.json(running)),
       http.post(api('/jobs/job-1/cancel'), () => refusal(status, code)),
     ]);
@@ -122,6 +126,7 @@ describe('a job’s page', () => {
 
   it('cannot cancel a file removal, and says why', async () => {
     const { user } = renderApp('/jobs/job-1', [
+      projectsHandler,
       http.get(api('/jobs/job-1'), () =>
         HttpResponse.json({ ...running, type: 'delete_files' }),
       ),
@@ -136,6 +141,7 @@ describe('a job’s page', () => {
 
   it('waits for a queued job to start', async () => {
     renderApp('/jobs/job-1', [
+      projectsHandler,
       http.get(api('/jobs/job-1'), () =>
         HttpResponse.json(
           aJob({
@@ -164,6 +170,7 @@ describe('a job’s page', () => {
 
   it('names the version a job recorded', async () => {
     renderApp('/jobs/job-1', [
+      projectsHandler,
       http.get(api('/jobs/job-1'), () =>
         HttpResponse.json(
           aJob({ type: 'create_version', version_id: VERSION }),
@@ -193,6 +200,7 @@ describe('a job’s page', () => {
     'names the version of a %s job in the breadcrumb and the heading',
     async (type, label) => {
       renderApp('/jobs/job-1', [
+        projectsHandler,
         http.get(api('/jobs/job-1'), () =>
           HttpResponse.json(aJob({ type, version_id: VERSION })),
         ),
@@ -209,6 +217,7 @@ describe('a job’s page', () => {
 
   it('says why a job failed, with its error_details in words', async () => {
     renderApp('/jobs/job-1', [
+      projectsHandler,
       http.get(api('/jobs/job-1'), () =>
         HttpResponse.json(
           aJob({
@@ -251,6 +260,7 @@ describe('a job’s page', () => {
       error: 'pixi install failed: exit status 1',
     });
     renderApp('/jobs/job-1', [
+      projectsHandler,
       http.get(api('/jobs/job-1'), () => HttpResponse.json(failed)),
     ]);
     const banner = await screen.findByRole('alert');
@@ -275,6 +285,7 @@ describe('a job’s page', () => {
   it('adds nothing to the log of a failed job whose log already has its error', async () => {
     const failed = aJob({ status: 'failed', error: 'exit status 1' });
     renderApp('/jobs/job-1', [
+      projectsHandler,
       http.get(api('/jobs/job-1'), () => HttpResponse.json(failed)),
     ]);
     const source = await stream();
@@ -289,6 +300,7 @@ describe('a job’s page', () => {
 
   it('says when the job is not on this machine any more', async () => {
     const { user, router } = renderApp('/jobs/job-1', [
+      projectsHandler,
       http.get(api('/jobs/job-1'), () => refusal(404, 'unknown_job')),
       http.get(api('/jobs'), () =>
         HttpResponse.json({ jobs: [], next_cursor: '' }),
@@ -307,6 +319,7 @@ describe('a job’s page', () => {
   it('shows why the job could not load, and tries again', async () => {
     let fail = true;
     const { user } = renderApp('/jobs/job-1', [
+      projectsHandler,
       http.get(api('/jobs/job-1'), () =>
         fail ? refusal(500, 'internal_error') : HttpResponse.json(aJob()),
       ),
@@ -323,6 +336,7 @@ describe('a job’s page', () => {
 
   it('names a project that is gone “Deleted project”, never its ID, and offers no way into it', async () => {
     renderApp('/jobs/job-1', [
+      projectsHandler,
       http.get(api('/jobs/job-1'), () =>
         HttpResponse.json(
           aJob({ project_name: undefined, project_id: 'gone-project' }),
@@ -339,8 +353,30 @@ describe('a job’s page', () => {
     expect(screen.getByRole('button', { name: 'View project' })).toBeDisabled();
   });
 
+  it('keeps the name of a deleted project, marked deleted, with no way into it', async () => {
+    renderApp('/jobs/job-1', [
+      projectsHandler,
+      http.get(api('/jobs/job-1'), () =>
+        HttpResponse.json(
+          aJob({ project_name: 'old-name', project_id: 'gone-project' }),
+        ),
+      ),
+    ]);
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Install' }),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByText('Project').nextSibling).toHaveTextContent(
+        'old-name (deleted)',
+      ),
+    );
+    expect(screen.queryByRole('link', { name: /old-name/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'View project' })).toBeDisabled();
+  });
+
   it('opens the project from View project', async () => {
     const { user, router } = renderApp('/jobs/job-1', [
+      projectsHandler,
       http.get(api('/jobs/job-1'), () => HttpResponse.json(aJob())),
       http.get(api(`/projects/${PROJECT}`), () => refusal(404, 'not_found')),
     ]);
@@ -353,6 +389,7 @@ describe('a job’s page', () => {
   describe('the log', () => {
     async function withLog(text: string) {
       const view = renderApp('/jobs/job-1', [
+        projectsHandler,
         http.get(api('/jobs/job-1'), () => HttpResponse.json(aJob())),
       ]);
       const source = await stream();
@@ -417,6 +454,7 @@ describe('a job’s page', () => {
 
     it('notes the start of a log that was not kept', async () => {
       renderApp('/jobs/job-1', [
+        projectsHandler,
         http.get(api('/jobs/job-1'), () => HttpResponse.json(aJob())),
       ]);
       const source = await stream();
@@ -439,6 +477,7 @@ describe('a job’s page', () => {
 
     it('reads the log by polling, not by a stream', async () => {
       renderApp('/jobs/job-1', [
+        projectsHandler,
         desktop,
         http.get(api('/jobs/job-1'), () => HttpResponse.json(aJob())),
         http.get(api('/jobs/job-1/logs'), () =>
@@ -455,6 +494,7 @@ describe('a job’s page', () => {
       save: Parameters<typeof http.post>[1],
     ): ReturnType<typeof renderApp> {
       return renderApp('/jobs/job-1', [
+        projectsHandler,
         desktop,
         http.get(api('/jobs/job-1'), () => HttpResponse.json(aJob())),
         http.get(api('/jobs/job-1/logs'), () => HttpResponse.text('line\n')),

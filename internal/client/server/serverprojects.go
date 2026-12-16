@@ -212,7 +212,7 @@ func (s *server) projectImportFromServer(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusAccepted, api.CreatedProject{Project: apiconv.Project(p), Job: apiconv.Job(*j, p.Name)})
+	writeJSON(w, http.StatusAccepted, api.CreatedProject{Project: apiconv.Project(p), Job: apiconv.Job(*j)})
 	return nil
 }
 

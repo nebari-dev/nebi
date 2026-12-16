@@ -101,7 +101,7 @@ func (s *server) projectCreate(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusAccepted, api.CreatedProject{Project: apiconv.Project(p), Job: apiconv.Job(*j, p.Name)})
+	writeJSON(w, http.StatusAccepted, api.CreatedProject{Project: apiconv.Project(p), Job: apiconv.Job(*j)})
 	return nil
 }
 
@@ -249,7 +249,7 @@ func (s *server) projectDelete(w http.ResponseWriter, r *http.Request) error {
 		w.WriteHeader(http.StatusNoContent)
 		return nil
 	}
-	writeJSON(w, http.StatusAccepted, api.JobResponse{Job: apiconv.Job(*j, "")})
+	writeJSON(w, http.StatusAccepted, api.JobResponse{Job: apiconv.Job(*j)})
 	return nil
 }
 

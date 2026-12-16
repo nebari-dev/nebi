@@ -193,7 +193,7 @@ func (s *Service) CreateVersion(ctx context.Context, req CreateVersionRequest) (
 			return nil, err
 		}
 	}
-	job, err := s.jobs.Submit(ctx, p.ID, jobs.TypeCreateVersion, s.createVersionJob(versionJob{
+	job, err := s.submit(ctx, p, jobs.TypeCreateVersion, s.createVersionJob(versionJob{
 		projectID:   p.ID,
 		dir:         p.Path,
 		from:        from,
@@ -232,7 +232,7 @@ func (s *Service) copyVersion(ctx context.Context, p *Project, from *ProjectVers
 	if !req.Install {
 		return res, nil
 	}
-	job, err := s.jobs.Submit(ctx, p.ID, jobs.TypeInstall, func(ctx context.Context, log io.Writer) error {
+	job, err := s.submit(ctx, p, jobs.TypeInstall, func(ctx context.Context, log io.Writer) error {
 		return s.installStep(ctx, p.ID, p.Path, v, false, log)
 	}, jobs.WithVersion(v.ID))
 	if err != nil {

@@ -37,7 +37,13 @@ import {
   listedStart,
   relativeTime,
 } from './format';
-import { type JobPagesQuery, useJobPages, useNow } from './hooks';
+import {
+  isGone,
+  type JobPagesQuery,
+  useJobPages,
+  useNow,
+  useProjectIds,
+} from './hooks';
 import { JobTitle } from './JobTitle';
 
 const STATUS_OPTIONS: FilterOption[] = (
@@ -66,6 +72,7 @@ export function Component() {
   };
   const pages = useJobPages(query);
   const projects = useProjects();
+  const projectIds = useProjectIds();
   const [refreshing, setRefreshing] = useState(false);
 
   const loaded = useMemo(
@@ -79,10 +86,12 @@ export function Component() {
         ? loaded.filter(
             (job) =>
               jobTypeLabel(job.type).toLowerCase().includes(search) ||
-              jobProjectName(job).toLowerCase().includes(search),
+              jobProjectName(job, isGone(projectIds, job.project_id))
+                .toLowerCase()
+                .includes(search),
           )
         : loaded,
-    [loaded, search],
+    [loaded, search, projectIds],
   );
   const filtered =
     search !== '' || status !== ALL || type !== ALL || projectId !== ALL;
@@ -198,7 +207,12 @@ export function Component() {
             </TableHeader>
             <TableBody>
               {shown.map((job) => (
-                <JobRow key={job.id} job={job} now={now} />
+                <JobRow
+                  key={job.id}
+                  job={job}
+                  now={now}
+                  gone={isGone(projectIds, job.project_id)}
+                />
               ))}
               {shown.length === 0 && !pages.hasNextPage ? (
                 <TableRow>
@@ -245,7 +259,16 @@ export function Component() {
   );
 }
 
-function JobRow({ job, now }: { job: Job; now: number }) {
+function JobRow({
+  job,
+  now,
+  gone,
+}: {
+  job: Job;
+  now: number;
+  /** The job's project is no longer on this machine. */
+  gone: boolean;
+}) {
   const navigate = useNavigate();
   const to = `/jobs/${job.id}`;
   const started = listedStart(job);
@@ -272,7 +295,7 @@ function JobRow({ job, now }: { job: Job; now: number }) {
         </Link>
       </TableCell>
       <TableCell className="h-10 py-2">
-        {job.project_name ? (
+        {job.project_name && !gone ? (
           <Link
             to={`/projects/${job.project_id}`}
             className="underline underline-offset-4"
@@ -281,7 +304,7 @@ function JobRow({ job, now }: { job: Job; now: number }) {
           </Link>
         ) : (
           <span className="text-muted-foreground-strong">
-            {jobProjectName(job)}
+            {jobProjectName(job, gone)}
           </span>
         )}
       </TableCell>

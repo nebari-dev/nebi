@@ -8,6 +8,7 @@ import {
   aJob,
   FakeEventSource,
   PROJECT,
+  projectsHandler,
   VERSION,
   versionHandler,
 } from './testing';
@@ -17,15 +18,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const projects = http.get(api('/projects'), () =>
-  HttpResponse.json({
-    projects: [
-      { id: PROJECT, name: 'alpha' },
-      { id: 'p-2', name: 'beta' },
-      { id: 'p-3', name: 'Project_1' },
-    ],
-  }),
-);
+const projects = projectsHandler;
 
 /** GET /jobs answering jobs, recording each request's query. */
 function jobsHandler(
@@ -176,6 +169,64 @@ describe('the Jobs list', () => {
       within(gone).getByRole('link', { name: 'Install' }),
     ).toBeInTheDocument();
     expect(within(gone).getByText('Deleted project')).toBeInTheDocument();
+  });
+
+  it('keeps the name of a deleted project on its jobs, marked deleted, not a link', async () => {
+    const { handler } = jobsHandler(() => ({
+      jobs: [
+        aJob({
+          id: 'job-g',
+          project_id: 'gone-project',
+          project_name: 'old-name',
+        }),
+      ],
+    }));
+    renderApp('/jobs', [handler, projects]);
+    await screen.findByRole('table');
+    const [row] = rows();
+    expect(
+      await within(row).findByText('old-name (deleted)'),
+    ).toBeInTheDocument();
+    expect(within(row).queryByRole('link', { name: /old-name/ })).toBeNull();
+  });
+
+  it('reads no version of a deleted project, also before the projects are read', async () => {
+    const { handler } = jobsHandler(() => ({
+      jobs: [
+        aJob({
+          id: 'job-g',
+          type: 'create',
+          project_id: 'gone-project',
+          project_name: 'old-name',
+          version_id: VERSION,
+        }),
+      ],
+    }));
+    let release: () => void = () => {};
+    const answered = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let versionReads = 0;
+    renderApp('/jobs', [
+      handler,
+      http.get(api('/projects'), async () => {
+        await answered;
+        return HttpResponse.json({
+          projects: [{ id: PROJECT, name: 'alpha' }],
+        });
+      }),
+      http.get(api('/projects/gone-project/versions/:version'), () => {
+        versionReads++;
+        return refusal(404, 'not_found');
+      }),
+    ]);
+    await screen.findByRole('table');
+    release();
+    const [row] = rows();
+    expect(
+      await within(row).findByText('old-name (deleted)'),
+    ).toBeInTheDocument();
+    expect(versionReads).toBe(0);
   });
 
   it('opens a job from its row', async () => {

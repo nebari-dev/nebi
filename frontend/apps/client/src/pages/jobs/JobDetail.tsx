@@ -30,7 +30,7 @@ import { useWatchedJobs } from '@/store/watchedJobs';
 import { Breadcrumb } from './Breadcrumb';
 import { failureDetails } from './failure';
 import { dateTime, EMPTY, jobDuration, jobProjectName } from './format';
-import { useNow } from './hooks';
+import { isGone, useNow, useProjectIds } from './hooks';
 import { JobLog } from './JobLog';
 import { JobTitle } from './JobTitle';
 
@@ -81,7 +81,8 @@ function JobPage({ id, initial }: { id: string; initial: Job }) {
   const cancel = useCancelJob();
   const cancelling = useRef(false);
   const watched = useWatchedJobs((s) => !!s.jobs[id]);
-  const projectGone = !job.project_name;
+  const projectIds = useProjectIds();
+  const projectGone = !job.project_name || isGone(projectIds, job.project_id);
 
   // Cancelled from this page: say so, as the toast of a watched job does
   // (a watched job's own toast says it, so it is not said twice).
@@ -131,7 +132,7 @@ function JobPage({ id, initial }: { id: string; initial: Job }) {
       <dl className="flex flex-wrap gap-x-10 gap-y-3 text-sm leading-5">
         <Fact label="Project">
           {projectGone ? (
-            jobProjectName(job)
+            jobProjectName(job, projectGone)
           ) : (
             <Link
               to={`/projects/${job.project_id}`}

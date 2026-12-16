@@ -86,7 +86,7 @@ func (s *Service) InstallVersion(ctx context.Context, req InstallRequest) (*jobs
 		return nil, err
 	}
 	force := req.Force
-	job, err := s.jobs.Submit(ctx, p.ID, jobs.TypeInstall, func(ctx context.Context, log io.Writer) error {
+	job, err := s.submit(ctx, p, jobs.TypeInstall, func(ctx context.Context, log io.Writer) error {
 		return s.installStep(ctx, p.ID, p.Path, v, force, log)
 	}, jobs.WithVersion(v.ID))
 	if err != nil {
@@ -181,7 +181,7 @@ func (s *Service) Uninstall(ctx context.Context, projectID uuid.UUID) (*jobs.Job
 			break
 		}
 	}
-	job, err := s.jobs.Submit(ctx, p.ID, jobs.TypeUninstall, s.uninstallJob(p.ID, p.Path, envs), opts...)
+	job, err := s.submit(ctx, p, jobs.TypeUninstall, s.uninstallJob(p.ID, p.Path, envs), opts...)
 	if err != nil {
 		return nil, fmt.Errorf("submitting uninstall job: %w", err)
 	}

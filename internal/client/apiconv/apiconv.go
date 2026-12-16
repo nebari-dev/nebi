@@ -20,9 +20,9 @@ import (
 )
 
 // Job returns j as the API's job, with the name of its project.
-func Job(j jobs.Job, projectName string) api.Job {
+func Job(j jobs.Job) api.Job {
 	out := api.Job{
-		ID: j.ID.String(), ProjectID: j.ProjectID.String(), ProjectName: projectName,
+		ID: j.ID.String(), ProjectID: j.ProjectID.String(), ProjectName: j.ProjectName,
 		Type: string(j.Type), Status: string(j.Status), Stage: j.Stage, Error: j.Error, Install: j.Install,
 		CreatedAt: j.CreatedAt, StartedAt: j.StartedAt, FinishedAt: j.FinishedAt,
 	}

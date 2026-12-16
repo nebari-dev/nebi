@@ -142,7 +142,7 @@ func (s *Service) CreateProject(ctx context.Context, req CreateProjectRequest) (
 	}
 
 	// 4. Submit the create job.
-	job, err := s.jobs.Submit(ctx, p.ID, jobs.TypeCreate, s.createJob(p.ID, dir, description, tags, req.Install), jobs.WithInstall(req.Install))
+	job, err := s.submit(ctx, p, jobs.TypeCreate, s.createJob(p.ID, dir, description, tags, req.Install), jobs.WithInstall(req.Install))
 	if err != nil {
 		// Nothing ran: undo the row and the files so the name and the
 		// directory are free for a retry.

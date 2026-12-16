@@ -11,12 +11,16 @@ export const EMPTY = '\u2014';
 export const DELETED_PROJECT = 'Deleted project';
 
 /**
- * The project of a job in words: its name, or "Deleted project" when the
- * API no longer names it (project_name is set while the project exists).
- * Never the project's ID.
+ * The project of a job in words: the name the job carries, which it keeps
+ * after the project is deleted, then marked "(deleted)"; "Deleted project"
+ * for a job that carries none. Never the project's ID.
  */
-export function jobProjectName(job: Pick<Job, 'project_name'>): string {
-  return job.project_name || DELETED_PROJECT;
+export function jobProjectName(
+  job: Pick<Job, 'project_name'>,
+  gone: boolean,
+): string {
+  if (!job.project_name) return DELETED_PROJECT;
+  return gone ? `${job.project_name} (deleted)` : job.project_name;
 }
 
 /**

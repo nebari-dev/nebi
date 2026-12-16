@@ -624,7 +624,8 @@ func TestShutdownWaitsForJobsDespiteOpenRequest(t *testing.T) {
 // a stream cut before it: requests are cancelled only once the jobs end.
 func TestShutdownEndsLogStreamWithJob(t *testing.T) {
 	inst := start(t, testOptions(t, jobs.OwnerWeb, t.TempDir()))
-	// The job's project exists, so the done event names it.
+	// The job carries its project's name, as the SDK submits it, so the
+	// done event names it after the requests are cancelled.
 	project := local.Project{ID: uuid.New(), Name: "named", Path: t.TempDir()}
 	if err := inst.db.Create(&project).Error; err != nil {
 		t.Fatal(err)
@@ -637,7 +638,7 @@ func TestShutdownEndsLogStreamWithJob(t *testing.T) {
 		<-ctx.Done()
 		_, _ = io.WriteString(w, "stopping\n")
 		return ctx.Err()
-	})
+	}, jobs.WithProjectName(project.Name))
 	if err != nil {
 		t.Fatal(err)
 	}

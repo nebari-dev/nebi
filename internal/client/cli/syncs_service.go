@@ -74,7 +74,7 @@ func (s *service) Push(ctx context.Context, projectID uuid.UUID, req api.PushReq
 		return api.Job{}, err
 	}
 
-	return s.withNames(ctx, *j)[0], nil
+	return apiJobs(*j)[0], nil
 }
 
 func (s *service) Pull(ctx context.Context, projectID uuid.UUID, req api.PullRequest) (api.Job, error) {
@@ -90,7 +90,7 @@ func (s *service) Pull(ctx context.Context, projectID uuid.UUID, req api.PullReq
 		return api.Job{}, err
 	}
 
-	return s.withNames(ctx, *j)[0], nil
+	return apiJobs(*j)[0], nil
 }
 
 func (s *service) Rebase(ctx context.Context, projectID uuid.UUID) (api.Job, error) {
@@ -104,7 +104,7 @@ func (s *service) Rebase(ctx context.Context, projectID uuid.UUID) (api.Job, err
 		return api.Job{}, err
 	}
 
-	return s.withNames(ctx, *j)[0], nil
+	return apiJobs(*j)[0], nil
 }
 
 func (s *service) ResetToServer(ctx context.Context, projectID uuid.UUID, req api.ResetToServerRequest) (api.Job, error) {
@@ -120,7 +120,7 @@ func (s *service) ResetToServer(ctx context.Context, projectID uuid.UUID, req ap
 		return api.Job{}, err
 	}
 
-	return s.withNames(ctx, *j)[0], nil
+	return apiJobs(*j)[0], nil
 }
 
 // DeleteVersion resolves ref and deletes the version, as DELETE

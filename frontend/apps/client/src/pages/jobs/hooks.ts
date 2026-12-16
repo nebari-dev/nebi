@@ -6,13 +6,14 @@ import {
   useInfiniteQuery,
   useQuery,
 } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { apiPath, apiUrl } from '@/api/http';
 import type { JobList, JobListQuery } from '@/api/jobs';
 import { jobsApi } from '@/api/jobs';
 import type { Job } from '@/api/types';
 import { versionsApi } from '@/api/versions';
 import { jobKeys } from '@/hooks/useJobs';
+import { useProjects } from '@/hooks/useProjects';
 import { versionKeys } from '@/hooks/useVersions';
 import { isActiveStatus, pollFasterWhile } from '@/lib/polling';
 
@@ -53,19 +54,44 @@ export function useJobPages(query: JobPagesQuery) {
 }
 
 /**
+ * The IDs of the projects on this machine, from GET /projects, to tell a
+ * job whose project is gone: a job keeps its project's name after the
+ * delete. Undefined until the list is read.
+ */
+export function useProjectIds(): Set<string> | undefined {
+  const projects = useProjects();
+  return useMemo(
+    () =>
+      projects.data
+        ? new Set((projects.data.projects ?? []).map((p) => p.id ?? ''))
+        : undefined,
+    [projects.data],
+  );
+}
+
+/** Whether the project is gone from this machine; false until known. */
+export function isGone(ids: Set<string> | undefined, projectId?: string) {
+  return !!ids && !!projectId && !ids.has(projectId);
+}
+
+/**
  * The version a job recorded (create, create version, import), to name
  * it: “Added seaborn” (4a2e9f1). Nothing for a job with no version or
- * whose project is gone. A version never changes, so it is read once.
+ * whose project is gone, and nothing until GET /projects says it is
+ * here. A version never changes, so it is read once.
  */
 export function useJobVersion(
   job: Pick<Job, 'project_id' | 'project_name' | 'version_id'>,
 ) {
   const projectId = job.project_id ?? '';
   const versionId = job.version_id ?? '';
+  // Read only once the project is known to be here: a job keeps its
+  // project's name after the delete, so the name no longer tells.
+  const here = useProjectIds()?.has(projectId) ?? false;
   return useQuery({
     queryKey: versionKeys.detail(projectId, versionId),
     queryFn: ({ signal }) => versionsApi.get(projectId, versionId, signal),
-    enabled: !!projectId && !!versionId && !!job.project_name,
+    enabled: !!projectId && !!versionId && here,
     staleTime: Number.POSITIVE_INFINITY,
     retry: false,
   });

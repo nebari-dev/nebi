@@ -146,8 +146,13 @@ type Options struct {
 type Job struct {
 	ID        uuid.UUID `json:"id"`
 	ProjectID uuid.UUID `json:"project_id"`
-	Type      Type      `json:"type"`
-	Status    Status    `json:"status"`
+	// ProjectName is the project's name as the submitter gave it
+	// (WithProjectName), or as a rename since gave it (RenameProject). It
+	// stays when the project is deleted. Empty when the submitter gave
+	// none.
+	ProjectName string `json:"project_name,omitempty"`
+	Type        Type   `json:"type"`
+	Status      Status `json:"status"`
 	// Stage is the last step the job reported with ReportStage, e.g. "lock"
 	// or "install". Empty until the job reports one.
 	Stage string `json:"stage,omitempty"`
@@ -403,6 +408,12 @@ type SubmitOption func(*Job)
 // install job installs.
 func WithVersion(versionID string) SubmitOption {
 	return func(j *Job) { j.VersionID = &versionID }
+}
+
+// WithProjectName makes the job carry name as its ProjectName from its
+// submission on.
+func WithProjectName(name string) SubmitOption {
+	return func(j *Job) { j.ProjectName = name }
 }
 
 // WithInstall makes the job carry install as its Install from its
@@ -692,6 +703,18 @@ func (m *Memory) RestoreProject(_ context.Context, projectID uuid.UUID) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.retired, projectID)
+	return nil
+}
+
+// RenameProject gives every job of the project the runner keeps, ended or
+// not, name as its ProjectName: the jobs list names a project as it is
+// called now, and a deleted project as it was last called.
+func (m *Memory) RenameProject(_ context.Context, projectID uuid.UUID, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, e := range m.byProj[projectID] {
+		e.job.ProjectName = name
+	}
 	return nil
 }
 

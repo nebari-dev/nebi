@@ -26,7 +26,11 @@ type Job struct {
 	ID string `json:"id" format:"uuid" example:"8c4f7a52-5d0e-4c43-9a4f-0b7d0c1e6f21"`
 	// ProjectID is the project the job works on.
 	ProjectID string `json:"project_id" format:"uuid" example:"1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50"`
-	// ProjectName is the project's name, when the project still exists.
+	// ProjectName is the project's name, recorded on the job when it was
+	// submitted. A rename of the project changes it on all the project's
+	// jobs, running and ended; a deleted project's jobs keep the name it
+	// had last. Absent for a job submitted with no name, such as the file
+	// removal that resumes a delete after a restart.
 	ProjectName string `json:"project_name,omitempty" example:"data-science"`
 	// Type is what the job does.
 	Type string `json:"type" enums:"create,create_version,install,uninstall,delete_files,publish,unpublish,registry_import,server_import,push,pull,rebase,reset_to_server" example:"install"`

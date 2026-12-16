@@ -40,7 +40,7 @@ func (s *service) Publish(ctx context.Context, req registry.PublishRequest) (api
 		return api.Job{}, err
 	}
 
-	return apiconv.Job(*j, ""), nil
+	return apiconv.Job(*j), nil
 }
 
 func (s *service) ListPublications(ctx context.Context, projectID uuid.UUID) ([]api.Publication, error) {
@@ -68,7 +68,7 @@ func (s *service) Unpublish(ctx context.Context, id uuid.UUID) (api.Job, error) 
 		return api.Job{}, err
 	}
 
-	return apiconv.Job(*j, ""), nil
+	return apiconv.Job(*j), nil
 }
 
 func (s *service) ForgetPublication(ctx context.Context, id uuid.UUID) error {

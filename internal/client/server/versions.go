@@ -218,7 +218,7 @@ func (s *server) writeCreatedVersion(w http.ResponseWriter, r *http.Request, pro
 		func(id string) (*local.ProjectVersionSummary, error) {
 			return s.opts.Service.GetVersion(r.Context(), projectID, id)
 		},
-		func(j jobs.Job) api.Job { return s.withName(r, j) })
+		func(j jobs.Job) api.Job { return apiconv.Job(j) })
 	status := http.StatusCreated
 	if body.Job != nil {
 		status = http.StatusAccepted

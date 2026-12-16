@@ -7431,7 +7431,11 @@ export interface components {
              */
             project_id?: string;
             /**
-             * @description ProjectName is the project's name, when the project still exists.
+             * @description ProjectName is the project's name, recorded on the job when it was
+             *     submitted. A rename of the project changes it on all the project's
+             *     jobs, running and ended; a deleted project's jobs keep the name it
+             *     had last. Absent for a job submitted with no name, such as the file
+             *     removal that resumes a delete after a restart.
              * @example data-science
              */
             project_name?: string;

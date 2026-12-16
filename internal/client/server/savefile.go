@@ -12,8 +12,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/google/uuid"
-
 	"github.com/nebari-dev/nebi/internal/artifact"
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/apiconv"
@@ -146,22 +144,12 @@ func (s *server) saveContent(ctx context.Context, req api.SaveFileRequest) (save
 			return saveContent{}, err
 		}
 		return saveContent{
-			name: apiconv.JobLogName(j, s.projectName(ctx, j.ProjectID)),
+			name: apiconv.JobLogName(j),
 			read: func() ([]byte, error) { return s.opts.Jobs.Logs(id) },
 		}, nil
 	default:
 		return saveContent{}, fmt.Errorf("%w: kind %q: use %s or %s", local.ErrInvalidRequest, req.Kind, api.SaveVersionArchive, api.SaveJobLog)
 	}
-}
-
-// projectName is the project's name, or "" when it is gone or cannot be
-// read: the name is only part of a file name.
-func (s *server) projectName(ctx context.Context, id uuid.UUID) string {
-	names, err := s.opts.Service.ProjectNames(ctx, []uuid.UUID{id})
-	if err != nil {
-		s.opts.Logger.Warn("jobs: reading a project name", "error", err)
-	}
-	return names[id]
 }
 
 // writeFileReplacing writes data to path, which the user chose in a save

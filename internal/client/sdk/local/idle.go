@@ -120,6 +120,11 @@ func (s *Service) submitPrepared(ctx context.Context, projectID uuid.UUID, prepa
 	if j.VersionID != "" {
 		opts = append(opts, jobs.WithVersion(j.VersionID))
 	}
+	// The job carries the project's name; it is only shown, so a read
+	// that fails leaves it out rather than refuse the job.
+	if names, err := s.ProjectNames(ctx, []uuid.UUID{projectID}); err == nil {
+		opts = append(opts, jobs.WithProjectName(names[projectID]))
+	}
 	job, err := s.jobs.Submit(ctx, projectID, j.Type, j.Run, opts...)
 	if err == nil {
 		return job, nil

@@ -312,7 +312,7 @@ func (s *Service) ImportProject(ctx context.Context, req ImportRequest) (*Projec
 	}
 
 	// 3. Submit the import job.
-	job, err := s.jobs.Submit(ctx, p.ID, req.JobType, s.importJob(p.ID, dir, req), jobs.WithInstall(req.Install))
+	job, err := s.submit(ctx, p, req.JobType, s.importJob(p.ID, dir, req), jobs.WithInstall(req.Install))
 	if err != nil {
 		// Nothing ran: undo the reservation so the name and the directory
 		// are free for a retry.

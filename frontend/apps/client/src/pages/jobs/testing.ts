@@ -22,6 +22,17 @@ export function aJob(patch: Partial<Job> = {}): Job {
   };
 }
 
+/** GET /projects: the projects on this machine, PROJECT (alpha) among them. */
+export const projectsHandler = http.get(api('/projects'), () =>
+  HttpResponse.json({
+    projects: [
+      { id: PROJECT, name: 'alpha' },
+      { id: 'p-2', name: 'beta' },
+      { id: 'p-3', name: 'Project_1' },
+    ],
+  }),
+);
+
 /** GET /projects/{PROJECT}/versions/{VERSION}: the version jobs record. */
 export const versionHandler = http.get(
   api(`/projects/${PROJECT}/versions/${VERSION}`),

@@ -39,7 +39,7 @@ func (s *service) ImportProject(ctx context.Context, req registry.ImportProjectR
 		return api.Project{}, api.Job{}, err
 	}
 
-	return apiconv.Project(p), apiconv.Job(*j, p.Name), nil
+	return apiconv.Project(p), apiconv.Job(*j), nil
 }
 
 func (s *service) ListRepositories(ctx context.Context, registryID uuid.UUID) (api.RepositoryList, error) {

@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -16,27 +15,15 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 )
 
-// withNames returns the jobs with the names of their projects. The name is
-// only shown, so when it cannot be read the jobs go out without it rather
-// than fail the request, which for a cancel has already taken effect.
-func (s *server) withNames(r *http.Request, list ...jobs.Job) []api.Job {
-	ids := make([]uuid.UUID, 0, len(list))
-	for _, j := range list {
-		ids = append(ids, j.ProjectID)
-	}
-	names, err := s.opts.Service.ProjectNames(r.Context(), ids)
-	if err != nil {
-		s.opts.Logger.Warn("jobs: reading project names", "error", err)
-	}
+// apiJobs returns the jobs as the client API does, each with the project
+// name it carries (jobs.Job.ProjectName): the name it was submitted with,
+// or the one a rename gave it since, also after the project is deleted.
+func apiJobs(list ...jobs.Job) []api.Job {
 	out := make([]api.Job, len(list))
 	for i, j := range list {
-		out[i] = apiconv.Job(j, names[j.ProjectID])
+		out[i] = apiconv.Job(j)
 	}
 	return out
-}
-
-func (s *server) withName(r *http.Request, j jobs.Job) api.Job {
-	return s.withNames(r, j)[0]
 }
 
 // jobID returns the job ID in the path. An ID that is not a UUID was never
@@ -198,7 +185,7 @@ func (s *server) listJobs(w http.ResponseWriter, r *http.Request) error {
 	}
 	page := s.opts.Jobs.ListPage(f)
 	writeJSON(w, http.StatusOK, api.JobList{
-		Jobs:       s.withNames(r, page.Jobs...),
+		Jobs:       apiJobs(page.Jobs...),
 		NextCursor: encodeJobCursor(f.Sort, page.Next),
 	})
 	return nil
@@ -228,7 +215,7 @@ func (s *server) getJob(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, s.withName(r, j))
+	writeJSON(w, http.StatusOK, apiconv.Job(j))
 	return nil
 }
 
@@ -260,7 +247,7 @@ func (s *server) cancelJob(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, s.withName(r, j))
+	writeJSON(w, http.StatusOK, apiconv.Job(j))
 	return nil
 }
 
@@ -295,7 +282,7 @@ func (s *server) jobLogs(w http.ResponseWriter, r *http.Request) error {
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment",
-		map[string]string{"filename": apiconv.JobLogName(j, s.projectName(r.Context(), j.ProjectID))}))
+		map[string]string{"filename": apiconv.JobLogName(j)}))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
 	return nil
@@ -348,9 +335,8 @@ func (s *server) streamJobLogs(w http.ResponseWriter, r *http.Request) error {
 		// which the client's reconnect gets as 404 unknown_job.
 		return nil
 	}
-	// At shutdown the owner cancels its requests once its jobs have ended,
-	// so r's context is usually done by now. The name is read without that
-	// cancel, or done would go out without project_name.
-	es.done(s.withName(r.WithContext(context.WithoutCancel(r.Context())), final))
+	// The job carries its project's name, so done has project_name also at
+	// shutdown, when r's context is usually done by now.
+	es.done(apiconv.Job(final))
 	return nil
 }

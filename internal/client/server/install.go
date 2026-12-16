@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/nebari-dev/nebi/internal/client/api"
+	"github.com/nebari-dev/nebi/internal/client/apiconv"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 )
 
@@ -45,7 +46,7 @@ func (s *server) projectInstall(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return s.idHere(r, id, req.VersionID, err)
 	}
-	writeJSON(w, http.StatusAccepted, api.JobResponse{Job: s.withName(r, *j)})
+	writeJSON(w, http.StatusAccepted, api.JobResponse{Job: apiconv.Job(*j)})
 	return nil
 }
 
@@ -73,6 +74,6 @@ func (s *server) projectUninstall(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusAccepted, api.JobResponse{Job: s.withName(r, *j)})
+	writeJSON(w, http.StatusAccepted, api.JobResponse{Job: apiconv.Job(*j)})
 	return nil
 }

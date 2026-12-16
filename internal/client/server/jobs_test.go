@@ -42,9 +42,16 @@ func newJobEnvWith(t *testing.T, runnerOpts jobs.Options) jobEnv {
 	return jobEnv{opts: opts, h: newHandler(t, opts)}
 }
 
+// submit submits run straight to the runner, with the project's name as
+// the SDK records it (jobs.WithProjectName); a project that does not exist
+// gives none.
 func (e jobEnv) submit(t *testing.T, projectID uuid.UUID, typ jobs.Type, run jobs.Func) jobs.Job {
 	t.Helper()
-	j, err := e.opts.Jobs.Submit(context.Background(), projectID, typ, run)
+	names, err := e.opts.Service.ProjectNames(context.Background(), []uuid.UUID{projectID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, err := e.opts.Jobs.Submit(context.Background(), projectID, typ, run, jobs.WithProjectName(names[projectID]))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -398,24 +405,65 @@ func TestJobLogs(t *testing.T) {
 	}
 }
 
-// A job is returned without its project's name when the name cannot be
-// read: a cancel that has taken effect is not reported as failed.
-func TestJobWithoutReadableName(t *testing.T) {
+// A job carries the name its project had when it was submitted: a rename
+// while it runs renames it on all the project's jobs, the running one and
+// the ended ones, and a deleted project's jobs keep the name it had last.
+// The name is not read when a job is, so a cancel answered on a done
+// context has it too.
+func TestJobKeepsItsProjectName(t *testing.T) {
 	e := newJobEnv(t)
 	p := e.createProject(t, "named")
+	created := decodeResponse[api.JobList](t, do(e.h, http.MethodGet, api.Prefix+"/jobs?project_id="+p.ID.String()), http.StatusOK)
+	if len(created.Jobs) != 1 || created.Jobs[0].ProjectName != "named" {
+		t.Fatalf("the create job = %+v, want named", created.Jobs)
+	}
 	h := newHold()
 	j := e.submit(t, p.ID, jobs.TypeInstall, h.body)
-	t.Cleanup(func() { close(h.release) })
 	h.waitStarted(t)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel() // the name query fails on the done context
-	rec := do(e.h, http.MethodPost, api.Prefix+"/jobs/"+j.ID.String()+"/cancel", func(r *http.Request) { *r = *r.WithContext(ctx) })
-	if got := decodeJob(t, rec); got.ID != j.ID.String() || got.ProjectName != "" {
-		t.Fatalf("cancel returned %+v, want the job without a name", got)
+	// A rename while the install runs: the new name wins on every job of
+	// the project, the running one and the create that ended.
+	if rec := do(e.h, http.MethodPatch, api.Prefix+"/projects/"+p.ID.String(), withBody(`{"name":"renamed"}`)); rec.Code != http.StatusOK {
+		t.Fatalf("rename = %d %s", rec.Code, rec.Body)
 	}
-	if final := e.wait(t, j.ID); final.Status != jobs.StatusCancelled {
-		t.Fatalf("final status %q", final.Status)
+	for _, id := range []string{j.ID.String(), created.Jobs[0].ID} {
+		if got := decodeJob(t, do(e.h, http.MethodGet, api.Prefix+"/jobs/"+id)); got.ProjectName != "renamed" {
+			t.Errorf("job %s %s after the rename = %q, want renamed", got.Type, id, got.ProjectName)
+		}
+	}
+	close(h.release)
+	e.wait(t, j.ID)
+
+	// Deleted: the jobs keep the name, in GET /jobs, GET /jobs/{id} and
+	// the log's file name.
+	if rec := do(e.h, http.MethodDelete, api.Prefix+"/projects/"+p.ID.String()); rec.Code != http.StatusOK && rec.Code != http.StatusNoContent && rec.Code != http.StatusAccepted {
+		t.Fatalf("delete = %d %s", rec.Code, rec.Body)
+	}
+	list := decodeResponse[api.JobList](t, do(e.h, http.MethodGet, api.Prefix+"/jobs?project_id="+p.ID.String()), http.StatusOK)
+	if len(list.Jobs) == 0 {
+		t.Fatal("the deleted project's jobs are gone from GET /jobs")
+	}
+	for _, got := range list.Jobs {
+		if got.ProjectName != "renamed" {
+			t.Errorf("job %s %s of the deleted project = %q, want renamed", got.Type, got.ID, got.ProjectName)
+		}
+	}
+	rec := do(e.h, http.MethodGet, api.Prefix+"/jobs/"+j.ID.String()+"/logs")
+	if want := "renamed-install-" + j.ID.String()[:8] + ".log"; !strings.Contains(rec.Header().Get("Content-Disposition"), want) {
+		t.Errorf("the log of a deleted project's job is named %q, want %s", rec.Header().Get("Content-Disposition"), want)
+	}
+
+	// A cancel answered on a done context has the name: nothing is read.
+	q := e.createProject(t, "other")
+	held := newHold()
+	running := e.submit(t, q.ID, jobs.TypeInstall, held.body)
+	t.Cleanup(func() { close(held.release) })
+	held.waitStarted(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	cancelled := do(e.h, http.MethodPost, api.Prefix+"/jobs/"+running.ID.String()+"/cancel", func(r *http.Request) { *r = *r.WithContext(ctx) })
+	if got := decodeJob(t, cancelled); got.ID != running.ID.String() || got.ProjectName != "other" {
+		t.Fatalf("cancel returned %+v, want the job with its name", got)
 	}
 }
 

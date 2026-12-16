@@ -63,9 +63,12 @@ describe('the Jobs pages’ words', () => {
     expect(EMPTY).toBe('\u2014');
   });
 
-  it('names a job’s project, or “Deleted project” once it is gone', () => {
-    expect(jobProjectName({ project_name: 'alpha' })).toBe('alpha');
-    expect(jobProjectName({})).toBe('Deleted project');
+  it('names a job’s project, marked once it is gone, or “Deleted project” with no name', () => {
+    expect(jobProjectName({ project_name: 'alpha' }, false)).toBe('alpha');
+    expect(jobProjectName({ project_name: 'alpha' }, true)).toBe(
+      'alpha (deleted)',
+    );
+    expect(jobProjectName({}, true)).toBe('Deleted project');
   });
 
   it('ends a failed job’s log with its error, unless the log has it', () => {

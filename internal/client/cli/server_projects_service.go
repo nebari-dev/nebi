@@ -69,7 +69,7 @@ func (s *service) ImportServerProject(ctx context.Context, req sdkserver.ImportS
 		return api.Project{}, api.Job{}, err
 	}
 
-	return apiconv.Project(p), apiconv.Job(*j, p.Name), nil
+	return apiconv.Project(p), apiconv.Job(*j), nil
 }
 
 func (s *service) ListServerLinks(ctx context.Context, projectID uuid.UUID) ([]api.ServerLink, error) {

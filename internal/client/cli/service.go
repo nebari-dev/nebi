@@ -126,7 +126,7 @@ func (s *service) CreateProject(ctx context.Context, req local.CreateProjectRequ
 		return api.Project{}, api.Job{}, err
 	}
 
-	return apiconv.Project(p), apiconv.Job(*j, p.Name), nil
+	return apiconv.Project(p), apiconv.Job(*j), nil
 }
 
 func (s *service) AdoptProject(ctx context.Context, req local.AdoptProjectRequest) (api.Project, api.Job, error) {
@@ -135,7 +135,7 @@ func (s *service) AdoptProject(ctx context.Context, req local.AdoptProjectReques
 		return api.Project{}, api.Job{}, err
 	}
 
-	return apiconv.Project(p), apiconv.Job(*j, p.Name), nil
+	return apiconv.Project(p), apiconv.Job(*j), nil
 }
 
 func (s *service) ListProjects(ctx context.Context) ([]api.ProjectSummary, error) {
@@ -200,7 +200,7 @@ func (s *service) DeleteProject(ctx context.Context, id uuid.UUID, opts local.De
 		return nil, err
 	}
 
-	out := apiconv.Job(*j, "")
+	out := apiconv.Job(*j)
 
 	return &out, nil
 }

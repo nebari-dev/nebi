@@ -14,16 +14,21 @@ import { useRef, useState } from 'react';
 import type { ServerProjectList } from '@/api/serverProjects';
 import { ManageAccessDialog } from '@/features/access/ManageAccessDialog';
 import { useServerActions } from '@/hooks/useServerActions';
-import { serverProjectKeys } from '@/hooks/useServerProjects';
+import {
+  cachedServerProjects,
+  serverProjectKeys,
+} from '@/hooks/useServerProjects';
 
 /** The server project's name, from the list the row was drawn from. */
 function useServerProjectName(serverProjectId: string): string {
   const queryClient = useQueryClient();
-  const lists = queryClient.getQueriesData<ServerProjectList>({
-    queryKey: [...serverProjectKeys.all, 'list'],
-  });
+  const lists = queryClient.getQueriesData<
+    ServerProjectList | { pages: ServerProjectList[] }
+  >({ queryKey: serverProjectKeys.all });
   for (const [, list] of lists) {
-    const found = list?.projects?.find((p) => p.id === serverProjectId);
+    const found = cachedServerProjects(list).find(
+      (p) => p.id === serverProjectId,
+    );
     if (found?.name) return found.name;
   }
   return '';

@@ -2,6 +2,7 @@
 // failed connect, the sign-in code's countdown, an import that runs, and
 // the order of the rows.
 import { isApiError } from '@/api/errors';
+import type { ServerProjectSort } from '@/api/serverProjects';
 import { typedHost } from '@/features/server-import/format';
 import type { ServerProject } from '@/features/server-import/ImportServerProjectDialog';
 import type { PendingImportState } from '@/features/server-import/pending';
@@ -94,34 +95,17 @@ export function countdown(ms: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
-const pushedAt = (project: ServerProject) => {
-  const time = project.latest_pushed_at
-    ? new Date(project.latest_pushed_at).getTime()
-    : Number.NaN;
-  return Number.isNaN(time) ? null : time;
-};
-
 /**
- * The rows in the list's order. Project sorts by name, ignoring case;
- * Latest version by when it was pushed, the most recent first when
- * ascending, as the prototype does. A row with no push time sorts last
- * either way.
+ * The sort GET /server/projects is asked for. Project sorts by name,
+ * ignoring case; Latest version by when it was pushed, the most recent
+ * first when ascending, as the prototype does. The API puts a project
+ * with no push time last either way.
  */
-export function sortServerProjects(
-  projects: ServerProject[],
+export function serverProjectSort(
   sort: ServerProjectsListState['sort'],
-): ServerProject[] {
-  const sign = sort.direction === 'asc' ? 1 : -1;
-  return [...projects].sort((a, b) => {
-    if (sort.column === 'latest') {
-      const [x, y] = [pushedAt(a), pushedAt(b)];
-      if (x === null || y === null) {
-        if (x === y) return 0;
-        return x === null ? 1 : -1;
-      }
-      return sign * (y - x);
-    }
-    const [x, y] = [(a.name ?? '').toLowerCase(), (b.name ?? '').toLowerCase()];
-    return sign * (x < y ? -1 : x > y ? 1 : 0);
-  });
+): ServerProjectSort {
+  if (sort.column === 'latest') {
+    return sort.direction === 'asc' ? 'pushed_newest' : 'pushed_oldest';
+  }
+  return sort.direction === 'asc' ? 'name_asc' : 'name_desc';
 }

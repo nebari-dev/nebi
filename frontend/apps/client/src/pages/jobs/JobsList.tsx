@@ -20,10 +20,11 @@ import {
 import { JOB_STATUS_LABELS, type JobStatus } from '@nebi/ui/lib/job-status';
 import { cn } from '@nebi/ui/lib/utils';
 import { ArrowDown, ArrowUp, RefreshCw, Search } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import type { Job, JobType } from '@/api/types';
 import { ListPage, PageHeading } from '@/components/layout/PageHeading';
+import { MorePages } from '@/components/MorePages';
 import { useProjects } from '@/hooks/useProjects';
 import { errorText } from '@/lib/errors';
 import { JOB_TYPE_LABELS, jobTypeLabel } from '@/lib/jobs';
@@ -294,41 +295,5 @@ function JobRow({ job, now }: { job: Job; now: number }) {
         {jobDuration(job, now) ?? EMPTY}
       </TableCell>
     </TableRow>
-  );
-}
-
-/**
- * The end of the list: while the API has more pages, the next one loads
- * as this comes into view, and "Load more" does the same by keyboard.
- */
-function MorePages({
-  hasMore,
-  loading,
-  onMore,
-}: {
-  hasMore: boolean;
-  loading: boolean;
-  onMore: () => void;
-}) {
-  const marker = useRef<HTMLDivElement>(null);
-  const onMoreRef = useRef(onMore);
-  onMoreRef.current = onMore;
-  useEffect(() => {
-    const element = marker.current;
-    if (!hasMore || loading || !element) return;
-    if (typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) onMoreRef.current();
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [hasMore, loading]);
-  if (!hasMore) return null;
-  return (
-    <div ref={marker} className="flex items-center justify-end">
-      <Button variant="outline" size="sm" loading={loading} onClick={onMore}>
-        Load more
-      </Button>
-    </div>
   );
 }

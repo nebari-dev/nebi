@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ServerProject } from '@/features/server-import/ImportServerProjectDialog';
 import type { PendingImportState } from '@/features/server-import/pending';
-import { withPendingImport } from './logic';
+import { serverProjectSort, withPendingImport } from './logic';
 
 const project: ServerProject = {
   id: 'sp-ml',
@@ -90,5 +90,22 @@ describe('withPendingImport', () => {
         settled: true,
       });
     }
+  });
+});
+
+describe('serverProjectSort', () => {
+  it('asks for the name or the push time, most recent first when ascending', () => {
+    expect(serverProjectSort({ column: 'name', direction: 'asc' })).toBe(
+      'name_asc',
+    );
+    expect(serverProjectSort({ column: 'name', direction: 'desc' })).toBe(
+      'name_desc',
+    );
+    expect(serverProjectSort({ column: 'latest', direction: 'asc' })).toBe(
+      'pushed_newest',
+    );
+    expect(serverProjectSort({ column: 'latest', direction: 'desc' })).toBe(
+      'pushed_oldest',
+    );
   });
 });

@@ -248,7 +248,7 @@ func names(l *ServerProjectList) []string {
 // mustRefresh refreshes the list and fails the test on an error.
 func (h *listHarness) mustRefresh() *ServerProjectList {
 	h.t.Helper()
-	l, err := h.svc.RefreshServerProjects(ctxT(h.t))
+	l, err := h.svc.RefreshServerProjects(ctxT(h.t), ListServerProjectsOptions{})
 	if err != nil {
 		h.t.Fatalf("RefreshServerProjects: %v", err)
 	}

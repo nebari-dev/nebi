@@ -218,7 +218,7 @@ func refreshServerProjects(ctx context.Context, conn *sdkserver.Service, logger 
 	if stored.AuthExpired {
 		return
 	}
-	if _, err := conn.RefreshServerProjects(ctx); err != nil && ctx.Err() == nil {
+	if _, err := conn.RefreshServerProjects(ctx, sdkserver.ListServerProjectsOptions{Limit: 1}); err != nil && ctx.Err() == nil {
 		logger.Warn("refreshing the server project list", "error", err)
 	}
 }

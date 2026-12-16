@@ -1,8 +1,9 @@
 // The server project list of the Server page, as the prototype has it:
 // search, then Project, Latest version, Owners, Your role and Actions, the
 // first two sortable. The rows come from this machine's copy of the
-// server's list (GET /server/projects), searched by the API as the user
-// types; the search and the sort last while the window is open
+// server's list (GET /server/projects), searched and sorted by the API as
+// the user types or picks a column, a page at a time; the search and the
+// sort last while the window is open
 // (src/store/listState.ts).
 import { Input } from '@nebi/ui/components/ui/input';
 import {
@@ -21,7 +22,7 @@ import {
 import { ROLE_LABELS, type Role } from '@nebi/ui/lib/roles';
 import { shortId } from '@nebi/ui/lib/version-name';
 import { ArrowDown, ArrowUp, ArrowUpDown, Search } from 'lucide-react';
-import { type ReactNode, useMemo } from 'react';
+import type { ReactNode } from 'react';
 import {
   ago,
   type ServerSubject,
@@ -29,7 +30,6 @@ import {
 } from '@/features/server-import/format';
 import type { ServerProject } from '@/features/server-import/ImportServerProjectDialog';
 import { type ServerProjectsListState, useListState } from '@/store/listState';
-import { sortServerProjects } from './logic';
 
 type SortColumn = ServerProjectsListState['sort']['column'];
 
@@ -48,10 +48,8 @@ export function ServerProjectsTable({
 }: ServerProjectsTableProps) {
   const { search, sort } = useListState((s) => s.serverProjects);
   const setState = useListState((s) => s.setServerProjects);
-  const rows = useMemo(
-    () => sortServerProjects(projects, sort),
-    [projects, sort],
-  );
+  // In the order the API sorted them (see serverProjectSort).
+  const rows = projects;
 
   const head = (column: SortColumn, label: string, className?: string) => {
     const active = sort.column === column;

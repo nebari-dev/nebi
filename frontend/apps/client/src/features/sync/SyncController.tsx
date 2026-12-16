@@ -29,7 +29,7 @@ import type { VersionList } from '@/api/versions';
 import { ServerLinkDetails } from '@/features/server-import/ServerLinkDetails';
 import { useJob } from '@/hooks/useJobs';
 import { useServerActions } from '@/hooks/useServerActions';
-import { useServerProjects } from '@/hooks/useServerProjects';
+import { useKnownServerProjects } from '@/hooks/useServerProjects';
 import { versionKeys } from '@/hooks/useVersions';
 import { isActiveStatus } from '@/lib/polling';
 import { FirstPushDialog } from './FirstPushDialog';
@@ -142,7 +142,7 @@ function FirstPush({
   onOpenChange: (open: boolean) => void;
   actions: ReturnType<typeof useSyncActions>;
 }) {
-  const known = useServerProjects('', open);
+  const known = useKnownServerProjects(open);
   return (
     <FirstPushDialog
       open={open}

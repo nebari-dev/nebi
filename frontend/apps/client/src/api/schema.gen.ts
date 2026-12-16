@@ -5928,13 +5928,23 @@ export interface paths {
         };
         /**
          * List the server's projects
-         * @description Returns this machine's copy of the list of projects the signed-in user can view on the connected server, each with the user's role, its owners, its latest version and the local projects linked to it. It never contacts the server, also when the copy is old, the server is down or the credentials have expired: synced_at says how old the copy is, and is null, with no projects, until the first refresh. search keeps the projects whose name contains it, ignoring case and the spaces around it.
+         * @description Returns this machine's copy of the list of projects the signed-in user can view on the connected server, each with the user's role, its owners, its latest version and the local projects linked to it, one page at a time. It never contacts the server, also when the copy is old, the server is down or the credentials have expired: synced_at says how old the copy is, and is null, with no projects, until the first refresh. search keeps the projects whose name contains it, ignoring case and the spaces around it.
+         *
+         *     sort is name_asc (the default) or name_desc, by name ignoring case, or pushed_newest or pushed_oldest, by when the latest version was pushed (a project with none last either way); ties are ordered by ID. The server's own list takes no search or sort, so the copy is searched, sorted and paged here.
+         *
+         *     Paging, as GET /jobs pages: the first page is read without cursor. next_cursor asks for the page after it, and is empty on the last page; send it as cursor with the same search and sort. A cursor is the position, in the sort's order, of the last project of its page, and the next page starts right after it, whatever happened in between: a refresh that changes the copy between two pages lists no project twice and skips none, other than one whose name or push time changed. An unknown sort, a limit outside 1 to 500, a cursor this list did not issue or that was issued for another sort, or a search, sort, limit or cursor given more than once, is 422 invalid_parameter.
          */
         get: {
             parameters: {
                 query?: {
                     /** @description Text the project name contains, ignoring case */
                     search?: string;
+                    /** @description The order of the list */
+                    sort?: "name_asc" | "name_desc" | "pushed_newest" | "pushed_oldest";
+                    /** @description The most projects on the page */
+                    limit?: number;
+                    /** @description Where the page starts: the next_cursor of the page before. Not given for the first page */
+                    cursor?: string;
                 };
                 header?: never;
                 path?: never;
@@ -5978,6 +5988,15 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
+                /** @description invalid_parameter: sort, limit or cursor (details parameter and value) */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["api.ErrorResponse"];
+                    };
+                };
             };
         };
         put?: never;
@@ -5999,7 +6018,7 @@ export interface paths {
         put?: never;
         /**
          * Refresh the server's project list
-         * @description Verifies the connection, reads the whole list of projects the signed-in user can view from the server, replaces this machine's copy with it and returns it, as GET /server/projects returns it with no search. If any page fails, the copy and synced_at stay as they were. It also brings the links of this machine's projects on that server up to date: each link gets the server project's name, and a linked project whose server line changed, or that is no longer in the list, is refreshed, which marks it gone or denied when the server says so; those refreshes do not fail the request. It is a direct call, not a job.
+         * @description Verifies the connection, reads the whole list of projects the signed-in user can view from the server, every page of it, replaces this machine's copy with it and returns the first page of the copy, as GET /server/projects returns it with no parameters (next_cursor reads on with GET /server/projects). If any page fails, the copy and synced_at stay as they were. It also brings the links of this machine's projects on that server up to date: each link gets the server project's name, and a linked project whose server line changed, or that is no longer in the list, is refreshed, which marks it gone or denied when the server says so; those refreshes do not fail the request. It is a direct call, not a job.
          */
         post: {
             parameters: {
@@ -9001,7 +9020,14 @@ export interface components {
             version_count?: number;
         };
         "api.ServerProjectList": {
-            /** @description Projects are ordered by name, ignoring case, and then by ID. */
+            /**
+             * @description NextCursor is the cursor of the next page: send it as cursor, with
+             *     the same search and sort. Empty on the last page. Opaque to the
+             *     client.
+             * @example
+             */
+            next_cursor?: string;
+            /** @description Projects are the projects of this page, in the order sort asks for. */
             projects?: components["schemas"]["api.ServerProject"][];
             /**
              * @description SyncedAt is when the whole list was last read from the server, or

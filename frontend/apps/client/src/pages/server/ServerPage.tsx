@@ -29,6 +29,7 @@ import { useSearchParams } from 'react-router-dom';
 import { isApiError } from '@/api/errors';
 import type { ServerConnection } from '@/api/types';
 import { ListPage, PageHeading } from '@/components/layout/PageHeading';
+import { MorePages } from '@/components/MorePages';
 import { QueryState } from '@/components/QueryState';
 import { clockTime, hostOf, lastSynced } from '@/features/server-import/format';
 import {
@@ -48,14 +49,15 @@ import {
 } from '@/hooks/useServer';
 import { SERVER_UNAVAILABLE_TEXT } from '@/hooks/useServerActions';
 import {
+  cachedServerProjects,
   useRefreshServerProjects,
-  useServerProjects,
+  useServerProjectPages,
 } from '@/hooks/useServerProjects';
 import { errorText } from '@/lib/errors';
 import { useListState } from '@/store/listState';
 import { ConnectDialog } from './ConnectDialog';
 import { DisconnectDialog } from './DisconnectDialog';
-import { withPendingImport } from './logic';
+import { serverProjectSort, withPendingImport } from './logic';
 import { Fact } from './parts';
 import { ServerProjectActions } from './ServerProjectActions';
 import { ServerProjectsTable } from './ServerProjectsTable';
@@ -122,15 +124,21 @@ function Connected({ connection }: { connection: ServerConnection }) {
   };
 
   const search = useListState((s) => s.serverProjects.search);
+  const sort = useListState((s) => s.serverProjects.sort);
   // Off while a disconnect runs: the list is refused once it is done.
   const [disconnecting, setDisconnecting] = useState(false);
-  const list = useServerProjects(search, !disconnecting);
+  const list = useServerProjectPages(
+    { search, sort: serverProjectSort(sort) },
+    !disconnecting,
+  );
+  const firstPage = list.data?.pages[0];
+  const loaded = useMemo(() => cachedServerProjects(list.data), [list.data]);
   const projects = useProjects();
   const refresh = useRefreshServerProjects();
   const verify = useVerifyServer();
 
-  const syncedAt = list.data?.synced_at ?? connection.projects_synced_at;
-  const neverSynced = list.isSuccess && !list.data?.synced_at;
+  const syncedAt = firstPage?.synced_at ?? connection.projects_synced_at;
+  const neverSynced = list.isSuccess && !firstPage?.synced_at;
 
   const runRefresh = () =>
     refresh.mutate(undefined, {
@@ -183,7 +191,7 @@ function Connected({ connection }: { connection: ServerConnection }) {
     projects.map((p) =>
       withPendingImport(p, pendingImports.get(p.id ?? ''), localStates),
     );
-  const settled = rowsOf(list.data?.projects ?? [])
+  const settled = rowsOf(loaded)
     .filter((row) => row.settled)
     .map((row) => row.project.id ?? '')
     .join(' ');
@@ -285,8 +293,8 @@ function Connected({ connection }: { connection: ServerConnection }) {
         <LoadingState label="Loading the server’s projects" />
       ) : (
         <QueryState query={list} what="the server’s projects">
-          {(data) => {
-            const rows = rowsOf(data.projects ?? []);
+          {() => {
+            const rows = rowsOf(loaded);
             const importing = new Set(
               rows.filter((r) => r.importing).map((r) => r.project.id),
             );
@@ -310,6 +318,13 @@ function Connected({ connection }: { connection: ServerConnection }) {
           }}
         </QueryState>
       )}
+      {list.isSuccess && !neverSynced ? (
+        <MorePages
+          hasMore={!!list.hasNextPage}
+          loading={list.isFetchingNextPage}
+          onMore={() => void list.fetchNextPage()}
+        />
+      ) : null}
       <ConnectDialog
         open={dialog?.kind === 'connect'}
         onOpenChange={closeDialog}

@@ -78,12 +78,38 @@ type ServerProject struct {
 // ServerProjectList is the body of GET /server/projects and POST
 // /server/projects/refresh.
 type ServerProjectList struct {
-	// Projects are ordered by name, ignoring case, and then by ID.
+	// Projects are the projects of this page, in the order sort asks for.
 	Projects []ServerProject `json:"projects"`
 	// SyncedAt is when the whole list was last read from the server, or
 	// null when it never was: the list is then empty until a refresh.
 	SyncedAt *time.Time `json:"synced_at" example:"2026-12-11T10:00:05Z" extensions:"x-nullable"`
+	// NextCursor is the cursor of the next page: send it as cursor, with
+	// the same search and sort. Empty on the last page. Opaque to the
+	// client.
+	NextCursor string `json:"next_cursor" example:""`
 }
+
+// The sorts and the paging of GET /server/projects, which pages as GET
+// /jobs does.
+const (
+	// ServerProjectSortNameAsc orders by name, ignoring case, A to Z, and
+	// then by ID. The default.
+	ServerProjectSortNameAsc = "name_asc"
+	// ServerProjectSortNameDesc orders by name, ignoring case, Z to A.
+	ServerProjectSortNameDesc = "name_desc"
+	// ServerProjectSortPushedNewest orders by when the latest version was
+	// pushed, the most recent first.
+	ServerProjectSortPushedNewest = "pushed_newest"
+	// ServerProjectSortPushedOldest orders by when the latest version was
+	// pushed, the earliest first.
+	ServerProjectSortPushedOldest = "pushed_oldest"
+
+	// ServerProjectListDefaultLimit is the limit of a page when none is
+	// given.
+	ServerProjectListDefaultLimit = 100
+	// ServerProjectListMaxLimit is the highest limit a page may have.
+	ServerProjectListMaxLimit = 500
+)
 
 // ImportServerProjectRequest is the body of POST
 // /projects/import-from-server.

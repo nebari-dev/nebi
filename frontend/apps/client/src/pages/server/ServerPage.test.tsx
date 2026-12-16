@@ -159,6 +159,40 @@ describe('the Server page, connected', () => {
     useListState.getState().reset();
   });
 
+  it('asks the API for the sort, and loads the next page at the end', async () => {
+    const sorts: string[] = [];
+    const many = Array.from({ length: 51 }, (_, i) => ({
+      ...serverProjects[1],
+      id: `sp-${i}`,
+      name: `project-${String(i).padStart(2, '0')}`,
+      local_projects: [],
+    }));
+    const { user } = renderApp('/server', [
+      http.get(api('/server/projects'), ({ request }) => {
+        sorts.push(new URL(request.url).searchParams.get('sort') ?? '');
+        return undefined;
+      }),
+      ...connectedHandlers(signedIn, many),
+    ]);
+    await screen.findByRole('cell', { name: 'project-00' });
+    // The first page holds 50; the 51st comes with the next.
+    expect(names()).toHaveLength(50);
+    await user.click(screen.getByRole('button', { name: 'Load more' }));
+    await screen.findByRole('cell', { name: 'project-50' });
+    expect(names()).toHaveLength(51);
+    expect(
+      screen.queryByRole('button', { name: 'Load more' }),
+    ).not.toBeInTheDocument();
+    // A sort reads the list again from the API, from its first page.
+    const project = screen.getByRole('columnheader', { name: 'Project' });
+    await user.click(within(project).getByRole('button'));
+    await waitFor(() => expect(names()[0]).toBe('project-50'));
+    expect(names()).toHaveLength(50);
+    expect(sorts).toContain('name_asc');
+    expect(sorts).toContain('name_desc');
+    useListState.getState().reset();
+  });
+
   it('searches with the API, and says when nothing matches', async () => {
     const searches: string[] = [];
     const handlers = connectedHandlers();

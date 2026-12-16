@@ -19,7 +19,7 @@ import (
 // realListRefresh refreshes the list, failing the test on an error.
 func realListRefresh(t *testing.T, h *harness) *ServerProjectList {
 	t.Helper()
-	l, err := h.svc.RefreshServerProjects(ctxT(t))
+	l, err := h.svc.RefreshServerProjects(ctxT(t), ListServerProjectsOptions{})
 	if err != nil {
 		t.Fatalf("RefreshServerProjects: %v", err)
 	}

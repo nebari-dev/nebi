@@ -152,7 +152,7 @@ func TestRealServerAccess(t *testing.T) {
 		if _, err := h.svc.SetAccess(ctxT(t), byLocal, SubjectUser, alice.ID.String(), RoleView); err != nil {
 			t.Fatal(err)
 		}
-		l, err := h.svc.RefreshServerProjects(ctxT(t))
+		l, err := h.svc.RefreshServerProjects(ctxT(t), ListServerProjectsOptions{})
 		if err != nil || len(l.Projects) != 1 || !reflect.DeepEqual(l.Projects[0].Owners, []Subject{{Kind: SubjectGroup, ID: team.ID.String(), Name: "team"}}) {
 			t.Fatalf("owners after team got Owner: %+v, %v", l, err)
 		}

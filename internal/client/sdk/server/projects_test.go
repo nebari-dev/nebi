@@ -140,7 +140,7 @@ func TestServerProjectListFailedRefreshKeepsCopy(t *testing.T) {
 	}
 	for _, tc := range cases {
 		refuseAt(tc.page, tc.r)
-		_, err := h.svc.RefreshServerProjects(ctxT(t))
+		_, err := h.svc.RefreshServerProjects(ctxT(t), ListServerProjectsOptions{})
 		mustErr(t, err, tc.want)
 		var se *ServerError
 		if tc.want == ErrUnsupportedServer && (!errors.As(err, &se) || se.Status != tc.r.status) {
@@ -154,7 +154,7 @@ func TestServerProjectListFailedRefreshKeepsCopy(t *testing.T) {
 
 	// A server that cannot be reached, at the verification.
 	h.ts.down.Store(true)
-	_, err := h.svc.RefreshServerProjects(ctxT(t))
+	_, err := h.svc.RefreshServerProjects(ctxT(t), ListServerProjectsOptions{})
 	mustErr(t, err, ErrUnreachable)
 	if h.harness.row().UnreachableSince == nil {
 		t.Fatal("UnreachableSince is not set")
@@ -219,7 +219,7 @@ func TestServerProjectListCursorBounds(t *testing.T) {
 	for name, answer := range cases {
 		h.list.setAnswer(answer)
 		start := h.fake.count("listProjects")
-		_, err := h.svc.RefreshServerProjects(ctxT(t))
+		_, err := h.svc.RefreshServerProjects(ctxT(t), ListServerProjectsOptions{})
 		mustErr(t, err, ErrUnsupportedServer)
 		if after := h.copyState(); after != before {
 			t.Fatalf("%s changed the copy", name)
@@ -236,7 +236,7 @@ func TestServerProjectListCursorBounds(t *testing.T) {
 	h.serverProject("b", 1)
 	h.serverProject("c", 1)
 	h.svc.listBounds.entries = 2
-	_, err := h.svc.RefreshServerProjects(ctxT(t))
+	_, err := h.svc.RefreshServerProjects(ctxT(t), ListServerProjectsOptions{})
 	mustErr(t, err, ErrUnsupportedServer)
 	if after := h.copyState(); after != before {
 		t.Fatal("a list past the bound changed the copy")
@@ -297,7 +297,7 @@ func TestServerProjectListRefusesBadEntries(t *testing.T) {
 				edit(p)
 			}
 		})
-		_, err := h.svc.RefreshServerProjects(ctxT(t))
+		_, err := h.svc.RefreshServerProjects(ctxT(t), ListServerProjectsOptions{})
 		mustErr(t, err, ErrUnsupportedServer)
 		if after := h.copyState(); after != before {
 			t.Fatalf("%s changed the copy", name)
@@ -350,7 +350,7 @@ func TestServerProjectListByteBound(t *testing.T) {
 	h.list.setEdit(func(p *apigen.Project) { p.LatestVersion.Description = strings.Repeat("x", 3000) })
 	// Each page is about 3.5 KB: three fit, four do not.
 	h.svc.projectListBytes = 12_000
-	_, err := h.svc.RefreshServerProjects(ctxT(t))
+	_, err := h.svc.RefreshServerProjects(ctxT(t), ListServerProjectsOptions{})
 	mustErr(t, err, ErrUnsupportedServer)
 	if after := h.copyState(); after != before {
 		t.Fatal("a list past the byte bound changed the copy")
@@ -465,7 +465,7 @@ func TestServerProjectListDisconnect(t *testing.T) {
 	_, err := h.svc.ListServerProjects(ctxT(t), ListServerProjectsOptions{})
 	mustErr(t, err, ErrNotConnected)
 	h.net.forbid.Store(false)
-	_, err = h.svc.RefreshServerProjects(ctxT(t))
+	_, err = h.svc.RefreshServerProjects(ctxT(t), ListServerProjectsOptions{})
 	mustErr(t, err, ErrNotConnected)
 	_, err = h.svc.GetServerProject(ctxT(t), uuid.NewString())
 	mustErr(t, err, ErrNotConnected)
@@ -526,7 +526,7 @@ func TestServerProjectListStaleRefresh(t *testing.T) {
 	read, release := h.stallAnswer("listProjects")
 	slow := make(chan error, 1)
 	go func() {
-		_, err := other.RefreshServerProjects(ctxT(t))
+		_, err := other.RefreshServerProjects(ctxT(t), ListServerProjectsOptions{})
 		slow <- err
 	}()
 	<-read
@@ -552,7 +552,7 @@ func TestServerProjectListStaleRefresh(t *testing.T) {
 	// The connection is replaced while a refresh reads.
 	started, release := h.holdListRequest()
 	go func() {
-		_, err := other.RefreshServerProjects(ctxT(t))
+		_, err := other.RefreshServerProjects(ctxT(t), ListServerProjectsOptions{})
 		slow <- err
 	}()
 	wait(t, started, "the slow refresh")
@@ -613,7 +613,7 @@ func TestGetServerProjectAfterNewerRefresh(t *testing.T) {
 	listHeld, releaseList := h.holdListRequest()
 	refreshed := make(chan error, 1)
 	go func() {
-		_, err := h.svc.RefreshServerProjects(ctxT(t))
+		_, err := h.svc.RefreshServerProjects(ctxT(t), ListServerProjectsOptions{})
 		refreshed <- err
 	}()
 	wait(t, listHeld, "the refresh's request")
@@ -689,7 +689,7 @@ func TestServerProjectListConcurrentRefreshes(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := h.svc.RefreshServerProjects(ctxT(t))
+			_, err := h.svc.RefreshServerProjects(ctxT(t), ListServerProjectsOptions{})
 			errs <- err
 		}()
 	}
@@ -851,7 +851,7 @@ func TestServerProjectListLinkRefreshesStop(t *testing.T) {
 				}
 				return tc.refuse(h)
 			})
-			_, err := h.svc.RefreshServerProjects(ctxT(t))
+			_, err := h.svc.RefreshServerProjects(ctxT(t), ListServerProjectsOptions{})
 			if tc.list == nil && err != nil {
 				t.Fatalf("RefreshServerProjects: %v", err)
 			}
@@ -898,7 +898,7 @@ func TestServerProjectListAuth(t *testing.T) {
 	h.mustRefresh()
 	before := h.copyState()
 	h.ts.revoke(h.token)
-	_, err := h.svc.RefreshServerProjects(ctxT(t))
+	_, err := h.svc.RefreshServerProjects(ctxT(t), ListServerProjectsOptions{})
 	mustErr(t, err, ErrAuthExpired)
 	if after := h.copyState(); after != before {
 		t.Fatal("a refused refresh changed the copy")

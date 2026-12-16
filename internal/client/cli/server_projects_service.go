@@ -35,7 +35,8 @@ func (s *service) RefreshServerProjects(ctx context.Context) (api.ServerProjectL
 		return api.ServerProjectList{}, err
 	}
 
-	list, err := conn.RefreshServerProjects(ctx)
+	// The whole copy, as the routed path reads every page of it.
+	list, err := conn.RefreshServerProjects(ctx, sdkserver.ListServerProjectsOptions{})
 	if err != nil {
 		return api.ServerProjectList{}, err
 	}

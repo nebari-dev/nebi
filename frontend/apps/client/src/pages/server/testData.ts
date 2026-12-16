@@ -104,16 +104,45 @@ export function connectedHandlers(
       HttpResponse.json({ connection, linked_projects: 3 }),
     ),
     http.get(api('/server/projects'), ({ request }) => {
-      const search = new URL(request.url).searchParams.get('search') ?? '';
-      return HttpResponse.json({
-        projects: projects.filter((p) =>
+      const params = new URL(request.url).searchParams;
+      const search = params.get('search') ?? '';
+      const matching = sortedAs(
+        params.get('sort') ?? 'name_asc',
+        projects.filter((p) =>
           (p.name ?? '').toLowerCase().includes(search.trim().toLowerCase()),
         ),
+      );
+      // The cursor of this stand-in is the index the page starts at.
+      const start = Number(params.get('cursor') ?? 0);
+      const end = start + Number(params.get('limit') ?? 100);
+      return HttpResponse.json({
+        projects: matching.slice(start, end),
         synced_at: connection.projects_synced_at,
+        next_cursor: end < matching.length ? String(end) : '',
       });
     }),
     http.get(api('/projects'), () =>
       HttpResponse.json({ projects: localProjects }),
     ),
   ];
+}
+
+/** The projects in the order of GET /server/projects's sort. */
+function sortedAs(
+  sort: string,
+  projects: Schemas['api.ServerProject'][],
+): Schemas['api.ServerProject'][] {
+  const name = (p: Schemas['api.ServerProject']) =>
+    (p.name ?? '').toLowerCase();
+  const pushed = (p: Schemas['api.ServerProject']) =>
+    p.latest_pushed_at ? Date.parse(p.latest_pushed_at) : null;
+  return [...projects].sort((a, b) => {
+    if (sort.startsWith('pushed_')) {
+      const [x, y] = [pushed(a), pushed(b)];
+      if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1;
+      return sort === 'pushed_newest' ? y - x : x - y;
+    }
+    const order = name(a) < name(b) ? -1 : name(a) > name(b) ? 1 : 0;
+    return sort === 'name_desc' ? -order : order;
+  });
 }

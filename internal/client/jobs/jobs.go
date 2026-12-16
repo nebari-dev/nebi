@@ -180,6 +180,11 @@ type Job struct {
 	// installs. Nil for other jobs (delete_files, pull, rebase,
 	// reset_to_server), and until then.
 	VersionID *string `json:"version_id,omitempty"`
+	// Install is set, from its submission on (WithInstall), on a create,
+	// create_version, registry_import or server_import job that also
+	// installs the version it records. False for every other job, an
+	// install job included.
+	Install bool `json:"install,omitempty"`
 	// Result is what the job reports it did beyond VersionID, as JSON, set
 	// with ReportResult: push, pull, rebase and reset_to_server jobs
 	// report what they changed. Nil until the job reports one. It is replaced, never changed in
@@ -398,6 +403,12 @@ type SubmitOption func(*Job)
 // install job installs.
 func WithVersion(versionID string) SubmitOption {
 	return func(j *Job) { j.VersionID = &versionID }
+}
+
+// WithInstall makes the job carry install as its Install from its
+// submission on: whether a job that records a version also installs it.
+func WithInstall(install bool) SubmitOption {
+	return func(j *Job) { j.Install = install }
 }
 
 // Submit adds run as a job of the given type for projectID and returns a

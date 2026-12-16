@@ -151,6 +151,9 @@ func TestImportProject(t *testing.T) {
 	if _, install := h.pixi.calls(); len(install) != 0 {
 		t.Errorf("installed without Install: %q", install)
 	}
+	if job.Install {
+		t.Error("the job says it installs, without Install")
+	}
 }
 
 func TestImportProjectWithInstall(t *testing.T) {
@@ -158,7 +161,7 @@ func TestImportProjectWithInstall(t *testing.T) {
 	req := importRequest("my-env", &fetchCounter{spec: importedSpec()})
 	req.Install = true
 	p, job := h.mustImport(req)
-	if job.Status != jobs.StatusCompleted || job.Stage != StageInstall {
+	if job.Status != jobs.StatusCompleted || job.Stage != StageInstall || !job.Install {
 		t.Fatalf("job = %+v", job)
 	}
 	d := h.detail(p.ID)

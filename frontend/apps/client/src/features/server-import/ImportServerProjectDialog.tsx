@@ -117,14 +117,14 @@ function ImportForm({
   const check = useCheckServerProject();
   const importProject = useImportServerProject({
     running: `Importing ${trimmed}…`,
-    completed: () => ({
-      title: install
+    completed: (job) => ({
+      title: job.install
         ? `${trimmed} imported and installed`
         : `${trimmed} imported`,
       description: '',
     }),
     failed: `Couldn’t import ${trimmed}`,
-    cancelled: importCancelled(trimmed, install),
+    cancelled: importCancelled(trimmed),
   });
 
   const nameError = (() => {

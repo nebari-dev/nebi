@@ -23,7 +23,7 @@ import (
 func Job(j jobs.Job, projectName string) api.Job {
 	out := api.Job{
 		ID: j.ID.String(), ProjectID: j.ProjectID.String(), ProjectName: projectName,
-		Type: string(j.Type), Status: string(j.Status), Stage: j.Stage, Error: j.Error,
+		Type: string(j.Type), Status: string(j.Status), Stage: j.Stage, Error: j.Error, Install: j.Install,
 		CreatedAt: j.CreatedAt, StartedAt: j.StartedAt, FinishedAt: j.FinishedAt,
 	}
 	if j.VersionID != nil {

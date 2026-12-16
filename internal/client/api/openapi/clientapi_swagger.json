@@ -6082,6 +6082,11 @@
                     "format": "uuid",
                     "example": "8c4f7a52-5d0e-4c43-9a4f-0b7d0c1e6f21"
                 },
+                "install": {
+                    "description": "Install is true for a create, create_version, registry_import or\nserver_import job that also installs the version it records, as its\nrequest asked, from the job's start. False for every other job, an\ninstall job included.",
+                    "type": "boolean",
+                    "example": false
+                },
                 "project_id": {
                     "description": "ProjectID is the project the job works on.",
                     "type": "string",

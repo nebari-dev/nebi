@@ -120,7 +120,7 @@ func TestCreateProject_Spec(t *testing.T) {
 		t.Fatalf("project %+v", out.Project)
 	}
 
-	if out.Job.Type != string(jobs.TypeCreate) || out.Job.ProjectID != out.Project.ID || out.Job.ProjectName != "data-science" {
+	if out.Job.Type != string(jobs.TypeCreate) || out.Job.ProjectID != out.Project.ID || out.Job.ProjectName != "data-science" || out.Job.Install {
 		t.Fatalf("job %+v", out.Job)
 	}
 
@@ -183,8 +183,14 @@ func TestCreateProject_Install(t *testing.T) {
 	e := newJobEnv(t)
 	out := decodeResponse[api.CreatedProject](t, do(e.h, http.MethodPost, api.Prefix+"/projects",
 		withBody(`{"name": "with-install", "description": "First version", "install": true, "spec": `+fakeSpecBody+`}`)), http.StatusAccepted)
+	if !out.Job.Install {
+		t.Errorf("the create job of a create with install = %+v, want install", out.Job)
+	}
 
 	first := e.recordedVersion(t, out.Job.ID)
+	if job := decodeResponse[api.Job](t, do(e.h, http.MethodGet, api.Prefix+"/jobs/"+out.Job.ID), http.StatusOK); !job.Install {
+		t.Errorf("GET /jobs/{id} of the create = %+v, want install", job)
+	}
 
 	detail := decodeResponse[api.ProjectDetail](t, do(e.h, http.MethodGet, api.Prefix+"/projects/"+out.Project.ID), http.StatusOK)
 	listed, _ := e.listedProject(t, out.Project.ID)

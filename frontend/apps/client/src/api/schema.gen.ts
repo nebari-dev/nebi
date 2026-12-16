@@ -7417,6 +7417,14 @@ export interface components {
              */
             id?: string;
             /**
+             * @description Install is true for a create, create_version, registry_import or
+             *     server_import job that also installs the version it records, as its
+             *     request asked, from the job's start. False for every other job, an
+             *     install job included.
+             * @example false
+             */
+            install?: boolean;
+            /**
              * Format: uuid
              * @description ProjectID is the project the job works on.
              * @example 1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50

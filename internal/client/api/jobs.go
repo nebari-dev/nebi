@@ -59,6 +59,11 @@ type Job struct {
 	// it has; with install that is also the version it installs. Absent
 	// for delete_files, pull, rebase and reset_to_server jobs.
 	VersionID string `json:"version_id,omitempty" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
+	// Install is true for a create, create_version, registry_import or
+	// server_import job that also installs the version it records, as its
+	// request asked, from the job's start. False for every other job, an
+	// install job included.
+	Install bool `json:"install" example:"false"`
 	// Result is what a push, pull, rebase or reset_to_server job did, once
 	// it completed. Absent for other job types, and until then.
 	Result    *JobResult `json:"result,omitempty"`

@@ -145,7 +145,7 @@ func (s *Service) AdoptProject(ctx context.Context, req AdoptProjectRequest) (*P
 	p.WorkingCopyVersionID = &v.ID
 
 	// 3. Submit the create job.
-	job, err := s.jobs.Submit(ctx, p.ID, jobs.TypeCreate, s.adoptJob(p.ID, dir, v, req.Install))
+	job, err := s.jobs.Submit(ctx, p.ID, jobs.TypeCreate, s.adoptJob(p.ID, dir, v, req.Install), jobs.WithInstall(req.Install))
 	if err != nil {
 		// Nothing ran: undo the rows so the name and the directory are free
 		// for a retry. The directory was never written.

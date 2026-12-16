@@ -201,7 +201,7 @@ func (s *Service) CreateVersion(ctx context.Context, req CreateVersionRequest) (
 		description: req.Description,
 		tags:        tags,
 		install:     req.Install,
-	}))
+	}), jobs.WithInstall(req.Install))
 	if err != nil {
 		return nil, fmt.Errorf("submitting create_version job: %w", err)
 	}

@@ -1,7 +1,7 @@
 // Importing a project from a registry, watching its job with the words of
 // the prototype's import toasts ("Importing ml-baseline…", "ml-baseline
-// imported and installed"), which depend on the name and on whether it
-// installs, so they are given per call.
+// imported and installed"), which depend on the name, given per call, and
+// on whether the job installs, which the job says (install).
 import { useMutation } from '@tanstack/react-query';
 import { type ImportFromRegistryRequest, projectsApi } from '@/api/projects';
 import { importCancelled } from '@/lib/jobs';
@@ -19,13 +19,13 @@ export function useImportProject() {
       const name = body.name ?? '';
       watch(job, {
         running: `Importing ${name}…`,
-        completed: () => ({
-          title: body.install
+        completed: (done) => ({
+          title: done.install
             ? `${name} imported and installed`
             : `${name} imported`,
         }),
         failed: `Couldn’t import ${name}`,
-        cancelled: importCancelled(name, !!body.install),
+        cancelled: importCancelled(name),
       });
     },
   });

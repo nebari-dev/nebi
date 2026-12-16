@@ -465,11 +465,12 @@ describe('the cancelled toast of an import', () => {
     stage: 'install',
     project_id: 'p-9',
     project_name: 'ml-baseline',
+    install: true,
     ...(version_id ? { version_id } : {}),
   });
 
   it('says nothing changed when the cancel came before the import committed', () => {
-    const messages = { cancelled: importCancelled('ml-baseline', true) };
+    const messages = { cancelled: importCancelled('ml-baseline') };
     expect(endToast(importJob(), messages)).toMatchObject({
       title: 'Job cancelled',
       description: 'Import from server on ml-baseline. Nothing changed.',
@@ -486,7 +487,7 @@ describe('the cancelled toast of an import', () => {
     act(() =>
       useWatchedJobs.getState().watch(job, {
         running: 'Importing ml-baseline…',
-        cancelled: importCancelled('ml-baseline', true),
+        cancelled: importCancelled('ml-baseline'),
       }),
     );
     await within(region()).findByText('Importing ml-baseline…');

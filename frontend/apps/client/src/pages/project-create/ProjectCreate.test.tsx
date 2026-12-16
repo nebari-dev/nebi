@@ -52,10 +52,14 @@ function createPage({
       return HttpResponse.json({ path: `/home/me/nebi-projects/${name}` });
     }),
     http.post(api('/projects'), async ({ request }) => {
-      bodies.push((await request.json()) as Record<string, unknown>);
+      const body = (await request.json()) as Record<string, unknown>;
+      bodies.push(body);
       return create
         ? create()
-        : HttpResponse.json({ project, job }, { status: 202 });
+        : HttpResponse.json(
+            { project, job: { ...job, install: !!body.install } },
+            { status: 202 },
+          );
     }),
     http.post(api('/desktop/pick-folder'), () =>
       pick ? pick() : new HttpResponse(null, { status: 204 }),
@@ -257,12 +261,39 @@ describe('the create page', () => {
     expect(bodies[0]).not.toHaveProperty('path');
   });
 
+  it('says a create that does not install leaves the install for later, as its job says', async () => {
+    let status = 'running';
+    const page = createPage();
+    const { user } = renderApp('/projects/new', [
+      http.get(api('/jobs/job-create'), () =>
+        HttpResponse.json({ ...job, install: false, status }),
+      ),
+      ...page.handlers,
+    ]);
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Project name' }),
+      'my-data-project',
+    );
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    const notifications = screen.getByRole('region', { name: 'Notifications' });
+    await within(notifications).findByText('Creating my-data-project…');
+    status = 'completed';
+    const created = await within(notifications).findByText(
+      'my-data-project created',
+      {},
+      { timeout: 5000 },
+    );
+    expect(created.closest('[data-slot="toast"]')).toHaveTextContent(
+      'Its first version is saved on this machine. Install it when you need it.',
+    );
+  });
+
   it('says the project is created once its install starts, as the prototype does (x10)', async () => {
     let stage = 'lock';
     const page = createPage();
     const { user } = renderApp('/projects/new', [
       http.get(api('/jobs/job-create'), () =>
-        HttpResponse.json({ ...job, stage }),
+        HttpResponse.json({ ...job, install: true, stage }),
       ),
       ...page.handlers,
     ]);

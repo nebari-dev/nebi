@@ -107,10 +107,10 @@ export function keysToInvalidate(job: Job): QueryKey[] {
  */
 export function importCancelled(
   name: string,
-  install: boolean,
 ): NonNullable<JobMessages['cancelled']> {
   return (job) => {
     if (!job.version_id || !job.project_id) return undefined;
+    const install = !!job.install;
     const to = `/projects/${job.project_id}`;
     return {
       title: install ? 'Installation cancelled' : `${name} imported`,

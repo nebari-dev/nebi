@@ -55,7 +55,10 @@ function importHandlers(
       return HttpResponse.json({ id: params.id });
     }),
     http.post(api('/projects/import-from-server'), async ({ request }) => {
-      calls.imports.push(await request.json());
+      const body = (await request.json()) as { install?: boolean };
+      calls.imports.push(body);
+      // The job says whether it installs, as the request asked.
+      job = { ...job, install: !!body.install };
       return answer();
     }),
     http.get(api('/jobs/job-import'), () => HttpResponse.json(job)),

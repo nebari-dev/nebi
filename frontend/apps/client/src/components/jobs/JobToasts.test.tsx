@@ -341,6 +341,54 @@ describe('what a screen adds to a watched job’s toast', () => {
     }
   });
 
+  it('raises a failure again after the running toast was dismissed', async () => {
+    let job = running('job-x', 'forecasting');
+    const { user } = renderApp('/projects', [
+      http.get(api('/jobs/job-x'), () => HttpResponse.json(job)),
+    ]);
+    await screen.findByRole('heading', { level: 1, name: 'Projects' }, slow);
+    act(() => useWatchedJobs.getState().watch(job));
+    const toast = await within(region()).findByText('Installing forecasting…');
+    const item = toast.closest('[data-slot="toast"]') as HTMLElement;
+    // The close control is out of the accessibility tree until the stack
+    // is hovered or focused (packages/ui toast.tsx).
+    await user.click(
+      item.querySelector('[data-slot="toast-close"]') as HTMLElement,
+    );
+    await waitFor(() =>
+      expect(
+        within(region()).queryByText('Installing forecasting…'),
+      ).toBeNull(),
+    );
+
+    job = { ...job, status: 'failed', error_code: 'project_busy' };
+    expect(
+      await within(region()).findByText('Install failed', {}, slow),
+    ).toBeVisible();
+    await waitFor(() => expect(useWatchedJobs.getState().jobs).toEqual({}));
+  });
+
+  it('says nothing more when a dismissed job completes', async () => {
+    let job = running('job-y', 'forecasting');
+    const { user } = renderApp('/projects', [
+      http.get(api('/jobs/job-y'), () => HttpResponse.json(job)),
+    ]);
+    await screen.findByRole('heading', { level: 1, name: 'Projects' }, slow);
+    act(() => useWatchedJobs.getState().watch(job));
+    const toast = await within(region()).findByText('Installing forecasting…');
+    const item = toast.closest('[data-slot="toast"]') as HTMLElement;
+    // The close control is out of the accessibility tree until the stack
+    // is hovered or focused (packages/ui toast.tsx).
+    await user.click(
+      item.querySelector('[data-slot="toast-close"]') as HTMLElement,
+    );
+    job = { ...job, status: 'completed' };
+    await waitFor(() => expect(useWatchedJobs.getState().jobs).toEqual({}), {
+      timeout: 4000,
+    });
+    expect(within(region()).queryByText(/forecasting/)).toBeNull();
+  });
+
   it('hands the toast off while the job runs; only a failure raises another', async () => {
     let job: Job = {
       ...running('job-c', 'sandbox'),

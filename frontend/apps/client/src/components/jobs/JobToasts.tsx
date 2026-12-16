@@ -14,7 +14,9 @@
 //   and no action (x59).
 // A screen may also hand the toast off before the job ends (handOff of
 // JobMessages): the toast then says the screen's words and goes, and only
-// an end other than completed raises another toast.
+// an end other than completed raises another toast. A running toast the
+// user dismissed is gone too: a failure then raises a toast of its own,
+// and any other end says nothing more.
 
 import { toast } from '@nebi/ui/components/ui/toast';
 import { useQueryClient } from '@tanstack/react-query';
@@ -61,6 +63,7 @@ function WatchedJobToast({
   const cancelRef = useRef(cancel.mutate);
   cancelRef.current = cancel.mutate;
   const handedOff = useRef(false);
+  const dismissed = useRef(false);
 
   // The running toast, once.
   // biome-ignore lint/correctness/useExhaustiveDependencies: added once per watched job.
@@ -74,6 +77,11 @@ function WatchedJobToast({
       // "install") is the backend's word, shown on the job's page.
       title: messages?.running ?? runningTitle(job),
       description: messages?.description,
+      // Set by the Dismiss button too: an update to a closed toast shows
+      // nothing, so the end has to know.
+      onClose: () => {
+        dismissed.current = true;
+      },
       actionProps:
         job.type === 'delete_files'
           ? undefined
@@ -153,9 +161,12 @@ function WatchedJobToast({
       actionProps,
       ...(action ? {} : { timeout: ENDED_TIMEOUT }),
     };
-    // A handed-off toast is gone: the end is a toast of its own.
+    // A handed-off toast is gone: the end is a toast of its own. So is a
+    // dismissed one, but only a failure is worth raising again.
     if (handedOff.current) toast.add(ending);
-    else toast.update(toastId.current, ending);
+    else if (dismissed.current) {
+      if (job.status === 'failed') toast.add(ending);
+    } else toast.update(toastId.current, ending);
     unwatch(id);
   }, [ended]);
 

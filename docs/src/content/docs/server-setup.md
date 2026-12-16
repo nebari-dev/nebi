@@ -8,10 +8,6 @@ The server serves its HTTP API under `/api/v1`, described by the OpenAPI spec at
 
 This page covers how to run and configure it.
 
-<!-- TODO: Embed video walkthrough of server UI, created with https://github.com/nebari-dev/nebi-video-demo-automation. Update the link in the following iframe. -->
-
-<!-- <iframe width="560" height="315" src="" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe> -->
-
 ## Authentication
 
 Nebi does not manage users or passwords. A team server delegates authentication to an OpenID Connect (OIDC) identity provider such as Keycloak, and accepts the access tokens that provider issues:

@@ -339,7 +339,7 @@ describe('a failed install (x16)', () => {
       expect(alert).toHaveTextContent('This version couldn’t install'),
     );
     expect(alert).toHaveTextContent(
-      'A package download failed while installing.',
+      'The install didn’t finish. See the job’s log for details.',
     );
     expect(alert).not.toHaveTextContent('pixi');
     expect(

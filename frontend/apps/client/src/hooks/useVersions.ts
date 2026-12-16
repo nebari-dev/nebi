@@ -43,6 +43,19 @@ export function useVersion(projectId: string, version: string) {
   });
 }
 
+/**
+ * How long what is read from a version's files stays fresh: for good, once
+ * it is read. A version's ID is the hash of its pixi.toml and pixi.lock,
+ * so its specification, its packages and the files themselves never change
+ * under that ID. They are not read again when a job ends and the project's
+ * keys are invalidated: reading them again could only fail, with a 404,
+ * for a version a rebase just moved to another ID or a reset to the server
+ * just deleted, while the page still shows it for a moment. A read that
+ * has no answer yet, or failed, is tried again as usual.
+ */
+export const onceRead = (query: { state: { data: unknown } }) =>
+  query.state.data === undefined ? 0 : ('static' as const);
+
 /** GET /projects/{id}/versions/{version}/packages. */
 export function useVersionPackages(
   projectId: string,
@@ -53,6 +66,7 @@ export function useVersionPackages(
     queryKey: versionKeys.packages(projectId, version, platform),
     queryFn: ({ signal }) =>
       versionsApi.packages(projectId, version, platform, signal),
+    staleTime: onceRead,
   });
 }
 
@@ -61,6 +75,7 @@ export function useVersionSpec(projectId: string, version: string) {
   return useQuery({
     queryKey: versionKeys.spec(projectId, version),
     queryFn: ({ signal }) => versionsApi.spec(projectId, version, signal),
+    staleTime: onceRead,
   });
 }
 
@@ -78,5 +93,6 @@ export function useVersionFile(
         ? versionsApi.pixiToml(projectId, version, signal)
         : versionsApi.pixiLock(projectId, version, signal),
     enabled,
+    staleTime: onceRead,
   });
 }

@@ -5,7 +5,7 @@
 // module and query keys, so it shares its cache with the project page.
 import { useQuery } from '@tanstack/react-query';
 import { versionsApi } from '@/api/versions';
-import { versionKeys } from '@/hooks/useVersions';
+import { onceRead, versionKeys } from '@/hooks/useVersions';
 
 /** GET /projects/{id}/versions/{version}/packages, when enabled. */
 export function useSidePackages(
@@ -19,5 +19,6 @@ export function useSidePackages(
     queryFn: ({ signal }) =>
       versionsApi.packages(projectId, version ?? '', platform, signal),
     enabled: enabled && !!version,
+    staleTime: onceRead,
   });
 }

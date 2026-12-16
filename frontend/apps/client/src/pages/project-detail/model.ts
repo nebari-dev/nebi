@@ -246,14 +246,17 @@ export function channelName(pkg: {
 
 /**
  * What the failed-install banner says of the job (screens/x16): the error
- * map's words for a typed failure, else the prototype's, and never pixi's
- * raw output, which is on the job's page.
+ * map's words for a typed failure, and never pixi's raw output, which is on
+ * the job's page. A failure with no code gets a sentence that names no
+ * cause: the prototype's "A package download failed while installing." is
+ * its example of one failure, and the job does not say that a download
+ * failed.
  */
+const INSTALL_FAILED_TEXT =
+  'The install didn’t finish. See the job’s log for details.';
+
 export function installFailureText(
   job: Pick<Job, 'error_code'> | undefined,
 ): string {
-  return (
-    (job?.error_code && ERROR_TEXT[job.error_code]) ||
-    'A package download failed while installing.'
-  );
+  return (job?.error_code && ERROR_TEXT[job.error_code]) || INSTALL_FAILED_TEXT;
 }

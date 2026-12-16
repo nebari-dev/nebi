@@ -268,7 +268,8 @@ export function stageText(
 /**
  * The package an install put in place last, as the prototype's strip
  * shows it (screens/c14): "numpy 2.1.3 · conda-forge · 7.9 MB", the size
- * left out when the lock records none.
+ * left out when the lock records none; a PyPI package reads "six 1.17.0 ·
+ * pypi".
  */
 export function packageText(
   pkg: NonNullable<Job['progress']>['package'],
@@ -276,7 +277,7 @@ export function packageText(
   if (!pkg?.name) return null;
   return [
     [pkg.name, pkg.version].filter(Boolean).join(' '),
-    channelName({ kind: 'conda', channel: pkg.channel }),
+    channelName({ kind: pkg.kind, channel: pkg.channel }),
     formatBytes(pkg.size),
   ]
     .filter(Boolean)

@@ -16,7 +16,7 @@ func TestJobProgressNameAndInstall(t *testing.T) {
 		ID: uuid.New(), ProjectID: uuid.New(), ProjectName: "data-science", Install: true,
 		Type: jobs.TypeCreate, Status: jobs.StatusRunning, Stage: "install",
 		Progress: &jobs.Progress{Done: 12, Total: 26, Package: &jobs.ProgressPackage{
-			Name: "numpy", Version: "2.1.3", Channel: "https://conda.anaconda.org/conda-forge/", Size: &size,
+			Name: "numpy", Version: "2.1.3", Kind: "conda", Channel: "https://conda.anaconda.org/conda-forge/", Size: &size,
 		}},
 	}
 	out := Job(j)
@@ -25,7 +25,7 @@ func TestJobProgressNameAndInstall(t *testing.T) {
 	}
 	p := out.Progress
 	if p == nil || p.Done != 12 || p.Total != 26 || p.Package == nil || p.Package.Name != "numpy" ||
-		p.Package.Version != "2.1.3" || p.Package.Size == nil || *p.Package.Size != size {
+		p.Package.Version != "2.1.3" || p.Package.Kind != "conda" || p.Package.Size == nil || *p.Package.Size != size {
 		t.Errorf("progress = %+v", p)
 	}
 

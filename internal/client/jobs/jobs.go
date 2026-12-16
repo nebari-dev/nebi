@@ -270,8 +270,8 @@ type jobCtx struct {
 }
 
 // Progress is how far a stage of a running job has got: an install, how
-// many of the environment's packages are in place, and the one put in
-// place last.
+// many of the environment's conda and PyPI packages are in place, and the
+// one put in place last.
 type Progress struct {
 	// Done of Total items of the stage are done.
 	Done  int `json:"done"`
@@ -284,7 +284,10 @@ type Progress struct {
 type ProgressPackage struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
-	// Channel is the URL of the channel the lock resolved it from.
+	// Kind is conda or pypi.
+	Kind string `json:"kind"`
+	// Channel is the URL of the conda channel the lock resolved it from;
+	// empty for a PyPI package.
 	Channel string `json:"channel"`
 	// Size is its download size as the lock records it, nil when it
 	// records none.

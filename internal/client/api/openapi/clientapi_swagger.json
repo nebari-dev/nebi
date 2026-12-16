@@ -6088,7 +6088,7 @@
                     "example": false
                 },
                 "progress": {
-                    "description": "Progress is how far the job's current stage has got, while it runs\nand when the stage can tell; absent otherwise. Only the install\nstage reports it: the conda packages of the environment that are in\nplace, of those the lock resolves for this machine, and the one put\nin place last. pixi reports no step or package while it installs,\nso this is read from the environment's conda-meta records. PyPI\npackages are not counted.",
+                    "description": "Progress is how far the job's current stage has got, while it runs\nand when the stage can tell; absent otherwise. Only the install\nstage reports it: the conda and PyPI packages of the environment\nthat are in place, of those the lock resolves for this machine, and\nthe one put in place last. pixi reports no step or package while it\ninstalls, so this is read from the environment's records of its\npackages (conda-meta, and the .dist-info directories of\nsite-packages). pixi installs the PyPI packages after the conda ones,\nall at once when they are downloaded.",
                     "allOf": [
                         {
                             "$ref": "#/definitions/api.JobProgress"
@@ -6184,7 +6184,7 @@
             "type": "object",
             "properties": {
                 "done": {
-                    "description": "Done of Total of the stage's items are done: for an install, the\nconda packages in place.",
+                    "description": "Done of Total of the stage's items are done: for an install, the\nconda and PyPI packages in place.",
                     "type": "integer",
                     "example": 12
                 },
@@ -6207,9 +6207,17 @@
             "type": "object",
             "properties": {
                 "channel": {
-                    "description": "Channel is the URL of the conda channel it was resolved from.",
+                    "description": "Channel is the URL of the conda channel it was resolved from; empty\nfor a PyPI package.",
                     "type": "string",
                     "example": "https://conda.anaconda.org/conda-forge/"
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "conda",
+                        "pypi"
+                    ],
+                    "example": "conda"
                 },
                 "name": {
                     "type": "string",

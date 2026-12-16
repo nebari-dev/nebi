@@ -7427,11 +7427,13 @@ export interface components {
             /**
              * @description Progress is how far the job's current stage has got, while it runs
              *     and when the stage can tell; absent otherwise. Only the install
-             *     stage reports it: the conda packages of the environment that are in
-             *     place, of those the lock resolves for this machine, and the one put
-             *     in place last. pixi reports no step or package while it installs,
-             *     so this is read from the environment's conda-meta records. PyPI
-             *     packages are not counted.
+             *     stage reports it: the conda and PyPI packages of the environment
+             *     that are in place, of those the lock resolves for this machine, and
+             *     the one put in place last. pixi reports no step or package while it
+             *     installs, so this is read from the environment's records of its
+             *     packages (conda-meta, and the .dist-info directories of
+             *     site-packages). pixi installs the PyPI packages after the conda ones,
+             *     all at once when they are downloaded.
              */
             progress?: components["schemas"]["api.JobProgress"];
             /**
@@ -7510,7 +7512,7 @@ export interface components {
         "api.JobProgress": {
             /**
              * @description Done of Total of the stage's items are done: for an install, the
-             *     conda packages in place.
+             *     conda and PyPI packages in place.
              * @example 12
              */
             done?: number;
@@ -7521,10 +7523,16 @@ export interface components {
         };
         "api.JobProgressPackage": {
             /**
-             * @description Channel is the URL of the conda channel it was resolved from.
+             * @description Channel is the URL of the conda channel it was resolved from; empty
+             *     for a PyPI package.
              * @example https://conda.anaconda.org/conda-forge/
              */
             channel?: string;
+            /**
+             * @example conda
+             * @enum {string}
+             */
+            kind?: "conda" | "pypi";
             /** @example numpy */
             name?: string;
             /**

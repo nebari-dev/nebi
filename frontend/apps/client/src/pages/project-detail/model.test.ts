@@ -257,6 +257,7 @@ describe('the install strip', () => {
       packageText({
         name: 'numpy',
         version: '2.1.3',
+        kind: 'conda',
         channel: 'https://conda.anaconda.org/conda-forge/',
         size: 7_900_000,
       }),
@@ -265,10 +266,20 @@ describe('the install strip', () => {
       packageText({
         name: 'libfake',
         version: '1.0.0',
+        kind: 'conda',
         channel: 'https://conda.anaconda.org/conda-forge/',
         size: null,
       }),
     ).toBe('libfake 1.0.0 · conda-forge');
+    expect(
+      packageText({
+        name: 'six',
+        version: '1.17.0',
+        kind: 'pypi',
+        channel: '',
+        size: null,
+      }),
+    ).toBe('six 1.17.0 · pypi');
     expect(packageText(null)).toBeNull();
   });
 });

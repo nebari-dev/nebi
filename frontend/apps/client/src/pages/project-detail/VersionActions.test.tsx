@@ -240,6 +240,7 @@ describe('install', () => {
               package: {
                 name: 'numpy',
                 version: '2.1.3',
+                kind: 'conda',
                 channel: 'https://conda.anaconda.org/conda-forge/',
                 size: 7_900_000,
               },

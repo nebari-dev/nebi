@@ -792,9 +792,33 @@ const docTemplateclientapi = `{
                         }
                     },
                     "409": {
-                        "description": "ambiguous_registry, whose details carry candidates, a list of {id, name}; name_taken, path_taken, path_not_empty (the directory holds a pixi.toml or a pixi.lock) or protected_path; secret_key_invalid",
+                        "description": "ambiguous_registry, whose details carry candidates (the other codes carry none); name_taken, path_taken, path_not_empty (the directory holds a pixi.toml or a pixi.lock) or protected_path; secret_key_invalid",
                         "schema": {
-                            "$ref": "#/definitions/api.ErrorResponse"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/api.ErrorResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "allOf": [
+                                                {
+                                                    "$ref": "#/definitions/api.ErrorBody"
+                                                },
+                                                {
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "details": {
+                                                            "$ref": "#/definitions/api.AmbiguousRegistryDetails"
+                                                        }
+                                                    }
+                                                }
+                                            ]
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     },
                     "413": {
@@ -4393,9 +4417,33 @@ const docTemplateclientapi = `{
                         }
                     },
                     "409": {
-                        "description": "ambiguous_registry, whose details carry candidates, a list of {id, name}; registry_auth_failed; registry_denied, which some registries also answer for a repository that does not exist; secret_key_invalid",
+                        "description": "ambiguous_registry, whose details carry candidates (the other codes carry none); registry_auth_failed; registry_denied, which some registries also answer for a repository that does not exist; secret_key_invalid",
                         "schema": {
-                            "$ref": "#/definitions/api.ErrorResponse"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/api.ErrorResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "allOf": [
+                                                {
+                                                    "$ref": "#/definitions/api.ErrorBody"
+                                                },
+                                                {
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "details": {
+                                                            "$ref": "#/definitions/api.AmbiguousRegistryDetails"
+                                                        }
+                                                    }
+                                                }
+                                            ]
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     },
                     "422": {
@@ -5616,6 +5664,18 @@ const docTemplateclientapi = `{
                 "username": {
                     "type": "string",
                     "example": "octocat"
+                }
+            }
+        },
+        "api.AmbiguousRegistryDetails": {
+            "type": "object",
+            "properties": {
+                "candidates": {
+                    "description": "Candidates are the saved registries that match the reference's\nhost. Send the pick's ID as registry_id.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.RegistryCandidate"
+                    }
                 }
             }
         },
@@ -7089,6 +7149,20 @@ const docTemplateclientapi = `{
                     "description": "Username is empty for anonymous access.",
                     "type": "string",
                     "example": "octocat"
+                }
+            }
+        },
+        "api.RegistryCandidate": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "5b9d6c1e-2f3a-4b8c-9d0e-1a2b3c4d5e6f"
+                },
+                "name": {
+                    "type": "string",
+                    "example": "GitHub Container Registry"
                 }
             }
         },

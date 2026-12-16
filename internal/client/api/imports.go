@@ -101,6 +101,15 @@ type TagList struct {
 	Truncated bool `json:"truncated" example:"false"`
 }
 
+// AmbiguousRegistryDetails is the details of an ambiguous_registry error.
+// The spec gives it as the details of the 409 of the routes that can answer
+// ambiguous_registry; the other codes of those 409s carry no candidates.
+type AmbiguousRegistryDetails struct {
+	// Candidates are the saved registries that match the reference's
+	// host. Send the pick's ID as registry_id.
+	Candidates []RegistryCandidate `json:"candidates,omitempty"`
+}
+
 // RegistryCandidate is one entry of the candidates in the details of an
 // ambiguous_registry error.
 type RegistryCandidate struct {

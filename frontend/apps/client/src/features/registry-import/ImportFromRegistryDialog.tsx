@@ -39,7 +39,12 @@ import { Spinner } from '@nebi/ui/components/ui/spinner';
 import { TriangleAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ApiError } from '@/api/errors';
-import type { BundleInfo, Registry } from '@/api/registries';
+import type {
+  AmbiguousRegistryDetails,
+  BundleInfo,
+  Registry,
+  RegistryCandidate,
+} from '@/api/registries';
 import { useValidateName } from '@/hooks/useProjects';
 import {
   useInspectBundle,
@@ -50,12 +55,6 @@ import {
 import { errorText, fieldError } from '@/lib/errors';
 import { useImportProject } from './hooks';
 import { useDebounced } from './useDebounced';
-
-/** An entry of the candidates of ambiguous_registry (api.RegistryCandidate). */
-interface Candidate {
-  id?: string;
-  name?: string;
-}
 
 /** The value of the Registry select for an address typed whole. */
 const OTHER = 'other';
@@ -76,12 +75,12 @@ const ADDRESS_CODES = new Set([
 const onAddress = (error: unknown) =>
   error instanceof ApiError && ADDRESS_CODES.has(error.code);
 
-function candidatesOf(error: unknown): Candidate[] {
+function candidatesOf(error: unknown): RegistryCandidate[] {
   if (!(error instanceof ApiError) || error.code !== 'ambiguous_registry') {
     return [];
   }
-  const list = error.details.candidates;
-  return Array.isArray(list) ? (list as Candidate[]) : [];
+  const { candidates } = error.details as AmbiguousRegistryDetails;
+  return Array.isArray(candidates) ? candidates : [];
 }
 
 /** The dialog's content, inside a <Dialog> whose trigger opens it. */
@@ -127,7 +126,7 @@ function ImportForm({ onDone }: { onDone: () => void }) {
   const typedReference = address.reference.trim();
   const [kept, setKept] = useState<{
     reference: string;
-    candidates: Candidate[];
+    candidates: RegistryCandidate[];
   }>({ reference: '', candidates: [] });
   const freshIds = fresh.map((c) => c.id).join('\n');
   if (

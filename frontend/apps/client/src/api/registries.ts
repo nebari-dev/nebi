@@ -1,7 +1,7 @@
 // Registries: list, add, update, remove, check, browse, and inspecting a
 // bundle before importing it. One typed function per operation.
 import { apiPath, request } from './http';
-import type { BodyOf, QueryOf, ResponseOf } from './types';
+import type { BodyOf, QueryOf, ResponseOf, Schemas } from './types';
 
 export type RegistryList = ResponseOf<'/registries', 'get', 200>;
 export type Registry = ResponseOf<'/registries/{id}', 'get', 200>;
@@ -15,6 +15,9 @@ export type RepositoryList = ResponseOf<
 export type TagList = ResponseOf<'/registries/{id}/tags', 'get', 200>;
 export type BundleInfo = ResponseOf<'/registry-bundles/inspect', 'get', 200>;
 export type InspectBundleQuery = QueryOf<'/registry-bundles/inspect', 'get'>;
+/** The details of an ambiguous_registry refusal of inspect and import. */
+export type AmbiguousRegistryDetails = Schemas['api.AmbiguousRegistryDetails'];
+export type RegistryCandidate = Schemas['api.RegistryCandidate'];
 
 export const registriesApi = {
   /** GET /registries: the registries, and where their secrets are kept. */

@@ -1030,13 +1030,17 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description ambiguous_registry, whose details carry candidates, a list of {id, name}; name_taken, path_taken, path_not_empty (the directory holds a pixi.toml or a pixi.lock) or protected_path; secret_key_invalid */
+                /** @description ambiguous_registry, whose details carry candidates (the other codes carry none); name_taken, path_taken, path_not_empty (the directory holds a pixi.toml or a pixi.lock) or protected_path; secret_key_invalid */
                 409: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["api.ErrorResponse"];
+                        "application/json": components["schemas"]["api.ErrorResponse"] & {
+                            error?: components["schemas"]["api.ErrorBody"] & {
+                                details?: components["schemas"]["api.AmbiguousRegistryDetails"];
+                            };
+                        };
                     };
                 };
                 /** @description body_too_large */
@@ -5440,13 +5444,17 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description ambiguous_registry, whose details carry candidates, a list of {id, name}; registry_auth_failed; registry_denied, which some registries also answer for a repository that does not exist; secret_key_invalid */
+                /** @description ambiguous_registry, whose details carry candidates (the other codes carry none); registry_auth_failed; registry_denied, which some registries also answer for a repository that does not exist; secret_key_invalid */
                 409: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["api.ErrorResponse"];
+                        "application/json": components["schemas"]["api.ErrorResponse"] & {
+                            error?: components["schemas"]["api.ErrorBody"] & {
+                                details?: components["schemas"]["api.AmbiguousRegistryDetails"];
+                            };
+                        };
                     };
                 };
                 /** @description invalid_reference: the reference does not parse, has no tag or digest, has no host and no registry_id, or names a host other than the registry's; not_nebi_bundle; bundle_too_large */
@@ -7011,6 +7019,13 @@ export interface components {
             /** @example octocat */
             username?: string;
         };
+        "api.AmbiguousRegistryDetails": {
+            /**
+             * @description Candidates are the saved registries that match the reference's
+             *     host. Send the pick's ID as registry_id.
+             */
+            candidates?: components["schemas"]["api.RegistryCandidate"][];
+        };
         "api.BundleInfo": {
             /** @example Analysis notebooks */
             description?: string;
@@ -8254,6 +8269,15 @@ export interface components {
              * @example octocat
              */
             username?: string;
+        };
+        "api.RegistryCandidate": {
+            /**
+             * Format: uuid
+             * @example 5b9d6c1e-2f3a-4b8c-9d0e-1a2b3c4d5e6f
+             */
+            id?: string;
+            /** @example GitHub Container Registry */
+            name?: string;
         };
         "api.RegistryList": {
             /** @description Registries are ordered by name. */

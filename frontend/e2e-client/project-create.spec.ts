@@ -128,19 +128,25 @@ python = ">=3.12"
 
   await expect(page).toHaveURL(/\/projects\/[0-9a-f-]{36}$/);
   await expect(page.getByText('e2e-create-toml created')).toBeVisible();
+  // The toast hands off to the page's install strip when a poll sees the
+  // job reach its install, or else says the install is done: which one
+  // depends on how fast the install runs.
   await expect(
-    page.getByText('Its first version is saved and installed.'),
+    page.getByText(
+      /^Its first version is saved( and installed\.|\. Installing it now\.)$/,
+    ),
   ).toBeVisible();
 
   const client = await nebi.api();
   const id = page.url().split('/').pop();
-  const project = (await (await client.get(`projects/${id}`)).json()) as {
-    installed_version_id?: string | null;
-    state?: string;
-  };
+  const read = async () =>
+    (await (await client.get(`projects/${id}`)).json()) as {
+      installed_version_id?: string | null;
+      state?: string;
+    };
   // The version was installed.
-  expect(project.installed_version_id).toBeTruthy();
-  expect(project.state).toBe('installed');
+  await expect.poll(async () => (await read()).state).toBe('installed');
+  expect((await read()).installed_version_id).toBeTruthy();
   const tag = await client.get(`projects/${id}/tags/stable`);
   expect(tag.ok()).toBe(true);
   expect(problems).toEqual([]);

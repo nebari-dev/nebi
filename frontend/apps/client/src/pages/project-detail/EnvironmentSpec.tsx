@@ -49,8 +49,11 @@ export function EnvironmentSpec({
   projectPath,
   version,
 }: EnvironmentSpecProps) {
+  // A version on the server only is read from this machine's copy of the
+  // server's line, as every file endpoint and compare do, so it shows its
+  // packages and files like any other (files_not_fetched until a refresh
+  // has fetched them).
   const spec = useVersionSpec(projectId, version.id);
-  const serverOnly = version.sync_state === 'server_only';
   return (
     <section
       aria-labelledby="environment-specification"
@@ -63,19 +66,13 @@ export function EnvironmentSpec({
         >
           Environment specification
         </h3>
-        {serverOnly ? null : (
-          <FilesMenu
-            projectId={projectId}
-            version={version}
-            projectPath={projectPath}
-          />
-        )}
+        <FilesMenu
+          projectId={projectId}
+          version={version}
+          projectPath={projectPath}
+        />
       </div>
-      {serverOnly ? (
-        <p className="text-muted-foreground-strong text-sm">
-          This version is on the server only. Pull it to see its packages.
-        </p>
-      ) : spec.data ? (
+      {spec.data ? (
         <SpecBody projectId={projectId} version={version} spec={spec.data} />
       ) : spec.isError ? (
         <ErrorState

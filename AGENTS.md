@@ -77,7 +77,7 @@ The client (`nebi-web`, the desktop app and the CLI, under `internal/client`) an
 ### Frontend (`frontend/`, npm workspaces embedded into the binaries)
 - `apps/client/`: the client UI of `nebi-web` and the desktop app, built to `internal/frontend/clientapp/dist`.
 - `apps/server/`: the server UI of `nebi-server` (https://github.com/nebari-dev/nebi/issues/742): sign-in and one page, `/projects`, with the share dialog and delete, built to `internal/frontend/serverapp/dist`.
-- `packages/ui/` (`@nebi/ui`): presentational components (shadcn/ui on Base UI from the `@nebari` registry, the share dialog, state badges, banners, version name), theme, fonts and styles; no API calls or app stores.
+- `packages/ui/` (`@nebi/ui`): presentational components (shadcn/ui on Base UI from the `@nebari` registry, the share dialog, state badges, banners, the log viewer, the package diff table, form fields, version name), theme, fonts and styles; no API calls or app stores.
 
 React 19 + TypeScript + Vite, **Tailwind v4**, tooled with **Biome** (not ESLint/Prettier), **Vitest** (jsdom + MSW) and **Playwright**. In dev the Vite server (`:8461`) proxies `/api` to the backend (`:8460`), adding `nebi-web`'s session token from `owner.json`; in production the Go binary serves the built app. Both binaries inject their base path as `window.__NEBI_BASE_PATH__`; the router, the API modules and downloads read it (`src/lib/basePath.ts`).
 

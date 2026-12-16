@@ -7395,13 +7395,10 @@ export interface components {
              */
             project_name?: string;
             /**
-             * @description Result is what the job reported it did, once it has: for a rebase, a
-             *     list of RebasedVersion, each moved version's old and new ID, oldest
-             *     first; for a push that completed, a PushResult; for a reset to the
-             *     server that completed, {"deleted": [IDs], "pulled": n}. Absent for
-             *     other job types.
+             * @description Result is what a push, pull, rebase or reset_to_server job did, once
+             *     it completed. Absent for other job types, and until then.
              */
-            result?: Record<string, never>[];
+            result?: components["schemas"]["api.JobResult"];
             /**
              * @description Stage is the last step the job reported, such as "lock" or "install".
              * @example install
@@ -7457,6 +7454,12 @@ export interface components {
         };
         "api.JobResponse": {
             job?: components["schemas"]["api.Job"];
+        };
+        "api.JobResult": {
+            pull?: components["schemas"]["api.PullResult"];
+            push?: components["schemas"]["api.PushResult"];
+            rebase?: components["schemas"]["api.RebaseResult"];
+            reset_to_server?: components["schemas"]["api.ResetResult"];
         };
         "api.LocalProjectRef": {
             /**
@@ -8143,6 +8146,25 @@ export interface components {
              */
             version_id?: string;
         };
+        "api.PullResult": {
+            /**
+             * @description Pulled are the versions it recorded here, oldest first; empty when
+             *     this machine had them all.
+             */
+            pulled?: string[];
+            /** @description Tags are the tag changes it made here, one per tag name. */
+            tags?: components["schemas"]["api.PulledTag"][];
+        };
+        "api.PulledTag": {
+            /** @example stable */
+            name?: string;
+            /**
+             * @description VersionID is the version the tag is on now; empty when the pull
+             *     removed it.
+             * @example 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
+             */
+            version_id?: string;
+        };
         "api.PushCheck": {
             /**
              * @description CreatesProject is true when the project has no link on the connected
@@ -8203,6 +8225,59 @@ export interface components {
              * @example latest
              */
             version_id?: string;
+        };
+        "api.PushResult": {
+            /**
+             * @description CreatedProject is true when the push created the server project
+             *     with its first version.
+             * @example false
+             */
+            created_project?: boolean;
+            /**
+             * @description LinkedProject is true when a first push found that the server has a
+             *     project of that name whose first version is this project's, and
+             *     linked to it rather than creating one.
+             * @example false
+             */
+            linked_project?: boolean;
+            /**
+             * @description PublicationsRemoved counts the publication records the push removed
+             *     from the server.
+             * @example 0
+             */
+            publications_removed?: number;
+            /**
+             * @description PublicationsSet counts the publication records the server took.
+             * @example 0
+             */
+            publications_set?: number;
+            /**
+             * @description Pushed are the versions the server took, oldest first; a version it
+             *     had already is not among them.
+             */
+            pushed?: string[];
+            /** @description Tags are the tag changes the server took, in the order sent. */
+            tags?: components["schemas"]["api.PushedTag"][];
+        };
+        "api.PushedTag": {
+            /** @example stable */
+            name?: string;
+            /**
+             * @description VersionID is the version the tag is on now; empty when the push
+             *     removed it.
+             * @example 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
+             */
+            version_id?: string;
+        };
+        "api.RebaseResult": {
+            /** @description Rebased are the versions it recorded again, oldest first. */
+            rebased?: components["schemas"]["api.RebasedVersion"][];
+        };
+        "api.RebasedVersion": {
+            /** @example 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a */
+            new_id?: string;
+            /** @example 4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4 */
+            old_id?: string;
         };
         "api.RecordWorkingCopyRequest": {
             /**
@@ -8436,6 +8511,12 @@ export interface components {
              */
             name?: string;
             to?: components["schemas"]["api.RequestedPackage"] | null;
+        };
+        "api.ResetResult": {
+            /** @description Deleted are the unpushed versions it deleted, newest first. */
+            deleted?: string[];
+            /** @description Pulled are the server's versions it recorded here, oldest first. */
+            pulled?: string[];
         };
         "api.ResetToServerRequest": {
             /**

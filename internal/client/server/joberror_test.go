@@ -73,12 +73,11 @@ func TestJobErrorCodeAndDetails(t *testing.T) {
 	}
 
 	rebased := e.submit(t, p.ID, jobs.TypeRebase, func(ctx context.Context, _ io.Writer) error {
-		return jobs.ReportResult(ctx, []local.RebasedVersion{{OldID: id, NewID: strings.Repeat("d", 64)}})
+		return jobs.ReportResult(ctx, sdkserver.RebaseResult{Rebased: []local.RebasedVersion{{OldID: id, NewID: strings.Repeat("d", 64)}}})
 	})
 	e.wait(t, rebased.ID)
 	j = getJobBody(t, e.h, rebased.ID.String())
-	var result []api.RebasedVersion
-	if err := json.Unmarshal(j.Result, &result); err != nil || len(result) != 1 || result[0].OldID != id || j.ErrorCode != "" {
-		t.Errorf("rebase job: %+v (%v)", j, err)
+	if r := j.Result; r == nil || r.Rebase == nil || len(r.Rebase.Rebased) != 1 || r.Rebase.Rebased[0].OldID != id || r.Push != nil || j.ErrorCode != "" {
+		t.Errorf("rebase job: %+v", j)
 	}
 }

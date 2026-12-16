@@ -352,7 +352,7 @@ type VersionPublishedDetails struct {
 	Publications []VersionPublication `json:"publications"`
 }
 
-// PushResult is the result of a push job that completed (Job.Result): what
+// PushResult is the result of a push job that completed (Job.Result.Push): what
 // the push changed on the server, as the server answered it.
 type PushResult struct {
 	// CreatedProject is true when the push created the server project
@@ -382,8 +382,41 @@ type PushedTag struct {
 	VersionID string `json:"version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
 }
 
+// PullResult is the result of a pull job that completed (Job.Result.Pull):
+// what it brought to this machine.
+type PullResult struct {
+	// Pulled are the versions it recorded here, oldest first; empty when
+	// this machine had them all.
+	Pulled []string `json:"pulled"`
+	// Tags are the tag changes it made here, one per tag name.
+	Tags []PulledTag `json:"tags"`
+}
+
+// PulledTag is a tag change a pull made on this machine.
+type PulledTag struct {
+	Name string `json:"name" example:"stable"`
+	// VersionID is the version the tag is on now; empty when the pull
+	// removed it.
+	VersionID string `json:"version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
+}
+
+// RebaseResult is the result of a rebase job that completed
+// (Job.Result.Rebase).
+type RebaseResult struct {
+	// Rebased are the versions it recorded again, oldest first.
+	Rebased []RebasedVersion `json:"rebased"`
+}
+
+// ResetResult is the result of a reset_to_server job that completed
+// (Job.Result.ResetToServer).
+type ResetResult struct {
+	// Deleted are the unpushed versions it deleted, newest first.
+	Deleted []string `json:"deleted"`
+	// Pulled are the server's versions it recorded here, oldest first.
+	Pulled []string `json:"pulled"`
+}
+
 // RebasedVersion is one version a rebase moved: its ID before and after.
-// The result of a rebase job (Job.Result) is a list of them, oldest first.
 type RebasedVersion struct {
 	OldID string `json:"old_id" example:"4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4"`
 	NewID string `json:"new_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`

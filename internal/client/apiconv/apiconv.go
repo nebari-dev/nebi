@@ -36,10 +36,81 @@ func Job(j jobs.Job, projectName string) api.Job {
 			_ = json.Unmarshal(j.ErrorDetails, &out.ErrorDetails)
 		}
 	}
-	if len(j.Result) > 0 {
-		out.Result = j.Result
-	}
+	out.Result = JobResult(j.Type, j.Result)
 	return out
+}
+
+// JobResult returns the result a job of type t reported (jobs.Job.Result)
+// as the API's, or nil when there is none or it does not read as the
+// result of t. The runner keeps it as the JSON of the SDK's type for t.
+func JobResult(t jobs.Type, raw json.RawMessage) *api.JobResult {
+	if len(raw) == 0 {
+		return nil
+	}
+	switch t {
+	case jobs.TypePush:
+		var r sdkserver.PushResult
+		if json.Unmarshal(raw, &r) != nil {
+			return nil
+		}
+		out := api.PushResult{
+			CreatedProject: r.CreatedProject, LinkedProject: r.LinkedProject,
+			Pushed: nonNilStrings(r.Pushed), Tags: make([]api.PushedTag, len(r.Tags)),
+			PublicationsSet: r.PublicationsSet, PublicationsRemoved: r.PublicationsRemoved,
+		}
+		for i, tag := range r.Tags {
+			out.Tags[i] = api.PushedTag{Name: tag.Name, VersionID: tag.VersionID}
+		}
+		return &api.JobResult{Push: &out}
+	case jobs.TypePull:
+		var r sdkserver.PullResult
+		if json.Unmarshal(raw, &r) != nil {
+			return nil
+		}
+		out := api.PullResult{Pulled: nonNilStrings(r.Pulled), Tags: make([]api.PulledTag, len(r.Tags))}
+		for i, tag := range r.Tags {
+			out.Tags[i] = api.PulledTag{Name: tag.Name, VersionID: tag.VersionID}
+		}
+		return &api.JobResult{Pull: &out}
+	case jobs.TypeRebase:
+		var r sdkserver.RebaseResult
+		if json.Unmarshal(raw, &r) != nil {
+			return nil
+		}
+		out := api.RebaseResult{Rebased: make([]api.RebasedVersion, len(r.Rebased))}
+		for i, m := range r.Rebased {
+			out.Rebased[i] = api.RebasedVersion{OldID: m.OldID, NewID: m.NewID}
+		}
+		return &api.JobResult{Rebase: &out}
+	case jobs.TypeResetToServer:
+		var r sdkserver.ResetResult
+		if json.Unmarshal(raw, &r) != nil {
+			return nil
+		}
+		return &api.JobResult{ResetToServer: &api.ResetResult{Deleted: nonNilStrings(r.Deleted), Pulled: nonNilStrings(r.Pulled)}}
+	}
+	return nil
+}
+
+// RawJobResult is r as the runner keeps it (jobs.Job.Result): the JSON of
+// its one field, whose JSON is the SDK type's. Nil for nil.
+func RawJobResult(r *api.JobResult) (json.RawMessage, error) {
+	var v any
+	switch {
+	case r == nil:
+		return nil, nil
+	case r.Push != nil:
+		v = r.Push
+	case r.Pull != nil:
+		v = r.Pull
+	case r.Rebase != nil:
+		v = r.Rebase
+	case r.ResetToServer != nil:
+		v = r.ResetToServer
+	default:
+		return nil, nil
+	}
+	return json.Marshal(v)
 }
 
 // Project returns p as the API's project record.

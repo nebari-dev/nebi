@@ -6049,11 +6049,12 @@
                     "example": "data-science"
                 },
                 "result": {
-                    "description": "Result is what the job reported it did, once it has: for a rebase, a\nlist of RebasedVersion, each moved version's old and new ID, oldest\nfirst; for a push that completed, a PushResult; for a reset to the\nserver that completed, {\"deleted\": [IDs], \"pulled\": n}. Absent for\nother job types.",
-                    "type": "array",
-                    "items": {
-                        "type": "object"
-                    }
+                    "description": "Result is what a push, pull, rebase or reset_to_server job did, once\nit completed. Absent for other job types, and until then.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.JobResult"
+                        }
+                    ]
                 },
                 "stage": {
                     "description": "Stage is the last step the job reported, such as \"lock\" or \"install\".",
@@ -6126,6 +6127,23 @@
             "properties": {
                 "job": {
                     "$ref": "#/definitions/api.Job"
+                }
+            }
+        },
+        "api.JobResult": {
+            "type": "object",
+            "properties": {
+                "pull": {
+                    "$ref": "#/definitions/api.PullResult"
+                },
+                "push": {
+                    "$ref": "#/definitions/api.PushResult"
+                },
+                "rebase": {
+                    "$ref": "#/definitions/api.RebaseResult"
+                },
+                "reset_to_server": {
+                    "$ref": "#/definitions/api.ResetResult"
                 }
             }
         },
@@ -7028,6 +7046,39 @@
                 }
             }
         },
+        "api.PullResult": {
+            "type": "object",
+            "properties": {
+                "pulled": {
+                    "description": "Pulled are the versions it recorded here, oldest first; empty when\nthis machine had them all.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "tags": {
+                    "description": "Tags are the tag changes it made here, one per tag name.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.PulledTag"
+                    }
+                }
+            }
+        },
+        "api.PulledTag": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "example": "stable"
+                },
+                "version_id": {
+                    "description": "VersionID is the version the tag is on now; empty when the pull\nremoved it.",
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+                }
+            }
+        },
         "api.PushCheck": {
             "type": "object",
             "properties": {
@@ -7095,6 +7146,84 @@
                     "description": "VersionID is the version to push, with every unpushed version it is\nbased on: latest, a tag, a full version ID or a unique prefix of one,\nresolved among the versions here and on the server as GET\n/projects/{id}/versions/{version} resolves it; one on the server only\nis refused with version_server_only. Empty means the newest version\nhere when the push is asked for. The push job names the version in\nits version_id from the start.",
                     "type": "string",
                     "example": "latest"
+                }
+            }
+        },
+        "api.PushResult": {
+            "type": "object",
+            "properties": {
+                "created_project": {
+                    "description": "CreatedProject is true when the push created the server project\nwith its first version.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "linked_project": {
+                    "description": "LinkedProject is true when a first push found that the server has a\nproject of that name whose first version is this project's, and\nlinked to it rather than creating one.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "publications_removed": {
+                    "description": "PublicationsRemoved counts the publication records the push removed\nfrom the server.",
+                    "type": "integer",
+                    "example": 0
+                },
+                "publications_set": {
+                    "description": "PublicationsSet counts the publication records the server took.",
+                    "type": "integer",
+                    "example": 0
+                },
+                "pushed": {
+                    "description": "Pushed are the versions the server took, oldest first; a version it\nhad already is not among them.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "tags": {
+                    "description": "Tags are the tag changes the server took, in the order sent.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.PushedTag"
+                    }
+                }
+            }
+        },
+        "api.PushedTag": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "example": "stable"
+                },
+                "version_id": {
+                    "description": "VersionID is the version the tag is on now; empty when the push\nremoved it.",
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+                }
+            }
+        },
+        "api.RebaseResult": {
+            "type": "object",
+            "properties": {
+                "rebased": {
+                    "description": "Rebased are the versions it recorded again, oldest first.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.RebasedVersion"
+                    }
+                }
+            }
+        },
+        "api.RebasedVersion": {
+            "type": "object",
+            "properties": {
+                "new_id": {
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+                },
+                "old_id": {
+                    "type": "string",
+                    "example": "4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4"
                 }
             }
         },
@@ -7413,6 +7542,25 @@
                         }
                     ],
                     "x-nullable": true
+                }
+            }
+        },
+        "api.ResetResult": {
+            "type": "object",
+            "properties": {
+                "deleted": {
+                    "description": "Deleted are the unpushed versions it deleted, newest first.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "pulled": {
+                    "description": "Pulled are the server's versions it recorded here, oldest first.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },

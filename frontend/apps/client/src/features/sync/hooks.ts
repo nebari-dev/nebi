@@ -276,14 +276,25 @@ export function useSyncActions(projectId: string) {
     }
   };
 
-  /** Pulls the server's versions; resetTags puts back the tags the user agreed to. */
-  const pull = (missing: MissingVersion[], resetTags: TagSync[] = []) =>
-    pullJob
+  /**
+   * Pulls the server's versions; resetTags puts back the tags the user
+   * agreed to. The toast says what the job brought, naming its versions
+   * from the server's versions read before (missing) and this machine's.
+   */
+  const pull = (missing: MissingVersion[], resetTags: TagSync[] = []) => {
+    const names = new Map(byId);
+    for (const m of missing) {
+      if (m.id) names.set(m.id, { ...m, id: m.id });
+    }
+    return pullJob
       .mutateAsync({
         input: resetTags.length ? { reset_tags_seen: seen(resetTags) } : {},
-        words: { completed: () => pulledToast(missing, resetTags.length) },
+        words: {
+          completed: (job) => pulledToast(job.result?.pull, names),
+        },
       })
       .catch((error) => errorToast('Couldn’t pull', error));
+  };
 
   /**
    * Pull: reads the server first, so the toast says what came; a tag that

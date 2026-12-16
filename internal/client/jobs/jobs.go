@@ -181,8 +181,8 @@ type Job struct {
 	// reset_to_server), and until then.
 	VersionID *string `json:"version_id,omitempty"`
 	// Result is what the job reports it did beyond VersionID, as JSON, set
-	// with ReportResult: a rebase reports each moved version's old and new
-	// ID. Nil until the job reports one. It is replaced, never changed in
+	// with ReportResult: push, pull, rebase and reset_to_server jobs
+	// report what they changed. Nil until the job reports one. It is replaced, never changed in
 	// place, so snapshots share it safely.
 	Result    json.RawMessage `json:"result,omitempty"`
 	CreatedAt time.Time       `json:"created_at"`

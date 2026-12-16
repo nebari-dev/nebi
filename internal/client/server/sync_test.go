@@ -449,9 +449,12 @@ func TestSyncRoutesRealServer(t *testing.T) {
 
 		// The rebase moves her version onto Bob's and says to what.
 		j = alice.jobOK("rebase", http.MethodPost, p+"/rebase", "")
-		var moved []api.RebasedVersion
-		if err := json.Unmarshal(j.Result, &moved); err != nil || len(moved) != 1 || moved[0].OldID != a2 || moved[0].NewID == a2 {
-			t.Fatalf("rebase result %s (%v)", j.Result, err)
+		if j.Result == nil || j.Result.Rebase == nil {
+			t.Fatalf("rebase result %+v", j.Result)
+		}
+		moved := j.Result.Rebase.Rebased
+		if len(moved) != 1 || moved[0].OldID != a2 || moved[0].NewID == a2 {
+			t.Fatalf("rebase result %+v", moved)
 		}
 		a2 = moved[0].NewID
 		alice.jobFails("nothing to rebase", http.MethodPost, p+"/rebase", "", api.CodeNothingToRebase)
@@ -570,12 +573,8 @@ func TestSyncRoutesRealServer(t *testing.T) {
 			t.Fatalf("reset published details %v", j.ErrorDetails)
 		}
 		j = alice.jobOK("reset", http.MethodPost, p+"/reset-to-server", fmt.Sprintf(`{"unpushed_version_ids":[%q],"forget_publications":true}`, a3))
-		var result struct {
-			Deleted []string `json:"deleted"`
-			Pulled  int      `json:"pulled"`
-		}
-		if err := json.Unmarshal(j.Result, &result); err != nil || !slices.Equal(result.Deleted, []string{a3}) || result.Pulled != 1 {
-			t.Fatalf("reset result %s: %v", j.Result, err)
+		if r := j.Result; r == nil || r.ResetToServer == nil || !slices.Equal(r.ResetToServer.Deleted, []string{a3}) || !slices.Equal(r.ResetToServer.Pulled, []string{b4}) {
+			t.Fatalf("reset result %+v", j.Result)
 		}
 		if got := alice.latest(id); got != b4 {
 			t.Fatalf("after the reset, latest %s, want bob's %s", got, b4)

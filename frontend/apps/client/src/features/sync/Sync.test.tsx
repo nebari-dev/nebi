@@ -148,7 +148,7 @@ describe('push', () => {
       await within(toolbar()).findByRole('button', { name: /Pushing…/ }),
     ).toBeInTheDocument();
     table['job-p'] = job('job-p', 'push', 'completed', {
-      result: { created_project: false, pushed: [v3.id], tags: [] },
+      result: { push: { created_project: false, pushed: [v3.id], tags: [] } },
     });
     expect(
       await screen.findByText('Version pushed', {}, { timeout: 5000 }),
@@ -183,7 +183,7 @@ describe('push', () => {
         ),
         http.post(api('/projects/p-1/push'), () => {
           table['job-t'] = job('job-t', 'push', 'completed', {
-            result: { pushed: [], tags: [{ name: 'stable' }] },
+            result: { push: { pushed: [], tags: [{ name: 'stable' }] } },
           });
           return HttpResponse.json({ job: table['job-t'] }, { status: 202 });
         }),
@@ -306,7 +306,9 @@ describe('the first push', () => {
         http.post(api('/projects/p-1/push'), async ({ request }) => {
           body = await request.json();
           table['job-f'] = job('job-f', 'push', 'completed', {
-            result: { created_project: true, pushed: [v1.id, v2.id, v3.id] },
+            result: {
+              push: { created_project: true, pushed: [v1.id, v2.id, v3.id] },
+            },
           });
           return HttpResponse.json({ job: table['job-f'] }, { status: 202 });
         }),
@@ -508,7 +510,9 @@ describe('pull', () => {
         }),
         http.post(api('/projects/p-1/pull'), async ({ request }) => {
           pulled = await request.json();
-          table['job-l'] = job('job-l', 'pull', 'completed');
+          table['job-l'] = job('job-l', 'pull', 'completed', {
+            result: { pull: { pulled: [polars.id], tags: [] } },
+          });
           return HttpResponse.json({ job: table['job-l'] }, { status: 202 });
         }),
         jobsHandler(table),
@@ -531,7 +535,9 @@ describe('pull', () => {
       connected,
       ...syncHandlers(inSync),
       http.post(api('/projects/p-1/pull'), () => {
-        table['job-l'] = job('job-l', 'pull', 'completed');
+        table['job-l'] = job('job-l', 'pull', 'completed', {
+          result: { pull: { pulled: [], tags: [] } },
+        });
         return HttpResponse.json({ job: table['job-l'] }, { status: 202 });
       }),
       jobsHandler(table),
@@ -563,7 +569,11 @@ describe('pull', () => {
       ...syncHandlers({ ...inSync, tags: [tag] }),
       http.post(api('/projects/p-1/pull'), async ({ request }) => {
         pulled = await request.json();
-        table['job-l'] = job('job-l', 'pull', 'completed');
+        table['job-l'] = job('job-l', 'pull', 'completed', {
+          result: {
+            pull: { pulled: [], tags: [{ name: 'stable', version_id: v2.id }] },
+          },
+        });
         return HttpResponse.json({ job: table['job-l'] }, { status: 202 });
       }),
       jobsHandler(table),
@@ -622,7 +632,11 @@ describe('versions that split', () => {
         http.post(api('/projects/p-1/rebase'), () => {
           rebased = true;
           table['job-r'] = job('job-r', 'rebase', 'completed', {
-            result: [{ old_id: v3.id, new_id: fullId('a91c04e') }],
+            result: {
+              rebase: {
+                rebased: [{ old_id: v3.id, new_id: fullId('a91c04e') }],
+              },
+            },
           });
           return HttpResponse.json({ job: table['job-r'] }, { status: 202 });
         }),
@@ -689,14 +703,14 @@ describe('versions that split', () => {
         ),
         http.post(api('/projects/p-1/rebase'), () => {
           table['job-r'] = job('job-r', 'rebase', 'completed', {
-            result: [{ old_id: v3.id, new_id: newId }],
+            result: { rebase: { rebased: [{ old_id: v3.id, new_id: newId }] } },
           });
           return HttpResponse.json({ job: table['job-r'] }, { status: 202 });
         }),
         http.post(api('/projects/p-1/push'), async ({ request }) => {
           pushed = await request.json();
           table['job-p'] = job('job-p', 'push', 'completed', {
-            result: { pushed: [newId] },
+            result: { push: { pushed: [newId] } },
           });
           return HttpResponse.json({ job: table['job-p'] }, { status: 202 });
         }),
@@ -929,7 +943,7 @@ describe('tags that differ', () => {
       http.post(api('/projects/p-1/push'), async ({ request }) => {
         pushed = await request.json();
         table['job-p'] = job('job-p', 'push', 'completed', {
-          result: { pushed: [v3.id] },
+          result: { push: { pushed: [v3.id] } },
         });
         return HttpResponse.json({ job: table['job-p'] }, { status: 202 });
       }),

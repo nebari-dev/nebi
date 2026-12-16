@@ -1,9 +1,6 @@
 package api
 
-import (
-	"encoding/json"
-	"time"
-)
+import "time"
 
 // Codes of the job errors.
 const (
@@ -62,18 +59,24 @@ type Job struct {
 	// it has; with install that is also the version it installs. Absent
 	// for delete_files, pull, rebase and reset_to_server jobs.
 	VersionID string `json:"version_id,omitempty" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
-	// Result is what the job reported it did, once it has: for a rebase, a
-	// list of RebasedVersion, each moved version's old and new ID, oldest
-	// first; for a push that completed, a PushResult; for a reset to the
-	// server that completed, {"deleted": [IDs], "pulled": n}. Absent for
-	// other job types.
-	Result    json.RawMessage `json:"result,omitempty" swaggertype:"array,object"`
-	CreatedAt time.Time       `json:"created_at" example:"2026-11-30T10:00:00Z"`
+	// Result is what a push, pull, rebase or reset_to_server job did, once
+	// it completed. Absent for other job types, and until then.
+	Result    *JobResult `json:"result,omitempty"`
+	CreatedAt time.Time  `json:"created_at" example:"2026-11-30T10:00:00Z"`
 	// StartedAt is absent until the job starts, and for a job cancelled
 	// while pending.
 	StartedAt *time.Time `json:"started_at,omitempty" example:"2026-11-30T10:00:01Z"`
 	// FinishedAt is absent until the job finishes.
 	FinishedAt *time.Time `json:"finished_at,omitempty" example:"2026-11-30T10:02:30Z"`
+}
+
+// JobResult is what a job did. One field is set, the one of the job's
+// type.
+type JobResult struct {
+	Push          *PushResult   `json:"push,omitempty"`
+	Pull          *PullResult   `json:"pull,omitempty"`
+	Rebase        *RebaseResult `json:"rebase,omitempty"`
+	ResetToServer *ResetResult  `json:"reset_to_server,omitempty"`
 }
 
 // The paging of GET /jobs, which follows the paging rule of the team

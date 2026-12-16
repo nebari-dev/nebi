@@ -403,7 +403,7 @@ func syncStory(k *syncKit) []kitStep {
 		// and moves it to his version, Alice moves it to the first one.
 		cmdStep("alice tags stable", "a", "project", "version", "tag", "latest", "demo", "--add", "stable"),
 		cmdStep("alice pushes stable", "a", "push", "demo"),
-		cmdStep("bob pulls stable", "b", "pull", "demo"),
+		cmdStep("bob pulls stable", "b", "pull", "demo", "--json"),
 		cmdStep("bob moves stable", "b", "project", "version", "tag", "seaborn", "demo", "--add", "stable", "--move"),
 		cmdStep("bob pushes stable", "b", "push", "demo"),
 		cmdStep("alice moves stable", "a", "project", "version", "tag", "first", "demo", "--add", "stable", "--move"),
@@ -623,6 +623,7 @@ func checkStory(t *testing.T, r map[string]commandResult) {
 	want("push after rebase", 0, "Pushed 1 version")
 	want("status behind", 0, "State:        behind the server", "Run 'nebi pull demo'")
 	want("bob pulls", 0, "Pulled 1 version of project demo")
+	want("bob pulls stable", 0, `"result": {`, `"pull": {`, `"pulled": []`, `"name": "stable"`, "Pulled the server's tag changes of project demo")
 	want("bob nothing to pull", 0, "Nothing to pull")
 	want("status tags", 0, "Tags not in sync:", "stable", "changed here and on the server", "Tags were changed here since")
 	want("tag conflict", 1, "tags were changed here and on the server: stable (here <version>, on the server <version>)",

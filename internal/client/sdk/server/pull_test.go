@@ -3,12 +3,14 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -966,5 +968,41 @@ func TestPullResetsOnlyTheTagsSeen(t *testing.T) {
 		if !strings.Contains(log.String(), line) {
 			t.Fatalf("log %q lacks %q", log.String(), line)
 		}
+	}
+}
+
+// A pull that completes reports the versions it recorded, oldest first,
+// and the tag changes it made; one that has nothing to bring reports
+// empty lists, not null.
+func TestPullReportsWhatItDid(t *testing.T) {
+	t.Parallel()
+	h := newPullHarness(t)
+	p, v1, serverID := h.linkedProject("demo", "python >=3.12")
+	h.setTag(p, "old", v1.ID)
+	h.mustPush(PushRequest{ProjectID: p.ID})
+	s2 := h.fake.commit(serverID, testManifest("demo", "python >=3.12", "numpy >=2"), "two")
+	s3 := h.fake.commit(serverID, testManifest("demo", "python >=3.12", "pandas >=2"), "three")
+	h.fake.setTag(serverID, "stable", s3.ID)
+	h.fake.setTag(serverID, "old", "")
+
+	done := h.pullJob(PullRequest{ProjectID: p.ID})
+	if done.Status != jobs.StatusCompleted {
+		t.Fatalf("pull ended %s: %s", done.Status, done.Error)
+	}
+	var got PullResult
+	if err := json.Unmarshal(done.Result, &got); err != nil {
+		t.Fatalf("result %s: %v", done.Result, err)
+	}
+	want := PullResult{Pulled: []string{s2.ID, s3.ID}, Tags: []PulledTag{{Name: "old"}, {Name: "stable", VersionID: s3.ID}}}
+	slices.SortFunc(got.Tags, func(a, b PulledTag) int { return strings.Compare(a.Name, b.Name) })
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("result %+v, want %+v", got, want)
+	}
+
+	if done = h.pullJob(PullRequest{ProjectID: p.ID}); done.Status != jobs.StatusCompleted {
+		t.Fatalf("second pull ended %s: %s", done.Status, done.Error)
+	}
+	if string(done.Result) != `{"pulled":[],"tags":[]}` {
+		t.Fatalf("second pull's result %s", done.Result)
 	}
 }

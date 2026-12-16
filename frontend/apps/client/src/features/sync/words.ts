@@ -17,42 +17,22 @@ function stillHere(n: number): string {
   return `${n === 1 ? '1 version is' : `${n} versions are`} still only on this machine.`;
 }
 
-/** What a completed push did (api.PushResult in Job.result). */
-export interface PushResult {
-  createdProject: boolean;
-  linkedProject: boolean;
-  pushed: string[];
-  tags: number;
-}
+type JobResult = NonNullable<Job['result']>;
+/** What a completed push did (api.PushResult). */
+export type PushResult = NonNullable<JobResult['push']>;
+/** What a completed pull did (api.PullResult). */
+export type PullResult = NonNullable<JobResult['pull']>;
 
-const strings = (value: unknown): string[] =>
-  Array.isArray(value)
-    ? value.filter((v): v is string => typeof v === 'string')
-    : [];
-
-/**
- * The result of a completed push job. The spec types Job.result loosely
- * (an array or an object): the fields are read as the Go type has them.
- */
+/** The result of a completed push job; empty when it reported none. */
 export function pushResult(job: Pick<Job, 'result'>): PushResult {
-  const r = (job.result ?? {}) as Record<string, unknown>;
-  return {
-    createdProject: r.created_project === true,
-    linkedProject: r.linked_project === true,
-    pushed: strings(r.pushed),
-    tags: Array.isArray(r.tags) ? r.tags.length : 0,
-  };
+  return job.result?.push ?? {};
 }
 
 /** The result of a completed rebase job: each moved version's old ID to its new one. */
 export function rebaseResult(job: Pick<Job, 'result'>): Map<string, string> {
   const out = new Map<string, string>();
-  const list = Array.isArray(job.result) ? (job.result as unknown[]) : [];
-  for (const item of list) {
-    const r = (item ?? {}) as Record<string, unknown>;
-    if (typeof r.old_id === 'string' && typeof r.new_id === 'string') {
-      out.set(r.old_id, r.new_id);
-    }
+  for (const { old_id, new_id } of job.result?.rebase?.rebased ?? []) {
+    if (old_id && new_id) out.set(old_id, new_id);
   }
   return out;
 }
@@ -98,21 +78,22 @@ export function pushedToast(
     left,
   }: { serverName: string; byId: Map<string, Named>; left: number },
 ): { title: string; description: string } {
-  const n = result.pushed.length;
-  if (result.createdProject) {
+  const pushed = result.pushed ?? [];
+  const n = pushed.length;
+  if (result.created_project) {
     return {
       title: 'Project created on the server',
       description: `${serverName} · ${versions(n)}`,
     };
   }
-  if (result.linkedProject) {
+  if (result.linked_project) {
     return {
       title: 'Project linked on the server',
       description: `${serverName} · ${stillHere(left)}`,
     };
   }
   if (n === 0) return { title: 'Tags pushed', description: stillHere(left) };
-  const one = n === 1 ? byId.get(result.pushed[0]) : undefined;
+  const one = n === 1 ? byId.get(pushed[0]) : undefined;
   return {
     title: n === 1 ? 'Version pushed' : `${n} versions pushed`,
     description: one
@@ -138,39 +119,41 @@ export function pushedAfterRebaseToast(
 }
 
 /**
- * The toast of a completed pull: what the server had that this machine
- * lacked, read just before the pull, and how many tags were put back.
+ * The toast of a completed pull, from what the job reports it brought
+ * (api.PullResult): its versions, named by `byId`, and its tag changes.
  */
 export function pulledToast(
-  missing: MissingVersion[],
-  resetTags = 0,
+  result: PullResult | undefined,
+  byId: Map<string, Named>,
 ): { title: string; description: string } {
-  if (missing.length === 0 && resetTags > 0) {
+  const pulled = result?.pulled ?? [];
+  const tags = result?.tags?.length ?? 0;
+  if (pulled.length === 0 && tags > 0) {
     return {
       title:
-        resetTags === 1
+        tags === 1
           ? 'Tag updated from the server'
-          : `${resetTags} tags updated from the server`,
+          : `${tags} tags updated from the server`,
       description: 'Versions didn’t change.',
     };
   }
-  if (missing.length === 0) {
+  if (pulled.length === 0) {
     return {
       title: 'No new versions on the server',
       description: 'This project already has every version.',
     };
   }
-  if (missing.length === 1) {
-    const [one] = missing;
+  if (pulled.length === 1) {
+    const one = byId.get(pulled[0]);
     return {
       title: 'New version pulled',
-      description: one.id
-        ? `${versionName({ id: one.id, description: one.description })}. Nothing was installed.`
+      description: one
+        ? `${versionName(one)}. Nothing was installed.`
         : 'Nothing was installed.',
     };
   }
   return {
-    title: `${missing.length} new versions pulled`,
+    title: `${pulled.length} new versions pulled`,
     description: 'They’re in the version list. Nothing was installed.',
   };
 }

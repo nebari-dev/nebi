@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nebari-dev/nebi/internal/client/api"
+	"github.com/nebari-dev/nebi/internal/client/apiconv"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	sdkserver "github.com/nebari-dev/nebi/internal/client/sdk/server"
@@ -509,10 +510,11 @@ func runPush(c *syncSession, args []string, opts pushOptions) error {
 // summary is what the server took and not what the check before it
 // expected.
 func printPushed(c *syncSession, name string, id uuid.UUID, final jobs.Job) error {
-	var did api.PushResult
-	if err := json.Unmarshal(final.Result, &did); err != nil {
-		return fmt.Errorf("reading the result of push job %s: %w", final.ID, err)
+	res := apiconv.JobResult(final.Type, final.Result)
+	if res == nil || res.Push == nil {
+		return fmt.Errorf("push job %s reported no result", final.ID)
 	}
+	did := res.Push
 
 	ps, err := c.s.GetSync(c.ctx, id)
 	if err != nil {
@@ -759,7 +761,12 @@ func runPull(c *syncSession, args []string, opts pullOptions) error {
 		return err
 	}
 
-	if n := len(before.Missing) - len(after.Missing); n > 0 {
+	res := apiconv.JobResult(final.Type, final.Result)
+	if res == nil || res.Pull == nil {
+		return fmt.Errorf("pull job %s reported no result", final.ID)
+	}
+
+	if n := len(res.Pull.Pulled); n > 0 {
 		fmt.Fprintf(os.Stderr, "Pulled %s of project %s\n", countVersions(n), terminalSafe(p.Name))
 	} else {
 		fmt.Fprintf(os.Stderr, "Pulled the server's tag changes of project %s\n", terminalSafe(p.Name))
@@ -903,16 +910,14 @@ func runDiscard(c *syncSession, p api.ProjectSummary, id uuid.UUID, opts pullOpt
 	}
 
 	// The job's result says what it did.
-	var did struct {
-		Deleted []string `json:"deleted"`
-		Pulled  int      `json:"pulled"`
+	res := apiconv.JobResult(final.Type, final.Result)
+	if res == nil || res.ResetToServer == nil {
+		return fmt.Errorf("reset job %s reported no result", final.ID)
 	}
-	if err := json.Unmarshal(final.Result, &did); err != nil {
-		return fmt.Errorf("reading the result of reset job %s: %w", final.ID, err)
-	}
+	did := res.ResetToServer
 
 	fmt.Fprintf(os.Stderr, "Discarded %s and pulled %s of project %s; the latest version is %s\n",
-		countVersions(len(did.Deleted)), countVersions(did.Pulled), terminalSafe(p.Name), versionText(after.LatestVersionID))
+		countVersions(len(did.Deleted)), countVersions(len(did.Pulled)), terminalSafe(p.Name), versionText(after.LatestVersionID))
 
 	return nil
 }
@@ -1072,10 +1077,8 @@ func runRebase(c *syncSession, args []string, outputJSON bool) error {
 	}
 
 	var moved []api.RebasedVersion
-	if len(final.Result) > 0 {
-		if err := json.Unmarshal(final.Result, &moved); err != nil {
-			return fmt.Errorf("the rebase job's result: %w", err)
-		}
+	if res := apiconv.JobResult(final.Type, final.Result); res != nil && res.Rebase != nil {
+		moved = res.Rebase.Rebased
 	}
 
 	for _, m := range moved {

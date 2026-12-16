@@ -32,11 +32,10 @@ var errRebaseLineChanged error = concurrentError("the copy of the server's line 
 // a new creation time, so a new ID. Tags, the installed marker and the
 // other project pointers move to the new IDs, the old rows are deleted,
 // and the publication records follow through the version hooks. Either all
-// of that happens or nothing does. The job's result (jobs.Job.Result) is
-// the list of local.RebasedVersion, each old ID with its new ID, oldest
-// first. A rebase writes no file and does not push: the project directory
-// and an installed environment stay as they are, and the user pushes
-// afterwards.
+// of that happens or nothing does. The job's result (jobs.Job.Result) is a
+// RebaseResult, each old ID with its new ID, oldest first. A rebase writes
+// no file and does not push: the project directory and an installed
+// environment stay as they are, and the user pushes afterwards.
 //
 // A project whose unpushed versions all build on the server's latest has
 // nothing to rebase, and the job fails with ErrNothingToRebase, unless one
@@ -232,7 +231,15 @@ func (s *Service) runRebase(ctx context.Context, log io.Writer, projectID uuid.U
 		onto = "version " + local.ShortID(plan.onto)
 	}
 	fmt.Fprintf(log, "moved %d %s onto %s; push to send them\n", len(moved), pluralVersions(len(moved)), onto)
-	return jobs.ReportResult(ctx, moved)
+	return jobs.ReportResult(ctx, RebaseResult{Rebased: append([]local.RebasedVersion{}, moved...)})
+}
+
+// RebaseResult is the result (jobs.Job.Result) of a rebase job that
+// completed.
+type RebaseResult struct {
+	// Rebased are the versions it recorded again, each old ID with its
+	// new one, oldest first. Never nil.
+	Rebased []local.RebasedVersion `json:"rebased"`
 }
 
 // pluralVersions is "version" or "versions".

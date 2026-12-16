@@ -127,7 +127,7 @@ func (e jobEnv) ambiguousPrefix(t *testing.T, projectID uuid.UUID) string {
 	latest := *e.listedProjectLatest(t, projectID)
 	seen := map[string]bool{latest[:4]: true}
 	for range 5000 {
-		res, err := e.opts.Service.CreateVersion(context.Background(), local.CreateVersionRequest{ProjectID: projectID, FromVersionID: latest})
+		res, err := e.opts.Service.CreateVersion(context.Background(), local.CreateVersionRequest{Description: "New version", ProjectID: projectID, FromVersionID: latest})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -336,6 +336,7 @@ func TestCreateVersion(t *testing.T) {
 
 	// From a spec.
 	solving = decodeResponse[api.CreatedVersion](t, e.createVersion(p.ID, mustJSON(t, api.CreateVersionRequest{
+		Description:   "New version",
 		FromVersionID: second,
 		Spec:          &api.ProjectSpec{Platforms: []string{"linux-64", "osx-arm64"}, Channels: []string{"conda-forge"}, Packages: []api.PackageSpec{{Name: "numpy"}}},
 	})), http.StatusAccepted)
@@ -346,15 +347,16 @@ func TestCreateVersion(t *testing.T) {
 
 	// An older version with changes needs allow_older_base; an unchanged
 	// copy of it does not.
-	wantError(t, e.createVersion(p.ID, mustJSON(t, api.CreateVersionRequest{FromVersionID: first, Manifest: new(changed + "# older\n")})),
+	wantError(t, e.createVersion(p.ID, mustJSON(t, api.CreateVersionRequest{Description: "New version", FromVersionID: first, Manifest: new(changed + "# older\n")})),
 		http.StatusConflict, api.CodeOlderBase)
 
 	older := decodeResponse[api.CreatedVersion](t, e.createVersion(p.ID, mustJSON(t, api.CreateVersionRequest{
+		Description:   "New version",
 		FromVersionID: first, Manifest: new(changed + "# older\n"), AllowOlderBase: true,
 	})), http.StatusAccepted)
 	fourth := e.recordedVersion(t, older.Job.ID)
 
-	restored := decodeResponse[api.CreatedVersion](t, e.createVersion(p.ID, `{"from_version_id": "`+first+`"}`), http.StatusCreated)
+	restored := decodeResponse[api.CreatedVersion](t, e.createVersion(p.ID, `{"from_version_id": "`+first+`", "description": "restored"}`), http.StatusCreated)
 	if *restored.Version.BaseVersionID != fourth || !slices.Equal(restored.Version.Tags, []string{"latest"}) {
 		t.Errorf("copy of the first version %+v, want it on the latest %s", restored.Version, fourth)
 	}
@@ -372,7 +374,7 @@ func TestCreateVersionInstall(t *testing.T) {
 	p := e.createProject(t, "install-new")
 	first := *e.listedProjectLatest(t, p.ID)
 
-	copied := decodeResponse[api.CreatedVersion](t, e.createVersion(p.ID, `{"from_version_id": "`+first+`", "install": true}`), http.StatusAccepted)
+	copied := decodeResponse[api.CreatedVersion](t, e.createVersion(p.ID, `{"from_version_id": "`+first+`", "description": "installed", "install": true}`), http.StatusAccepted)
 	if copied.Version == nil || copied.Job == nil || copied.Job.Type != string(jobs.TypeInstall) {
 		t.Fatalf("copy with install %+v, want the version and its install job", copied)
 	}
@@ -391,6 +393,7 @@ func TestCreateVersionInstall(t *testing.T) {
 	}
 
 	solving := decodeResponse[api.CreatedVersion](t, e.createVersion(p.ID, mustJSON(t, api.CreateVersionRequest{
+		Description:   "New version",
 		FromVersionID: copied.Version.ID, Manifest: new(string(manifest) + "# new\n"), Install: true,
 	})), http.StatusAccepted)
 	second := e.recordedVersion(t, solving.Job.ID)
@@ -420,20 +423,22 @@ func TestCreateVersion_Errors(t *testing.T) {
 		status int
 		code   string
 	}{
-		{"no from version", `{}`, http.StatusUnprocessableEntity, api.CodeInvalidRequest},
-		{"unknown from version", `{"from_version_id": "` + strings.Repeat("0", 64) + `"}`, http.StatusNotFound, api.CodeNotFound},
-		{"from version as a tag", `{"from_version_id": "v2"}`, http.StatusNotFound, api.CodeNotFound},
-		{"older base", mustJSON(t, api.CreateVersionRequest{FromVersionID: first, Manifest: new(changed)}), http.StatusConflict, api.CodeOlderBase},
-		{"tag on another version", mustJSON(t, api.CreateVersionRequest{FromVersionID: second, Tags: []string{"v2"}}), http.StatusConflict, api.CodeTagExists},
-		{"reserved tag", mustJSON(t, api.CreateVersionRequest{FromVersionID: second, Tags: []string{"latest"}}), http.StatusUnprocessableEntity, api.CodeInvalidTag},
-		{"invalid tag", mustJSON(t, api.CreateVersionRequest{FromVersionID: second, Tags: []string{"-x"}}), http.StatusUnprocessableEntity, api.CodeInvalidTag},
-		{"invalid manifest", `{"from_version_id": "` + second + `", "manifest": "[workspace"}`, http.StatusUnprocessableEntity, api.CodeInvalidManifest},
+		{"no from version", `{"description": "d"}`, http.StatusUnprocessableEntity, api.CodeInvalidRequest},
+		{"no description", `{"from_version_id": "` + second + `"}`, http.StatusUnprocessableEntity, api.CodeInvalidRequest},
+		{"blank description", `{"from_version_id": "` + second + `", "description": "\t"}`, http.StatusUnprocessableEntity, api.CodeInvalidRequest},
+		{"unknown from version", `{"from_version_id": "` + strings.Repeat("0", 64) + `", "description": "d"}`, http.StatusNotFound, api.CodeNotFound},
+		{"from version as a tag", `{"from_version_id": "v2", "description": "d"}`, http.StatusNotFound, api.CodeNotFound},
+		{"older base", mustJSON(t, api.CreateVersionRequest{Description: "New version", FromVersionID: first, Manifest: new(changed)}), http.StatusConflict, api.CodeOlderBase},
+		{"tag on another version", mustJSON(t, api.CreateVersionRequest{Description: "New version", FromVersionID: second, Tags: []string{"v2"}}), http.StatusConflict, api.CodeTagExists},
+		{"reserved tag", mustJSON(t, api.CreateVersionRequest{Description: "New version", FromVersionID: second, Tags: []string{"latest"}}), http.StatusUnprocessableEntity, api.CodeInvalidTag},
+		{"invalid tag", mustJSON(t, api.CreateVersionRequest{Description: "New version", FromVersionID: second, Tags: []string{"-x"}}), http.StatusUnprocessableEntity, api.CodeInvalidTag},
+		{"invalid manifest", `{"from_version_id": "` + second + `", "description": "d", "manifest": "[workspace"}`, http.StatusUnprocessableEntity, api.CodeInvalidManifest},
 		// A manifest that is given and blank is not the absent one of an
 		// unchanged copy.
-		{"empty manifest", `{"from_version_id": "` + second + `", "manifest": ""}`, http.StatusUnprocessableEntity, api.CodeInvalidManifest},
-		{"blank manifest", `{"from_version_id": "` + second + `", "manifest": " \n\t"}`, http.StatusUnprocessableEntity, api.CodeInvalidManifest},
-		{"spec and manifest", mustJSON(t, api.CreateVersionRequest{FromVersionID: second, Manifest: new(changed), Spec: spec}), http.StatusUnprocessableEntity, api.CodeInvalidManifest},
-		{"spec without platform", mustJSON(t, api.CreateVersionRequest{FromVersionID: second, Spec: &api.ProjectSpec{Channels: []string{"conda-forge"}}}), http.StatusUnprocessableEntity, api.CodeNoPlatform},
+		{"empty manifest", `{"from_version_id": "` + second + `", "description": "d", "manifest": ""}`, http.StatusUnprocessableEntity, api.CodeInvalidManifest},
+		{"blank manifest", `{"from_version_id": "` + second + `", "description": "d", "manifest": " \n\t"}`, http.StatusUnprocessableEntity, api.CodeInvalidManifest},
+		{"spec and manifest", mustJSON(t, api.CreateVersionRequest{Description: "New version", FromVersionID: second, Manifest: new(changed), Spec: spec}), http.StatusUnprocessableEntity, api.CodeInvalidManifest},
+		{"spec without platform", mustJSON(t, api.CreateVersionRequest{Description: "New version", FromVersionID: second, Spec: &api.ProjectSpec{Channels: []string{"conda-forge"}}}), http.StatusUnprocessableEntity, api.CodeNoPlatform},
 		{"unknown field", `{"base_version_id": "` + second + `"}`, http.StatusBadRequest, api.CodeInvalidBody},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -442,7 +447,7 @@ func TestCreateVersion_Errors(t *testing.T) {
 	}
 
 	t.Run("unknown project", func(t *testing.T) {
-		wantError(t, do(e.h, http.MethodPost, versionsURL(uuid.New()), withBody(`{"from_version_id": "`+second+`"}`)), http.StatusNotFound, api.CodeNotFound)
+		wantError(t, do(e.h, http.MethodPost, versionsURL(uuid.New()), withBody(`{"from_version_id": "`+second+`", "description": "d"}`)), http.StatusNotFound, api.CodeNotFound)
 	})
 
 	// The solve would overwrite changes on disk that are in no version.
@@ -452,10 +457,10 @@ func TestCreateVersion_Errors(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = os.WriteFile(manifestPath, manifest, 0o644) })
 
-		wantError(t, e.createVersion(p.ID, mustJSON(t, api.CreateVersionRequest{FromVersionID: second, Manifest: new(changed)})),
+		wantError(t, e.createVersion(p.ID, mustJSON(t, api.CreateVersionRequest{Description: "New version", FromVersionID: second, Manifest: new(changed)})),
 			http.StatusConflict, api.CodeWorkingCopyModified)
 
-		body := wantError(t, e.createVersion(p.ID, mustJSON(t, api.CreateVersionRequest{FromVersionID: second, Install: true})),
+		body := wantError(t, e.createVersion(p.ID, mustJSON(t, api.CreateVersionRequest{Description: "New version", FromVersionID: second, Install: true})),
 			http.StatusConflict, api.CodeWorkingCopyModified)
 		if files, _ := body.Details["files"].([]any); len(files) != 1 || files[0] != artifact.ManifestFile {
 			t.Errorf("details %v, want the files", body.Details)
@@ -467,7 +472,7 @@ func TestCreateVersion_Errors(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		wantError(t, e.createVersion(p.ID, mustJSON(t, api.CreateVersionRequest{FromVersionID: second, Install: true})),
+		wantError(t, e.createVersion(p.ID, mustJSON(t, api.CreateVersionRequest{Description: "New version", FromVersionID: second, Install: true})),
 			http.StatusConflict, api.CodeWorkingCopyMissing)
 	})
 }
@@ -488,7 +493,7 @@ func TestRecordWorkingCopy(t *testing.T) {
 	}
 
 	// Recorded again with no change: still a new version.
-	again := decodeResponse[api.CreatedVersion](t, do(e.h, http.MethodPost, recordURL(p.ID), withBody(`{}`)), http.StatusCreated)
+	again := decodeResponse[api.CreatedVersion](t, do(e.h, http.MethodPost, recordURL(p.ID), withBody(`{"description": "again"}`)), http.StatusCreated)
 	if *again.Version.BaseVersionID != got.Version.ID {
 		t.Errorf("second record %+v, want it on %s", again.Version, got.Version.ID)
 	}
@@ -505,8 +510,10 @@ func TestRecordWorkingCopy_Errors(t *testing.T) {
 		status int
 		code   string
 	}{
-		{"tag on another version", `{"tags": ["v1"]}`, http.StatusConflict, api.CodeTagExists},
-		{"reserved tag", `{"tags": ["sha-1"]}`, http.StatusUnprocessableEntity, api.CodeInvalidTag},
+		{"no description", `{}`, http.StatusUnprocessableEntity, api.CodeInvalidRequest},
+		{"blank description", `{"description": "  "}`, http.StatusUnprocessableEntity, api.CodeInvalidRequest},
+		{"tag on another version", `{"description": "d", "tags": ["v1"]}`, http.StatusConflict, api.CodeTagExists},
+		{"reserved tag", `{"description": "d", "tags": ["sha-1"]}`, http.StatusUnprocessableEntity, api.CodeInvalidTag},
 		{"unknown field", `{"from_version_id": "x"}`, http.StatusBadRequest, api.CodeInvalidBody},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -518,14 +525,14 @@ func TestRecordWorkingCopy_Errors(t *testing.T) {
 	}
 
 	t.Run("unknown project", func(t *testing.T) {
-		wantError(t, do(e.h, http.MethodPost, recordURL(uuid.New()), withBody(`{}`)), http.StatusNotFound, api.CodeNotFound)
+		wantError(t, do(e.h, http.MethodPost, recordURL(uuid.New()), withBody(`{"description": "d"}`)), http.StatusNotFound, api.CodeNotFound)
 	})
 
 	t.Run("busy", func(t *testing.T) {
 		h := newHold()
 		j := e.submit(t, p.ID, jobs.TypeInstall, h.body)
 		h.waitStarted(t)
-		body := wantError(t, do(e.h, http.MethodPost, recordURL(p.ID), withBody(`{}`)), http.StatusConflict, api.CodeProjectBusy)
+		body := wantError(t, do(e.h, http.MethodPost, recordURL(p.ID), withBody(`{"description": "d"}`)), http.StatusConflict, api.CodeProjectBusy)
 		close(h.release)
 		e.wait(t, j.ID)
 		if ids, _ := body.Details["job_ids"].([]any); len(ids) != 1 || ids[0] != j.ID.String() {
@@ -537,7 +544,7 @@ func TestRecordWorkingCopy_Errors(t *testing.T) {
 		if err := os.Remove(lockPath); err != nil {
 			t.Fatal(err)
 		}
-		wantError(t, do(e.h, http.MethodPost, recordURL(p.ID), withBody(`{}`)), http.StatusConflict, api.CodeLockStale)
+		wantError(t, do(e.h, http.MethodPost, recordURL(p.ID), withBody(`{"description": "d"}`)), http.StatusConflict, api.CodeLockStale)
 	})
 
 	t.Run("invalid manifest", func(t *testing.T) {
@@ -547,14 +554,14 @@ func TestRecordWorkingCopy_Errors(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(p.Path, artifact.ManifestFile), []byte("[workspace"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		wantError(t, do(e.h, http.MethodPost, recordURL(p.ID), withBody(`{}`)), http.StatusUnprocessableEntity, api.CodeInvalidManifest)
+		wantError(t, do(e.h, http.MethodPost, recordURL(p.ID), withBody(`{"description": "d"}`)), http.StatusUnprocessableEntity, api.CodeInvalidManifest)
 	})
 
 	t.Run("working copy missing", func(t *testing.T) {
 		if err := os.Remove(filepath.Join(p.Path, artifact.ManifestFile)); err != nil {
 			t.Fatal(err)
 		}
-		wantError(t, do(e.h, http.MethodPost, recordURL(p.ID), withBody(`{}`)), http.StatusConflict, api.CodeWorkingCopyMissing)
+		wantError(t, do(e.h, http.MethodPost, recordURL(p.ID), withBody(`{"description": "d"}`)), http.StatusConflict, api.CodeWorkingCopyMissing)
 	})
 }
 
@@ -582,7 +589,7 @@ func TestRecordWorkingCopy_CheckErrors(t *testing.T) {
 	p := e.createProject(t, "record-check")
 
 	check = func(string) error { return errors.New("pixi broke") }
-	body := wantError(t, do(e.h, http.MethodPost, recordURL(p.ID), withBody(`{}`)), http.StatusInternalServerError, api.CodeLockCheckFailed)
+	body := wantError(t, do(e.h, http.MethodPost, recordURL(p.ID), withBody(`{"description": "d"}`)), http.StatusInternalServerError, api.CodeLockCheckFailed)
 	if want := "unable to check pixi.lock: pixi broke"; body.Message != want {
 		t.Errorf("message %q, want %q", body.Message, want)
 	}
@@ -591,7 +598,7 @@ func TestRecordWorkingCopy_CheckErrors(t *testing.T) {
 		appendTo(t, filepath.Join(dir, artifact.ManifestFile), "# changed during the check\n")
 		return nil
 	}
-	body = wantError(t, do(e.h, http.MethodPost, recordURL(p.ID), withBody(`{}`)), http.StatusConflict, api.CodeWorkingCopyChanged)
+	body = wantError(t, do(e.h, http.MethodPost, recordURL(p.ID), withBody(`{"description": "d"}`)), http.StatusConflict, api.CodeWorkingCopyChanged)
 	if want := "pixi.toml or pixi.lock changed while being checked; try again"; body.Message != want {
 		t.Errorf("message %q, want %q", body.Message, want)
 	}
@@ -608,7 +615,7 @@ func TestSubmitRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	solve := mustJSON(t, api.CreateVersionRequest{FromVersionID: first, Manifest: new(string(manifest) + "# changed\n")})
+	solve := mustJSON(t, api.CreateVersionRequest{Description: "New version", FromVersionID: first, Manifest: new(string(manifest) + "# changed\n")})
 
 	if active, err := e.opts.Jobs.RetireProject(context.Background(), p.ID); err != nil || len(active) > 0 {
 		t.Fatalf("retire: %v, %v", active, err)
@@ -666,7 +673,7 @@ func TestWorkingCopyStatus(t *testing.T) {
 	if got := status(); got != string(local.WorkingCopyMissing) {
 		t.Errorf("project path is a file: %s, want missing", got)
 	}
-	wantError(t, do(e.h, http.MethodPost, recordURL(p.ID), withBody(`{}`)), http.StatusConflict, api.CodeWorkingCopyMissing)
+	wantError(t, do(e.h, http.MethodPost, recordURL(p.ID), withBody(`{"description": "d"}`)), http.StatusConflict, api.CodeWorkingCopyMissing)
 
 	wantError(t, do(e.h, http.MethodGet, workingCopyURL(uuid.New())), http.StatusNotFound, api.CodeNotFound)
 }
@@ -806,5 +813,26 @@ func appendTo(t *testing.T, path, text string) {
 
 	if err := os.WriteFile(path, append(data, text...), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A new version needs a description
+// (https://github.com/nebari-dev/nebi/issues/740 backend change 2): a
+// project's first version, a new version and a recorded working copy are
+// each refused with invalid_request and details.field "description".
+func TestANewVersionNeedsADescription(t *testing.T) {
+	e := newJobEnv(t)
+	p := e.createProject(t, "described")
+	first := *e.listedProjectLatest(t, p.ID)
+
+	for what, rec := range map[string]*httptest.ResponseRecorder{
+		"first version": do(e.h, http.MethodPost, api.Prefix+"/projects", withBody(`{"name": "undescribed", "description": "  ", "spec": `+fakeSpecBody+`}`)),
+		"new version":   e.createVersion(p.ID, `{"from_version_id": "`+first+`"}`),
+		"working copy":  do(e.h, http.MethodPost, recordURL(p.ID), withBody(`{"description": ""}`)),
+	} {
+		body := wantError(t, rec, http.StatusUnprocessableEntity, api.CodeInvalidRequest)
+		if body.Details["field"] != "description" {
+			t.Errorf("%s: details %v, want field description", what, body.Details)
+		}
 	}
 }

@@ -24,7 +24,7 @@ func createProject(t *testing.T, inst *Instance, name string) uuid.UUID {
 	t.Helper()
 	var created api.CreatedProject
 	if code := callAPI(t, inst, http.MethodPost, "/projects",
-		`{"name": "`+name+`", "spec": {"platforms": ["linux-64"], "channels": ["conda-forge"], "packages": []}}`, &created); code != http.StatusAccepted {
+		`{"name": "`+name+`", "description": "First version", "spec": {"platforms": ["linux-64"], "channels": ["conda-forge"], "packages": []}}`, &created); code != http.StatusAccepted {
 		t.Fatalf("POST /projects = %d %+v", code, created)
 	}
 	if _, err := inst.runner.Wait(context.Background(), uuid.MustParse(created.Job.ID)); err != nil {

@@ -20,7 +20,7 @@ import (
 func createDemo(t *testing.T, name string, extra ...string) api.ProjectDetail {
 	t.Helper()
 
-	args := append([]string{"project", "create", name, "--platform", "linux-64", "--channel", "conda-forge"}, extra...)
+	args := append([]string{"project", "create", name, "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge"}, extra...)
 	if _, printed, err := runCLI(t, args...); err != nil {
 		t.Fatalf("create %s: %v\n%s", name, err, printed)
 	}

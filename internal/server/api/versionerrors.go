@@ -14,13 +14,14 @@ import (
 // has the shape the spec gives it.
 
 // notFoundDetails are the details of a 404 not_found: a
-// VersionNotFoundDetails for a version that is not in a project's line,
-// and none for anything else, such as a project that does not exist, so a
-// client tells the two apart.
+// VersionNotFoundDetails for a version that is not in a project's line, a
+// SubjectNotFoundDetails for a user or a group the server does not have
+// (access.go), and none for anything else, such as a project that does
+// not exist, so a client tells them apart.
 func notFoundDetails(err error) (map[string]any, error) {
 	v, ok := errors.AsType[*core.VersionNotFoundError](err)
 	if !ok {
-		return nil, nil
+		return subjectNotFoundDetails(err)
 	}
 	return detailsOf(apigen.VersionNotFoundDetails{VersionID: v.VersionID})
 }

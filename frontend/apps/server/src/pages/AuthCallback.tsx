@@ -1,41 +1,42 @@
-import { Loader2 } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { getUserManager, safeReturnTo } from '@/lib/oidc';
+import { useAuth } from '@/auth/context';
+import { FullPageMessage } from '@/components/FullPageMessage';
+import { HOME, signInPath } from '@/lib/returnTo';
 
-// Redirect URI for the OIDC authorization code flow: exchanges the code (with
-// the PKCE verifier kept by oidc-client-ts) for tokens, then returns the user
-// to where they were headed.
-export const AuthCallback = () => {
+/**
+ * Where the identity provider sends the browser back after a sign-in. It
+ * swaps the code for tokens, and replaces itself in the history with the
+ * page the user was on, so the code is not left in the address bar.
+ */
+export default function AuthCallback() {
+  const { config, completeSignIn } = useAuth();
   const navigate = useNavigate();
-  // The code can only be redeemed once, and StrictMode runs effects twice.
-  const handled = useRef(false);
 
   useEffect(() => {
-    if (handled.current) return;
-    handled.current = true;
-
-    const manager = getUserManager();
-    if (!manager) {
-      // Local mode or auth disabled: there is nothing to complete.
-      navigate('/', { replace: true });
+    if (config.type !== 'oidc') {
+      navigate('/login', { replace: true });
       return;
     }
+    let active = true;
+    completeSignIn(window.location.href).then(
+      (returnTo) => {
+        if (!active) return;
+        try {
+          navigate(returnTo, { replace: true });
+        } catch {
+          // A page the router refuses would leave the user on this one.
+          navigate(HOME, { replace: true });
+        }
+      },
+      () => {
+        if (active) navigate(signInPath(HOME, 'failed'), { replace: true });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [config.type, completeSignIn, navigate]);
 
-    manager
-      .signinRedirectCallback()
-      .then((user) => {
-        const state = user.state as { returnTo?: unknown } | undefined;
-        navigate(safeReturnTo(state?.returnTo) ?? '/', { replace: true });
-      })
-      .catch(() => {
-        navigate('/login?error=login_failed', { replace: true });
-      });
-  }, [navigate]);
-
-  return (
-    <div className="flex items-center justify-center h-screen">
-      <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-    </div>
-  );
-};
+  return <FullPageMessage busy title="Signing in…" />;
+}

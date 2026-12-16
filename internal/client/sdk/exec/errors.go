@@ -1,7 +1,9 @@
 package exec
 
 import (
+	"errors"
 	"fmt"
+	osexec "os/exec"
 	"strings"
 	"unicode/utf8"
 
@@ -29,6 +31,14 @@ func (e *CommandError) Error() string {
 }
 
 func (e *CommandError) Unwrap() error { return e.Err }
+
+// PixiFailed reports whether pixi ran and exited with an error, rather
+// than not starting at all. Its method lets the SDK recognise a pixi
+// failure (local.PixiFailure) without this package importing the SDK.
+func (e *CommandError) PixiFailed() bool {
+	var exit *osexec.ExitError
+	return errors.As(e.Err, &exit)
+}
 
 // StaleLockError is returned by CheckLock when pixi.lock is missing or no
 // longer satisfies pixi.toml. Its StaleLock method lets the SDK recognise

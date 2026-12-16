@@ -79,9 +79,9 @@ func (s *projectServer) checkProject(t *testing.T, what string, p apigen.Project
 	}
 	var gotOwners []string
 	for _, o := range p.Owners {
-		gotOwners = append(gotOwners, o.Username)
-		if o.ID != s.callers[o.Username].User.ID.String() {
-			t.Errorf("%s: %s: owner %+v has the wrong ID", what, p.Name, o)
+		gotOwners = append(gotOwners, o.Name)
+		if o.Kind != apigen.SubjectKindUser || o.ID != s.callers[o.Name].User.ID.String() {
+			t.Errorf("%s: %s: owner %+v has the wrong kind or ID", what, p.Name, o)
 		}
 	}
 	if p.ID != row.ID.String() || p.Role != role || !slices.Equal(gotOwners, owners) || p.VersionCount != len(line) ||
@@ -384,7 +384,7 @@ func TestDeleteProjectEndpoint(t *testing.T) {
 		for _, want := range []string{
 			`"name":"alpha"`, `"version_count":3`, `"publication_count":1`, `"latest_version_id":"` + line[2].ID + `"`,
 			`"tags":[{"name":"stable","version_id":"` + line[1].ID + `"}]`,
-			`"owners":[{"id":"` + s.callers["alice"].User.ID.String() + `","username":"alice"},{"id":"` + s.callers["bob"].User.ID.String() + `","username":"bob"}]`,
+			`"owners":[{"id":"` + s.callers["alice"].User.ID.String() + `","kind":"user","name":"alice"},{"id":"` + s.callers["bob"].User.ID.String() + `","kind":"user","name":"bob"}]`,
 			`{"role":"edit","subject_id":"` + s.callers["editor"].User.ID.String() + `","subject_kind":"user","subject_name":"editor"}`,
 		} {
 			if !strings.Contains(string(details), want) {
@@ -417,7 +417,7 @@ func TestDeleteProjectEndpoint(t *testing.T) {
 		}
 		var p apigen.Project
 		decode(t, "the new project", call(t, s.srv, http.MethodGet, "/projects/"+created.Project.ID.String(), s.stranger), &p)
-		if p.Name != "alpha" || p.VersionCount != 1 || len(p.Owners) != 1 || p.Owners[0].Username != "stranger" || p.Role != apigen.RoleOwner {
+		if p.Name != "alpha" || p.VersionCount != 1 || len(p.Owners) != 1 || p.Owners[0].Name != "stranger" || p.Role != apigen.RoleOwner {
 			t.Errorf("the new project: %+v", p)
 		}
 		wantError(t, "the old viewer reads the new project", call(t, s.srv, http.MethodGet, "/projects/"+created.Project.ID.String(), s.viewer),
@@ -496,21 +496,26 @@ func TestProjectsThroughTheClient(t *testing.T) {
 	})
 }
 
-// TestProjectsWithAuthenticationDisabled checks that on a server with
-// authentication disabled every request runs as an admin, who lists,
-// reads and deletes every project as owner.
-func TestProjectsWithAuthenticationDisabled(t *testing.T) {
+// TestProjectsOnADummyServer checks that on a dummy server a user in an
+// admin group lists, reads and deletes every project as owner, and a user
+// in none sees none of them.
+func TestProjectsOnADummyServer(t *testing.T) {
 	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
 		t.Parallel()
-		srv := servertest.Start(t, d, servertest.Options{AuthDisabled: true})
+		srv := servertest.Start(t, d, servertest.Options{Dummy: true, AdminGroups: []string{"admins"}})
 		ada := core.Caller{User: coretest.AddUser(t, srv.DB, "ada")}
 		p, _ := coretest.PushLine(t, srv.Core, ada, "demo", 2)
 		var page apigen.ProjectList
-		decode(t, "list", call(t, srv, http.MethodGet, "/projects", ""), &page)
-		if len(page.Projects) != 1 || page.Projects[0].Role != apigen.RoleOwner || page.Projects[0].Owners[0].Username != "ada" {
+		decode(t, "list as a stranger", call(t, srv, http.MethodGet, "/projects", srv.Token("st")), &page)
+		if len(page.Projects) != 0 {
+			t.Errorf("a stranger lists %+v", page)
+		}
+		admin := srv.Token("root", "admins")
+		decode(t, "list", call(t, srv, http.MethodGet, "/projects", admin), &page)
+		if len(page.Projects) != 1 || page.Projects[0].Role != apigen.RoleOwner || page.Projects[0].Owners[0].Name != "ada" {
 			t.Errorf("list: %+v", page)
 		}
-		if r := call(t, srv, http.MethodDelete, "/projects/"+p.ID.String(), ""); r.status != http.StatusNoContent {
+		if r := call(t, srv, http.MethodDelete, "/projects/"+p.ID.String(), admin); r.status != http.StatusNoContent {
 			t.Errorf("delete: %d %s", r.status, r.body)
 		}
 	})

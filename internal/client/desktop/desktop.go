@@ -12,7 +12,8 @@
 //
 // The window exposes no Go methods to TypeScript: the UI talks only to the
 // client API. The native folder dialog reaches the UI through
-// POST /api/v1/desktop/pick-folder instead of a Wails binding.
+// POST /api/v1/desktop/pick-folder, and the native save dialog through
+// POST /api/v1/desktop/save-file, instead of a Wails binding.
 package desktop
 
 import (
@@ -25,7 +26,10 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -46,7 +50,7 @@ type Options struct {
 	ProjectsDir string
 	// Version is the build's version.
 	Version server.VersionInfo
-	// Assets is the built client UI, frontend.ClientApp().
+	// Assets is the built client UI, clientapp.Assets().
 	Assets fs.FS
 	// Logger receives progress and errors. Nil means slog.Default().
 	Logger *slog.Logger
@@ -77,6 +81,9 @@ func Run(opts Options) error {
 // instance is what the app needs of a started *boot.Instance.
 type instance interface {
 	InProcessHandler() http.Handler
+	// ActiveJobs is how many jobs are pending or running: closing the
+	// window asks first while there are any.
+	ActiveJobs() int
 	Shutdown(ctx context.Context) error
 }
 
@@ -124,6 +131,12 @@ type app struct {
 
 	stopOnce sync.Once
 
+	// quitting is set when the app quits itself, for a signal or a failed
+	// start: closing the window then asks nothing. asking is set while the
+	// question before closing shows.
+	quitting atomic.Bool
+	asking   atomic.Bool
+
 	mu  sync.Mutex
 	err error // what Run returns
 }
@@ -154,7 +167,7 @@ func (a *app) run(runWails func(*options.App) error) error {
 		select {
 		case <-a.signals:
 			a.cancel()
-			a.win.quit()
+			a.quitSelf()
 		case <-runDone:
 		}
 	}()
@@ -191,12 +204,10 @@ func (a *app) options() *options.App {
 		},
 		BackgroundColour: &options.RGBA{R: 27, G: 38, B: 54, A: 1},
 		OnStartup:        a.startup,
-		// Closing the window stops a start that is still running, before
-		// the window goes away.
-		OnBeforeClose: func(context.Context) bool {
-			a.cancel()
-			return false
-		},
+		// Closing the window asks first while a job is pending or running,
+		// and stops a start that is still running, before the window goes
+		// away.
+		OnBeforeClose: a.beforeClose,
 		// Closing the window stops the owner: running jobs are cancelled
 		// and waited for, and the lock is released, before the app exits.
 		OnShutdown: func(context.Context) { a.stop() },
@@ -222,6 +233,7 @@ func (a *app) start() {
 		Version:      a.opts.Version,
 		Assets:       a.opts.Assets,
 		FolderPicker: a.win,
+		FileSaver:    a.win,
 		Window:       a.win,
 		Logger:       a.opts.Logger,
 		// The page, and stderr for a start from a terminal.
@@ -245,7 +257,7 @@ func (a *app) start() {
 	a.mu.Lock()
 	a.err = err
 	a.mu.Unlock()
-	a.win.quit()
+	a.quitSelf()
 }
 
 // failed handles an error from boot.Start: it raises the running desktop
@@ -328,18 +340,20 @@ var wailsRuntime = struct {
 	show          func(ctx context.Context)
 	reloadApp     func(ctx context.Context)
 	openDirectory func(ctx context.Context, opts runtime.OpenDialogOptions) (string, error)
+	saveFile      func(ctx context.Context, opts runtime.SaveDialogOptions) (string, error)
 	messageDialog func(ctx context.Context, opts runtime.MessageDialogOptions) (string, error)
 }{
 	runtime.Quit, runtime.WindowUnminimise, runtime.WindowShow, runtime.WindowReloadApp,
-	runtime.OpenDirectoryDialog, runtime.MessageDialog,
+	runtime.OpenDirectoryDialog, runtime.SaveFileDialog, runtime.MessageDialog,
 }
 
-// window is the Wails window. It implements server.FolderPicker and
-// server.Window; both need the context Wails passes to OnStartup.
+// window is the Wails window. It implements server.FolderPicker,
+// server.FileSaver and server.Window; all need the context Wails passes to
+// OnStartup.
 //
 // The window waits for Wails to open it before it makes a runtime call:
-// the server.Window and server.FolderPicker calls come from requests,
-// which may arrive at any time.
+// the server.Window, server.FolderPicker and server.FileSaver calls come
+// from requests, which may arrive at any time.
 type window struct {
 	// started is closed when Wails has opened the window (setContext),
 	// ended when Wails has returned (closed).
@@ -450,6 +464,42 @@ func (w *window) PickFolder(ctx context.Context) (string, error) {
 		Title:                "Choose a folder",
 		CanCreateDirectories: true,
 	})
+}
+
+// ChooseSaveFile shows the native save dialog, in the Downloads folder when
+// there is one, offering name. Each system's dialog asks before it lets the
+// user choose a file that exists. The filter keeps the extension of name,
+// which the Windows dialog adds when the user types a name without it.
+func (w *window) ChooseSaveFile(ctx context.Context, name string) (string, error) {
+	ctx, err := w.wailsContext(ctx)
+	if err != nil {
+		return "", err
+	}
+	opts := runtime.SaveDialogOptions{
+		Title:                "Save as",
+		DefaultDirectory:     downloadsDir(),
+		DefaultFilename:      name,
+		CanCreateDirectories: true,
+	}
+	if ext := filepath.Ext(name); ext != "" {
+		opts.Filters = []runtime.FileFilter{{DisplayName: strings.ToUpper(ext[1:]) + " file (*" + ext + ")", Pattern: "*" + ext}}
+	}
+	return wailsRuntime.saveFile(ctx, opts)
+}
+
+// downloadsDir is the user's Downloads folder, or "" for the dialog's own
+// default when there is none. Wails refuses a default folder that does not
+// exist.
+func downloadsDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	dir := filepath.Join(home, "Downloads")
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		return ""
+	}
+	return dir
 }
 
 // Show brings the window to the front.

@@ -69,6 +69,14 @@ func TestVersionSpecIsTheManifest(t *testing.T) {
 	if want := asJSONObject(t, m); !reflect.DeepEqual(body, want) {
 		t.Errorf("spec\n%v\nwant the manifest\n%v", body, want)
 	}
+	// The packages keep the order pixi.toml lists them in, conda first.
+	var names []string
+	for _, d := range got.Dependencies {
+		names = append(names, d.Name)
+	}
+	if want := []string{"python", "numpy", "mine", "requests", "idna", "local"}; !reflect.DeepEqual(names, want) {
+		t.Errorf("packages %q, want %q", names, want)
+	}
 
 	_, err = VersionSpec(&sdkserver.VersionFiles{VersionID: strings.Repeat("a", 64), Manifest: "[workspace"})
 	if !errors.Is(err, artifact.ErrInvalid) || !strings.HasPrefix(err.Error(), "pixi.toml of version aaaaaaa: invalid pixi.toml") {

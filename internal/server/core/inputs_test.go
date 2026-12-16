@@ -259,6 +259,14 @@ func TestUnstorableStringsAreRefused(t *testing.T) {
 				_, err := f.svc.AuditLog(ctx, f.admin, *req.(*core.PageRequest))
 				return err
 			}},
+			{"search users", func() any { return &core.SearchRequest{Search: "a"} }, func(req any) error {
+				_, err := f.svc.SearchUsers(ctx, f.viewer, *req.(*core.SearchRequest))
+				return err
+			}},
+			{"search groups", func() any { return &core.SearchRequest{Search: "a"} }, func(req any) error {
+				_, err := f.svc.SearchGroups(ctx, f.viewer, *req.(*core.SearchRequest))
+				return err
+			}},
 		} {
 			n := 0
 			core.StringLeaves(reflect.ValueOf(c.valid()), c.name, func(path string, _ func(string)) { n++ })

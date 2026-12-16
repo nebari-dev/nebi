@@ -18,17 +18,25 @@ const (
 	// request does not move it (move on a tag write; a create never moves
 	// tags).
 	CodeTagExists = "tag_exists"
-	// CodeLockStale: a resolved version was asked for, and pixi.lock in the
-	// project directory is missing or does not match pixi.toml. Run pixi
-	// lock or pixi install first.
+	// CodeLockStale: a resolved version was asked for, or a directory to
+	// adopt, and pixi.lock in the directory is missing or does not match
+	// pixi.toml. Run pixi lock or pixi install first.
 	CodeLockStale = "lock_stale"
-	// CodeLockCheckFailed: a resolved version was asked for, and checking
-	// pixi.lock against pixi.toml failed for another reason than a stale
-	// lock, such as pixi failing to run. The message carries pixi's error
-	// and output. A 500: the request was valid.
+	// CodeLockCheckFailed: a resolved version or an adopt was asked for,
+	// and checking pixi.lock against pixi.toml failed for another reason
+	// than a stale lock, such as pixi failing to run. The message carries
+	// pixi's error and output. A 500: the request was valid.
 	CodeLockCheckFailed = "lock_check_failed"
-	// CodeWorkingCopyChanged: a resolved version was asked for, and
-	// pixi.toml or pixi.lock in the project directory changed while they
+	// CodeLockFailed: a create or create_version job ran pixi to solve the
+	// project and pixi failed. Only a job carries it; its log has pixi's
+	// output.
+	CodeLockFailed = "lock_failed"
+	// CodeInstallFailed: a job ran pixi to install a version and pixi
+	// failed, such as for a package download that failed. Only a job
+	// carries it; its log has pixi's output.
+	CodeInstallFailed = "install_failed"
+	// CodeWorkingCopyChanged: a resolved version or an adopt was asked
+	// for, and pixi.toml or pixi.lock in the directory changed while they
 	// were checked. Nothing is recorded; trying again is safe.
 	CodeWorkingCopyChanged = "working_copy_changed"
 )
@@ -44,7 +52,7 @@ type Version struct {
 	// BaseVersionID is the version this one is recorded on, the version
 	// before it in the project's one chain. Null only for the first
 	// version of a project.
-	BaseVersionID *string `json:"base_version_id" example:"4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4"`
+	BaseVersionID *string `json:"base_version_id" example:"4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4" extensions:"x-nullable"`
 	// ContentHash is the hash of the version's pixi.toml and pixi.lock: two
 	// versions with the same content hash are the same environment.
 	ContentHash string `json:"content_hash" example:"sha-3a7bd3e2360a"`
@@ -75,10 +83,12 @@ type Version struct {
 	// the version, as last read.
 	ServerPublications []ServerPublication `json:"server_publications"`
 	// PushedBy is the username of the user who pushed the version to the
-	// server, and PushedAt the server's clock then. Absent for a version
-	// that is not on the server.
-	PushedBy string     `json:"pushed_by,omitempty" example:"alice"`
-	PushedAt *time.Time `json:"pushed_at,omitempty" example:"2026-12-11T10:00:00Z"`
+	// server, PushedByID their ID on the server (the connection's user_id
+	// when it was you), and PushedAt the server's clock then. Absent for a
+	// version that is not on the server.
+	PushedBy   string     `json:"pushed_by,omitempty" example:"alice"`
+	PushedByID string     `json:"pushed_by_id,omitempty" example:"6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b"`
+	PushedAt   *time.Time `json:"pushed_at,omitempty" example:"2026-12-11T10:00:00Z"`
 }
 
 // VersionList is the body of GET /projects/{id}/versions.
@@ -117,8 +127,11 @@ type CreateVersionRequest struct {
 	// it must hold a pixi.toml: an empty or blank one is refused with
 	// invalid_manifest, and only a request without it is an unchanged
 	// copy.
-	Manifest    *string `json:"manifest,omitempty"`
-	Description string  `json:"description,omitempty" example:"Pinned numpy"`
+	Manifest *string `json:"manifest,omitempty"`
+	// Description names the new version. Required: an empty or blank one
+	// is refused with invalid_request, with details {"field":
+	// "description"}. It is stored trimmed.
+	Description string `json:"description" example:"Pinned numpy"`
 	// Tags are put on the new version. A tag that is on another version is
 	// refused with tag_exists: move it with PUT /projects/{id}/tags/{tag}.
 	Tags []string `json:"tags,omitempty" example:"v2"`
@@ -129,7 +142,10 @@ type CreateVersionRequest struct {
 // RecordWorkingCopyRequest is the body of POST
 // /projects/{id}/working-copy/record.
 type RecordWorkingCopyRequest struct {
-	Description string `json:"description,omitempty" example:"Pinned numpy by hand"`
+	// Description names the new version. Required: an empty or blank one
+	// is refused with invalid_request, with details {"field":
+	// "description"}. It is stored trimmed.
+	Description string `json:"description" example:"Pinned numpy by hand"`
 	// Tags are put on the new version. A tag that is on another version is
 	// refused with tag_exists.
 	Tags []string `json:"tags,omitempty" example:"v2"`
@@ -151,8 +167,10 @@ type CreatedVersion struct {
 	Version *Version `json:"version,omitempty"`
 	Job     *Job     `json:"job,omitempty"`
 	// InstallError says why the install of a recorded version could not be
-	// started.
-	InstallError string `json:"install_error,omitempty" example:""`
+	// started, as an error answer says it: project_busy when another job
+	// of the project runs, for example, and internal_error, with a generic
+	// message, for an error with no code of its own.
+	InstallError *ErrorBody `json:"install_error,omitempty"`
 }
 
 // ProjectTag is a tag of a project and the version it is on: the body of
@@ -173,13 +191,13 @@ type SetTagRequest struct {
 	Move bool `json:"move,omitempty" example:"false"`
 }
 
-// WorkingCopy is the body of GET /projects/{id}/working-copy: how pixi.toml
-// and pixi.lock in the project directory compare with the installed
-// version.
+// WorkingCopy is the body of GET /projects/{id}/working-copy: whether
+// pixi.toml and pixi.lock in the project directory hold changes that are in
+// no version.
 type WorkingCopy struct {
-	// Status is clean when the files hold the installed version, modified
-	// when they differ from it (as after a hand edit), missing when the
-	// directory or its pixi.toml is gone, and no_base when no version is
-	// installed to compare with.
+	// Status is clean when the files hold the installed version or another
+	// version of the project, modified when they hold changes that are in
+	// no version (as after a hand edit), missing when the directory or its
+	// pixi.toml is gone, and no_base when no version is installed.
 	Status string `json:"status" enums:"clean,modified,missing,no_base" example:"clean"`
 }

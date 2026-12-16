@@ -12,6 +12,11 @@ dist
 dist-ssr
 playwright-report
 test-results
+.e2e
+
+# Written by wails: its JS bindings (the app uses none) and its install cache
+wailsjs
+package.json.md5
 *.local
 
 # Editor directories and files

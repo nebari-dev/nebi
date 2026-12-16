@@ -23,7 +23,7 @@ import (
 //	@Param			id	path		string	true	"Project ID"	format(uuid)
 //	@Success		200	{object}	api.VersionList
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found"
 //	@Router			/projects/{id}/versions [get]
 func (s *server) versionList(w http.ResponseWriter, r *http.Request) error {
@@ -50,7 +50,7 @@ func (s *server) versionList(w http.ResponseWriter, r *http.Request) error {
 //	@Param			version	path		string	true	"Version: latest, a tag, a full version ID or a unique prefix of at least 4 characters"
 //	@Success		200		{object}	api.Version
 //	@Failure		401		{object}	api.ErrorResponse
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found: the project, or no version or tag matches version"
 //	@Failure		409		{object}	api.ErrorResponse	"ambiguous_version: the prefix matches several versions"
 //	@Failure		422		{object}	api.ErrorResponse	"invalid_request: the prefix is shorter than 4 characters"
@@ -79,7 +79,7 @@ func (s *server) versionGet(w http.ResponseWriter, r *http.Request) error {
 //	@Param			version	path		string	true	"Version: latest, a tag, a full version ID or a unique prefix of at least 4 characters"
 //	@Success		200		{string}	string	"The pixi.toml"
 //	@Failure		401		{object}	api.ErrorResponse
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found: the project, or no version or tag matches version"
 //	@Failure		409		{object}	api.ErrorResponse	"ambiguous_version: the prefix matches several versions; files_not_fetched: a version on the server only whose files no refresh has fetched"
 //	@Failure		422		{object}	api.ErrorResponse	"invalid_request: the prefix is shorter than 4 characters"
@@ -99,7 +99,7 @@ func (s *server) versionManifest(w http.ResponseWriter, r *http.Request) error {
 //	@Param			version	path		string	true	"Version: latest, a tag, a full version ID or a unique prefix of at least 4 characters"
 //	@Success		200		{string}	string	"The pixi.lock"
 //	@Failure		401		{object}	api.ErrorResponse
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found: the project, or no version or tag matches version"
 //	@Failure		409		{object}	api.ErrorResponse	"ambiguous_version: the prefix matches several versions; files_not_fetched: a version on the server only whose files no refresh has fetched"
 //	@Failure		422		{object}	api.ErrorResponse	"invalid_request: the prefix is shorter than 4 characters"
@@ -146,11 +146,11 @@ func (s *server) versionFile(w http.ResponseWriter, r *http.Request, file local.
 //	@Success		202		{object}	api.CreatedVersion			"A job solves the version, or installs the recorded version"
 //	@Failure		400		{object}	api.ErrorResponse			"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found: the project or the from version"
 //	@Failure		409		{object}	api.ErrorResponse	"older_base when the from version is not the latest, the new pixi.toml changes it and allow_older_base is false; tag_exists when a tag is on another version; working_copy_modified, with the files in details when they are known, when pixi.toml or pixi.lock hold changes that are in no version; working_copy_missing when the project directory or its pixi.toml is gone; project_retired when the project is being deleted; version_server_only when the from version is on the server only, so pull it first"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
-//	@Failure		422		{object}	api.ErrorResponse	"invalid_request when from_version_id is missing; invalid_manifest when the pixi.toml does not parse or validate, or both spec and manifest are set; no_platform; invalid_tag"
+//	@Failure		422		{object}	api.ErrorResponse	"invalid_request when from_version_id is missing, or with details field description when the description is empty or blank; invalid_manifest when the pixi.toml does not parse or validate, or both spec and manifest are set; no_platform; invalid_tag"
 //	@Failure		503		{object}	api.ErrorResponse	"runner_closed: the process is shutting down"
 //	@Router			/projects/{id}/versions [post]
 func (s *server) versionCreate(w http.ResponseWriter, r *http.Request) error {
@@ -183,15 +183,15 @@ func (s *server) versionCreate(w http.ResponseWriter, r *http.Request) error {
 //	@Produce		json
 //	@Security		SessionToken
 //	@Param			id		path		string							true	"Project ID"	format(uuid)
-//	@Param			body	body		api.RecordWorkingCopyRequest	true	"The description and tags of the new version; {} for none"
+//	@Param			body	body		api.RecordWorkingCopyRequest	true	"The description and tags of the new version; the description is required"
 //	@Success		201		{object}	api.CreatedVersion				"The recorded version"
 //	@Failure		400		{object}	api.ErrorResponse				"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found"
 //	@Failure		409		{object}	api.ErrorResponse	"lock_stale when pixi.lock is missing or does not match pixi.toml; working_copy_missing when there is no pixi.toml; project_busy, with project_id and job_ids in details, while a job for the project is pending or running; tag_exists when a tag is on another version; working_copy_changed when pixi.toml or pixi.lock changed while they were checked, which is safe to try again"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
-//	@Failure		422		{object}	api.ErrorResponse	"invalid_manifest when pixi.toml does not parse; invalid_tag"
+//	@Failure		422		{object}	api.ErrorResponse	"invalid_manifest when pixi.toml does not parse; invalid_tag; invalid_request with details field description when the description is empty or blank"
 //	@Failure		500		{object}	api.ErrorResponse	"lock_check_failed when pixi could not check pixi.lock for another reason than a stale lock; the message carries pixi's error and output"
 //	@Router			/projects/{id}/working-copy/record [post]
 func (s *server) versionRecordWorkingCopy(w http.ResponseWriter, r *http.Request) error {
@@ -212,13 +212,18 @@ func (s *server) versionRecordWorkingCopy(w http.ResponseWriter, r *http.Request
 }
 
 // writeCreatedVersion writes the result of a create: 202 when it started a
-// job, 201 when it only recorded the version.
+// job, 201 when it only recorded the version. An install that could not
+// start is logged, as an error answer is, since an error with no code
+// goes out with a generic message.
 func (s *server) writeCreatedVersion(w http.ResponseWriter, r *http.Request, projectID uuid.UUID, res *local.CreateVersionResult) {
+	if res.InstallError != nil {
+		s.opts.Logger.Warn("the install of a recorded version could not start", "method", r.Method, "path", r.URL.Path, "error", res.InstallError)
+	}
 	body := apiconv.CreatedVersion(res,
 		func(id string) (*local.ProjectVersionSummary, error) {
 			return s.opts.Service.GetVersion(r.Context(), projectID, id)
 		},
-		func(j jobs.Job) api.Job { return s.withName(r, j) })
+		func(j jobs.Job) api.Job { return apiconv.Job(j) })
 	status := http.StatusCreated
 	if body.Job != nil {
 		status = http.StatusAccepted
@@ -228,15 +233,15 @@ func (s *server) writeCreatedVersion(w http.ResponseWriter, r *http.Request, pro
 
 // workingCopyStatus godoc
 //
-//	@Summary		Compare the project directory with the installed version
-//	@Description	Reports whether pixi.toml and pixi.lock in the project directory hold the installed version (clean), differ from it (modified), are gone (missing), or there is no installed version to compare with (no_base).
+//	@Summary		Say whether the project directory holds changes that are in no version
+//	@Description	Reports whether pixi.toml and pixi.lock in the project directory hold the installed version or another version of the project (clean), hold changes that are in no version (modified), are gone (missing), or no version is installed (no_base).
 //	@Tags			versions
 //	@Produce		json
 //	@Security		SessionToken
 //	@Param			id	path		string	true	"Project ID"	format(uuid)
 //	@Success		200	{object}	api.WorkingCopy
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found"
 //	@Router			/projects/{id}/working-copy [get]
 func (s *server) workingCopyStatus(w http.ResponseWriter, r *http.Request) error {
@@ -263,7 +268,7 @@ func (s *server) workingCopyStatus(w http.ResponseWriter, r *http.Request) error
 //	@Param			tag	path		string	true	"Tag"
 //	@Success		200	{object}	api.ProjectTag
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found: the project, or no version or tag matches tag"
 //	@Failure		409	{object}	api.ErrorResponse	"ambiguous_version: tag is no tag, and as a prefix it matches several versions"
 //	@Failure		422	{object}	api.ErrorResponse	"invalid_request: tag is no tag, and as a prefix it is shorter than 4 characters"
@@ -296,7 +301,7 @@ func (s *server) tagGet(w http.ResponseWriter, r *http.Request) error {
 //	@Success		200		{object}	api.ProjectTag
 //	@Failure		400		{object}	api.ErrorResponse	"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found: the project or the version"
 //	@Failure		409		{object}	api.ErrorResponse	"tag_exists: the tag is on another version and move is false; version_server_only: the version is on the server only, so pull it first"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
@@ -335,7 +340,7 @@ func (s *server) tagSet(w http.ResponseWriter, r *http.Request) error {
 //	@Param			version_id	query	string	false	"Full ID of the version the tag must be on"
 //	@Success		204
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found: the project or the tag, or with version_id, the tag is not on that version"
 //	@Failure		422	{object}	api.ErrorResponse	"invalid_tag: latest"
 //	@Router			/projects/{id}/tags/{tag} [delete]

@@ -165,11 +165,9 @@ func validateNamespace(namespace string) error {
 }
 
 // splitURL splits a registry URL into its host, the path after the host and
-// whether it uses plain HTTP. The rules are those of the old stack's
-// oci.ParseRegistryURLFull, copied here because this package does not use
-// internal/oci: only an explicit http:// means plain HTTP, an https://
-// prefix or no scheme means HTTPS, one trailing '/' is dropped, and what
-// follows the first '/' is the path.
+// whether it uses plain HTTP: only an explicit http:// means plain HTTP, an
+// https:// prefix or no scheme means HTTPS, one trailing '/' is dropped,
+// and what follows the first '/' is the path.
 func splitURL(rawURL string) (host, path string, plainHTTP bool) {
 	rest, plainHTTP := strings.CutPrefix(rawURL, "http://")
 	if !plainHTTP {

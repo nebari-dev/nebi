@@ -133,7 +133,7 @@ func TestDiscardDeletesOnlyWhatItShowed(t *testing.T) {
 	eachPath(t, func(t *testing.T, k *syncKit) {
 		a := k.machine("a", "alice")
 		k.mustRunOn(a,
-			[]string{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"},
+			[]string{"project", "create", "demo", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge"},
 			[]string{"push", "demo"},
 			[]string{"project", "version", "create", "demo", "--from", "latest", "--manifest", k.manifest("numpy", "python >=3.12", "numpy >=2"), "-m", "shown"},
 		)
@@ -159,7 +159,7 @@ func TestDiscardSaysWhatTheJobDid(t *testing.T) {
 	eachPath(t, func(t *testing.T, k *syncKit) {
 		a := k.machine("a", "alice")
 		k.mustRunOn(a,
-			[]string{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"},
+			[]string{"project", "create", "demo", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge"},
 			[]string{"push", "demo", "--name", "demo"},
 			[]string{"project", "version", "create", "demo", "--from", "latest", "--manifest", k.manifest("numpy", "python >=3.12", "numpy >=2"), "-m", "mine"},
 		)
@@ -227,7 +227,7 @@ func TestRefusedDeleteUnpublishesNothing(t *testing.T) {
 	eachPath(t, func(t *testing.T, k *syncKit) {
 		a := k.machine("a", "alice")
 		k.mustRunOn(a,
-			[]string{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"},
+			[]string{"project", "create", "demo", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge"},
 			[]string{"registry", "add", "--name", "reg", "--url", k.registry + "/team"},
 		)
 
@@ -265,7 +265,7 @@ func TestDeleteAsksAboutPublications(t *testing.T) {
 		a := k.machine("a", "alice")
 		numpy := k.manifest("numpy", "python >=3.12", "numpy >=2")
 		k.mustRunOn(a,
-			[]string{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"},
+			[]string{"project", "create", "demo", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge"},
 			[]string{"registry", "add", "--name", "reg", "--url", k.registry + "/team"},
 			[]string{"project", "version", "create", "demo", "--from", "latest", "--manifest", numpy, "-m", "kept in the registry"},
 		)
@@ -298,7 +298,7 @@ func TestDiscardAsksAboutPublications(t *testing.T) {
 		a := k.machine("a", "alice")
 		numpy := k.manifest("numpy", "python >=3.12", "numpy >=2")
 		k.mustRunOn(a,
-			[]string{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"},
+			[]string{"project", "create", "demo", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge"},
 			[]string{"push", "demo"},
 			[]string{"registry", "add", "--name", "reg", "--url", k.registry + "/team"},
 			[]string{"project", "version", "create", "demo", "--from", "latest", "--manifest", numpy, "-m", "kept in the registry"},
@@ -409,7 +409,7 @@ func tagStory(k *syncKit) (a *kitMachine, v1, v2, v3 string) {
 
 	a = k.machine("a", "alice")
 	k.mustRunOn(a,
-		[]string{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"},
+		[]string{"project", "create", "demo", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge"},
 		[]string{"project", "version", "create", "demo", "--from", "latest", "--manifest", k.manifest("numpy", "python >=3.12", "numpy >=2"), "-m", "v2"},
 		[]string{"project", "version", "create", "demo", "--from", "latest", "--manifest", k.manifest("pandas", "python >=3.12", "pandas >=2"), "-m", "v3"},
 		[]string{"project", "version", "tag", "latest", "demo", "--add", "stable"},
@@ -474,7 +474,7 @@ func TestPushRefusedByTheJob(t *testing.T) {
 		)
 
 		r := k.runReader(a, true, &duringQuestion{r: strings.NewReader("y\n"), hook: func() { k.pushAs("demo", "bob", "bob", "bob's version") }}, "push", "demo", "--json")
-		if r.exit != 1 || r.stdout != "" || !strings.Contains(r.stderr, "Pushing project demo") ||
+		if r.exit != 1 || r.stdout != "" || !strings.Contains(r.stderr, "Pushing the versions of project demo") ||
 			!strings.Contains(r.stderr, "The server has versions this machine does not have:") || !strings.Contains(r.stderr, "pushed by bob on <time>: bob's version") ||
 			!strings.Contains(r.err, "push failed: the server has 1 version this machine does not have") {
 			t.Fatalf("push: %+v", r)
@@ -526,7 +526,7 @@ func TestPullRefusedByTheJob(t *testing.T) {
 		k.pushAs("demo", "bob", "bob", "bob's version")
 
 		r := k.runReader(a, true, &duringQuestion{r: strings.NewReader("y\n"), hook: func() { k.recordVersion(a, "mine") }}, "pull", "demo")
-		if r.exit != 1 || !strings.Contains(r.stderr, "Pulling project demo") ||
+		if r.exit != 1 || !strings.Contains(r.stderr, "Pulling the server's versions of project demo") ||
 			!strings.Contains(r.stderr, "The server has versions this machine does not have:") || !strings.Contains(r.stderr, "pushed by bob on <time>: bob's version") ||
 			!strings.Contains(r.err, "pull failed: nothing was pulled: the server has 1 version this machine does not have, and this machine has 1 version") {
 			t.Fatalf("pull: %+v", r)
@@ -541,7 +541,7 @@ func TestJobLogIsEscaped(t *testing.T) {
 	eachPath(t, func(t *testing.T, k *syncKit) {
 		a := k.machine("a", "alice")
 		k.mustRunOn(a,
-			[]string{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"},
+			[]string{"project", "create", "demo", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge"},
 			[]string{"push", "demo", "--name", "demo"},
 		)
 
@@ -597,9 +597,9 @@ func TestBrokenCopyBreaksOnlyItsProject(t *testing.T) {
 	eachPath(t, func(t *testing.T, k *syncKit) {
 		a := k.machine("a", "alice")
 		k.mustRunOn(a,
-			[]string{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"},
+			[]string{"project", "create", "demo", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge"},
 			[]string{"push", "demo"},
-			[]string{"project", "create", "healthy", "--platform", "linux-64", "--channel", "conda-forge"},
+			[]string{"project", "create", "healthy", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge"},
 			[]string{"push", "healthy"},
 		)
 
@@ -674,7 +674,7 @@ func TestBrokenCopyBreaksOnlyItsProject(t *testing.T) {
 func TestSyncJSON(t *testing.T) {
 	eachPath(t, func(t *testing.T, k *syncKit) {
 		a := k.machine("a", "alice")
-		k.mustRunOn(a, []string{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"})
+		k.mustRunOn(a, []string{"project", "create", "demo", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge"})
 
 		job := func(what string, args ...string) {
 			t.Helper()
@@ -730,7 +730,7 @@ func TestPullVersionNotFound(t *testing.T) {
 	eachPath(t, func(t *testing.T, k *syncKit) {
 		a := k.machine("a", "alice")
 		k.mustRunOn(a,
-			[]string{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"},
+			[]string{"project", "create", "demo", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge"},
 			[]string{"push", "demo"},
 		)
 
@@ -753,7 +753,7 @@ func TestVersionRefOverBothSets(t *testing.T) {
 	eachPath(t, func(t *testing.T, k *syncKit) {
 		a := k.machine("a", "alice")
 		k.mustRunOn(a,
-			[]string{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"},
+			[]string{"project", "create", "demo", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge"},
 			[]string{"push", "demo"},
 			[]string{"project", "version", "create", "demo", "--from", "latest", "--manifest", k.manifest("numpy", "python >=3.12", "numpy >=2"), "-m", "mine"},
 		)
@@ -798,7 +798,7 @@ func TestPushSaysWhatTheJobDid(t *testing.T) {
 	eachPath(t, func(t *testing.T, k *syncKit) {
 		a := k.machine("a", "alice")
 		k.mustRunOn(a,
-			[]string{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"},
+			[]string{"project", "create", "demo", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge"},
 			[]string{"project", "version", "create", "demo", "--from", "latest", "--manifest", k.manifest("demo", "python >=3.12", "numpy >=2"), "-m", "numpy", "--tag", "stable"},
 		)
 
@@ -841,7 +841,7 @@ func TestImportCountsOneVersion(t *testing.T) {
 	eachPath(t, func(t *testing.T, k *syncKit) {
 		a := k.machine("a", "alice")
 		k.mustRunOn(a,
-			[]string{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"},
+			[]string{"project", "create", "demo", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge"},
 			[]string{"push", "demo"},
 		)
 		b := k.machine("b", "bob")

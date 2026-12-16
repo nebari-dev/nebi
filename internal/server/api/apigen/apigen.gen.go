@@ -19,14 +19,14 @@ import (
 
 // Defines values for AuthType.
 const (
-	AuthTypeNone AuthType = "none"
-	AuthTypeOIDC AuthType = "oidc"
+	AuthTypeDummy AuthType = "dummy"
+	AuthTypeOIDC  AuthType = "oidc"
 )
 
 // Valid indicates whether the value is a known member of the AuthType enum.
 func (e AuthType) Valid() bool {
 	switch e {
-	case AuthTypeNone:
+	case AuthTypeDummy:
 		return true
 	case AuthTypeOIDC:
 		return true
@@ -47,6 +47,7 @@ const (
 	ErrorCodeInvalidName                 ErrorCode = "invalid_name"
 	ErrorCodeInvalidParameter            ErrorCode = "invalid_parameter"
 	ErrorCodeInvalidVersion              ErrorCode = "invalid_version"
+	ErrorCodeLastOwner                   ErrorCode = "last_owner"
 	ErrorCodeMethodNotAllowed            ErrorCode = "method_not_allowed"
 	ErrorCodeNameTaken                   ErrorCode = "name_taken"
 	ErrorCodeNotFound                    ErrorCode = "not_found"
@@ -79,6 +80,8 @@ func (e ErrorCode) Valid() bool {
 	case ErrorCodeInvalidParameter:
 		return true
 	case ErrorCodeInvalidVersion:
+		return true
+	case ErrorCodeLastOwner:
 		return true
 	case ErrorCodeMethodNotAllowed:
 		return true
@@ -135,6 +138,66 @@ func (e Role) Valid() bool {
 	default:
 		return false
 	}
+}
+
+// Defines values for SubjectKind.
+const (
+	SubjectKindGroup SubjectKind = "group"
+	SubjectKindUser  SubjectKind = "user"
+)
+
+// Valid indicates whether the value is a known member of the SubjectKind enum.
+func (e SubjectKind) Valid() bool {
+	switch e {
+	case SubjectKindGroup:
+		return true
+	case SubjectKindUser:
+		return true
+	default:
+		return false
+	}
+}
+
+// AccessList Who has access to a project, and the caller's own role on it.
+type AccessList struct {
+	// Role A role on a project: `owner` (Owner), `edit` (Can edit) or `view`
+	// (Can view). Owner is above Can edit, and Can edit above Can view.
+	Role Role `json:"role"`
+
+	// Shares Every share of the project: users first, then groups, each
+	// ordered by name. Never null, and never without an Owner share.
+	Shares []Share `json:"shares"`
+}
+
+// AccessWriteResult What a `PUT` or a `DELETE` of a share did, and the project's access
+// after it.
+//
+//   - `previous_role` is the role the subject had before the write, left
+//     out when it had no share: it tells a give from a change, and names
+//     the role a `DELETE` removed.
+//   - `share` is the share after a `PUT`; when `changed` is false its
+//     `given_by` and `given_at` are those of the write before. A
+//     `DELETE` leaves it out.
+//   - `access` is the project's access after the write, as `GET
+//     /projects/{id}/access` answers it to the caller. It is left out
+//     only when the caller can no longer view the project: a `DELETE`
+//     of the caller's own share, when no other share or admin status
+//     lets them view it.
+type AccessWriteResult struct {
+	// Access Who has access to a project, and the caller's own role on it.
+	Access *AccessList `json:"access,omitempty"`
+
+	// Changed Whether the write changed the share: false for a `PUT` of the
+	// role the subject already had, and for a `DELETE` of a subject
+	// with no share.
+	Changed bool `json:"changed"`
+
+	// PreviousRole A role on a project: `owner` (Owner), `edit` (Can edit) or `view`
+	// (Can view). Owner is above Can edit, and Can edit above Can view.
+	PreviousRole *Role `json:"previous_role,omitempty"`
+
+	// Share One share of a project, a role given to a user or a group.
+	Share *Share `json:"share,omitempty"`
 }
 
 // AuditEntry One entry of the audit log.
@@ -198,19 +261,23 @@ type AuthConfig struct {
 	// Example: https://auth.example.com/realms/nebi
 	IssuerURL string `json:"issuer_url,omitempty"`
 
-	// Scopes The scopes to request. Present when `type` is `oidc`. A client
-	// that signs in adds `offline_access` for a refresh token.
+	// Scopes The scopes to request. Present when `type` is `oidc`. The CLI
+	// and the desktop app add `offline_access` to them for a refresh
+	// token. The server UI asks for these scopes only, so on a
+	// provider that issues no refresh token without `offline_access`
+	// its session ends when the access token expires, and the user
+	// signs in again.
 	Scopes []string `json:"scopes,omitempty"`
 
-	// Type How the server authenticates: `none` (no credentials; every request
-	// runs as the built-in admin `anonymous`) or `oidc` (an access token
-	// from the identity provider).
+	// Type How the server authenticates: `dummy` (any JWT with a `user` claim,
+	// not verified; for development and testing only) or `oidc` (an access
+	// token from the identity provider).
 	Type AuthType `json:"type"`
 }
 
-// AuthType How the server authenticates: `none` (no credentials; every request
-// runs as the built-in admin `anonymous`) or `oidc` (an access token
-// from the identity provider).
+// AuthType How the server authenticates: `dummy` (any JWT with a `user` claim,
+// not verified; for development and testing only) or `oidc` (an access
+// token from the identity provider).
 type AuthType string
 
 // CreateProjectRequest The first push of a project.
@@ -230,8 +297,8 @@ type CreateProjectRequest struct {
 // CurrentUser The user a request runs as.
 type CurrentUser struct {
 	// Admin Whether the user is a server admin: a member of a group in
-	// `auth.oidc_admin_groups`, or every request on a server whose
-	// authentication type is `none`. Worked out on each request.
+	// `auth.oidc_admin_groups`, on either authentication type. Worked
+	// out on each request.
 	Admin bool `json:"admin"`
 
 	// AvatarURL The picture of the user's last token. Empty when it had none.
@@ -294,6 +361,9 @@ type ErrorBody struct {
 	//   base.
 	// - `invalid_name` (422): a project name does not follow the project
 	//   name rule.
+	// - `last_owner` (409): the write would remove or lower the project's
+	//   last share with Owner, of a user or of a group. A project always
+	//   keeps an owner.
 	Code ErrorCode `json:"code"`
 
 	// Details Extra data for the error, as the code's refusal describes. Always
@@ -350,12 +420,34 @@ type ErrorBody struct {
 //     base.
 //   - `invalid_name` (422): a project name does not follow the project
 //     name rule.
+//   - `last_owner` (409): the write would remove or lower the project's
+//     last share with Owner, of a user or of a group. A project always
+//     keeps an owner.
 type ErrorCode string
 
 // ErrorResponse The body of every response with a status of 400 or more.
 type ErrorResponse struct {
 	// Error The `error` object of an ErrorResponse.
 	Error ErrorBody `json:"error"`
+}
+
+// GroupList One page of the groups that match a search.
+type GroupList struct {
+	// Groups The groups of this page, ordered by name. Never null.
+	Groups []GroupRef `json:"groups"`
+
+	// NextCursor The `cursor` of the next page. Empty on the last page. Opaque to the
+	// client.
+	NextCursor NextCursor `json:"next_cursor"`
+}
+
+// GroupRef How a response names a group. Its members are not listed.
+type GroupRef struct {
+	// ID The group's ID on the server.
+	ID string `json:"id"`
+
+	// Name The group's name, as the identity provider's tokens give it.
+	Name string `json:"name"`
 }
 
 // Health The server and its database answer.
@@ -420,8 +512,9 @@ type Project struct {
 	// local project name.
 	Name string `json:"name"`
 
-	// Owners The users who were given Owner. Never empty.
-	Owners []UserRef `json:"owners"`
+	// Owners The users and the groups that were given Owner: users first,
+	// then groups, each ordered by name. Never empty.
+	Owners []Subject `json:"owners"`
 
 	// Role A role on a project: `owner` (Owner), `edit` (Can edit) or `view`
 	// (Can view). Owner is above Can edit, and Can edit above Can view.
@@ -549,6 +642,13 @@ type PushVersionRequest struct {
 // (Can view). Owner is above Can edit, and Can edit above Can view.
 type Role string
 
+// SetAccessRequest The role to give.
+type SetAccessRequest struct {
+	// Role A role on a project: `owner` (Owner), `edit` (Can edit) or `view`
+	// (Can view). Owner is above Can edit, and Can edit above Can view.
+	Role Role `json:"role"`
+}
+
 // SetPublicationRequest The record of a reference to set or move.
 type SetPublicationRequest struct {
 	// Digest The digest of the published manifest, such as `sha256:3a7b...`.
@@ -578,6 +678,52 @@ type SetTagRequest struct {
 
 	// VersionID The ID of the version to put the tag on. It has to be in the project's line.
 	VersionID string `json:"version_id"`
+}
+
+// Share One share of a project, a role given to a user or a group.
+type Share struct {
+	// GivenAt When the share was given its role, by the server's clock.
+	GivenAt time.Time `json:"given_at"`
+
+	// GivenBy How every response names a user, other than the caller in `GET
+	// /auth/me`. It never holds an email.
+	GivenBy UserRef `json:"given_by"`
+
+	// Role A role on a project: `owner` (Owner), `edit` (Can edit) or `view`
+	// (Can view). Owner is above Can edit, and Can edit above Can view.
+	Role Role `json:"role"`
+
+	// Subject A user or a group as a share names it. A user's `name` is its
+	// username, a group's its name. It never holds an email.
+	Subject Subject `json:"subject"`
+}
+
+// Subject A user or a group as a share names it. A user's `name` is its
+// username, a group's its name. It never holds an email.
+type Subject struct {
+	// ID The user's or the group's ID on the server. The only safe key for it.
+	ID string `json:"id"`
+
+	// Kind What a share is given to, a `user` or a `group`.
+	Kind SubjectKind `json:"kind"`
+
+	// Name The name to show: the user's username or the group's name.
+	// Empty for a user or a group the server no longer has.
+	Name string `json:"name"`
+}
+
+// SubjectKind What a share is given to, a `user` or a `group`.
+type SubjectKind string
+
+// SubjectNotFoundDetails The `details` of a 404 `not_found` for a user or a group the server
+// does not have. A 404 for a project that does not exist has empty
+// `details`, so a client can tell the two apart.
+type SubjectNotFoundDetails struct {
+	// SubjectID The ID the server has no user or group for.
+	SubjectID string `json:"subject_id"`
+
+	// SubjectKind What a share is given to, a `user` or a `group`.
+	SubjectKind SubjectKind `json:"subject_kind"`
 }
 
 // Tag A movable name on one version of a project. `latest` is never a
@@ -640,6 +786,16 @@ type TagWriteResult struct {
 	VersionID string `json:"version_id"`
 }
 
+// UserList One page of the users that match a search.
+type UserList struct {
+	// NextCursor The `cursor` of the next page. Empty on the last page. Opaque to the
+	// client.
+	NextCursor NextCursor `json:"next_cursor"`
+
+	// Users The users of this page, ordered by username. Never null.
+	Users []UserRef `json:"users"`
+}
+
 // UserRef How every response names a user, other than the caller in `GET
 // /auth/me`. It never holds an email.
 type UserRef struct {
@@ -697,7 +853,7 @@ type VersionInfo struct {
 	// an older client cannot read.
 	//
 	//
-	// Example: 1.0
+	// Example: 1.1
 	APIVersion string `json:"api_version"`
 
 	// Arch The architecture the server runs on, as Go names it.
@@ -831,6 +987,15 @@ type PublicationRepository = string
 // PublicationTag defines model for PublicationTag.
 type PublicationTag = string
 
+// Search defines model for Search.
+type Search = string
+
+// SubjectID defines model for SubjectID.
+type SubjectID = string
+
+// SubjectKindParam What a share is given to, a `user` or a `group`.
+type SubjectKindParam = SubjectKind
+
 // TagName defines model for TagName.
 type TagName = string
 
@@ -858,6 +1023,9 @@ type InvalidBody = ErrorResponse
 // InvalidParameter The body of every response with a status of 400 or more.
 type InvalidParameter = ErrorResponse
 
+// LastOwner The body of every response with a status of 400 or more.
+type LastOwner = ErrorResponse
+
 // MethodNotAllowed The body of every response with a status of 400 or more.
 type MethodNotAllowed = ErrorResponse
 
@@ -873,6 +1041,9 @@ type NotImplemented = ErrorResponse
 // NotLatest The body of every response with a status of 400 or more.
 type NotLatest = ErrorResponse
 
+// SubjectNotFound The body of every response with a status of 400 or more.
+type SubjectNotFound = ErrorResponse
+
 // TagConflict The body of every response with a status of 400 or more.
 type TagConflict = ErrorResponse
 
@@ -887,6 +1058,23 @@ type VersionNotFound = ErrorResponse
 
 // ListAuditEntriesParams defines parameters for ListAuditEntries.
 type ListAuditEntriesParams struct {
+	// Limit The most entries a page holds. 100 when it is not given, 500 at
+	// most. A value below 1 or above 500 is a 422 `invalid_parameter`.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Where the page starts: the `next_cursor` of the previous page. Not
+	// given for the first page. A cursor is opaque to the client. One the
+	// server did not issue is a 422 `invalid_parameter`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// SearchGroupsParams defines parameters for SearchGroups.
+type SearchGroupsParams struct {
+	// Search Only the names that hold this text, ignoring case as the operation
+	// says. Not given, or empty, for every one. At most 1024
+	// characters.
+	Search *Search `form:"search,omitempty" json:"search,omitempty"`
+
 	// Limit The most entries a page holds. 100 when it is not given, 500 at
 	// most. A value below 1 or above 500 is a 422 `invalid_parameter`.
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
@@ -973,8 +1161,28 @@ type ListVersionsParams struct {
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
+// SearchUsersParams defines parameters for SearchUsers.
+type SearchUsersParams struct {
+	// Search Only the names that hold this text, ignoring case as the operation
+	// says. Not given, or empty, for every one. At most 1024
+	// characters.
+	Search *Search `form:"search,omitempty" json:"search,omitempty"`
+
+	// Limit The most entries a page holds. 100 when it is not given, 500 at
+	// most. A value below 1 or above 500 is a 422 `invalid_parameter`.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Where the page starts: the `next_cursor` of the previous page. Not
+	// given for the first page. A cursor is opaque to the client. One the
+	// server did not issue is a 422 `invalid_parameter`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
 // CreateProjectJSONRequestBody defines body for CreateProject for application/json ContentType.
 type CreateProjectJSONRequestBody = CreateProjectRequest
+
+// SetAccessJSONRequestBody defines body for SetAccess for application/json ContentType.
+type SetAccessJSONRequestBody = SetAccessRequest
 
 // SetPublicationJSONRequestBody defines body for SetPublication for application/json ContentType.
 type SetPublicationJSONRequestBody = SetPublicationRequest
@@ -996,6 +1204,9 @@ type ServerInterface interface {
 	// GetCurrentUser Who the caller is
 	// (GET /auth/me)
 	GetCurrentUser(w http.ResponseWriter, r *http.Request)
+	// SearchGroups Find groups to give access to
+	// (GET /groups)
+	SearchGroups(w http.ResponseWriter, r *http.Request, params SearchGroupsParams)
 	// GetHealth Whether the server is up
 	// (GET /health)
 	GetHealth(w http.ResponseWriter, r *http.Request)
@@ -1014,6 +1225,15 @@ type ServerInterface interface {
 	// GetProject Read one project
 	// (GET /projects/{id})
 	GetProject(w http.ResponseWriter, r *http.Request, id ProjectID)
+	// ListAccess List who has access to the project
+	// (GET /projects/{id}/access)
+	ListAccess(w http.ResponseWriter, r *http.Request, id ProjectID)
+	// RemoveAccess Remove the access of a user or a group
+	// (DELETE /projects/{id}/access/{kind}/{subject_id})
+	RemoveAccess(w http.ResponseWriter, r *http.Request, id ProjectID, kind SubjectKindParam, subjectID SubjectID)
+	// SetAccess Give a user or a group a role, or change it
+	// (PUT /projects/{id}/access/{kind}/{subject_id})
+	SetAccess(w http.ResponseWriter, r *http.Request, id ProjectID, kind SubjectKindParam, subjectID SubjectID)
 	// DeletePublication Remove the record of a reference
 	// (DELETE /projects/{id}/publications)
 	DeletePublication(w http.ResponseWriter, r *http.Request, id ProjectID, params DeletePublicationParams)
@@ -1041,6 +1261,9 @@ type ServerInterface interface {
 	// GetVersion Read one version with its files
 	// (GET /projects/{id}/versions/{version})
 	GetVersion(w http.ResponseWriter, r *http.Request, id ProjectID, version VersionID)
+	// SearchUsers Find users to give access to
+	// (GET /users)
+	SearchUsers(w http.ResponseWriter, r *http.Request, params SearchUsersParams)
 	// GetServerVersion What the server is
 	// (GET /version)
 	GetServerVersion(w http.ResponseWriter, r *http.Request)
@@ -1120,6 +1343,65 @@ func (siw *ServerInterfaceWrapper) GetCurrentUser(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetCurrentUser(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SearchGroups operation middleware
+func (siw *ServerInterfaceWrapper) SearchGroups(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SearchGroupsParams
+
+	// ------------- Optional query parameter "search" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "search", r.URL.Query(), &params.Search, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "search"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "search", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SearchGroups(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1260,6 +1542,120 @@ func (siw *ServerInterfaceWrapper) GetProject(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetProject(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListAccess operation middleware
+func (siw *ServerInterfaceWrapper) ListAccess(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAccess(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveAccess operation middleware
+func (siw *ServerInterfaceWrapper) RemoveAccess(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "kind" -------------
+	var kind SubjectKindParam
+
+	err = runtime.BindStyledParameterWithOptions("simple", "kind", r.PathValue("kind"), &kind, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kind", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "subject_id" -------------
+	var subjectID SubjectID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "subject_id", r.PathValue("subject_id"), &subjectID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "subject_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveAccess(w, r, id, kind, subjectID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetAccess operation middleware
+func (siw *ServerInterfaceWrapper) SetAccess(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "kind" -------------
+	var kind SubjectKindParam
+
+	err = runtime.BindStyledParameterWithOptions("simple", "kind", r.PathValue("kind"), &kind, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kind", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "subject_id" -------------
+	var subjectID SubjectID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "subject_id", r.PathValue("subject_id"), &subjectID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "subject_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetAccess(w, r, id, kind, subjectID)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1701,6 +2097,65 @@ func (siw *ServerInterfaceWrapper) GetVersion(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// SearchUsers operation middleware
+func (siw *ServerInterfaceWrapper) SearchUsers(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SearchUsersParams
+
+	// ------------- Optional query parameter "search" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "search", r.URL.Query(), &params.Search, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "search"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "search", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SearchUsers(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetServerVersion operation middleware
 func (siw *ServerInterfaceWrapper) GetServerVersion(w http.ResponseWriter, r *http.Request) {
 
@@ -1853,6 +2308,11 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/projects/{id}/publications", wrapper.DeletePublication)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/projects/{id}/publications", wrapper.ListPublications)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/projects/{id}/publications", wrapper.SetPublication)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/projects/{id}/access", wrapper.ListAccess)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/projects/{id}/access/{kind}/{subject_id}", wrapper.RemoveAccess)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/projects/{id}/access/{kind}/{subject_id}", wrapper.SetAccess)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/users", wrapper.SearchUsers)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/groups", wrapper.SearchGroups)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/audit-log", wrapper.ListAuditEntries)
 
 	return m
@@ -1879,6 +2339,8 @@ type InvalidBodyJSONResponse ErrorResponse
 
 type InvalidParameterJSONResponse ErrorResponse
 
+type LastOwnerJSONResponse ErrorResponse
+
 type MethodNotAllowedJSONResponse ErrorResponse
 
 type NameTakenJSONResponse ErrorResponse
@@ -1888,6 +2350,8 @@ type NotFoundJSONResponse ErrorResponse
 type NotImplementedJSONResponse ErrorResponse
 
 type NotLatestJSONResponse ErrorResponse
+
+type SubjectNotFoundJSONResponse ErrorResponse
 
 type TagConflictJSONResponse ErrorResponse
 
@@ -2152,6 +2616,110 @@ type GetCurrentUserdefaultJSONResponse struct {
 }
 
 func (response GetCurrentUserdefaultJSONResponse) VisitGetCurrentUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchGroupsRequestObject struct {
+	Params SearchGroupsParams
+}
+
+type SearchGroupsResponseObject interface {
+	VisitSearchGroupsResponse(w http.ResponseWriter) error
+}
+
+type SearchGroups200JSONResponse GroupList
+
+func (response SearchGroups200JSONResponse) VisitSearchGroupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchGroups401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SearchGroups401JSONResponse) VisitSearchGroupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+		}
+		w.Header().Set("WWW-Authenticate", v)
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchGroups422JSONResponse struct{ InvalidParameterJSONResponse }
+
+func (response SearchGroups422JSONResponse) VisitSearchGroupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidParameterJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchGroups500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response SearchGroups500JSONResponse) VisitSearchGroupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchGroups503JSONResponse struct {
+	IdentityProviderUnavailableJSONResponse
+}
+
+func (response SearchGroups503JSONResponse) VisitSearchGroupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.IdentityProviderUnavailableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchGroupsdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response SearchGroupsdefaultJSONResponse) VisitSearchGroupsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -2809,6 +3377,449 @@ type GetProjectdefaultJSONResponse struct {
 }
 
 func (response GetProjectdefaultJSONResponse) VisitGetProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAccessRequestObject struct {
+	ID ProjectID `json:"id"`
+}
+
+type ListAccessResponseObject interface {
+	VisitListAccessResponse(w http.ResponseWriter) error
+}
+
+type ListAccess200JSONResponse AccessList
+
+func (response ListAccess200JSONResponse) VisitListAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAccess401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListAccess401JSONResponse) VisitListAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+		}
+		w.Header().Set("WWW-Authenticate", v)
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAccess403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ListAccess403JSONResponse) VisitListAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAccess404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListAccess404JSONResponse) VisitListAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAccess422JSONResponse struct{ InvalidParameterJSONResponse }
+
+func (response ListAccess422JSONResponse) VisitListAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidParameterJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAccess500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response ListAccess500JSONResponse) VisitListAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAccess503JSONResponse struct {
+	IdentityProviderUnavailableJSONResponse
+}
+
+func (response ListAccess503JSONResponse) VisitListAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.IdentityProviderUnavailableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAccessdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ListAccessdefaultJSONResponse) VisitListAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveAccessRequestObject struct {
+	ID        ProjectID        `json:"id"`
+	Kind      SubjectKindParam `json:"kind"`
+	SubjectID SubjectID        `json:"subject_id"`
+}
+
+type RemoveAccessResponseObject interface {
+	VisitRemoveAccessResponse(w http.ResponseWriter) error
+}
+
+type RemoveAccess200JSONResponse AccessWriteResult
+
+func (response RemoveAccess200JSONResponse) VisitRemoveAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveAccess401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RemoveAccess401JSONResponse) VisitRemoveAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+		}
+		w.Header().Set("WWW-Authenticate", v)
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveAccess403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response RemoveAccess403JSONResponse) VisitRemoveAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveAccess404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RemoveAccess404JSONResponse) VisitRemoveAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveAccess409JSONResponse struct{ LastOwnerJSONResponse }
+
+func (response RemoveAccess409JSONResponse) VisitRemoveAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.LastOwnerJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveAccess422JSONResponse struct{ InvalidParameterJSONResponse }
+
+func (response RemoveAccess422JSONResponse) VisitRemoveAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidParameterJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveAccess500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response RemoveAccess500JSONResponse) VisitRemoveAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveAccess503JSONResponse struct {
+	IdentityProviderUnavailableJSONResponse
+}
+
+func (response RemoveAccess503JSONResponse) VisitRemoveAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.IdentityProviderUnavailableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveAccessdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response RemoveAccessdefaultJSONResponse) VisitRemoveAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAccessRequestObject struct {
+	ID        ProjectID        `json:"id"`
+	Kind      SubjectKindParam `json:"kind"`
+	SubjectID SubjectID        `json:"subject_id"`
+	Body      *SetAccessJSONRequestBody
+}
+
+type SetAccessResponseObject interface {
+	VisitSetAccessResponse(w http.ResponseWriter) error
+}
+
+type SetAccess200JSONResponse AccessWriteResult
+
+func (response SetAccess200JSONResponse) VisitSetAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAccess400JSONResponse struct{ InvalidBodyJSONResponse }
+
+func (response SetAccess400JSONResponse) VisitSetAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidBodyJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAccess401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetAccess401JSONResponse) VisitSetAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+		}
+		w.Header().Set("WWW-Authenticate", v)
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAccess403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetAccess403JSONResponse) VisitSetAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAccess404JSONResponse struct{ SubjectNotFoundJSONResponse }
+
+func (response SetAccess404JSONResponse) VisitSetAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.SubjectNotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAccess409JSONResponse struct{ LastOwnerJSONResponse }
+
+func (response SetAccess409JSONResponse) VisitSetAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.LastOwnerJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAccess422JSONResponse struct{ InvalidParameterJSONResponse }
+
+func (response SetAccess422JSONResponse) VisitSetAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidParameterJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAccess500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response SetAccess500JSONResponse) VisitSetAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAccess503JSONResponse struct {
+	IdentityProviderUnavailableJSONResponse
+}
+
+func (response SetAccess503JSONResponse) VisitSetAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.IdentityProviderUnavailableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAccessdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response SetAccessdefaultJSONResponse) VisitSetAccessResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -4119,6 +5130,110 @@ func (response GetVersiondefaultJSONResponse) VisitGetVersionResponse(w http.Res
 	return err
 }
 
+type SearchUsersRequestObject struct {
+	Params SearchUsersParams
+}
+
+type SearchUsersResponseObject interface {
+	VisitSearchUsersResponse(w http.ResponseWriter) error
+}
+
+type SearchUsers200JSONResponse UserList
+
+func (response SearchUsers200JSONResponse) VisitSearchUsersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchUsers401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SearchUsers401JSONResponse) VisitSearchUsersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+		}
+		w.Header().Set("WWW-Authenticate", v)
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchUsers422JSONResponse struct{ InvalidParameterJSONResponse }
+
+func (response SearchUsers422JSONResponse) VisitSearchUsersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidParameterJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchUsers500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response SearchUsers500JSONResponse) VisitSearchUsersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchUsers503JSONResponse struct {
+	IdentityProviderUnavailableJSONResponse
+}
+
+func (response SearchUsers503JSONResponse) VisitSearchUsersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.IdentityProviderUnavailableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchUsersdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response SearchUsersdefaultJSONResponse) VisitSearchUsersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetServerVersionRequestObject struct {
 }
 
@@ -4182,6 +5297,9 @@ type StrictServerInterface interface {
 	// GetCurrentUser Who the caller is
 	// (GET /auth/me)
 	GetCurrentUser(ctx context.Context, request GetCurrentUserRequestObject) (GetCurrentUserResponseObject, error)
+	// SearchGroups Find groups to give access to
+	// (GET /groups)
+	SearchGroups(ctx context.Context, request SearchGroupsRequestObject) (SearchGroupsResponseObject, error)
 	// GetHealth Whether the server is up
 	// (GET /health)
 	GetHealth(ctx context.Context, request GetHealthRequestObject) (GetHealthResponseObject, error)
@@ -4200,6 +5318,15 @@ type StrictServerInterface interface {
 	// GetProject Read one project
 	// (GET /projects/{id})
 	GetProject(ctx context.Context, request GetProjectRequestObject) (GetProjectResponseObject, error)
+	// ListAccess List who has access to the project
+	// (GET /projects/{id}/access)
+	ListAccess(ctx context.Context, request ListAccessRequestObject) (ListAccessResponseObject, error)
+	// RemoveAccess Remove the access of a user or a group
+	// (DELETE /projects/{id}/access/{kind}/{subject_id})
+	RemoveAccess(ctx context.Context, request RemoveAccessRequestObject) (RemoveAccessResponseObject, error)
+	// SetAccess Give a user or a group a role, or change it
+	// (PUT /projects/{id}/access/{kind}/{subject_id})
+	SetAccess(ctx context.Context, request SetAccessRequestObject) (SetAccessResponseObject, error)
 	// DeletePublication Remove the record of a reference
 	// (DELETE /projects/{id}/publications)
 	DeletePublication(ctx context.Context, request DeletePublicationRequestObject) (DeletePublicationResponseObject, error)
@@ -4227,6 +5354,9 @@ type StrictServerInterface interface {
 	// GetVersion Read one version with its files
 	// (GET /projects/{id}/versions/{version})
 	GetVersion(ctx context.Context, request GetVersionRequestObject) (GetVersionResponseObject, error)
+	// SearchUsers Find users to give access to
+	// (GET /users)
+	SearchUsers(ctx context.Context, request SearchUsersRequestObject) (SearchUsersResponseObject, error)
 	// GetServerVersion What the server is
 	// (GET /version)
 	GetServerVersion(ctx context.Context, request GetServerVersionRequestObject) (GetServerVersionResponseObject, error)
@@ -4341,6 +5471,32 @@ func (sh *strictHandler) GetCurrentUser(w http.ResponseWriter, r *http.Request) 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetCurrentUserResponseObject); ok {
 		if err := validResponse.VisitGetCurrentUserResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SearchGroups operation middleware
+func (sh *strictHandler) SearchGroups(w http.ResponseWriter, r *http.Request, params SearchGroupsParams) {
+	var request SearchGroupsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SearchGroups(ctx, request.(SearchGroupsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SearchGroups")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SearchGroupsResponseObject); ok {
+		if err := validResponse.VisitSearchGroupsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -4498,6 +5654,95 @@ func (sh *strictHandler) GetProject(w http.ResponseWriter, r *http.Request, id P
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetProjectResponseObject); ok {
 		if err := validResponse.VisitGetProjectResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListAccess operation middleware
+func (sh *strictHandler) ListAccess(w http.ResponseWriter, r *http.Request, id ProjectID) {
+	var request ListAccessRequestObject
+
+	request.ID = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListAccess(ctx, request.(ListAccessRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListAccess")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListAccessResponseObject); ok {
+		if err := validResponse.VisitListAccessResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveAccess operation middleware
+func (sh *strictHandler) RemoveAccess(w http.ResponseWriter, r *http.Request, id ProjectID, kind SubjectKindParam, subjectID SubjectID) {
+	var request RemoveAccessRequestObject
+
+	request.ID = id
+	request.Kind = kind
+	request.SubjectID = subjectID
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RemoveAccess(ctx, request.(RemoveAccessRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveAccess")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveAccessResponseObject); ok {
+		if err := validResponse.VisitRemoveAccessResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetAccess operation middleware
+func (sh *strictHandler) SetAccess(w http.ResponseWriter, r *http.Request, id ProjectID, kind SubjectKindParam, subjectID SubjectID) {
+	var request SetAccessRequestObject
+
+	request.ID = id
+	request.Kind = kind
+	request.SubjectID = subjectID
+
+	var body SetAccessJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SetAccess(ctx, request.(SetAccessRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetAccess")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetAccessResponseObject); ok {
+		if err := validResponse.VisitSetAccessResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -4761,6 +6006,32 @@ func (sh *strictHandler) GetVersion(w http.ResponseWriter, r *http.Request, id P
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetVersionResponseObject); ok {
 		if err := validResponse.VisitGetVersionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SearchUsers operation middleware
+func (sh *strictHandler) SearchUsers(w http.ResponseWriter, r *http.Request, params SearchUsersParams) {
+	var request SearchUsersRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SearchUsers(ctx, request.(SearchUsersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SearchUsers")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SearchUsersResponseObject); ok {
+		if err := validResponse.VisitSearchUsersResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

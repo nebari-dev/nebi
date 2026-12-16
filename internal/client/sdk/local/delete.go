@@ -180,13 +180,13 @@ func (s *Service) submitRemoval(ctx context.Context, p *Project, opts DeleteProj
 	}
 	if removal == nil {
 		// The directory was already gone; the job has nothing to do.
-		job, err := s.jobs.Submit(ctx, p.ID, jobs.TypeDeleteFiles, func(context.Context, io.Writer) error { return nil })
+		job, err := s.submit(ctx, p, jobs.TypeDeleteFiles, func(context.Context, io.Writer) error { return nil })
 		if err != nil {
 			return nil, fmt.Errorf("project %s was deleted, but its file removal job could not be started: %w", p.Name, err)
 		}
 		return job, nil
 	}
-	job, err := s.jobs.Submit(ctx, p.ID, jobs.TypeDeleteFiles, s.removalJob(*removal))
+	job, err := s.submit(ctx, p, jobs.TypeDeleteFiles, s.removalJob(*removal))
 	if err != nil {
 		return nil, fmt.Errorf("project %s was deleted, but removing %s could not be started: %w; RecoverDeletes removes it later", p.Name, removal.TrashPath, err)
 	}

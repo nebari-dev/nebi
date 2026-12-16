@@ -161,10 +161,13 @@ func TestSpecErrorCodes(t *testing.T) {
 // responses" of https://github.com/nebari-dev/nebi/issues/737: every user
 // in a response body is a UserRef, and no response but GET /auth/me holds
 // an email. It walks every schema a response can reach, so a schema added
-// later is checked without being listed.
+// later is checked without being listed. A project's owners are users and
+// groups (https://github.com/nebari-dev/nebi/issues/742): a list of
+// Subject, the shape of the access list.
 func TestSpecUsersInResponses(t *testing.T) {
 	doc := loadSpec(t)
 	const userRef = "#/components/schemas/UserRef"
+	const subject = "#/components/schemas/Subject"
 	for path, item := range doc.Paths.Map() {
 		for method, op := range item.Operations() {
 			for status, resp := range op.Responses.Map() {
@@ -180,8 +183,8 @@ func TestSpecUsersInResponses(t *testing.T) {
 							t.Errorf("%s: a response holds an email; only GET /auth/me may", where)
 						case (strings.HasSuffix(name, "_by") || name == "actor") && prop.Ref != userRef:
 							t.Errorf("%s: %s names a user and is not a UserRef", where, name)
-						case name == "owners" && (prop.Value.Items == nil || prop.Value.Items.Ref != userRef):
-							t.Errorf("%s: owners is not a list of UserRef", where)
+						case name == "owners" && (prop.Value.Items == nil || prop.Value.Items.Ref != subject):
+							t.Errorf("%s: owners is not a list of Subject", where)
 						}
 					}, func(ref string, s *openapi3.Schema) {
 						if _, ok := s.Properties["username"]; ok && ref != userRef && !self {

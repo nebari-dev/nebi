@@ -1,106 +1,45 @@
-import type {
-  CreateProjectRequest,
-  Job,
-  Project,
-  ProjectTag,
-  ProjectVersion,
-  RollbackRequest,
-} from '@/types';
-import { apiClient } from './client';
+import { request } from './http';
+import type { components, operations } from './schema.gen';
+
+export type Project = components['schemas']['Project'];
+export type Subject = components['schemas']['Subject'];
+export type Role = components['schemas']['Role'];
+export type VersionRef = components['schemas']['VersionRef'];
+export type ProjectPage =
+  operations['listProjects']['responses'][200]['content']['application/json'];
+export type ListProjectsQuery = NonNullable<
+  operations['listProjects']['parameters']['query']
+>;
+
+/** The largest page GET /projects gives (its `limit` maximum). */
+const MAX_PAGE_SIZE = 500;
 
 export const projectsApi = {
-  list: async (): Promise<Project[]> => {
-    const { data } = await apiClient.get('/projects');
-    return data;
+  /** One page of the projects the caller can view. */
+  list: (query: ListProjectsQuery = {}, signal?: AbortSignal) =>
+    request<ProjectPage>('/projects', { query, signal }),
+
+  /**
+   * Every project the caller can view: each page of GET /projects in turn,
+   * following `next_cursor` until it is empty. The server UI searches and
+   * sorts in the browser, so it needs them all
+   * (https://github.com/nebari-dev/nebi/issues/742, assumption 42).
+   */
+  listAll: async (signal?: AbortSignal): Promise<Project[]> => {
+    const projects: Project[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await projectsApi.list(
+        { limit: MAX_PAGE_SIZE, cursor },
+        signal,
+      );
+      projects.push(...page.projects);
+      cursor = page.next_cursor || undefined;
+    } while (cursor);
+    return projects;
   },
 
-  get: async (id: string): Promise<Project> => {
-    const { data } = await apiClient.get(`/projects/${id}`);
-    return data;
-  },
-
-  create: async (req: CreateProjectRequest): Promise<Project> => {
-    const { data } = await apiClient.post('/projects', req);
-    return data;
-  },
-
-  delete: async (id: string): Promise<void> => {
-    await apiClient.delete(`/projects/${id}`);
-  },
-
-  getPixiToml: async (id: string): Promise<{ content: string }> => {
-    const { data } = await apiClient.get(`/projects/${id}/pixi-toml`);
-    return data;
-  },
-
-  // Version management
-  listVersions: async (id: string): Promise<ProjectVersion[]> => {
-    const { data } = await apiClient.get(`/projects/${id}/versions`);
-    return data;
-  },
-
-  getVersion: async (
-    id: string,
-    versionNumber: number,
-  ): Promise<ProjectVersion> => {
-    const { data } = await apiClient.get(
-      `/projects/${id}/versions/${versionNumber}`,
-    );
-    return data;
-  },
-
-  downloadLockFile: async (
-    id: string,
-    versionNumber: number,
-  ): Promise<string> => {
-    const { data } = await apiClient.get(
-      `/projects/${id}/versions/${versionNumber}/pixi-lock`,
-      {
-        responseType: 'text',
-      },
-    );
-    return data;
-  },
-
-  downloadManifest: async (
-    id: string,
-    versionNumber: number,
-  ): Promise<string> => {
-    const { data } = await apiClient.get(
-      `/projects/${id}/versions/${versionNumber}/pixi-toml`,
-      {
-        responseType: 'text',
-      },
-    );
-    return data;
-  },
-
-  rollback: async (id: string, req: RollbackRequest): Promise<Job> => {
-    const { data } = await apiClient.post(`/projects/${id}/rollback`, req);
-    return data;
-  },
-
-  listTags: async (id: string): Promise<ProjectTag[]> => {
-    const { data } = await apiClient.get(`/projects/${id}/tags`);
-    return data;
-  },
-
-  savePixiToml: async (id: string, content: string): Promise<void> => {
-    await apiClient.put(`/projects/${id}/pixi-toml`, { content });
-  },
-
-  solveProject: async (id: string): Promise<Job> => {
-    const { data } = await apiClient.post(`/projects/${id}/solve`);
-    return data;
-  },
-
-  install: async (id: string): Promise<Job> => {
-    const { data } = await apiClient.post(`/projects/${id}/install`);
-    return data;
-  },
-
-  uninstall: async (id: string): Promise<Job> => {
-    const { data } = await apiClient.post(`/projects/${id}/uninstall`);
-    return data;
-  },
+  /** Deletes the project for good. Needs Owner on it, or a server admin. */
+  remove: (id: string) =>
+    request<void>(`/projects/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };

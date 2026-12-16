@@ -24,19 +24,14 @@ type Options struct {
 	// are admins (auth.oidc_admin_groups). A leading "/" is dropped, as it
 	// is from the groups of a token.
 	AdminGroups []string
-	// AuthDisabled says the server has authentication disabled
-	// (auth.type: none): every request runs as the built-in user, from
-	// Service.Anonymous, and every caller is an admin.
-	AuthDisabled bool
 }
 
 // Service holds the data and the rules of the server. Its methods are
 // safe for concurrent use.
 type Service struct {
-	db           *gorm.DB
-	now          func() time.Time
-	adminGroups  map[string]bool
-	authDisabled bool
+	db          *gorm.DB
+	now         func() time.Time
+	adminGroups map[string]bool
 }
 
 // New returns a Service over opts.DB.
@@ -52,9 +47,8 @@ func New(opts Options) (*Service, error) {
 		clock = time.Now
 	}
 	s := &Service{
-		now:          func() time.Time { return utcMicro(clock()) },
-		adminGroups:  map[string]bool{},
-		authDisabled: opts.AuthDisabled,
+		now:         func() time.Time { return utcMicro(clock()) },
+		adminGroups: map[string]bool{},
 	}
 	for _, g := range opts.AdminGroups {
 		if g = normalizeGroupName(g); g != "" {
@@ -72,11 +66,6 @@ func New(opts Options) (*Service, error) {
 func normalizeGroupName(name string) string {
 	return strings.TrimPrefix(name, "/")
 }
-
-// AuthDisabled says whether the Service was made with
-// Options.AuthDisabled. The HTTP layer checks that its own authentication
-// type agrees with it.
-func (s *Service) AuthDisabled() bool { return s.authDisabled }
 
 // Ping says whether the database answers, by running a query on it. GET
 // /health calls it.

@@ -12,7 +12,6 @@ import (
 	"github.com/nebari-dev/nebi/internal/artifact"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
-	"github.com/nebari-dev/nebi/internal/oci"
 )
 
 // The import end to end, through the OCI implementation and a registry
@@ -40,22 +39,21 @@ func storeForImport(t *testing.T, reg *testRegistry, username, secret, repositor
 func testImportEndToEnd(t *testing.T, reg *testRegistry) {
 	ctx := context.Background()
 	const user, secret = "bot", "e2e-secret-4b1d"
+
+	// A bundle as older clients published it, with an asset file, stored
+	// by a plain client before the registry asks for credentials.
+	old := importBundle("old")
+	reg.pushManifestTo("team/old", "v1", formatConfigMediaType,
+		testLayer{formatTomlMediaType, artifact.ManifestFile, old.Manifest},
+		testLayer{formatLockMediaType, artifact.LockFile, old.Lock},
+		testLayer{formatAssetMediaType, "data/points.csv", []byte("x,y\n")})
+
 	reg.set(func(r *testRegistry) { r.user, r.pass = user, secret })
 	e := newTestEnv(t, realRegistries)
 	saved := e.addRegistry(AddRegistryRequest{Name: "private", URL: "http://" + reg.host + "/team", Username: user, Secret: secret})
 
 	b := importBundle("upstream")
 	obj := storeForImport(t, reg, user, secret, "team/env", "v1", b)
-
-	// A bundle published by today's nebi publish, with an asset file.
-	old := importBundle("old")
-	project := t.TempDir()
-	writeFile(t, filepath.Join(project, artifact.ManifestFile), old.Manifest)
-	writeFile(t, filepath.Join(project, artifact.LockFile), old.Lock)
-	writeFile(t, filepath.Join(project, "data", "points.csv"), []byte("x,y\n"))
-	if _, err := oci.Publish(ctx, project, oci.Registry{Host: reg.host, Username: user, Password: secret, PlainHTTP: true}, "team/old", "v1"); err != nil {
-		t.Fatalf("publishing with today's nebi publish: %v", err)
-	}
 
 	t.Run("inspect", func(t *testing.T) {
 		info, err := e.svc.InspectBundle(ctx, reg.host+"/team/env:v1", nil)

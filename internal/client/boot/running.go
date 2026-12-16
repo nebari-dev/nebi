@@ -22,14 +22,20 @@ type RunningError struct {
 }
 
 func (e *RunningError) Error() string {
-	return fmt.Sprintf("nebi is already running for %s: %s, process %d, at http://%s",
-		e.DataDir, KindName(e.Owner.Kind), e.Owner.PID, e.Owner.Address)
+	return fmt.Sprintf("nebi is already running for %s: %s, process %d, at %s",
+		e.DataDir, KindName(e.Owner.Kind), e.Owner.PID, e.baseURL())
+}
+
+// baseURL is the running app's root URL, under its base path, without a
+// trailing "/".
+func (e *RunningError) baseURL() string {
+	return "http://" + e.Owner.Address + e.Owner.BasePath
 }
 
 // SignInURL is the running app's one-time sign-in URL. It holds the
 // session token: show it to the user, never log it.
 func (e *RunningError) SignInURL() string {
-	return "http://" + e.Owner.Address + "/?token=" + e.Owner.Token
+	return e.baseURL() + "/?token=" + e.Owner.Token
 }
 
 // ShowWindow asks the running desktop app to bring its window to the
@@ -38,7 +44,7 @@ func (e *RunningError) ShowWindow(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		"http://"+e.Owner.Address+api.Prefix+"/desktop/show-window", http.NoBody)
+		e.baseURL()+api.Prefix+"/desktop/show-window", http.NoBody)
 	if err != nil {
 		return err
 	}

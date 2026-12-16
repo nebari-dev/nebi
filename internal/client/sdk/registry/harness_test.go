@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -169,9 +170,13 @@ func newTestEnv(t *testing.T, mods ...func(*Options)) *testEnv {
 func newTestEnvOn(t *testing.T, db *gorm.DB, mods ...func(*Options)) *testEnv {
 	t.Helper()
 	e := &testEnv{
-		t:           t,
-		db:          db,
-		runner:      jobs.NewMemory(jobs.Options{}),
+		t:  t,
+		db: db,
+		// A failed job's code is the publication code of its error, so a
+		// test sees which cause the job's error wraps.
+		runner: jobs.NewMemory(jobs.Options{ErrorCode: func(err error) (string, json.RawMessage) {
+			return errorCode(context.Background(), err), nil
+		}}),
 		pixi:        &fakePixi{},
 		secrets:     secrets.NewMemoryStore(secrets.KindKeyring),
 		projectsDir: filepath.Join(t.TempDir(), "projects"),
@@ -273,7 +278,7 @@ func testManifest(name string) string {
 func (e *testEnv) createProject(name string) (*local.Project, *local.ProjectVersion) {
 	e.t.Helper()
 	ctx := context.Background()
-	p, job, err := e.local.CreateProject(ctx, local.CreateProjectRequest{Name: name, Manifest: testManifest(name)})
+	p, job, err := e.local.CreateProject(ctx, local.CreateProjectRequest{Description: "First version", Name: name, Manifest: testManifest(name)})
 	if err != nil {
 		e.t.Fatalf("CreateProject(%q): %v", name, err)
 	}

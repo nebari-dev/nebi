@@ -40,7 +40,7 @@ func CreateShare(s *Service, projectID uuid.UUID, kind string, subjectID uuid.UU
 }
 
 // ProjectOwners exposes projectOwners.
-func ProjectOwners(s *Service, projectIDs []uuid.UUID) (map[uuid.UUID][]UserRef, error) {
+func ProjectOwners(s *Service, projectIDs []uuid.UUID) (map[uuid.UUID][]Subject, error) {
 	return projectOwners(s.db, projectIDs)
 }
 

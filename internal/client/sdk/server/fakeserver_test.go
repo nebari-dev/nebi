@@ -41,8 +41,9 @@ import (
 //
 // Tests change the server directly through its methods (a teammate's push
 // is commit, a tag change setTag), or through the stub, as the client
-// does. Later parts (push, pull, rebase) use the write operations as they
-// are, and can add to refuse what else they need to see refused.
+// does. The push, pull and rebase tests use the write operations as they
+// are, and make it refuse what else they need to see refused with
+// setRefuse.
 type fakeServer struct {
 	mu       sync.Mutex
 	projects map[string]*fakeProject
@@ -617,7 +618,7 @@ func emptyReferencePart(host, repository, tag, digest string) string {
 func (fs *fakeServer) projectOf(p *fakeProject) apigen.Project {
 	latest := p.line[len(p.line)-1]
 	return apigen.Project{
-		ID: p.id, Name: p.name, Owners: []apigen.UserRef{fs.user}, Role: apigen.RoleOwner,
+		ID: p.id, Name: p.name, Owners: []apigen.Subject{userOwner(fs.user)}, Role: apigen.RoleOwner,
 		LatestVersion: apigen.VersionRef{ID: latest.ID, Description: latest.Description, PushedBy: latest.PushedBy, PushedAt: latest.PushedAt},
 		VersionCount:  len(p.line), CreatedAt: p.line[0].PushedAt,
 	}

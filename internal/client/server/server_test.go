@@ -20,6 +20,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/apiconv"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
+	sdkexec "github.com/nebari-dev/nebi/internal/client/sdk/exec"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
 	sdkserver "github.com/nebari-dev/nebi/internal/client/sdk/server"
@@ -270,7 +271,7 @@ func TestCapabilitiesAndPickFolder(t *testing.T) {
 	t.Run("no picker", func(t *testing.T) {
 		h := newHandler(t, testOptions(t))
 		rec := do(h, http.MethodGet, "/api/v1/capabilities")
-		if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"folder_picker":false}` {
+		if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"folder_picker":false,"save_file":false,"allowed_origins":[],"platform":"`+sdkexec.Platform()+`"}` {
 			t.Fatalf("GET /capabilities = %d %s", rec.Code, rec.Body)
 		}
 		rec = do(h, http.MethodPost, "/api/v1/desktop/pick-folder")
@@ -288,7 +289,7 @@ func TestCapabilitiesAndPickFolder(t *testing.T) {
 		opts.FolderPicker = fakePicker{path: "/home/me/projects"}
 		h := newHandler(t, opts)
 		rec := do(h, http.MethodGet, "/api/v1/capabilities")
-		if strings.TrimSpace(rec.Body.String()) != `{"folder_picker":true}` {
+		if strings.TrimSpace(rec.Body.String()) != `{"folder_picker":true,"save_file":false,"allowed_origins":[],"platform":"`+sdkexec.Platform()+`"}` {
 			t.Fatalf("GET /capabilities = %s", rec.Body)
 		}
 		rec = do(h, http.MethodPost, "/api/v1/desktop/pick-folder")

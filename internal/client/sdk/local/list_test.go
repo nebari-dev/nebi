@@ -208,11 +208,11 @@ func checkAfterRestart(t *testing.T, h *harness, id uuid.UUID, want State, wantI
 		if got.JobID != nil {
 			t.Errorf("%s: JobID = %s, want none", got.from, got.JobID)
 		}
-		if !reflect.DeepEqual(got.InstalledVersion, wantInstalled) {
-			t.Errorf("%s: InstalledVersion = %v, want %v", got.from, deref(got.InstalledVersion), deref(wantInstalled))
+		if !reflect.DeepEqual(got.InstalledVersionID, wantInstalled) {
+			t.Errorf("%s: InstalledVersion = %v, want %v", got.from, deref(got.InstalledVersionID), deref(wantInstalled))
 		}
-		if only := h.versions.versionsOf(t, id); got.LatestVersion == nil || *got.LatestVersion != only[0].ID {
-			t.Errorf("%s: LatestVersion = %v, want version 1", got.from, deref(got.LatestVersion))
+		if only := h.versions.versionsOf(t, id); got.LatestVersionID == nil || *got.LatestVersionID != only[0].ID {
+			t.Errorf("%s: LatestVersion = %v, want version 1", got.from, deref(got.LatestVersionID))
 		}
 	}
 	if d.VersionCount != 1 {
@@ -243,14 +243,14 @@ func TestStateAfterRestartFollowingFailedInstall(t *testing.T) {
 	if !envInstalled(p.Path) {
 		t.Fatal("precondition: the failed install must leave .pixi/envs behind")
 	}
-	if d := h.detail(p.ID); d.State != StateInstallFailed || d.InstalledVersion != nil {
+	if d := h.detail(p.ID); d.State != StateInstallFailed || d.InstalledVersionID != nil {
 		t.Fatalf("precondition: before the restart want install_failed and no installed version, got %+v", d)
 	}
 
 	r := h.restarted()
 	checkAfterRestart(t, r, p.ID, StateInstallFailed, nil)
-	if d := r.detail(p.ID); d.InstalledVersion != nil {
-		t.Fatalf("InstalledVersion = %s, want nil", *d.InstalledVersion)
+	if d := r.detail(p.ID); d.InstalledVersionID != nil {
+		t.Fatalf("InstalledVersion = %s, want nil", *d.InstalledVersionID)
 	}
 }
 
@@ -309,7 +309,7 @@ func TestStateOfEnvInstalledOutsideNebi(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := h.detail(p.ID)
-	if d.State != StateNotInstalled || d.InstalledVersion != nil || d.JobID != nil {
+	if d.State != StateNotInstalled || d.InstalledVersionID != nil || d.JobID != nil {
 		t.Fatalf("want not_installed with no installed version, got %+v", d)
 	}
 }
@@ -332,8 +332,8 @@ func TestStateOfInstalledEnvRemovedFromDisk(t *testing.T) {
 	if d.State != StateNotInstalled {
 		t.Fatalf("want not_installed once .pixi is removed, got %s", d.State)
 	}
-	if d.InstalledVersion == nil || *d.InstalledVersion != h.versions.versionsOf(t, p.ID)[0].ID {
-		t.Fatalf("InstalledVersion = %v, want version 1, the version nebi last recorded as installed", deref(d.InstalledVersion))
+	if d.InstalledVersionID == nil || *d.InstalledVersionID != h.versions.versionsOf(t, p.ID)[0].ID {
+		t.Fatalf("InstalledVersion = %v, want version 1, the version nebi last recorded as installed", deref(d.InstalledVersionID))
 	}
 }
 
@@ -482,10 +482,10 @@ func TestStateWhenInstallStartsDuringRead(t *testing.T) {
 				req.Install = true
 				p, _ := h.mustCreate(req)
 				installed := h.detail(p.ID)
-				if installed.State != StateInstalled || installed.InstalledVersion == nil {
+				if installed.State != StateInstalled || installed.InstalledVersionID == nil {
 					t.Fatalf("setup: want installed, got %+v", installed)
 				}
-				versionID := *installed.InstalledVersion
+				versionID := *installed.InstalledVersionID
 
 				gate := make(chan struct{})
 				var reinstall *jobs.Job
@@ -653,7 +653,7 @@ func TestListProjects(t *testing.T) {
 	}
 	b := list[1]
 	if b.ID != beta.ID || b.Path != beta.Path || b.State != StateNotInstalled ||
-		b.LatestVersion == nil || *b.LatestVersion != h.versions.versionsOf(t, beta.ID)[0].ID || b.InstalledVersion != nil {
+		b.LatestVersionID == nil || *b.LatestVersionID != h.versions.versionsOf(t, beta.ID)[0].ID || b.InstalledVersionID != nil {
 		t.Fatalf("beta: unexpected summary %+v", b)
 	}
 
@@ -827,6 +827,92 @@ func TestProjectNames(t *testing.T) {
 	names, err = h.svc.ProjectNames(context.Background(), nil)
 	if err != nil || len(names) != 0 {
 		t.Fatalf("ProjectNames(nil) = %v, %v; want an empty map", names, err)
+	}
+}
+
+// An install and an uninstall change what the directory holds, so each
+// leaves the size measured after it in the cache: a list within the TTL
+// must not answer the size from before the job.
+func TestSizeIsMeasuredAgainByInstallAndUninstall(t *testing.T) {
+	h := newHarness(t, func(o *Options) { o.SizeTTL = time.Hour })
+	p, _ := h.newProject("sized", false)
+
+	var walks atomic.Int32
+	h.svc.measureDir = func(context.Context, string) (int64, error) {
+		return int64(100 * walks.Add(1)), nil
+	}
+	listed := func() int64 {
+		t.Helper()
+		got, err := h.svc.ListProjects(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.svc.bg.Wait()
+		if got[0].SizeBytes == nil {
+			got, err = h.svc.ListProjects(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got[0].SizeBytes == nil {
+			t.Fatal("no size after a measured listing")
+		}
+		return *got[0].SizeBytes
+	}
+
+	before := listed()
+	if done := h.install(InstallRequest{ProjectID: p.ID}); done.Status != jobs.StatusCompleted {
+		t.Fatalf("install: %+v", done)
+	}
+	installed := listed()
+	if installed <= before {
+		t.Fatalf("after the install the list answers %d, the size from before it (%d)", installed, before)
+	}
+	if done := h.uninstall(p.ID); done.Status != jobs.StatusCompleted {
+		t.Fatalf("uninstall: %+v", done)
+	}
+	if after := listed(); after <= installed {
+		t.Fatalf("after the uninstall the list answers %d, the size from before it (%d)", after, installed)
+	}
+	// Within the TTL nothing but the two jobs measured again.
+	if n := walks.Load(); n != 3 {
+		t.Fatalf("%d walks, want 3: one for the list, one for each job", n)
+	}
+}
+
+// A cancelled install does not walk the directory before it ends, so a
+// cancel, and the quit that waits for it, is not held up by the size of
+// the project: it drops the cached size, and the next list measures it.
+func TestCancelledInstallForgetsSizeWithoutMeasuring(t *testing.T) {
+	h := newHarness(t, func(o *Options) { o.SizeTTL = time.Hour })
+	p, _ := h.newProject("cancelled", false)
+
+	var walks atomic.Int32
+	h.svc.measureDir = func(context.Context, string) (int64, error) {
+		return int64(100 * walks.Add(1)), nil
+	}
+	h.svc.sizes.store(p.ID, 42, h.svc.now())
+
+	gate := make(chan struct{})
+	started := make(chan struct{}, 1)
+	h.setPixi(func(f *fakePixi) { f.installGate, f.installStarted = gate, started })
+	defer close(gate)
+	job, err := h.svc.InstallVersion(context.Background(), InstallRequest{ProjectID: p.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	if err := h.runner.Cancel(context.Background(), job.ID); err != nil {
+		t.Fatal(err)
+	}
+	if done := h.wait(job); done.Status != jobs.StatusCancelled {
+		t.Fatalf("want cancelled, got %+v", done)
+	}
+	if n := walks.Load(); n != 0 {
+		t.Fatalf("a cancelled install measured the directory %d times", n)
+	}
+	if size, _, ok := h.svc.sizes.get(p.ID); ok {
+		t.Fatalf("a cancelled install must drop the cached size, it holds %d", size)
 	}
 }
 

@@ -25,6 +25,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/server"
+	"github.com/nebari-dev/nebi/internal/client/setup"
 	"github.com/nebari-dev/nebi/internal/datadir"
 	"github.com/zalando/go-keyring"
 )
@@ -370,7 +371,7 @@ func TestUsesClientDatabaseOnly(t *testing.T) {
 func TestEnvironment(t *testing.T) {
 	data, projects := t.TempDir(), t.TempDir()
 	t.Setenv("NEBI_DATA_DIR", data)
-	t.Setenv(EnvProjectsDir, projects)
+	t.Setenv(setup.EnvProjectsDir, projects)
 	if got, err := DataDir(); err != nil || got != data {
 		t.Fatalf("DataDir() = %q, %v; want %s", got, err, data)
 	}
@@ -392,9 +393,9 @@ func TestEnvironment(t *testing.T) {
 	}
 
 	t.Setenv("NEBI_DATA_DIR", "")
-	t.Setenv(EnvProjectsDir, "")
-	// The default is the CLI's (store.DefaultDataDir is datadir.Default),
-	// so the apps and the CLI share the database.
+	t.Setenv(setup.EnvProjectsDir, "")
+	// The default is datadir.Default, which the CLI uses too, so the apps
+	// and the CLI share the database.
 	cliDir, err := datadir.Default()
 	if err != nil {
 		t.Fatal(err)
@@ -404,6 +405,52 @@ func TestEnvironment(t *testing.T) {
 	}
 	if ProjectsDir() != "" {
 		t.Fatal("ProjectsDir() is set without NEBI_PROJECTS_DIR")
+	}
+}
+
+// ActiveJobs counts the pending and running jobs, not the finished ones.
+func TestActiveJobs(t *testing.T) {
+	inst := start(t, testOptions(t, jobs.OwnerDesktop, t.TempDir()))
+	if n := inst.ActiveJobs(); n != 0 {
+		t.Fatalf("ActiveJobs with no job = %d", n)
+	}
+	done, err := inst.runner.Submit(context.Background(), uuid.New(), jobs.TypeInstall, func(context.Context, io.Writer) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inst.runner.Wait(t.Context(), done.ID); err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	releaseAll := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseAll)
+	hold := func(ctx context.Context, _ io.Writer) error {
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return nil
+	}
+	// The runner runs two jobs at once: the third waits.
+	var held []uuid.UUID
+	for range 3 {
+		j, err := inst.runner.Submit(context.Background(), uuid.New(), jobs.TypeInstall, hold)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, j.ID)
+	}
+	if n := inst.ActiveJobs(); n != 3 {
+		t.Fatalf("ActiveJobs with two running and one pending = %d, want 3", n)
+	}
+	releaseAll()
+	for _, id := range held {
+		if _, err := inst.runner.Wait(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := inst.ActiveJobs(); n != 0 {
+		t.Fatalf("ActiveJobs once every job finished = %d", n)
 	}
 }
 
@@ -577,7 +624,8 @@ func TestShutdownWaitsForJobsDespiteOpenRequest(t *testing.T) {
 // a stream cut before it: requests are cancelled only once the jobs end.
 func TestShutdownEndsLogStreamWithJob(t *testing.T) {
 	inst := start(t, testOptions(t, jobs.OwnerWeb, t.TempDir()))
-	// The job's project exists, so the done event names it.
+	// The job carries its project's name, as the SDK submits it, so the
+	// done event names it after the requests are cancelled.
 	project := local.Project{ID: uuid.New(), Name: "named", Path: t.TempDir()}
 	if err := inst.db.Create(&project).Error; err != nil {
 		t.Fatal(err)
@@ -590,7 +638,7 @@ func TestShutdownEndsLogStreamWithJob(t *testing.T) {
 		<-ctx.Done()
 		_, _ = io.WriteString(w, "stopping\n")
 		return ctx.Err()
-	})
+	}, jobs.WithProjectName(project.Name))
 	if err != nil {
 		t.Fatal(err)
 	}

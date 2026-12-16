@@ -2,6 +2,7 @@ package exec
 
 import (
 	"errors"
+	"fmt"
 	osexec "os/exec"
 	"slices"
 	"strings"
@@ -128,6 +129,11 @@ func TestCommandError(t *testing.T) {
 	bare := &CommandError{Command: "pixi lock", Err: errors.New("exit status 1")}
 	if bare.Error() != "exit status 1" {
 		t.Fatalf("got %q", bare)
+	}
+	// Only a pixi that ran and exited with an error failed; one that did
+	// not start did not.
+	if !(&CommandError{Err: fmt.Errorf("wrapped: %w", exitErr)}).PixiFailed() || bare.PixiFailed() {
+		t.Fatal("PixiFailed must be true for an exit error only")
 	}
 }
 

@@ -66,15 +66,16 @@ func (h *handlers) DeleteProject(ctx context.Context, req apigen.DeleteProjectRe
 }
 
 // projectResponse is a project as the list and GET /projects/{id} return
-// it. Its users are UserRefs, with no email.
+// it. Its users are UserRefs, with no email, and its owners users and
+// groups (https://github.com/nebari-dev/nebi/issues/742).
 func projectResponse(e core.ProjectEntry) (apigen.Project, error) {
 	role := apigen.Role(e.Role)
 	if !role.Valid() {
 		return apigen.Project{}, fmt.Errorf("project %s: the role %q is not one of the spec", e.Project.ID, e.Role)
 	}
-	owners := make([]apigen.UserRef, len(e.Owners))
-	for i, o := range e.Owners {
-		owners[i] = userRef(o)
+	owners, err := ownerSubjects(e.Owners)
+	if err != nil {
+		return apigen.Project{}, fmt.Errorf("project %s: %w", e.Project.ID, err)
 	}
 	return apigen.Project{
 		ID:     e.Project.ID.String(),

@@ -7,7 +7,7 @@
 // contacted, and a project exists on a server only after it is pushed.
 //
 // The SDK owns its tables in the client database (nebi-client.db) and
-// shares none with the server models in internal/models.
+// shares none with the team server's models in internal/server/core.
 //
 // Work that belongs to other parts of the client is reached through small
 // interfaces, so each part can be built and tested on its own:
@@ -36,8 +36,10 @@ import (
 type JobRunner interface {
 	// Submit adds run as a job of the given type for the project. The job
 	// is running when it could start at once, and pending while it waits
-	// for a free slot or for the project's running job to finish.
-	Submit(ctx context.Context, projectID uuid.UUID, typ jobs.Type, run jobs.Func) (*jobs.Job, error)
+	// for a free slot or for the project's running job to finish. The
+	// options set what the job carries from its submission on, such as the
+	// version an install job installs (jobs.WithVersion).
+	Submit(ctx context.Context, projectID uuid.UUID, typ jobs.Type, run jobs.Func, opts ...jobs.SubmitOption) (*jobs.Job, error)
 	// ProjectJobs returns the project's jobs the runner still keeps,
 	// oldest first: every pending or running job, while the project
 	// exists the latest finished one of each type that started and the
@@ -61,6 +63,9 @@ type JobRunner interface {
 	RetireProject(ctx context.Context, projectID uuid.UUID, allow ...jobs.Type) ([]uuid.UUID, error)
 	// RestoreProject undoes RetireProject.
 	RestoreProject(ctx context.Context, projectID uuid.UUID) error
+	// RenameProject gives the project's jobs the runner keeps name as
+	// their ProjectName.
+	RenameProject(ctx context.Context, projectID uuid.UUID, name string) error
 	// ProjectDeleted reports that the project's delete has committed, after
 	// any job the delete still runs for it was submitted. It ends the
 	// retirement, and the runner no longer keeps the project's finished
@@ -113,6 +118,26 @@ func isStaleLock(err error) bool {
 	return errors.As(err, &stale) && stale.StaleLock()
 }
 
+// PixiFailure is implemented by the error PixiRunner returns when pixi
+// ran and failed (internal/client/sdk/exec's CommandError), as against
+// one that did not start. The SDK turns it into ErrLockFailed or
+// ErrInstallFailed.
+type PixiFailure interface {
+	error
+	// PixiFailed reports whether pixi ran and failed.
+	PixiFailed() bool
+}
+
+// pixiFailed wraps err, from PixiRunner's step, with sentinel when pixi
+// ran and failed, and with label otherwise.
+func pixiFailed(err error, sentinel error, label string) error {
+	var pf PixiFailure
+	if errors.As(err, &pf) && pf.PixiFailed() {
+		return fmt.Errorf("%w: %w", sentinel, err)
+	}
+	return fmt.Errorf("%s: %w", label, err)
+}
+
 // DeleteHook deletes rows another part of the client keeps for a project
 // (for example local publications or server links), inside the transaction
 // that deletes the project row.
@@ -144,6 +169,11 @@ type Options struct {
 	// creates. Empty means the operating system user name, or "unknown".
 	Author string
 
+	// Platform is this machine's pixi platform, such as osx-arm64
+	// (sdk/exec.Platform). An install reports its progress over the
+	// packages the lock resolves for it; empty reports none.
+	Platform string
+
 	// DeleteHooks run inside DeleteProject's transaction, after the
 	// project's versions are deleted.
 	DeleteHooks []DeleteHook
@@ -172,6 +202,7 @@ type Service struct {
 	pixi        PixiRunner
 	projectsDir string
 	dataDir     string
+	platform    string
 	sizeTTL     time.Duration
 	deleteHooks []DeleteHook
 	// versionChecks and versionHooks are Options.VersionDeleteChecks and
@@ -223,6 +254,7 @@ func New(opts Options) (*Service, error) {
 		pixi:          opts.Pixi,
 		projectsDir:   opts.ProjectsDir,
 		dataDir:       opts.DataDir,
+		platform:      opts.Platform,
 		sizeTTL:       ttl,
 		deleteHooks:   opts.DeleteHooks,
 		versionChecks: opts.VersionDeleteChecks,
@@ -253,4 +285,10 @@ func versionAuthor(author string) string {
 		return u.Username
 	}
 	return "unknown"
+}
+
+// submit submits a job for p that carries p's name (jobs.WithProjectName),
+// so the job keeps naming the project after it is deleted.
+func (s *Service) submit(ctx context.Context, p *Project, typ jobs.Type, run jobs.Func, opts ...jobs.SubmitOption) (*jobs.Job, error) {
+	return s.jobs.Submit(ctx, p.ID, typ, run, append(opts, jobs.WithProjectName(p.Name))...)
 }

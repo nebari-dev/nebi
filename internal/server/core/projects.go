@@ -17,9 +17,10 @@ type ProjectEntry struct {
 	// own share and the shares of the caller's groups. An admin is told
 	// RoleOwner.
 	Role Role
-	// Owners are the users who were given Owner, in username order. A
-	// project always has one.
-	Owners []UserRef
+	// Owners are the users and the groups that were given Owner: users
+	// first, then groups, each in name order, byte by byte. A project
+	// always has one.
+	Owners []Subject
 	// LatestVersion is the last version of the project's line, without
 	// its files.
 	LatestVersion VersionSummary
@@ -104,7 +105,7 @@ func projectEntries(db *gorm.DB, projects []VisibleProject) ([]ProjectEntry, err
 		}
 		o := owners[p.Project.ID]
 		if o == nil {
-			o = []UserRef{}
+			o = []Subject{}
 		}
 		out = append(out, ProjectEntry{
 			Project:       p.Project,
@@ -212,10 +213,10 @@ func (s *Service) DeleteProject(ctx context.Context, caller Caller, projectID uu
 		if res.RowsAffected != 1 {
 			return fmt.Errorf("deleting project %s: %d rows deleted", p.ID, res.RowsAffected)
 		}
-		owners := []deletedUser{}
+		owners := []Subject{}
 		for _, sh := range shares {
-			if sh.SubjectKind == SubjectUser && sh.Role == RoleOwner {
-				owners = append(owners, deletedUser{ID: sh.SubjectID, Username: sh.SubjectName})
+			if sh.Role == RoleOwner {
+				owners = append(owners, Subject{Kind: sh.SubjectKind, ID: sh.SubjectID, Name: sh.SubjectName})
 			}
 		}
 		return writeAudit(t, caller.User.ID, ActionProjectDelete, projectTarget(*p), Details{
@@ -230,12 +231,6 @@ func (s *Service) DeleteProject(ctx context.Context, caller Caller, projectID uu
 			"shares":            shares,
 		})
 	})
-}
-
-// deletedUser is a user in the details of project.delete.
-type deletedUser struct {
-	ID       uuid.UUID `json:"id"`
-	Username string    `json:"username"`
 }
 
 // deletedShare is a share in the details of project.delete: who had which
@@ -257,14 +252,11 @@ type deletedTag struct {
 // sharesOfProject returns every share of the project, users first and
 // then groups, each by role, Owner first, and then by name.
 func sharesOfProject(db *gorm.DB, projectID uuid.UUID) ([]deletedShare, error) {
-	const name = `COALESCE(users.username, "groups".name, '')`
 	rows := []deletedShare{}
-	err := db.Table("project_shares").
-		Select("project_shares.subject_kind, project_shares.subject_id, project_shares.role, "+name+" AS subject_name").
-		Joins("LEFT JOIN users ON project_shares.subject_kind = ? AND users.id = project_shares.subject_id", SubjectUser).
-		Joins(`LEFT JOIN "groups" ON project_shares.subject_kind = ? AND "groups".id = project_shares.subject_id`, SubjectGroup).
+	err := subjectsOfShares(db).
+		Select(subjectColumns+", project_shares.role").
 		Where("project_shares.project_id = ?", projectID).
-		Order("project_shares.subject_kind DESC, " + roleRankSQL + " DESC, " + byteSort(db, name)).
+		Order("project_shares.subject_kind DESC, " + roleRankSQL + " DESC, " + byteSort(db, subjectName)).
 		Scan(&rows).Error
 	return rows, err
 }

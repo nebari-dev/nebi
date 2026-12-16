@@ -29,11 +29,10 @@ import (
 
 // The bundle format: one OCI image manifest whose config marks a nebi
 // bundle and whose layers are pixi.toml and pixi.lock, told apart by media
-// type (#718). Bundles published by older clients may also carry asset
-// layers, which are not read: a bundle is its pixi.toml and pixi.lock
-// (#719). The values are the
-// ones today's publish uses (internal/oci/publisher.go), so today's
-// `nebi import` and older releases read what this implementation stores.
+// type (https://github.com/nebari-dev/nebi/issues/718). Bundles published
+// by older clients may also carry asset layers, which are not read: a
+// bundle is its pixi.toml and pixi.lock
+// (https://github.com/nebari-dev/nebi/issues/719). The values are the ones older releases published with.
 const (
 	mediaTypePixiConfig = "application/vnd.pixi.config.v1+toml"
 	mediaTypePixiToml   = "application/vnd.pixi.toml.v1+toml"
@@ -376,7 +375,8 @@ func (b *ociRegistry) fetchError(ctx context.Context, err error) error {
 // There is no safe way to ask a registry without deleting something, so a
 // host is listed only once a real test has deleted a manifest there, or
 // been refused, and a host that is not listed is Unknown: the first
-// unpublish settles it for that saved registry (#718).
+// unpublish settles it for that saved registry
+// (https://github.com/nebari-dev/nebi/issues/718).
 //
 // Tested with TestHostedRegistry, against an account on each host:
 //   - ghcr.io answers a DELETE by digest with 405 Method Not Allowed and

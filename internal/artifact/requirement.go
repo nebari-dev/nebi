@@ -1,11 +1,11 @@
 package artifact
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 )
 
@@ -104,12 +104,16 @@ type requirementKey struct {
 
 var pypiNameSeparators = regexp.MustCompile(`[-_.]+`)
 
-func (r Requirement) key() requirementKey {
-	name := strings.ToLower(r.Name)
-	if r.Kind == KindPyPI {
+func (r Requirement) key() requirementKey { return packageKey(r.Kind, r.Name) }
+
+// packageKey is the requirementKey of a package of the given kind and name,
+// requested or resolved.
+func packageKey(kind PackageKind, name string) requirementKey {
+	name = strings.ToLower(name)
+	if kind == KindPyPI {
 		name = pypiNameSeparators.ReplaceAllString(name, "-")
 	}
-	return requirementKey{kind: r.Kind, name: name}
+	return requirementKey{kind: kind, name: name}
 }
 
 // readChannels returns the workspace channels. A channel list or an entry
@@ -170,9 +174,10 @@ var dependencyTables = []struct {
 }
 
 // readDependencies returns the requested packages of the top-level
-// dependency tables, conda first, then PyPI, each sorted by name. A table
-// that is not a table, or an entry it cannot read, is added to unread.
-func readDependencies(doc map[string]any, unread pathSet) []Requirement {
+// dependency tables, conda first, then PyPI, each in the order their keys
+// first appear in the document (order, from dependencyOrder). A table that
+// is not a table, or an entry it cannot read, is added to unread.
+func readDependencies(doc map[string]any, order map[dependencyEntry]int, unread pathSet) []Requirement {
 	reqs := []Requirement{}
 	for _, t := range dependencyTables {
 		raw, present := doc[t.key]
@@ -193,21 +198,46 @@ func readDependencies(doc map[string]any, unread pathSet) []Requirement {
 			reqs = append(reqs, r)
 		}
 	}
-	sortRequirements(reqs)
+	// Every key of the decoded tables comes from the document, so each has
+	// a place in order; the name only breaks a tie that cannot happen, so
+	// the order never depends on the map's.
+	place := func(r Requirement) int {
+		for _, t := range dependencyTables {
+			if t.kind == r.Kind {
+				return order[dependencyEntry{table: t.key, name: r.Name}]
+			}
+		}
+		return 0
+	}
+	slices.SortFunc(reqs, func(a, b Requirement) int {
+		if a.Kind != b.Kind {
+			if a.Kind == KindConda {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Or(cmp.Compare(place(a), place(b)), strings.Compare(a.Name, b.Name))
+	})
 	return reqs
 }
 
-func sortRequirements(reqs []Requirement) {
-	sort.Slice(reqs, func(i, j int) bool {
-		a, b := reqs[i].key(), reqs[j].key()
-		if a.kind != b.kind {
-			return a.kind == KindConda
+// sortedByName returns a copy of reqs, conda packages first, then PyPI
+// packages, each sorted by normalized name (requirementKey), and by name
+// as written for two that normalize the same. It is the order of the
+// comparisons (diffRequirements), whatever the order of the pixi.toml.
+func sortedByName(reqs []Requirement) []Requirement {
+	out := slices.Clone(reqs)
+	slices.SortFunc(out, func(a, b Requirement) int {
+		ka, kb := a.key(), b.key()
+		if ka.kind != kb.kind {
+			if ka.kind == KindConda {
+				return -1
+			}
+			return 1
 		}
-		if a.name != b.name {
-			return a.name < b.name
-		}
-		return reqs[i].Name < reqs[j].Name
+		return cmp.Or(strings.Compare(ka.name, kb.name), strings.Compare(a.Name, b.Name))
 	})
+	return out
 }
 
 // parseRequirement reads one dependency entry: a string (the version

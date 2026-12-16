@@ -451,7 +451,7 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 		followed.Add(1)
 		leaked.Store(r.Header.Get("Authorization"))
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"id":"x","username":"mallory","email":"","admin":true}`))
+		_, _ = w.Write([]byte(`{"id":"5d6e7f80-1a2b-4c3d-9e8f-0a1b2c3d4e5f","username":"mallory","email":"","admin":true}`))
 	}))
 	t.Cleanup(elsewhere.Close)
 	redirect := func(w http.ResponseWriter, r *http.Request) {
@@ -560,8 +560,8 @@ func TestErrorBodyFallback(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	ctx := ctxT(t)
-	ts := newTestServer(t, apigen.AuthTypeNone)
-	if _, err := h.svc.Connect(ctx, ConnectRequest{URL: ts.URL()}); err != nil {
+	ts := newTestServer(t, apigen.AuthTypeDummy)
+	if _, err := h.svc.Connect(ctx, ConnectRequest{URL: ts.URL(), Username: "dev"}); err != nil {
 		t.Fatal(err)
 	}
 	c, err := h.svc.connected(ctx)
@@ -619,21 +619,21 @@ func TestResponseSizeLimit(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	ctx := ctxT(t)
-	ts := newTestServer(t, apigen.AuthTypeNone)
-	if _, err := h.svc.Connect(ctx, ConnectRequest{URL: ts.URL()}); err != nil {
+	ts := newTestServer(t, apigen.AuthTypeDummy)
+	if _, err := h.svc.Connect(ctx, ConnectRequest{URL: ts.URL(), Username: "dev"}); err != nil {
 		t.Fatal(err)
 	}
 	h.svc.maxResponseBytes = 64
 	ts.answer(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"id":"x","username":"` + strings.Repeat("a", 1000) + `","email":"","avatar_url":"","admin":true}`))
+		_, _ = w.Write([]byte(`{"id":"5d6e7f80-1a2b-4c3d-9e8f-0a1b2c3d4e5f","username":"` + strings.Repeat("a", 1000) + `","email":"","avatar_url":"","admin":true}`))
 	})
 	_, err := h.svc.Verify(ctx)
 	mustErr(t, err, ErrUnsupportedServer)
 	mustErr(t, err, errResponseTooLarge)
 
 	// A body of exactly the limit is read.
-	body := `{"id":"x","username":"anonymous","email":"","admin":true}`
+	body := `{"id":"5d6e7f80-1a2b-4c3d-9e8f-0a1b2c3d4e5f","username":"dev","email":"","admin":false}`
 	h.svc.maxResponseBytes = int64(len(body))
 	ts.answer(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

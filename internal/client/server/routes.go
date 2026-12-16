@@ -15,6 +15,7 @@ func (s *server) routes(r *router) {
 	r.handle(http.MethodGet, "/capabilities", s.getCapabilities)
 	r.handle(http.MethodPost, "/desktop/pick-folder", s.pickFolder)
 	r.handle(http.MethodPost, "/desktop/show-window", s.showWindow)
+	r.handle(http.MethodPost, "/desktop/save-file", s.saveFile)
 	r.handle(http.MethodGet, "/jobs", s.listJobs)
 	r.handle(http.MethodGet, "/jobs/{id}", s.getJob)
 	r.handle(http.MethodPost, "/jobs/{id}/cancel", s.cancelJob)
@@ -37,6 +38,7 @@ func (s *server) routes(r *router) {
 	r.handle(http.MethodGet, "/projects/{id}/versions/{version}/spec", s.versionSpec)
 	r.handle(http.MethodGet, "/projects/{id}/versions/{version}/packages", s.versionPackages)
 	r.handle(http.MethodGet, "/projects/{id}/versions/{version}/archive", s.versionArchive)
+	r.handle(http.MethodGet, "/projects/{id}/compare", s.versionCompare)
 	r.handle(http.MethodGet, "/projects/{id}/working-copy", s.workingCopyStatus)
 	// Recording the project directory is not under /versions/: a literal
 	// there, such as /versions/resolved, would take the place of
@@ -95,6 +97,18 @@ func (s *server) routes(r *router) {
 	r.handle(http.MethodPost, "/projects/import-from-server", s.projectImportFromServer)
 	r.handle(http.MethodGet, "/projects/{id}/server-links", s.serverLinkList)
 	r.handle(http.MethodDelete, "/projects/{id}/server-links/{link_id}", s.serverLinkRemove)
+
+	// Access to a project on the connected server, by the local project or
+	// by the server project's ID, and the user and group searches
+	// (https://github.com/nebari-dev/nebi/issues/742): access.go.
+	r.handle(http.MethodGet, "/projects/{id}/access", s.accessList)
+	r.handle(http.MethodPut, "/projects/{id}/access/{kind}/{subject_id}", s.accessSet)
+	r.handle(http.MethodDelete, "/projects/{id}/access/{kind}/{subject_id}", s.accessRemove)
+	r.handle(http.MethodGet, "/server/projects/{id}/access", s.serverProjectAccessList)
+	r.handle(http.MethodPut, "/server/projects/{id}/access/{kind}/{subject_id}", s.serverProjectAccessSet)
+	r.handle(http.MethodDelete, "/server/projects/{id}/access/{kind}/{subject_id}", s.serverProjectAccessRemove)
+	r.handle(http.MethodGet, "/server/users", s.serverUserSearch)
+	r.handle(http.MethodGet, "/server/groups", s.serverGroupSearch)
 }
 
 // errorTable maps every error the handlers return to a status and a code:

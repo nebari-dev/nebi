@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nebari-dev/nebi/internal/client/api"
+	"github.com/nebari-dev/nebi/internal/client/apiconv"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 )
 
@@ -99,7 +100,12 @@ func jobFromAPI(j api.Job) (jobs.Job, error) {
 		v := j.VersionID
 		out.VersionID = &v
 	}
-	out.ErrorCode, out.Result = j.ErrorCode, j.Result
+	out.ErrorCode = j.ErrorCode
+	raw, err := apiconv.RawJobResult(j.Result)
+	if err != nil {
+		return jobs.Job{}, fmt.Errorf("result of job %s from the owner: %w", j.ID, err)
+	}
+	out.Result = raw
 	if len(j.ErrorDetails) > 0 {
 		// The runner encodes the details from a map, so they encode back
 		// the same, with their keys in order.

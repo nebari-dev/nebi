@@ -77,7 +77,7 @@ func (s *service) CreateResolvedVersion(ctx context.Context, projectID uuid.UUID
 func (s *service) createdVersion(ctx context.Context, projectID uuid.UUID, res *local.CreateVersionResult) api.CreatedVersion {
 	return apiconv.CreatedVersion(res,
 		func(id string) (*local.ProjectVersionSummary, error) { return s.sdk.GetVersion(ctx, projectID, id) },
-		func(j jobs.Job) api.Job { return s.withNames(ctx, j)[0] })
+		func(j jobs.Job) api.Job { return apiJobs(j)[0] })
 }
 
 func (s *service) SetTag(ctx context.Context, req local.SetTagRequest) (api.ProjectTag, error) {

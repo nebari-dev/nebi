@@ -52,6 +52,7 @@ func TestInputsListEveryString(t *testing.T) {
 		{"PublicationRef", &PublicationRef{}, func(v any) []input { return v.(*PublicationRef).inputs() }},
 		{"ListVersionsRequest", &ListVersionsRequest{}, func(v any) []input { return v.(*ListVersionsRequest).inputs() }},
 		{"PageRequest", &PageRequest{}, func(v any) []input { return v.(*PageRequest).inputs() }},
+		{"SearchRequest", &SearchRequest{}, func(v any) []input { return v.(*SearchRequest).inputs() }},
 	} {
 		var leaves []string
 		stringLeaves(reflect.ValueOf(c.value), c.name, func(path string, set func(string)) {

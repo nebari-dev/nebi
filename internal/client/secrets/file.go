@@ -41,13 +41,11 @@ const (
 	minSecretKeyChars = 32
 
 	// secretKeyInfo is the HKDF info string. It is this store's own, so
-	// the same root secret given to a server (internal/crypto) and to a
-	// client yields different keys.
+	// the same root secret used for anything else yields another key.
 	secretKeyInfo = "nebi/v1/client-secrets"
 
 	// sealedPrefix marks a sealed value: enc:v1:<base64(nonce, ciphertext,
-	// tag)>, the format internal/crypto uses for the server's registry
-	// passwords.
+	// tag)>.
 	sealedPrefix = "enc:v1:"
 
 	// checkAAD and checkValue are the additional data and the plaintext of

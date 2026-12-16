@@ -72,16 +72,16 @@ func (h *harness) wantLatest(p *Project, want string) {
 			h.t.Fatalf("version %s has tags %v; the latest tag must be on %s only", ShortID(s.ID), s.Tags, ShortID(want))
 		}
 	}
-	if d := h.detail(p.ID); d.LatestVersion == nil || *d.LatestVersion != want {
-		h.t.Fatalf("GetProject latest = %v, want %s", deref(d.LatestVersion), ShortID(want))
+	if d := h.detail(p.ID); d.LatestVersionID == nil || *d.LatestVersionID != want {
+		h.t.Fatalf("GetProject latest = %v, want %s", deref(d.LatestVersionID), ShortID(want))
 	}
 	projects, err := h.svc.ListProjects(ctx)
 	if err != nil {
 		h.t.Fatal(err)
 	}
 	for _, s := range projects {
-		if s.ID == p.ID && (s.LatestVersion == nil || *s.LatestVersion != want) {
-			h.t.Fatalf("ListProjects latest = %v, want %s", deref(s.LatestVersion), ShortID(want))
+		if s.ID == p.ID && (s.LatestVersionID == nil || *s.LatestVersionID != want) {
+			h.t.Fatalf("ListProjects latest = %v, want %s", deref(s.LatestVersionID), ShortID(want))
 		}
 	}
 }
@@ -94,20 +94,20 @@ func TestVersionsStayOneChain(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	p, v1 := h.newProject("one-chain", true)
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
+	h.createVersion(CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
 	v2 := h.versions.nth(t, p.ID, 2)
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v2.ID})                      // copy of the latest
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID})                      // copy of an older version
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v2.ID, AllowOlderBase: true, // changed, from an older version
+	h.createVersion(CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v2.ID})                      // copy of the latest
+	h.createVersion(CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v1.ID})                      // copy of an older version
+	h.createVersion(CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v2.ID, AllowOlderBase: true, // changed, from an older version
 		Manifest: new(strings.Replace(v2.Manifest, "pandas", "polars", 1))})
 	writeResolvable(t, p, "# resolved on version 1's files\n")
-	if _, err := h.svc.CreateResolvedVersion(ctx, p.ID, "", nil); err != nil {
+	if _, err := h.svc.CreateResolvedVersion(ctx, p.ID, "Recorded by hand", nil); err != nil {
 		t.Fatal(err)
 	}
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v2.ID, Install: true, AllowOlderBase: true,
+	h.createVersion(CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v2.ID, Install: true, AllowOlderBase: true,
 		Spec: &artifact.Spec{Platforms: []string{"linux-64"}, Channels: []string{"conda-forge"}, Packages: []artifact.Package{{Name: "scipy"}}}})
 	writeResolvable(t, p, "# resolved on version 7's files\n")
-	if _, err := h.svc.CreateResolvedVersion(ctx, p.ID, "", nil); err != nil {
+	if _, err := h.svc.CreateResolvedVersion(ctx, p.ID, "Recorded by hand", nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -128,7 +128,7 @@ func TestVersionsStayOneChain(t *testing.T) {
 func TestTheIndexRefusesASecondVersionOnABase(t *testing.T) {
 	h := newHarness(t)
 	p, v1 := h.newProject("forked", false)
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
+	h.createVersion(CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
 	fork := ProjectVersion{
 		ID: strings.Repeat("f", 64), ProjectID: p.ID, BaseVersionID: &v1.ID,
 		EnvironmentSpecification: spec("[workspace]\n# fork\n", "version: 6\n"), ContentHash: "h", Origin: OriginPulled, Author: "a",
@@ -158,10 +158,10 @@ func TestCreateFromAnOlderVersionIsRecordedOnTheLatest(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	p, v1 := h.newProject("from-older", false)
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
+	h.createVersion(CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
 	v2 := h.versions.nth(t, p.ID, 2)
 
-	changed := CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Manifest: new(v1.Manifest + "# changed\n")}
+	changed := CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v1.ID, Manifest: new(v1.Manifest + "# changed\n")}
 	if _, err := h.svc.CreateVersion(ctx, changed); !errors.Is(err, ErrOlderBase) {
 		t.Fatalf("changed, from an older version, unconfirmed: want ErrOlderBase, got %v", err)
 	}
@@ -182,7 +182,7 @@ func TestCreateFromAnOlderVersionIsRecordedOnTheLatest(t *testing.T) {
 	}
 
 	// An unchanged copy of version 1, without the confirmation.
-	res, err := h.svc.CreateVersion(ctx, CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID})
+	res, err := h.svc.CreateVersion(ctx, CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v1.ID})
 	if err != nil || res.Version == nil {
 		t.Fatalf("an unchanged copy of an older version needs no confirmation: %+v, %v", res, err)
 	}
@@ -192,7 +192,7 @@ func TestCreateFromAnOlderVersionIsRecordedOnTheLatest(t *testing.T) {
 	h.wantLatest(p, res.Version.ID)
 
 	// A Spec that leaves pixi.toml as it is makes an unchanged copy too.
-	same, err := h.svc.CreateVersion(ctx, CreateVersionRequest{ProjectID: p.ID, FromVersionID: v2.ID, Spec: newerSpec()})
+	same, err := h.svc.CreateVersion(ctx, CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v2.ID, Spec: newerSpec()})
 	if err != nil || same.Version == nil || same.Version.ContentHash != v2.ContentHash {
 		t.Fatalf("a Spec that changes nothing is an unchanged copy, no confirmation: %+v, %v", same, err)
 	}
@@ -213,7 +213,7 @@ func TestLatestAndOrderFollowTheChainNotTheClock(t *testing.T) {
 	// shares a creation time with another.
 	for i, at := range []time.Time{start.Add(-time.Hour), start.Add(-2 * time.Hour), start.Add(-2 * time.Hour), start.Add(time.Minute)} {
 		move(at)
-		h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, AllowOlderBase: true,
+		h.createVersion(CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v1.ID, AllowOlderBase: true,
 			Manifest: new(v1.Manifest + strings.Repeat("#\n", i+1))})
 	}
 	chain := h.versions.versionsOf(t, p.ID)
@@ -244,8 +244,8 @@ func TestLatestAndOrderFollowTheChainNotTheClock(t *testing.T) {
 	if done := h.install(InstallRequest{ProjectID: p.ID}); done.Status != jobs.StatusCompleted {
 		t.Fatalf("install: %+v", done)
 	}
-	if d := h.detail(p.ID); d.InstalledVersion == nil || *d.InstalledVersion != head {
-		t.Fatalf("the install must fall back to the latest version %s, got %v", ShortID(head), deref(d.InstalledVersion))
+	if d := h.detail(p.ID); d.InstalledVersionID == nil || *d.InstalledVersionID != head {
+		t.Fatalf("the install must fall back to the latest version %s, got %v", ShortID(head), deref(d.InstalledVersionID))
 	}
 }
 
@@ -257,7 +257,7 @@ func TestANewVersionIsLatestWhenTheClockWentBack(t *testing.T) {
 	p, v1 := h.newProject("rewound", false)
 	back := v1.CreatedAt.Add(-time.Hour)
 	h.setClock(back)
-	res, err := h.svc.CreateVersion(ctx, CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID})
+	res, err := h.svc.CreateVersion(ctx, CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v1.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,9 +280,9 @@ func TestRecordedVersionIsTheMatchNearestTheLatest(t *testing.T) {
 	start := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	move := h.setClock(start)
 	p, v1 := h.newProject("nearest", false)
-	h.createVersion(CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
+	h.createVersion(CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v1.ID, Spec: newerSpec()})
 	move(start.Add(-time.Hour)) // the copy is dated before version 1
-	res, err := h.svc.CreateVersion(ctx, CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID})
+	res, err := h.svc.CreateVersion(ctx, CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v1.ID})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -157,7 +157,7 @@ func TestCreateProject(t *testing.T) {
 		if p.Name != "demo" || p.CreatedBy != ada.User.ID || p.LatestVersionID == nil || *p.LatestVersionID != v.ID {
 			t.Errorf("project %+v", p)
 		}
-		if got.Role != core.RoleOwner || !slices.Equal(got.Owners, []core.UserRef{ada.User.Ref()}) || len(got.Publications) != 0 {
+		if got.Role != core.RoleOwner || !slices.Equal(got.Owners, []core.Subject{{Kind: core.SubjectUser, ID: ada.User.ID, Name: "ada"}}) || len(got.Publications) != 0 {
 			t.Errorf("answer %+v", got)
 		}
 		wantCreated := time.Date(2029, 12, 31, 22, 0, 0, 123456000, time.UTC)
@@ -174,7 +174,7 @@ func TestCreateProject(t *testing.T) {
 			t.Errorf("project row %+v, %v", row, err)
 		}
 		owners, err := core.ProjectOwners(svc, []uuid.UUID{p.ID})
-		if err != nil || !slices.Equal(owners[p.ID], []core.UserRef{ada.User.Ref()}) {
+		if err != nil || !slices.Equal(owners[p.ID], []core.Subject{{Kind: core.SubjectUser, ID: ada.User.ID, Name: "ada"}}) {
 			t.Errorf("owners %v, %v", owners, err)
 		}
 		if _, role, err := svc.Authorize(context.Background(), ada, p.ID, core.RoleOwner); err != nil || role != core.RoleOwner {
@@ -330,7 +330,7 @@ func TestCreateProjectSentAgain(t *testing.T) {
 			}
 			if got.Created || got.Project.ID != created.Project.ID || got.Role != c.role || got.VersionCount != 2 ||
 				got.Version.ID != first.ID || got.Latest.ID != second.Version.ID || !sameVersion(got.Version, created.Version) ||
-				!slices.Equal(got.Owners, []core.UserRef{ada.User.Ref()}) || len(got.Publications) != 1 || got.Publications[0].Host != "ghcr.io" {
+				!slices.Equal(got.Owners, []core.Subject{{Kind: core.SubjectUser, ID: ada.User.ID, Name: "ada"}}) || len(got.Publications) != 1 || got.Publications[0].Host != "ghcr.io" {
 				t.Errorf("%s: answer %+v", c.name, got)
 			}
 			if got.Project.LatestVersionID == nil || *got.Project.LatestVersionID != second.Version.ID {

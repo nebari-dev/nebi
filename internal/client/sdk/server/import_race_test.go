@@ -42,7 +42,7 @@ func (h *linkHarness) holdGetVersion(n int32) (reached <-chan struct{}, release 
 // the line, and nothing is refused.
 func TestImportServerProjectAgain(t *testing.T) {
 	t.Parallel()
-	h := newImportHarness(t, apigen.AuthTypeNone, fakePixi{})
+	h := newImportHarness(t, apigen.AuthTypeDummy, fakePixi{})
 	serverID, line := h.demoProject()
 	a := h.mustImport(ImportServerProjectRequest{ServerProjectID: serverID, Name: "demo"})
 	b := h.mustImport(ImportServerProjectRequest{ServerProjectID: serverID, Name: "demo-again"})
@@ -71,7 +71,7 @@ func TestImportServerProjectAgain(t *testing.T) {
 // refused with local.ErrNameTaken.
 func TestImportServerProjectConcurrently(t *testing.T) {
 	t.Parallel()
-	h := newImportHarness(t, apigen.AuthTypeNone, fakePixi{})
+	h := newImportHarness(t, apigen.AuthTypeDummy, fakePixi{})
 	serverID, line := h.demoProject()
 
 	// Both jobs reach the server before either goes on.
@@ -158,7 +158,7 @@ func TestImportServerProjectConcurrently(t *testing.T) {
 // tags were read, comes with the next refresh.
 func TestImportServerProjectLineGrowsBetweenPages(t *testing.T) {
 	t.Parallel()
-	h := newImportHarness(t, apigen.AuthTypeNone, fakePixi{})
+	h := newImportHarness(t, apigen.AuthTypeDummy, fakePixi{})
 	serverID, _ := h.demoProject()
 	h.fake.setPageSize(2)
 	var grown atomic.Bool
@@ -202,7 +202,7 @@ func TestImportServerProjectLineGrowsBetweenPages(t *testing.T) {
 // recorded.
 func TestImportServerProjectLineGrowsAfterTheRead(t *testing.T) {
 	t.Parallel()
-	h := newImportHarness(t, apigen.AuthTypeNone, fakePixi{})
+	h := newImportHarness(t, apigen.AuthTypeDummy, fakePixi{})
 	h.svc.refreshProjects = func(context.Context) error { return nil }
 	serverID, line := h.demoProject()
 	var grown atomic.Bool
@@ -246,7 +246,7 @@ func TestImportServerProjectLineGrowsAfterTheRead(t *testing.T) {
 // a second import with the same name and path then succeeds.
 func TestImportServerProjectCancelled(t *testing.T) {
 	t.Parallel()
-	h := newImportHarness(t, apigen.AuthTypeNone, fakePixi{})
+	h := newImportHarness(t, apigen.AuthTypeDummy, fakePixi{})
 	serverID, line := h.demoProject()
 	reached, release := h.holdGetVersion(2)
 	p, job := h.startImport(ImportServerProjectRequest{ServerProjectID: serverID, Name: "mine"})
@@ -281,7 +281,7 @@ func TestImportServerProjectCancelled(t *testing.T) {
 // database with a runner of its own, as after a restart.
 func TestImportServerProjectCrashed(t *testing.T) {
 	t.Parallel()
-	h := newImportHarness(t, apigen.AuthTypeNone, fakePixi{})
+	h := newImportHarness(t, apigen.AuthTypeDummy, fakePixi{})
 	serverID, line := h.demoProject()
 	reached, release := h.holdGetVersion(3)
 	p, job := h.startImport(ImportServerProjectRequest{ServerProjectID: serverID, Name: "mine"})
@@ -322,7 +322,7 @@ func TestImportServerProjectCrashed(t *testing.T) {
 // linked, in sync and in state install_failed.
 func TestImportServerProjectInstallFails(t *testing.T) {
 	t.Parallel()
-	h := newImportHarness(t, apigen.AuthTypeNone, failingInstall{})
+	h := newImportHarness(t, apigen.AuthTypeDummy, failingInstall{})
 	serverID, line := h.demoProject()
 	p, err := h.importNow(ImportServerProjectRequest{ServerProjectID: serverID, Name: "mine", Install: true})
 	if err == nil {
@@ -346,7 +346,7 @@ func TestImportServerProjectInstallFails(t *testing.T) {
 // leaves nothing behind.
 func TestImportServerProjectConnectionReplaced(t *testing.T) {
 	t.Parallel()
-	h := newImportHarness(t, apigen.AuthTypeNone, fakePixi{})
+	h := newImportHarness(t, apigen.AuthTypeDummy, fakePixi{})
 	serverID, _ := h.demoProject()
 	arrived, gate := make(chan struct{}), make(chan struct{})
 	var once sync.Once

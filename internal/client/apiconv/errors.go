@@ -101,6 +101,10 @@ func ErrorBody(err error) (int, api.ErrorBody, bool) {
 // never returns it: the mapping matches the type.
 var errServerAnswered = errors.New("the server answered with an error")
 
+// errFieldRefused names the mapping of a *local.FieldError. The SDK never
+// returns it: the mapping matches the type.
+var errFieldRefused = errors.New("a field of the request is refused")
+
 // errorTable maps every SDK error the handlers and the jobs return to a
 // status and a code. Several resources return the same errors, such as
 // local.ErrNotFound, so each error is listed once, here. The first entry
@@ -130,10 +134,18 @@ var errorTable = []ErrorMapping{
 	// The request was valid and pixi failed: a 500, with the message, which
 	// carries pixi's error and output.
 	{Err: local.ErrLockCheckFailed, Status: http.StatusInternalServerError, Code: api.CodeLockCheckFailed},
+	// Only jobs fail with these: pixi ran and failed. A 500, as for the
+	// check, if a route ever returned one.
+	{Err: local.ErrLockFailed, Status: http.StatusInternalServerError, Code: api.CodeLockFailed},
+	{Err: local.ErrInstallFailed, Status: http.StatusInternalServerError, Code: api.CodeInstallFailed},
 	{Err: local.ErrWorkingCopyChanged, Status: http.StatusConflict, Code: api.CodeWorkingCopyChanged},
 	// Every route that submits a job can get these from the runner.
 	{Err: jobs.ErrProjectRetired, Status: http.StatusConflict, Code: api.CodeProjectRetired},
 	{Err: jobs.ErrClosed, Status: http.StatusServiceUnavailable, Code: api.CodeRunnerClosed},
+	// A field of the request that is refused, such as a new version with
+	// no description: details name the field.
+	{Err: errFieldRefused, Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidRequest, Details: fieldDetails,
+		Match: func(err error) bool { var fe *local.FieldError; return errors.As(err, &fe) }},
 	// A malformed version ref, such as a prefix too short to look up.
 	{Err: local.ErrInvalidRequest, Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidRequest},
 	// A version's files that its specification and packages are read
@@ -168,6 +180,9 @@ var errorTable = []ErrorMapping{
 	{Err: registry.ErrNotPublished, Status: http.StatusConflict, Code: api.CodeNotPublished},
 	{Err: registry.ErrRegistryRemoved, Status: http.StatusConflict, Code: api.CodeRegistryRemoved},
 	{Err: registry.ErrUnpublishUnsupported, Status: http.StatusConflict, Code: api.CodeUnpublishUnsupported},
+	// A publish target whose tag holds other content: the publication's
+	// code, tag_exists, which a tag here on another version has too.
+	{Err: registry.ErrTagExists, Status: http.StatusConflict, Code: api.CodeTagExists},
 
 	{Err: registry.ErrAmbiguousRegistry, Status: http.StatusConflict, Code: api.CodeAmbiguousRegistry, Details: ambiguousDetails},
 	{Err: registry.ErrReferenceNotFound, Status: http.StatusNotFound, Code: api.CodeReferenceNotFound},
@@ -239,6 +254,15 @@ var errorTable = []ErrorMapping{
 	{Err: local.ErrVersionNotHead, Status: http.StatusConflict, Code: api.CodeVersionNotHead},
 	{Err: local.ErrOnlyVersion, Status: http.StatusConflict, Code: api.CodeOnlyVersion},
 
+	// Access to a server project
+	// (https://github.com/nebari-dev/nebi/issues/742): the server's
+	// refusals pass through with its codes. forbidden is a 409, as
+	// server_denied is.
+	{Err: sdkserver.ErrLastOwner, Status: http.StatusConflict, Code: api.CodeLastOwner},
+	{Err: sdkserver.ErrAccessForbidden, Status: http.StatusConflict, Code: api.CodeForbidden},
+	{Err: sdkserver.ErrAccessNotFound, Status: http.StatusNotFound, Code: api.CodeNotFound, Details: accessNotFoundDetails},
+	{Err: sdkserver.ErrInvalidParameter, Status: http.StatusUnprocessableEntity, Code: api.CodeInvalidParameter, Details: invalidParameterDetails},
+
 	// An error answer of the server that none of the errors above names,
 	// such as a 500: the server's fault, as an unreachable server is. It
 	// comes last, so a typed error that carries one is mapped by its type.
@@ -267,6 +291,15 @@ func busyDetails(err error) map[string]any {
 		ids[i] = id.String()
 	}
 	return map[string]any{"project_id": busy.ProjectID.String(), "job_ids": ids}
+}
+
+// fieldDetails names the field of the request a *local.FieldError refused.
+func fieldDetails(err error) map[string]any {
+	var fe *local.FieldError
+	if !errors.As(err, &fe) {
+		return nil
+	}
+	return map[string]any{"field": fe.Field}
 }
 
 // modifiedDetails names the files a *local.WorkingCopyModifiedError says

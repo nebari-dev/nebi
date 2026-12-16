@@ -56,7 +56,7 @@ type ImportProjectRequest struct {
 	// RegistryID names the saved registry whose credentials read the
 	// bundle. Missing or null means the saved registry that matches the
 	// reference's host, or anonymous access when none does.
-	RegistryID *string `json:"registry_id,omitempty" swaggertype:"string" format:"uuid" example:"5b9d6c1e-2f3a-4b8c-9d0e-1a2b3c4d5e6f"`
+	RegistryID *string `json:"registry_id,omitempty" swaggertype:"string" format:"uuid" example:"5b9d6c1e-2f3a-4b8c-9d0e-1a2b3c4d5e6f" extensions:"x-nullable"`
 	// Name is the project name, which is required. The API never takes it
 	// from the bundle: offer BundleInfo.name as the default and check the
 	// pick with GET /projects/validate-name. The name in the imported
@@ -99,6 +99,15 @@ type TagList struct {
 	// Truncated is true when the repository has more tags than were
 	// returned.
 	Truncated bool `json:"truncated" example:"false"`
+}
+
+// AmbiguousRegistryDetails is the details of an ambiguous_registry error.
+// The spec gives it as the details of the 409 of the routes that can answer
+// ambiguous_registry; the other codes of those 409s carry no candidates.
+type AmbiguousRegistryDetails struct {
+	// Candidates are the saved registries that match the reference's
+	// host. Send the pick's ID as registry_id.
+	Candidates []RegistryCandidate `json:"candidates,omitempty"`
 }
 
 // RegistryCandidate is one entry of the candidates in the details of an

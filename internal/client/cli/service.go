@@ -19,11 +19,8 @@ import (
 	sdkserver "github.com/nebari-dev/nebi/internal/client/sdk/server"
 	"github.com/nebari-dev/nebi/internal/client/secrets"
 	"github.com/nebari-dev/nebi/internal/client/setup"
+	"github.com/nebari-dev/nebi/internal/client/wire"
 )
-
-// TODO: shared version package that set this value via ldflags at build time
-var Version = "dev"
-var Commit = ""
 
 // newPixiRunner builds the PixiRunner. Tests replace it so they need no
 // pixi binary.
@@ -65,13 +62,11 @@ type service struct {
 // which boot uses too. This package must not import boot: boot imports the
 // client API's server, the UI and with it the embedded web apps (see
 // imports_test.go).
-//
-// TODO: the order of the steps here and in close still mirrors boot.Start
-// and boot's closeRunner and closeStore by hand, and so do the registry and
-// server SDKs: their Migrate, the DeleteHooks, VersionDeleteChecks and
-// VersionHooks, and the secret store from setup.OpenSecretStore
-// (registrySDK, serverSDK, secretStore). If they drift apart, move the
-// runner and service setup into setup as well.
+// The migrations and the local SDK's hooks come from internal/client/wire,
+// which boot uses too. The order of the steps here and in close follows
+// boot.Start, closeRunner and closeStore; this process serves nothing and
+// builds the registry and server SDKs only when a command needs them
+// (registrySDK, serverSDK).
 func newService(ctx context.Context, owner *jobs.Owner) (_ *service, err error) {
 	s := &service{owner: owner}
 	defer func() {
@@ -99,16 +94,8 @@ func newService(ctx context.Context, owner *jobs.Owner) (_ *service, err error) 
 		return nil, err
 	}
 
-	if err := local.Migrate(s.db); err != nil {
-		return nil, fmt.Errorf("migrating %s: %w", dbPath, err)
-	}
-
-	if err := registry.Migrate(s.db); err != nil {
-		return nil, fmt.Errorf("migrating %s: %w", dbPath, err)
-	}
-
-	if err := sdkserver.Migrate(s.db); err != nil {
-		return nil, fmt.Errorf("migrating %s: %w", dbPath, err)
+	if err := wire.Migrate(s.db, dbPath); err != nil {
+		return nil, err
 	}
 
 	s.runner = jobs.NewMemory(jobs.Options{ErrorCode: apiconv.JobError})
@@ -117,23 +104,13 @@ func newService(ctx context.Context, owner *jobs.Owner) (_ *service, err error) 
 		return nil, err
 	}
 
-	s.sdk, err = local.New(local.Options{
+	s.sdk, err = wire.NewLocal(local.Options{
 		DB:          s.db,
 		Jobs:        s.runner,
 		Pixi:        pixi,
+		Platform:    exec.Platform(),
 		DataDir:     owner.Dir(),
 		ProjectsDir: setup.ProjectsDir(),
-		// A project's publications and server links go in the
-		// transaction that deletes the project, and a version's
-		// publications in the one that deletes it, which a published
-		// version needs confirmed. A version on a server is not deleted, and
-		// that check runs first: a version that is on a server and published
-		// is refused as on the server, so the user is not asked to unpublish a
-		// version that then cannot be deleted (unpublishing cannot be undone).
-		// TestDeleteChecksServerFirst tests the order.
-		DeleteHooks:         []local.DeleteHook{registry.DeletePublications, sdkserver.DeleteLinks},
-		VersionDeleteChecks: []local.VersionDeleteCheck{sdkserver.CheckVersionDelete, registry.CheckVersionDelete},
-		VersionHooks:        []local.VersionHook{registry.MovePublications, sdkserver.VersionChanged},
 	})
 	if err != nil {
 		return nil, err
@@ -150,7 +127,16 @@ func (s *service) CreateProject(ctx context.Context, req local.CreateProjectRequ
 		return api.Project{}, api.Job{}, err
 	}
 
-	return apiconv.Project(p), apiconv.Job(*j, p.Name), nil
+	return apiconv.Project(p), apiconv.Job(*j), nil
+}
+
+func (s *service) AdoptProject(ctx context.Context, req local.AdoptProjectRequest) (api.Project, api.Job, error) {
+	p, j, err := s.sdk.AdoptProject(ctx, req)
+	if err != nil {
+		return api.Project{}, api.Job{}, err
+	}
+
+	return apiconv.Project(p), apiconv.Job(*j), nil
 }
 
 func (s *service) ListProjects(ctx context.Context) ([]api.ProjectSummary, error) {
@@ -166,12 +152,12 @@ func (s *service) ListProjects(ctx context.Context) ([]api.ProjectSummary, error
 		refs[i] = &out[i]
 		// A project deleted since the list was read keeps not_linked, as
 		// in the client API.
-		state, err := s.syncState(ctx, p.ID)
+		state, conflict, err := s.syncState(ctx, p.ID)
 		if err != nil && !errors.Is(err, local.ErrNotFound) {
 			return nil, err
 		}
 		if err == nil {
-			out[i].SyncState = state
+			out[i].SyncState, out[i].TagConflict = state, conflict
 		}
 	}
 
@@ -189,7 +175,7 @@ func (s *service) GetProject(ctx context.Context, id uuid.UUID) (api.ProjectDeta
 	}
 
 	out := apiconv.ProjectDetail(p)
-	if out.SyncState, err = s.syncState(ctx, id); err != nil {
+	if out.SyncState, out.TagConflict, err = s.syncState(ctx, id); err != nil {
 		return api.ProjectDetail{}, err
 	}
 
@@ -215,7 +201,7 @@ func (s *service) DeleteProject(ctx context.Context, id uuid.UUID, opts local.De
 		return nil, err
 	}
 
-	out := apiconv.Job(*j, "")
+	out := apiconv.Job(*j)
 
 	return &out, nil
 }

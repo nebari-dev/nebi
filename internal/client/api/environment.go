@@ -46,7 +46,9 @@ type VersionSpec struct {
 	Channels []SpecChannel `json:"channels"`
 	// Dependencies are the requested packages of the default feature, the
 	// top-level [dependencies] (conda) and [pypi-dependencies] tables:
-	// conda packages first, then PyPI packages, each by name.
+	// conda packages first, then PyPI packages, each in the order pixi.toml
+	// lists them. Packages of other features and per-platform packages are
+	// not here: unread_tables names them.
 	Dependencies []RequestedPackage `json:"dependencies"`
 	// UnreadTables names, as sorted dotted TOML paths, what the
 	// specification leaves out, such as other features, per-platform
@@ -161,5 +163,5 @@ type ResolvedPackage struct {
 	Location string `json:"location" example:"https://conda.anaconda.org/conda-forge/linux-64/numpy-2.1.3-py312h58c1407_0.conda"`
 	// Size is the download size in bytes, null when the lock records none.
 	// It is never 0 for an unknown size.
-	Size *int64 `json:"size" example:"8388608"`
+	Size *int64 `json:"size" example:"8388608" extensions:"x-nullable"`
 }

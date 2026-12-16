@@ -142,8 +142,8 @@ type ProjectVersionSummary struct {
 type WorkingCopyStatus string
 
 const (
-	WorkingCopyClean    WorkingCopyStatus = "clean"    // files match the installed version
-	WorkingCopyModified WorkingCopyStatus = "modified" // files differ, e.g. hand-edited pixi.toml
+	WorkingCopyClean    WorkingCopyStatus = "clean"    // files hold the installed version or another version of the project
+	WorkingCopyModified WorkingCopyStatus = "modified" // files hold changes that are in no version, e.g. hand-edited pixi.toml
 	WorkingCopyMissing  WorkingCopyStatus = "missing"  // directory or pixi.toml is gone
 	WorkingCopyNoBase   WorkingCopyStatus = "no_base"  // nothing installed to compare with
 )
@@ -331,9 +331,25 @@ func checkVersionText(author, description string) error {
 		return fmt.Errorf("%w: the author has %d characters, and a version's author has at most %d", ErrInvalidRequest, n, artifact.MaxAuthorLen)
 	}
 	if n := utf8.RuneCountInString(description); n > artifact.MaxDescriptionLen {
-		return fmt.Errorf("%w: the description has %d characters, and a version's description has at most %d", ErrInvalidRequest, n, artifact.MaxDescriptionLen)
+		return &FieldError{Field: "description", Reason: fmt.Sprintf("the description has %d characters, and a version's description has at most %d", n, artifact.MaxDescriptionLen)}
 	}
 	return nil
+}
+
+// newVersionDescription returns the description of a version made on this
+// machine, trimmed, or a *FieldError for the description when it is empty
+// or blank: every new version is named by its description (answer 8 of
+// https://github.com/nebari-dev/nebi/issues/739). CreateProject,
+// AdoptProject, CreateVersion and CreateResolvedVersion check it before
+// anything is written. Versions recorded as they come, pulled, imported or
+// rebased, are not checked: a version that already exists without a
+// description keeps its empty one.
+func newVersionDescription(description string) (string, error) {
+	d := strings.TrimSpace(description)
+	if d == "" {
+		return "", &FieldError{Field: "description", Reason: "a new version needs a description"}
+	}
+	return d, nil
 }
 
 // checkProjectExists returns ErrNotFound when the project has no row.
@@ -673,9 +689,11 @@ func (s *Service) DeleteTag(ctx context.Context, req DeleteTagRequest) error {
 	})
 }
 
-// WorkingCopyStatus compares pixi.toml and pixi.lock in the project
-// directory with the installed version, by content hash. A missing
-// pixi.lock hashes as empty.
+// WorkingCopyStatus says whether pixi.toml and pixi.lock in the project
+// directory hold changes that are in no version, by content hash: they are
+// clean when they hold the installed version or any other version of the
+// project, and modified otherwise. A missing pixi.lock hashes as empty, so
+// it is modified.
 func (s *Service) WorkingCopyStatus(ctx context.Context, projectID uuid.UUID) (WorkingCopyStatus, error) {
 	p, err := s.loadProject(ctx, projectID)
 	if err != nil {
@@ -700,6 +718,19 @@ func (s *Service) WorkingCopyStatus(ctx context.Context, projectID uuid.UUID) (W
 	}
 	if wc.Hash() == installed.ContentHash {
 		return WorkingCopyClean, nil
+	}
+	// The files of another version of the project are not changes that
+	// are in no version: recording the project directory as a version
+	// leaves the installed version as it is, and the directory then holds
+	// the new version.
+	if wc.HasLock {
+		id, err := s.recordedVersionID(ctx, p.ID, wc)
+		if err != nil {
+			return "", err
+		}
+		if id != "" {
+			return WorkingCopyClean, nil
+		}
 	}
 	return WorkingCopyModified, nil
 }

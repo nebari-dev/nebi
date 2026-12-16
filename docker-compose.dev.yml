@@ -6,12 +6,17 @@ services:
     container_name: nebi-team-dev
     stop_grace_period: 45s
     ports:
-      - "8470:8460"
+      # The host's loopback only, as the server believes any token. Inside
+      # the container it listens on every interface, which the published
+      # port needs.
+      - "127.0.0.1:8470:8460"
     environment:
       NEBI_DATABASE_DSN: /app/data/nebi-team.db
-      # Development only: no authentication, every request is an admin. See
+      # Development and testing only: any JWT with a "user" claim is
+      # believed, and the members of the group admin are admins. See
       # docker-compose.yml for a deployment with Keycloak.
-      NEBI_AUTH_TYPE: none
+      NEBI_AUTH_TYPE: dummy
+      NEBI_AUTH_OIDC_ADMIN_GROUPS: admin
     volumes:
       - nebi_team_data:/app/data
 

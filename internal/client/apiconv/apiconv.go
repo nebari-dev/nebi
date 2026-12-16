@@ -20,10 +20,10 @@ import (
 )
 
 // Job returns j as the API's job, with the name of its project.
-func Job(j jobs.Job, projectName string) api.Job {
+func Job(j jobs.Job) api.Job {
 	out := api.Job{
-		ID: j.ID.String(), ProjectID: j.ProjectID.String(), ProjectName: projectName,
-		Type: string(j.Type), Status: string(j.Status), Stage: j.Stage, Error: j.Error,
+		ID: j.ID.String(), ProjectID: j.ProjectID.String(), ProjectName: j.ProjectName,
+		Type: string(j.Type), Status: string(j.Status), Stage: j.Stage, Error: j.Error, Install: j.Install,
 		CreatedAt: j.CreatedAt, StartedAt: j.StartedAt, FinishedAt: j.FinishedAt,
 	}
 	if j.VersionID != nil {
@@ -36,10 +36,87 @@ func Job(j jobs.Job, projectName string) api.Job {
 			_ = json.Unmarshal(j.ErrorDetails, &out.ErrorDetails)
 		}
 	}
-	if len(j.Result) > 0 {
-		out.Result = j.Result
+	out.Result = JobResult(j.Type, j.Result)
+	if j.Progress != nil && j.Active() {
+		out.Progress = &api.JobProgress{Done: j.Progress.Done, Total: j.Progress.Total}
+		if p := j.Progress.Package; p != nil {
+			out.Progress.Package = &api.JobProgressPackage{Name: p.Name, Version: p.Version, Kind: p.Kind, Channel: p.Channel, Size: p.Size}
+		}
 	}
 	return out
+}
+
+// JobResult returns the result a job of type t reported (jobs.Job.Result)
+// as the API's, or nil when there is none or it does not read as the
+// result of t. The runner keeps it as the JSON of the SDK's type for t.
+func JobResult(t jobs.Type, raw json.RawMessage) *api.JobResult {
+	if len(raw) == 0 {
+		return nil
+	}
+	switch t {
+	case jobs.TypePush:
+		var r sdkserver.PushResult
+		if json.Unmarshal(raw, &r) != nil {
+			return nil
+		}
+		out := api.PushResult{
+			CreatedProject: r.CreatedProject, LinkedProject: r.LinkedProject,
+			Pushed: nonNilStrings(r.Pushed), Tags: make([]api.PushedTag, len(r.Tags)),
+			PublicationsSet: r.PublicationsSet, PublicationsRemoved: r.PublicationsRemoved,
+		}
+		for i, tag := range r.Tags {
+			out.Tags[i] = api.PushedTag{Name: tag.Name, VersionID: tag.VersionID}
+		}
+		return &api.JobResult{Push: &out}
+	case jobs.TypePull:
+		var r sdkserver.PullResult
+		if json.Unmarshal(raw, &r) != nil {
+			return nil
+		}
+		out := api.PullResult{Pulled: nonNilStrings(r.Pulled), Tags: make([]api.PulledTag, len(r.Tags))}
+		for i, tag := range r.Tags {
+			out.Tags[i] = api.PulledTag{Name: tag.Name, VersionID: tag.VersionID}
+		}
+		return &api.JobResult{Pull: &out}
+	case jobs.TypeRebase:
+		var r sdkserver.RebaseResult
+		if json.Unmarshal(raw, &r) != nil {
+			return nil
+		}
+		out := api.RebaseResult{Rebased: make([]api.RebasedVersion, len(r.Rebased))}
+		for i, m := range r.Rebased {
+			out.Rebased[i] = api.RebasedVersion{OldID: m.OldID, NewID: m.NewID}
+		}
+		return &api.JobResult{Rebase: &out}
+	case jobs.TypeResetToServer:
+		var r sdkserver.ResetResult
+		if json.Unmarshal(raw, &r) != nil {
+			return nil
+		}
+		return &api.JobResult{ResetToServer: &api.ResetResult{Deleted: nonNilStrings(r.Deleted), Pulled: nonNilStrings(r.Pulled)}}
+	}
+	return nil
+}
+
+// RawJobResult is r as the runner keeps it (jobs.Job.Result): the JSON of
+// its one field, whose JSON is the SDK type's. Nil for nil.
+func RawJobResult(r *api.JobResult) (json.RawMessage, error) {
+	var v any
+	switch {
+	case r == nil:
+		return nil, nil
+	case r.Push != nil:
+		v = r.Push
+	case r.Pull != nil:
+		v = r.Pull
+	case r.Rebase != nil:
+		v = r.Rebase
+	case r.ResetToServer != nil:
+		v = r.ResetToServer
+	default:
+		return nil, nil
+	}
+	return json.Marshal(v)
 }
 
 // Project returns p as the API's project record.
@@ -64,14 +141,29 @@ func ProjectSummary(p local.ProjectSummary) api.ProjectSummary {
 		Path:                   p.Path,
 		State:                  string(p.State),
 		JobID:                  nullableID(p.JobID),
-		InstalledVersionID:     p.InstalledVersion,
-		LastInstalledVersionID: p.LastInstalledVersion,
-		LatestVersionID:        p.LatestVersion,
+		InstalledVersionID:     p.InstalledVersionID,
+		LastInstalledVersionID: p.LastInstalledVersionID,
+		LatestVersionID:        p.LatestVersionID,
+		InstalledVersion:       versionBrief(p.InstalledVersion),
+		LatestVersion:          versionBrief(p.LatestVersion),
+		OfferInstallLatest:     p.OfferInstallLatest,
 		SizeBytes:              p.SizeBytes,
 		ServerLinks:            []api.ProjectServerLink{},
 		CreatedAt:              p.CreatedAt,
 		SyncState:              string(sdkserver.StateNotLinked),
 	}
+}
+
+// versionBrief returns v as the API's version brief, or nil when v is nil.
+func versionBrief(v *local.VersionBrief) *api.VersionBrief {
+	if v == nil {
+		return nil
+	}
+	tags := v.Tags
+	if tags == nil {
+		tags = []string{}
+	}
+	return &api.VersionBrief{ID: v.ID, Description: v.Description, Tags: tags, CreatedAt: v.CreatedAt}
 }
 
 // ProjectDetail returns p as the API's project detail.
@@ -182,22 +274,22 @@ func Version(v *local.ProjectVersionSummary) api.Version {
 	}
 }
 
-// VersionList returns list as the body of GET /projects/{id}/versions.
-func VersionList(list []local.ProjectVersionSummary) api.VersionList {
-	out := api.VersionList{Versions: make([]api.Version, len(list))}
-	for i := range list {
-		out.Versions[i] = Version(&list[i])
-	}
-	return out
-}
-
 // CreatedVersion returns res, what CreateVersion or CreateResolvedVersion
 // returned, as the API's body. get reads a recorded version as GetVersion
 // does, with its tags, so the body shows the version as the list will;
 // when it fails, the version is shown without tags: it is recorded all
-// the same. job converts the result's job with its project name.
+// the same. An install that could not start is coded as an error answer
+// is, and an error with no code of its own is internal_error with a
+// generic message, as the handlers answer it. job converts the result's job with its project name.
 func CreatedVersion(res *local.CreateVersionResult, get func(id string) (*local.ProjectVersionSummary, error), job func(jobs.Job) api.Job) api.CreatedVersion {
-	out := api.CreatedVersion{InstallError: res.InstallError}
+	var out api.CreatedVersion
+	if res.InstallError != nil {
+		_, body, ok := ErrorBody(res.InstallError)
+		if !ok {
+			body = api.ErrorBody{Code: api.CodeInternal, Message: "internal error", Details: map[string]any{}}
+		}
+		out.InstallError = &body
+	}
 	if res.Version != nil {
 		sum, err := get(res.Version.ID)
 		if err != nil {

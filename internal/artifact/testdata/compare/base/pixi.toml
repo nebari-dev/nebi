@@ -1,0 +1,20 @@
+[workspace]
+name = "compare-fixture"
+channels = ["conda-forge"]
+platforms = ["linux-64", "osx-arm64"]
+
+[dependencies]
+python = "3.12.*"
+numpy = "<2"
+oldpkg = "*"
+
+[pypi-dependencies]
+numpy = "*"
+requests = ">=2.31"
+six = "*"
+
+[feature.test.dependencies]
+zlib = "*"
+
+[environments]
+test = ["test"]

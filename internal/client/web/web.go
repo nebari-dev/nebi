@@ -33,8 +33,13 @@ type Options struct {
 	PixiPath string
 	// Version is the build's version.
 	Version server.VersionInfo
-	// Assets is the built client UI, frontend.ClientApp().
+	// Assets is the built client UI, clientapp.Assets().
 	Assets fs.FS
+	// Embedding is the base path and the allowed origins, for a host that
+	// embeds nebi-web behind its own reverse proxy
+	// (https://github.com/nebari-dev/nebi/issues/746). The zero value
+	// turns embedding off.
+	Embedding server.Embedding
 	// Stdout receives the sign-in URL, or the running instance's URL. Nil
 	// means os.Stdout.
 	Stdout io.Writer
@@ -67,6 +72,7 @@ func Run(ctx context.Context, opts Options) error {
 		Port:        opts.Port,
 		Version:     opts.Version,
 		Assets:      opts.Assets,
+		Embedding:   opts.Embedding,
 		Logger:      opts.Logger,
 		Status:      opts.Stderr,
 	})

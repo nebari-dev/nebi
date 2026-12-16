@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nebari-dev/nebi/internal/limits"
 	"github.com/nebari-dev/nebi/internal/process"
 )
 
@@ -31,7 +30,7 @@ func TestCancelStopsProcessAndChildren(t *testing.T) {
 	// then the line is in the job's log.
 	script := `echo started; sleep 300 & echo "$$ $!" > "$0.tmp" && mv "$0.tmp" "$0"; wait`
 	j := mustSubmit(t, m, uuid.New(), TypeInstall, func(ctx context.Context, log io.Writer) error {
-		cmd := process.CommandContext(ctx, "/bin/sh", []string{"-c", script, pidFile}, limits.ProcessLimits{})
+		cmd := process.CommandContext(ctx, "/bin/sh", []string{"-c", script, pidFile})
 		cmd.Stdout, cmd.Stderr = log, log
 		return cmd.Run()
 	})

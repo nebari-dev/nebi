@@ -45,7 +45,7 @@ func TestMigrateCreatesClientProjectsTable(t *testing.T) {
 		names = append(names, c.Name())
 	}
 	sort.Strings(names)
-	want := []string{"created_at", "id", "installed_version_id", "installing_version_id", "last_installed_version_id", "name", "path", "working_copy_version_id"}
+	want := []string{"created_at", "id", "installed_version_id", "installing_version_id", "last_installed_version_id", "name", "passed_over_version_id", "path", "working_copy_version_id"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("columns = %v, want exactly %v (no owner, status, source, size, origin or soft-delete columns)", names, want)
 	}
@@ -157,17 +157,11 @@ func TestBeforeCreateAssignsID(t *testing.T) {
 	}
 }
 
-// serverPackages are the server-side packages internal/client must not
-// depend on, directly or through another package.
+// serverPackages are the team server's packages, which the code of
+// internal/client must not depend on, directly or through another package.
+// Its tests may: they start the server or its stand-in.
 var serverPackages = []string{
-	"github.com/nebari-dev/nebi/internal/models",
-	"github.com/nebari-dev/nebi/internal/store",
-	"github.com/nebari-dev/nebi/internal/service",
-	"github.com/nebari-dev/nebi/internal/db",
-	"github.com/nebari-dev/nebi/internal/queue",
-	"github.com/nebari-dev/nebi/internal/worker",
-	"github.com/nebari-dev/nebi/internal/executor",
-	"github.com/nebari-dev/nebi/internal/api",
+	"github.com/nebari-dev/nebi/internal/server",
 }
 
 // isServerPackage reports whether pkg is one of serverPackages or inside one.
@@ -181,7 +175,8 @@ func isServerPackage(pkg string) bool {
 }
 
 // TestClientDoesNotImportServerPackages checks the direct imports of every
-// .go file under internal/client, whatever its build constraints. go list
+// .go file under internal/client but the tests, whatever its build
+// constraints. go list
 // in TestClientDoesNotDependOnServerPackages only sees the files that build
 // for the operating systems it lists with -tags=e2e, so it misses a server
 // import in a file behind another build tag.
@@ -192,7 +187,7 @@ func TestClientDoesNotImportServerPackages(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() || !strings.HasSuffix(path, ".go") {
+		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return nil
 		}
 		f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
@@ -219,11 +214,9 @@ func TestClientDoesNotImportServerPackages(t *testing.T) {
 var clientTargetOSes = []string{"linux", "darwin", "windows"}
 
 // TestClientDoesNotDependOnServerPackages enforces the data model acceptance
-// criterion: nothing in internal/client depends on internal/models or the
-// other server packages. It reads the full dependency graph from go list
-// -deps, test files included, so an import through another package (for
-// example internal/store, which reaches internal/models via internal/auth)
-// is caught too. go list only sees the files that build for one GOOS and
+// criterion: the code of internal/client does not depend on the team
+// server's packages. It reads the full dependency graph from go list -deps,
+// so an import through another package is caught too. go list only sees the files that build for one GOOS and
 // cgo setting, so it runs for each OS the client targets, with cgo off and
 // on: an OS-specific file (such as a _windows.go file) or a cgo or !cgo
 // file that reaches a server package through another package is caught
@@ -250,7 +243,7 @@ func TestClientDoesNotDependOnServerPackages(t *testing.T) {
 // checkServerDeps fails t when internal/client, built for goos with
 // CGO_ENABLED=cgo, depends on a server package.
 func checkServerDeps(t *testing.T, goBin, goos, cgo string) {
-	cmd := exec.Command(goBin, "list", "-deps", "-test", "-tags=e2e",
+	cmd := exec.Command(goBin, "list", "-deps", "-tags=e2e",
 		"-f", "{{.ImportPath}}|{{join .Imports \",\"}}",
 		"github.com/nebari-dev/nebi/internal/client/...")
 	cmd.Env = append(os.Environ(), "GOOS="+goos, "CGO_ENABLED="+cgo)
@@ -266,12 +259,11 @@ func checkServerDeps(t *testing.T, goBin, goos, cgo string) {
 	importers := map[string]map[string]bool{}
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		pkg, imports, _ := strings.Cut(line, "|")
-		pkg = stripTestVariant(pkg)
 		if importers[pkg] == nil {
 			importers[pkg] = map[string]bool{}
 		}
 		for _, imp := range strings.Split(imports, ",") {
-			if imp = stripTestVariant(imp); imp != "" {
+			if imp != "" {
 				if importers[imp] == nil {
 					importers[imp] = map[string]bool{}
 				}
@@ -292,13 +284,4 @@ func checkServerDeps(t *testing.T, goBin, goos, cgo string) {
 			t.Errorf("internal/client depends on %s for GOOS=%s CGO_ENABLED=%s (imported by %s)", pkg, goos, cgo, strings.Join(by, ", "))
 		}
 	}
-}
-
-// stripTestVariant drops the " [pkg.test]" suffix go list adds to packages
-// recompiled for a test.
-func stripTestVariant(pkg string) string {
-	if i := strings.Index(pkg, " ["); i >= 0 {
-		return pkg[:i]
-	}
-	return pkg
 }

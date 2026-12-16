@@ -245,7 +245,7 @@ func (s settings) validate() error {
 	}
 
 	switch api.AuthType(s.Auth.Type) {
-	case api.AuthNone:
+	case api.AuthDummy:
 	case api.AuthOIDC:
 		if strings.TrimSpace(s.Auth.OIDCIssuerURL) == "" {
 			return invalid("auth.oidc_issuer_url", "must be set when auth.type is %q", api.AuthOIDC)
@@ -262,7 +262,7 @@ func (s settings) validate() error {
 			}
 		}
 	default:
-		return invalid("auth.type", "is %q: it must be %q or %q", s.Auth.Type, api.AuthOIDC, api.AuthNone)
+		return invalid("auth.type", "is %q: it must be %q or %q", s.Auth.Type, api.AuthOIDC, api.AuthDummy)
 	}
 
 	switch s.Log.Format {
@@ -344,8 +344,8 @@ func (s settings) databaseOptions() core.DatabaseOptions {
 
 // authOptions are the options of the HTTP layer's sign-in.
 func (s settings) authOptions() api.AuthOptions {
-	if api.AuthType(s.Auth.Type) == api.AuthNone {
-		return api.AuthOptions{Type: api.AuthNone}
+	if api.AuthType(s.Auth.Type) == api.AuthDummy {
+		return api.AuthOptions{Type: api.AuthDummy}
 	}
 	return api.AuthOptions{
 		Type:         api.AuthOIDC,

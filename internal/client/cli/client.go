@@ -78,7 +78,7 @@ func (e *APIError) Error() string { return e.Message }
 var codeErrors = map[string][]error{
 	api.CodeUnknownJob:               {jobs.ErrUnknownJob},
 	api.CodeNotCancellable:           {jobs.ErrNotCancellable},
-	api.CodeNotFound:                 {local.ErrNotFound, registry.ErrNotFound, sdkserver.ErrLinkNotFound},
+	api.CodeNotFound:                 {local.ErrNotFound, registry.ErrNotFound, sdkserver.ErrLinkNotFound, sdkserver.ErrAccessNotFound},
 	api.CodeInvalidName:              {local.ErrInvalidName},
 	api.CodeNoPlatform:               {local.ErrNoPlatform},
 	api.CodeInvalidManifest:          {local.ErrInvalidManifest, artifact.ErrInvalid},
@@ -94,9 +94,11 @@ var codeErrors = map[string][]error{
 	api.CodeWorkingCopyMissing:       {local.ErrWorkingCopyMissing},
 	api.CodeNotInstalled:             {local.ErrNotInstalled},
 	api.CodeOlderBase:                {local.ErrOlderBase},
-	api.CodeTagExists:                {local.ErrTagExists},
+	api.CodeTagExists:                {local.ErrTagExists, registry.ErrTagExists},
 	api.CodeLockStale:                {local.ErrLockStale},
 	api.CodeLockCheckFailed:          {local.ErrLockCheckFailed},
+	api.CodeLockFailed:               {local.ErrLockFailed},
+	api.CodeInstallFailed:            {local.ErrInstallFailed},
 	api.CodeWorkingCopyChanged:       {local.ErrWorkingCopyChanged},
 	api.CodeProjectRetired:           {jobs.ErrProjectRetired},
 	api.CodeRunnerClosed:             {jobs.ErrClosed},
@@ -162,6 +164,11 @@ var codeErrors = map[string][]error{
 	// The server project list, the import from a server and the server
 	// links (https://github.com/nebari-dev/nebi/issues/734).
 	api.CodeServerProjectNotFound: {sdkserver.ErrServerProjectNotFound},
+	// Access to a server project
+	// (https://github.com/nebari-dev/nebi/issues/742).
+	api.CodeForbidden:        {sdkserver.ErrAccessForbidden},
+	api.CodeLastOwner:        {sdkserver.ErrLastOwner},
+	api.CodeInvalidParameter: {sdkserver.ErrInvalidParameter},
 }
 
 // Is reports whether target is a runner or SDK error for e's code.

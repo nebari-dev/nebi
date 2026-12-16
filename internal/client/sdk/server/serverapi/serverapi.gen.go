@@ -19,14 +19,14 @@ import (
 
 // Defines values for AuthType.
 const (
-	AuthTypeNone AuthType = "none"
-	AuthTypeOIDC AuthType = "oidc"
+	AuthTypeDummy AuthType = "dummy"
+	AuthTypeOIDC  AuthType = "oidc"
 )
 
 // Valid indicates whether the value is a known member of the AuthType enum.
 func (e AuthType) Valid() bool {
 	switch e {
-	case AuthTypeNone:
+	case AuthTypeDummy:
 		return true
 	case AuthTypeOIDC:
 		return true
@@ -47,6 +47,7 @@ const (
 	ErrorCodeInvalidName                 ErrorCode = "invalid_name"
 	ErrorCodeInvalidParameter            ErrorCode = "invalid_parameter"
 	ErrorCodeInvalidVersion              ErrorCode = "invalid_version"
+	ErrorCodeLastOwner                   ErrorCode = "last_owner"
 	ErrorCodeMethodNotAllowed            ErrorCode = "method_not_allowed"
 	ErrorCodeNameTaken                   ErrorCode = "name_taken"
 	ErrorCodeNotFound                    ErrorCode = "not_found"
@@ -79,6 +80,8 @@ func (e ErrorCode) Valid() bool {
 	case ErrorCodeInvalidParameter:
 		return true
 	case ErrorCodeInvalidVersion:
+		return true
+	case ErrorCodeLastOwner:
 		return true
 	case ErrorCodeMethodNotAllowed:
 		return true
@@ -135,6 +138,66 @@ func (e Role) Valid() bool {
 	default:
 		return false
 	}
+}
+
+// Defines values for SubjectKind.
+const (
+	SubjectKindGroup SubjectKind = "group"
+	SubjectKindUser  SubjectKind = "user"
+)
+
+// Valid indicates whether the value is a known member of the SubjectKind enum.
+func (e SubjectKind) Valid() bool {
+	switch e {
+	case SubjectKindGroup:
+		return true
+	case SubjectKindUser:
+		return true
+	default:
+		return false
+	}
+}
+
+// AccessList Who has access to a project, and the caller's own role on it.
+type AccessList struct {
+	// Role A role on a project: `owner` (Owner), `edit` (Can edit) or `view`
+	// (Can view). Owner is above Can edit, and Can edit above Can view.
+	Role Role `json:"role"`
+
+	// Shares Every share of the project: users first, then groups, each
+	// ordered by name. Never null, and never without an Owner share.
+	Shares []Share `json:"shares"`
+}
+
+// AccessWriteResult What a `PUT` or a `DELETE` of a share did, and the project's access
+// after it.
+//
+//   - `previous_role` is the role the subject had before the write, left
+//     out when it had no share: it tells a give from a change, and names
+//     the role a `DELETE` removed.
+//   - `share` is the share after a `PUT`; when `changed` is false its
+//     `given_by` and `given_at` are those of the write before. A
+//     `DELETE` leaves it out.
+//   - `access` is the project's access after the write, as `GET
+//     /projects/{id}/access` answers it to the caller. It is left out
+//     only when the caller can no longer view the project: a `DELETE`
+//     of the caller's own share, when no other share or admin status
+//     lets them view it.
+type AccessWriteResult struct {
+	// Access Who has access to a project, and the caller's own role on it.
+	Access *AccessList `json:"access,omitempty"`
+
+	// Changed Whether the write changed the share: false for a `PUT` of the
+	// role the subject already had, and for a `DELETE` of a subject
+	// with no share.
+	Changed bool `json:"changed"`
+
+	// PreviousRole A role on a project: `owner` (Owner), `edit` (Can edit) or `view`
+	// (Can view). Owner is above Can edit, and Can edit above Can view.
+	PreviousRole *Role `json:"previous_role,omitempty"`
+
+	// Share One share of a project, a role given to a user or a group.
+	Share *Share `json:"share,omitempty"`
 }
 
 // AuditEntry One entry of the audit log.
@@ -198,19 +261,23 @@ type AuthConfig struct {
 	// Example: https://auth.example.com/realms/nebi
 	IssuerURL string `json:"issuer_url,omitempty"`
 
-	// Scopes The scopes to request. Present when `type` is `oidc`. A client
-	// that signs in adds `offline_access` for a refresh token.
+	// Scopes The scopes to request. Present when `type` is `oidc`. The CLI
+	// and the desktop app add `offline_access` to them for a refresh
+	// token. The server UI asks for these scopes only, so on a
+	// provider that issues no refresh token without `offline_access`
+	// its session ends when the access token expires, and the user
+	// signs in again.
 	Scopes []string `json:"scopes,omitempty"`
 
-	// Type How the server authenticates: `none` (no credentials; every request
-	// runs as the built-in admin `anonymous`) or `oidc` (an access token
-	// from the identity provider).
+	// Type How the server authenticates: `dummy` (any JWT with a `user` claim,
+	// not verified; for development and testing only) or `oidc` (an access
+	// token from the identity provider).
 	Type AuthType `json:"type"`
 }
 
-// AuthType How the server authenticates: `none` (no credentials; every request
-// runs as the built-in admin `anonymous`) or `oidc` (an access token
-// from the identity provider).
+// AuthType How the server authenticates: `dummy` (any JWT with a `user` claim,
+// not verified; for development and testing only) or `oidc` (an access
+// token from the identity provider).
 type AuthType string
 
 // CreateProjectRequest The first push of a project.
@@ -230,8 +297,8 @@ type CreateProjectRequest struct {
 // CurrentUser The user a request runs as.
 type CurrentUser struct {
 	// Admin Whether the user is a server admin: a member of a group in
-	// `auth.oidc_admin_groups`, or every request on a server whose
-	// authentication type is `none`. Worked out on each request.
+	// `auth.oidc_admin_groups`, on either authentication type. Worked
+	// out on each request.
 	Admin bool `json:"admin"`
 
 	// AvatarURL The picture of the user's last token. Empty when it had none.
@@ -294,6 +361,9 @@ type ErrorBody struct {
 	//   base.
 	// - `invalid_name` (422): a project name does not follow the project
 	//   name rule.
+	// - `last_owner` (409): the write would remove or lower the project's
+	//   last share with Owner, of a user or of a group. A project always
+	//   keeps an owner.
 	Code ErrorCode `json:"code"`
 
 	// Details Extra data for the error, as the code's refusal describes. Always
@@ -350,12 +420,34 @@ type ErrorBody struct {
 //     base.
 //   - `invalid_name` (422): a project name does not follow the project
 //     name rule.
+//   - `last_owner` (409): the write would remove or lower the project's
+//     last share with Owner, of a user or of a group. A project always
+//     keeps an owner.
 type ErrorCode string
 
 // ErrorResponse The body of every response with a status of 400 or more.
 type ErrorResponse struct {
 	// Error The `error` object of an ErrorResponse.
 	Error ErrorBody `json:"error"`
+}
+
+// GroupList One page of the groups that match a search.
+type GroupList struct {
+	// Groups The groups of this page, ordered by name. Never null.
+	Groups []GroupRef `json:"groups"`
+
+	// NextCursor The `cursor` of the next page. Empty on the last page. Opaque to the
+	// client.
+	NextCursor NextCursor `json:"next_cursor"`
+}
+
+// GroupRef How a response names a group. Its members are not listed.
+type GroupRef struct {
+	// ID The group's ID on the server.
+	ID string `json:"id"`
+
+	// Name The group's name, as the identity provider's tokens give it.
+	Name string `json:"name"`
 }
 
 // Health The server and its database answer.
@@ -420,8 +512,9 @@ type Project struct {
 	// local project name.
 	Name string `json:"name"`
 
-	// Owners The users who were given Owner. Never empty.
-	Owners []UserRef `json:"owners"`
+	// Owners The users and the groups that were given Owner: users first,
+	// then groups, each ordered by name. Never empty.
+	Owners []Subject `json:"owners"`
 
 	// Role A role on a project: `owner` (Owner), `edit` (Can edit) or `view`
 	// (Can view). Owner is above Can edit, and Can edit above Can view.
@@ -549,6 +642,13 @@ type PushVersionRequest struct {
 // (Can view). Owner is above Can edit, and Can edit above Can view.
 type Role string
 
+// SetAccessRequest The role to give.
+type SetAccessRequest struct {
+	// Role A role on a project: `owner` (Owner), `edit` (Can edit) or `view`
+	// (Can view). Owner is above Can edit, and Can edit above Can view.
+	Role Role `json:"role"`
+}
+
 // SetPublicationRequest The record of a reference to set or move.
 type SetPublicationRequest struct {
 	// Digest The digest of the published manifest, such as `sha256:3a7b...`.
@@ -578,6 +678,52 @@ type SetTagRequest struct {
 
 	// VersionID The ID of the version to put the tag on. It has to be in the project's line.
 	VersionID string `json:"version_id"`
+}
+
+// Share One share of a project, a role given to a user or a group.
+type Share struct {
+	// GivenAt When the share was given its role, by the server's clock.
+	GivenAt time.Time `json:"given_at"`
+
+	// GivenBy How every response names a user, other than the caller in `GET
+	// /auth/me`. It never holds an email.
+	GivenBy UserRef `json:"given_by"`
+
+	// Role A role on a project: `owner` (Owner), `edit` (Can edit) or `view`
+	// (Can view). Owner is above Can edit, and Can edit above Can view.
+	Role Role `json:"role"`
+
+	// Subject A user or a group as a share names it. A user's `name` is its
+	// username, a group's its name. It never holds an email.
+	Subject Subject `json:"subject"`
+}
+
+// Subject A user or a group as a share names it. A user's `name` is its
+// username, a group's its name. It never holds an email.
+type Subject struct {
+	// ID The user's or the group's ID on the server. The only safe key for it.
+	ID string `json:"id"`
+
+	// Kind What a share is given to, a `user` or a `group`.
+	Kind SubjectKind `json:"kind"`
+
+	// Name The name to show: the user's username or the group's name.
+	// Empty for a user or a group the server no longer has.
+	Name string `json:"name"`
+}
+
+// SubjectKind What a share is given to, a `user` or a `group`.
+type SubjectKind string
+
+// SubjectNotFoundDetails The `details` of a 404 `not_found` for a user or a group the server
+// does not have. A 404 for a project that does not exist has empty
+// `details`, so a client can tell the two apart.
+type SubjectNotFoundDetails struct {
+	// SubjectID The ID the server has no user or group for.
+	SubjectID string `json:"subject_id"`
+
+	// SubjectKind What a share is given to, a `user` or a `group`.
+	SubjectKind SubjectKind `json:"subject_kind"`
 }
 
 // Tag A movable name on one version of a project. `latest` is never a
@@ -640,6 +786,16 @@ type TagWriteResult struct {
 	VersionID string `json:"version_id"`
 }
 
+// UserList One page of the users that match a search.
+type UserList struct {
+	// NextCursor The `cursor` of the next page. Empty on the last page. Opaque to the
+	// client.
+	NextCursor NextCursor `json:"next_cursor"`
+
+	// Users The users of this page, ordered by username. Never null.
+	Users []UserRef `json:"users"`
+}
+
 // UserRef How every response names a user, other than the caller in `GET
 // /auth/me`. It never holds an email.
 type UserRef struct {
@@ -697,7 +853,7 @@ type VersionInfo struct {
 	// an older client cannot read.
 	//
 	//
-	// Example: 1.0
+	// Example: 1.1
 	APIVersion string `json:"api_version"`
 
 	// Arch The architecture the server runs on, as Go names it.
@@ -831,6 +987,15 @@ type PublicationRepository = string
 // PublicationTag defines model for PublicationTag.
 type PublicationTag = string
 
+// Search defines model for Search.
+type Search = string
+
+// SubjectID defines model for SubjectID.
+type SubjectID = string
+
+// SubjectKindParam What a share is given to, a `user` or a `group`.
+type SubjectKindParam = SubjectKind
+
 // TagName defines model for TagName.
 type TagName = string
 
@@ -858,6 +1023,9 @@ type InvalidBody = ErrorResponse
 // InvalidParameter The body of every response with a status of 400 or more.
 type InvalidParameter = ErrorResponse
 
+// LastOwner The body of every response with a status of 400 or more.
+type LastOwner = ErrorResponse
+
 // MethodNotAllowed The body of every response with a status of 400 or more.
 type MethodNotAllowed = ErrorResponse
 
@@ -873,6 +1041,9 @@ type NotImplemented = ErrorResponse
 // NotLatest The body of every response with a status of 400 or more.
 type NotLatest = ErrorResponse
 
+// SubjectNotFound The body of every response with a status of 400 or more.
+type SubjectNotFound = ErrorResponse
+
 // TagConflict The body of every response with a status of 400 or more.
 type TagConflict = ErrorResponse
 
@@ -887,6 +1058,23 @@ type VersionNotFound = ErrorResponse
 
 // ListAuditEntriesParams defines parameters for ListAuditEntries.
 type ListAuditEntriesParams struct {
+	// Limit The most entries a page holds. 100 when it is not given, 500 at
+	// most. A value below 1 or above 500 is a 422 `invalid_parameter`.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Where the page starts: the `next_cursor` of the previous page. Not
+	// given for the first page. A cursor is opaque to the client. One the
+	// server did not issue is a 422 `invalid_parameter`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// SearchGroupsParams defines parameters for SearchGroups.
+type SearchGroupsParams struct {
+	// Search Only the names that hold this text, ignoring case as the operation
+	// says. Not given, or empty, for every one. At most 1024
+	// characters.
+	Search *Search `form:"search,omitempty" json:"search,omitempty"`
+
 	// Limit The most entries a page holds. 100 when it is not given, 500 at
 	// most. A value below 1 or above 500 is a 422 `invalid_parameter`.
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
@@ -973,8 +1161,28 @@ type ListVersionsParams struct {
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
+// SearchUsersParams defines parameters for SearchUsers.
+type SearchUsersParams struct {
+	// Search Only the names that hold this text, ignoring case as the operation
+	// says. Not given, or empty, for every one. At most 1024
+	// characters.
+	Search *Search `form:"search,omitempty" json:"search,omitempty"`
+
+	// Limit The most entries a page holds. 100 when it is not given, 500 at
+	// most. A value below 1 or above 500 is a 422 `invalid_parameter`.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Where the page starts: the `next_cursor` of the previous page. Not
+	// given for the first page. A cursor is opaque to the client. One the
+	// server did not issue is a 422 `invalid_parameter`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
 // CreateProjectJSONRequestBody defines body for CreateProject for application/json ContentType.
 type CreateProjectJSONRequestBody = CreateProjectRequest
+
+// SetAccessJSONRequestBody defines body for SetAccess for application/json ContentType.
+type SetAccessJSONRequestBody = SetAccessRequest
 
 // SetPublicationJSONRequestBody defines body for SetPublication for application/json ContentType.
 type SetPublicationJSONRequestBody = SetPublicationRequest
@@ -1081,10 +1289,12 @@ type ClientInterface interface {
 
 	// GetAuthConfig How the server authenticates
 	//
-	// Says how a client authenticates to this server: with no credentials
-	// (`type: none`), or with an access token from the identity provider
-	// named here (`type: oidc`). A client calls it before it has any
-	// credentials, so it needs no token and never answers 401.
+	// Says how a client authenticates to this server: with a JWT it makes
+	// itself, whose `user` claim names the caller and which is not
+	// verified (`type: dummy`, for development and testing), or with an
+	// access token from the identity provider named here (`type: oidc`).
+	// A client calls it before it has any credentials, so it needs no
+	// token and never answers 401.
 	//
 	// Corresponds with GET /auth/config (the `GetAuthConfig` operationId).
 	GetAuthConfig(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1092,8 +1302,8 @@ type ClientInterface interface {
 	// GetCurrentUser Who the caller is
 	//
 	// Returns the user the request runs as. Needs a valid access token,
-	// or nothing on a server whose authentication type is `none`, where it
-	// returns the built-in user `anonymous`, an admin.
+	// or on a server whose authentication type is `dummy`, a JWT with a
+	// `user` claim.
 	//
 	// This is the only response that holds an email, and only the
 	// caller's own.
@@ -1106,6 +1316,30 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /auth/me (the `GetCurrentUser` operationId).
 	GetCurrentUser(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SearchGroups Find groups to give access to
+	//
+	// Returns the groups whose name holds `search`, ignoring the case of
+	// the ASCII letters A to Z (a letter outside ASCII matches only
+	// itself), a page at a time, ordered by name. No `search` lists every
+	// group. A group exists on the server once some token has listed it in
+	// its `groups` claim: one no token has named cannot be found, and the
+	// answer is an empty list. Its members are not returned.
+	//
+	// Needs a valid access token, and no role: any signed-in user may
+	// search.
+	//
+	// Refusals:
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 422 `invalid_parameter`: `search` is not text or is longer than
+	//   1024 characters, `limit` is out of range, or `cursor` was not
+	//   issued by this server for this list.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Corresponds with GET /groups (the `SearchGroups` operationId).
+	SearchGroups(ctx context.Context, params *SearchGroupsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetHealth Whether the server is up
 	//
@@ -1306,6 +1540,173 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /projects/{id} (the `GetProject` operationId).
 	GetProject(ctx context.Context, id ProjectID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListAccess List who has access to the project
+	//
+	// Returns every share of the project: its subject (a user or a
+	// group), its role, who gave it and when. Users come first, then
+	// groups, each ordered by name. A group is one entry: its members are
+	// not listed. The list is not paged: a project has few shares.
+	//
+	// It also returns the caller's own role on the project, as `GET
+	// /projects/{id}` does (`owner` for a server admin), so a client knows
+	// without another request whether the caller can change access: only
+	// `owner` can.
+	//
+	// Needs Can view on the project, or a server admin.
+	//
+	// Refusals:
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 403 `forbidden`: the caller cannot view the project.
+	// - 404 `not_found`: no project has that ID.
+	// - 422 `invalid_parameter`: the ID is not a UUID.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Corresponds with GET /projects/{id}/access (the `ListAccess` operationId).
+	ListAccess(ctx context.Context, id ProjectID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RemoveAccess Remove the access of a user or a group
+	//
+	// Removes the share of the user or the group from the project, and
+	// writes `share.remove` with the subject and the role it had, in one
+	// transaction. Nothing else goes with it: the versions the subject
+	// pushed stay. The change takes effect at the next request of
+	// everyone it touches.
+	//
+	// A subject with no share is no error: that delete changes nothing,
+	// writes no audit entry and answers `changed` false.
+	//
+	// The answer holds the project's access after the write, the body of
+	// `GET /projects/{id}/access`, read in the write's transaction. When
+	// the caller removed the share that let them view the project, they
+	// can no longer read that list: the answer leaves `access` out, and
+	// is still a 200, as the removal succeeded.
+	//
+	// Removing the project's last share with Owner, of a user or of a
+	// group, is refused, for an admin too.
+	//
+	// Needs Owner on the project, or a server admin, except for the
+	// caller's own share (kind `user` and the caller's ID), which anyone
+	// who can view the project may remove.
+	//
+	// Refusals:
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 403 `forbidden`: the caller cannot view the project, or the share
+	//   is not the caller's own and the caller is neither an owner of the
+	//   project nor a server admin.
+	// - 404 `not_found`: no project has that ID.
+	// - 409 `last_owner`: the share is the project's last share with
+	//   Owner.
+	// - 422 `invalid_parameter`: the ID or the subject ID is not a UUID, or
+	//   the kind is not `user` or `group`.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Corresponds with DELETE /projects/{id}/access/{kind}/{subject_id} (the `RemoveAccess` operationId).
+	RemoveAccess(ctx context.Context, id ProjectID, kind SubjectKindParam, subjectID SubjectID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetAccessWithBody Give a user or a group a role, or change it
+	//
+	// Gives the user or the group `role` on the project, or changes the
+	// role it has. Each of the three roles can go to a user or to a
+	// group, Owner included. The caller is recorded as who gave the share,
+	// and the server's clock as when. The change takes effect at the next
+	// request of everyone it touches.
+	//
+	// Giving the role the subject already has changes nothing and writes
+	// no audit entry: the answer has `changed` false and the share as it
+	// was. Otherwise the write and its audit entry, `share.give` (no share
+	// before) or `share.change`, with the subject and the old and the new
+	// role, are one transaction.
+	//
+	// The answer holds the project's access after the write, the body of
+	// `GET /projects/{id}/access`, read in the write's transaction, so a
+	// client needs no second request.
+	//
+	// A project always keeps an owner: lowering the project's last share
+	// with Owner, of a user or of a group, is refused. Two writes to one
+	// project's access run one after the other, so two owners lowering
+	// each other at the same moment cannot leave it with none.
+	//
+	// Needs Owner on the project, or a server admin. Can edit and Can
+	// view change no one's access.
+	//
+	// Refusals:
+	// - 400 `invalid_body`: the body is not a SetAccessRequest, or `role`
+	//   is not one of `owner`, `edit` and `view`. `details` has `field`
+	//   when one field is wrong.
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 403 `forbidden`: the caller is neither an owner of the project nor
+	//   a server admin.
+	// - 404 `not_found`: no project has that ID, with empty `details`; or
+	//   the server has no user or group with that ID (only users who have
+	//   signed in once and groups some token has listed exist), and
+	//   `details` is a SubjectNotFoundDetails.
+	// - 409 `last_owner`: the write would lower the project's last share
+	//   with Owner.
+	// - 422 `invalid_parameter`: the ID or the subject ID is not a UUID, or
+	//   the kind is not `user` or `group`.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /projects/{id}/access/{kind}/{subject_id} (the `SetAccess` operationId).
+	SetAccessWithBody(ctx context.Context, id ProjectID, kind SubjectKindParam, subjectID SubjectID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetAccess Give a user or a group a role, or change it
+	//
+	// Gives the user or the group `role` on the project, or changes the
+	// role it has. Each of the three roles can go to a user or to a
+	// group, Owner included. The caller is recorded as who gave the share,
+	// and the server's clock as when. The change takes effect at the next
+	// request of everyone it touches.
+	//
+	// Giving the role the subject already has changes nothing and writes
+	// no audit entry: the answer has `changed` false and the share as it
+	// was. Otherwise the write and its audit entry, `share.give` (no share
+	// before) or `share.change`, with the subject and the old and the new
+	// role, are one transaction.
+	//
+	// The answer holds the project's access after the write, the body of
+	// `GET /projects/{id}/access`, read in the write's transaction, so a
+	// client needs no second request.
+	//
+	// A project always keeps an owner: lowering the project's last share
+	// with Owner, of a user or of a group, is refused. Two writes to one
+	// project's access run one after the other, so two owners lowering
+	// each other at the same moment cannot leave it with none.
+	//
+	// Needs Owner on the project, or a server admin. Can edit and Can
+	// view change no one's access.
+	//
+	// Refusals:
+	// - 400 `invalid_body`: the body is not a SetAccessRequest, or `role`
+	//   is not one of `owner`, `edit` and `view`. `details` has `field`
+	//   when one field is wrong.
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 403 `forbidden`: the caller is neither an owner of the project nor
+	//   a server admin.
+	// - 404 `not_found`: no project has that ID, with empty `details`; or
+	//   the server has no user or group with that ID (only users who have
+	//   signed in once and groups some token has listed exist), and
+	//   `details` is a SubjectNotFoundDetails.
+	// - 409 `last_owner`: the write would lower the project's last share
+	//   with Owner.
+	// - 422 `invalid_parameter`: the ID or the subject ID is not a UUID, or
+	//   the kind is not `user` or `group`.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /projects/{id}/access/{kind}/{subject_id} (the `SetAccess` operationId).
+	SetAccess(ctx context.Context, id ProjectID, kind SubjectKindParam, subjectID SubjectID, body SetAccessJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// DeletePublication Remove the record of a reference
 	//
@@ -1709,6 +2110,31 @@ type ClientInterface interface {
 	// Corresponds with GET /projects/{id}/versions/{version} (the `GetVersion` operationId).
 	GetVersion(ctx context.Context, id ProjectID, version VersionID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// SearchUsers Find users to give access to
+	//
+	// Returns the users whose username holds `search`, ignoring case
+	// (a username is stored in lower case, and `search` is lowercased the
+	// same way), a page at a time, ordered by username. No `search` lists
+	// every user.
+	// A user exists on the server once they have signed in: a person who
+	// never has cannot be found, and the answer is an empty list. A user
+	// is a UserRef: no email is returned or searched.
+	//
+	// Needs a valid access token, and no role: any signed-in user may
+	// search.
+	//
+	// Refusals:
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 422 `invalid_parameter`: `search` is not text or is longer than
+	//   1024 characters, `limit` is out of range, or `cursor` was not
+	//   issued by this server for this list.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Corresponds with GET /users (the `SearchUsers` operationId).
+	SearchUsers(ctx context.Context, params *SearchUsersParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetServerVersion What the server is
 	//
 	// Returns the server's build and the version of this API it serves.
@@ -1751,10 +2177,12 @@ func (c *Client) ListAuditEntries(ctx context.Context, params *ListAuditEntriesP
 
 // GetAuthConfig How the server authenticates
 //
-// Says how a client authenticates to this server: with no credentials
-// (`type: none`), or with an access token from the identity provider
-// named here (`type: oidc`). A client calls it before it has any
-// credentials, so it needs no token and never answers 401.
+// Says how a client authenticates to this server: with a JWT it makes
+// itself, whose `user` claim names the caller and which is not
+// verified (`type: dummy`, for development and testing), or with an
+// access token from the identity provider named here (`type: oidc`).
+// A client calls it before it has any credentials, so it needs no
+// token and never answers 401.
 //
 // Corresponds with GET /auth/config (the `GetAuthConfig` operationId).
 func (c *Client) GetAuthConfig(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -1772,8 +2200,8 @@ func (c *Client) GetAuthConfig(ctx context.Context, reqEditors ...RequestEditorF
 // GetCurrentUser Who the caller is
 //
 // Returns the user the request runs as. Needs a valid access token,
-// or nothing on a server whose authentication type is `none`, where it
-// returns the built-in user `anonymous`, an admin.
+// or on a server whose authentication type is `dummy`, a JWT with a
+// `user` claim.
 //
 // This is the only response that holds an email, and only the
 // caller's own.
@@ -1787,6 +2215,40 @@ func (c *Client) GetAuthConfig(ctx context.Context, reqEditors ...RequestEditorF
 // Corresponds with GET /auth/me (the `GetCurrentUser` operationId).
 func (c *Client) GetCurrentUser(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetCurrentUserRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SearchGroups Find groups to give access to
+//
+// Returns the groups whose name holds `search`, ignoring the case of
+// the ASCII letters A to Z (a letter outside ASCII matches only
+// itself), a page at a time, ordered by name. No `search` lists every
+// group. A group exists on the server once some token has listed it in
+// its `groups` claim: one no token has named cannot be found, and the
+// answer is an empty list. Its members are not returned.
+//
+// Needs a valid access token, and no role: any signed-in user may
+// search.
+//
+// Refusals:
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 422 `invalid_parameter`: `search` is not text or is longer than
+//     1024 characters, `limit` is out of range, or `cursor` was not
+//     issued by this server for this list.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Corresponds with GET /groups (the `SearchGroups` operationId).
+func (c *Client) SearchGroups(ctx context.Context, params *SearchGroupsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSearchGroupsRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -2057,6 +2519,213 @@ func (c *Client) DeleteProject(ctx context.Context, id ProjectID, reqEditors ...
 // Corresponds with GET /projects/{id} (the `GetProject` operationId).
 func (c *Client) GetProject(ctx context.Context, id ProjectID, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetProjectRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListAccess List who has access to the project
+//
+// Returns every share of the project: its subject (a user or a
+// group), its role, who gave it and when. Users come first, then
+// groups, each ordered by name. A group is one entry: its members are
+// not listed. The list is not paged: a project has few shares.
+//
+// It also returns the caller's own role on the project, as `GET
+// /projects/{id}` does (`owner` for a server admin), so a client knows
+// without another request whether the caller can change access: only
+// `owner` can.
+//
+// Needs Can view on the project, or a server admin.
+//
+// Refusals:
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 403 `forbidden`: the caller cannot view the project.
+//   - 404 `not_found`: no project has that ID.
+//   - 422 `invalid_parameter`: the ID is not a UUID.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Corresponds with GET /projects/{id}/access (the `ListAccess` operationId).
+func (c *Client) ListAccess(ctx context.Context, id ProjectID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListAccessRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RemoveAccess Remove the access of a user or a group
+//
+// Removes the share of the user or the group from the project, and
+// writes `share.remove` with the subject and the role it had, in one
+// transaction. Nothing else goes with it: the versions the subject
+// pushed stay. The change takes effect at the next request of
+// everyone it touches.
+//
+// A subject with no share is no error: that delete changes nothing,
+// writes no audit entry and answers `changed` false.
+//
+// The answer holds the project's access after the write, the body of
+// `GET /projects/{id}/access`, read in the write's transaction. When
+// the caller removed the share that let them view the project, they
+// can no longer read that list: the answer leaves `access` out, and
+// is still a 200, as the removal succeeded.
+//
+// Removing the project's last share with Owner, of a user or of a
+// group, is refused, for an admin too.
+//
+// Needs Owner on the project, or a server admin, except for the
+// caller's own share (kind `user` and the caller's ID), which anyone
+// who can view the project may remove.
+//
+// Refusals:
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 403 `forbidden`: the caller cannot view the project, or the share
+//     is not the caller's own and the caller is neither an owner of the
+//     project nor a server admin.
+//   - 404 `not_found`: no project has that ID.
+//   - 409 `last_owner`: the share is the project's last share with
+//     Owner.
+//   - 422 `invalid_parameter`: the ID or the subject ID is not a UUID, or
+//     the kind is not `user` or `group`.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Corresponds with DELETE /projects/{id}/access/{kind}/{subject_id} (the `RemoveAccess` operationId).
+func (c *Client) RemoveAccess(ctx context.Context, id ProjectID, kind SubjectKindParam, subjectID SubjectID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRemoveAccessRequest(c.Server, id, kind, subjectID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetAccessWithBody Give a user or a group a role, or change it
+//
+// Gives the user or the group `role` on the project, or changes the
+// role it has. Each of the three roles can go to a user or to a
+// group, Owner included. The caller is recorded as who gave the share,
+// and the server's clock as when. The change takes effect at the next
+// request of everyone it touches.
+//
+// Giving the role the subject already has changes nothing and writes
+// no audit entry: the answer has `changed` false and the share as it
+// was. Otherwise the write and its audit entry, `share.give` (no share
+// before) or `share.change`, with the subject and the old and the new
+// role, are one transaction.
+//
+// The answer holds the project's access after the write, the body of
+// `GET /projects/{id}/access`, read in the write's transaction, so a
+// client needs no second request.
+//
+// A project always keeps an owner: lowering the project's last share
+// with Owner, of a user or of a group, is refused. Two writes to one
+// project's access run one after the other, so two owners lowering
+// each other at the same moment cannot leave it with none.
+//
+// Needs Owner on the project, or a server admin. Can edit and Can
+// view change no one's access.
+//
+// Refusals:
+//   - 400 `invalid_body`: the body is not a SetAccessRequest, or `role`
+//     is not one of `owner`, `edit` and `view`. `details` has `field`
+//     when one field is wrong.
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 403 `forbidden`: the caller is neither an owner of the project nor
+//     a server admin.
+//   - 404 `not_found`: no project has that ID, with empty `details`; or
+//     the server has no user or group with that ID (only users who have
+//     signed in once and groups some token has listed exist), and
+//     `details` is a SubjectNotFoundDetails.
+//   - 409 `last_owner`: the write would lower the project's last share
+//     with Owner.
+//   - 422 `invalid_parameter`: the ID or the subject ID is not a UUID, or
+//     the kind is not `user` or `group`.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /projects/{id}/access/{kind}/{subject_id} (the `SetAccess` operationId).
+func (c *Client) SetAccessWithBody(ctx context.Context, id ProjectID, kind SubjectKindParam, subjectID SubjectID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetAccessRequestWithBody(c.Server, id, kind, subjectID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetAccess Give a user or a group a role, or change it
+//
+// Gives the user or the group `role` on the project, or changes the
+// role it has. Each of the three roles can go to a user or to a
+// group, Owner included. The caller is recorded as who gave the share,
+// and the server's clock as when. The change takes effect at the next
+// request of everyone it touches.
+//
+// Giving the role the subject already has changes nothing and writes
+// no audit entry: the answer has `changed` false and the share as it
+// was. Otherwise the write and its audit entry, `share.give` (no share
+// before) or `share.change`, with the subject and the old and the new
+// role, are one transaction.
+//
+// The answer holds the project's access after the write, the body of
+// `GET /projects/{id}/access`, read in the write's transaction, so a
+// client needs no second request.
+//
+// A project always keeps an owner: lowering the project's last share
+// with Owner, of a user or of a group, is refused. Two writes to one
+// project's access run one after the other, so two owners lowering
+// each other at the same moment cannot leave it with none.
+//
+// Needs Owner on the project, or a server admin. Can edit and Can
+// view change no one's access.
+//
+// Refusals:
+//   - 400 `invalid_body`: the body is not a SetAccessRequest, or `role`
+//     is not one of `owner`, `edit` and `view`. `details` has `field`
+//     when one field is wrong.
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 403 `forbidden`: the caller is neither an owner of the project nor
+//     a server admin.
+//   - 404 `not_found`: no project has that ID, with empty `details`; or
+//     the server has no user or group with that ID (only users who have
+//     signed in once and groups some token has listed exist), and
+//     `details` is a SubjectNotFoundDetails.
+//   - 409 `last_owner`: the write would lower the project's last share
+//     with Owner.
+//   - 422 `invalid_parameter`: the ID or the subject ID is not a UUID, or
+//     the kind is not `user` or `group`.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /projects/{id}/access/{kind}/{subject_id} (the `SetAccess` operationId).
+func (c *Client) SetAccess(ctx context.Context, id ProjectID, kind SubjectKindParam, subjectID SubjectID, body SetAccessJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetAccessRequest(c.Server, id, kind, subjectID, body)
 	if err != nil {
 		return nil, err
 	}
@@ -2589,6 +3258,41 @@ func (c *Client) GetVersion(ctx context.Context, id ProjectID, version VersionID
 	return c.Client.Do(req)
 }
 
+// SearchUsers Find users to give access to
+//
+// Returns the users whose username holds `search`, ignoring case
+// (a username is stored in lower case, and `search` is lowercased the
+// same way), a page at a time, ordered by username. No `search` lists
+// every user.
+// A user exists on the server once they have signed in: a person who
+// never has cannot be found, and the answer is an empty list. A user
+// is a UserRef: no email is returned or searched.
+//
+// Needs a valid access token, and no role: any signed-in user may
+// search.
+//
+// Refusals:
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 422 `invalid_parameter`: `search` is not text or is longer than
+//     1024 characters, `limit` is out of range, or `cursor` was not
+//     issued by this server for this list.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Corresponds with GET /users (the `SearchUsers` operationId).
+func (c *Client) SearchUsers(ctx context.Context, params *SearchUsersParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSearchUsersRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetServerVersion What the server is
 //
 // Returns the server's build and the version of this API it serves.
@@ -2718,6 +3422,84 @@ func NewGetCurrentUserRequest(server string) (*http.Request, error) {
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSearchGroupsRequest constructs an http.Request for the SearchGroups method
+func NewSearchGroupsRequest(server string, params *SearchGroupsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/groups"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Search != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "search", *params.Search, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
@@ -2952,6 +3734,149 @@ func NewGetProjectRequest(server string, id ProjectID) (*http.Request, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewListAccessRequest constructs an http.Request for the ListAccess method
+func NewListAccessRequest(server string, id ProjectID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/projects/" + pathParam0 + "/access"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRemoveAccessRequest constructs an http.Request for the RemoveAccess method
+func NewRemoveAccessRequest(server string, id ProjectID, kind SubjectKindParam, subjectID SubjectID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "kind", kind, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam2 string
+
+	pathParam2, err = runtime.StyleParamWithOptions("simple", false, "subject_id", subjectID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/projects/" + pathParam0 + "/access/" + pathParam1 + "/" + pathParam2
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSetAccessRequest calls the generic SetAccess builder with application/json body
+func NewSetAccessRequest(server string, id ProjectID, kind SubjectKindParam, subjectID SubjectID, body SetAccessJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetAccessRequestWithBody(server, id, kind, subjectID, "application/json", bodyReader)
+}
+
+// NewSetAccessRequestWithBody constructs an http.Request for the SetAccess method, with any body, and a specified content type
+func NewSetAccessRequestWithBody(server string, id ProjectID, kind SubjectKindParam, subjectID SubjectID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "kind", kind, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam2 string
+
+	pathParam2, err = runtime.StyleParamWithOptions("simple", false, "subject_id", subjectID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/projects/" + pathParam0 + "/access/" + pathParam1 + "/" + pathParam2
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -3529,6 +4454,84 @@ func NewGetVersionRequest(server string, id ProjectID, version VersionID) (*http
 	return req, nil
 }
 
+// NewSearchUsersRequest constructs an http.Request for the SearchUsers method
+func NewSearchUsersRequest(server string, params *SearchUsersParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/users"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Search != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "search", *params.Search, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewGetServerVersionRequest constructs an http.Request for the GetServerVersion method
 func NewGetServerVersionRequest(server string) (*http.Request, error) {
 	var err error
@@ -3624,10 +4627,12 @@ type ClientWithResponsesInterface interface {
 
 	// GetAuthConfigWithResponse How the server authenticates
 	//
-	// Says how a client authenticates to this server: with no credentials
-	// (`type: none`), or with an access token from the identity provider
-	// named here (`type: oidc`). A client calls it before it has any
-	// credentials, so it needs no token and never answers 401.
+	// Says how a client authenticates to this server: with a JWT it makes
+	// itself, whose `user` claim names the caller and which is not
+	// verified (`type: dummy`, for development and testing), or with an
+	// access token from the identity provider named here (`type: oidc`).
+	// A client calls it before it has any credentials, so it needs no
+	// token and never answers 401.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -3637,8 +4642,8 @@ type ClientWithResponsesInterface interface {
 	// GetCurrentUserWithResponse Who the caller is
 	//
 	// Returns the user the request runs as. Needs a valid access token,
-	// or nothing on a server whose authentication type is `none`, where it
-	// returns the built-in user `anonymous`, an admin.
+	// or on a server whose authentication type is `dummy`, a JWT with a
+	// `user` claim.
 	//
 	// This is the only response that holds an email, and only the
 	// caller's own.
@@ -3653,6 +4658,32 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /auth/me (the `GetCurrentUser` operationId).
 	GetCurrentUserWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetCurrentUserResponse, error)
+
+	// SearchGroupsWithResponse Find groups to give access to
+	//
+	// Returns the groups whose name holds `search`, ignoring the case of
+	// the ASCII letters A to Z (a letter outside ASCII matches only
+	// itself), a page at a time, ordered by name. No `search` lists every
+	// group. A group exists on the server once some token has listed it in
+	// its `groups` claim: one no token has named cannot be found, and the
+	// answer is an empty list. Its members are not returned.
+	//
+	// Needs a valid access token, and no role: any signed-in user may
+	// search.
+	//
+	// Refusals:
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 422 `invalid_parameter`: `search` is not text or is longer than
+	//   1024 characters, `limit` is out of range, or `cursor` was not
+	//   issued by this server for this list.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /groups (the `SearchGroups` operationId).
+	SearchGroupsWithResponse(ctx context.Context, params *SearchGroupsParams, reqEditors ...RequestEditorFn) (*SearchGroupsResponse, error)
 
 	// GetHealthWithResponse Whether the server is up
 	//
@@ -3863,6 +4894,177 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /projects/{id} (the `GetProject` operationId).
 	GetProjectWithResponse(ctx context.Context, id ProjectID, reqEditors ...RequestEditorFn) (*GetProjectResponse, error)
+
+	// ListAccessWithResponse List who has access to the project
+	//
+	// Returns every share of the project: its subject (a user or a
+	// group), its role, who gave it and when. Users come first, then
+	// groups, each ordered by name. A group is one entry: its members are
+	// not listed. The list is not paged: a project has few shares.
+	//
+	// It also returns the caller's own role on the project, as `GET
+	// /projects/{id}` does (`owner` for a server admin), so a client knows
+	// without another request whether the caller can change access: only
+	// `owner` can.
+	//
+	// Needs Can view on the project, or a server admin.
+	//
+	// Refusals:
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 403 `forbidden`: the caller cannot view the project.
+	// - 404 `not_found`: no project has that ID.
+	// - 422 `invalid_parameter`: the ID is not a UUID.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /projects/{id}/access (the `ListAccess` operationId).
+	ListAccessWithResponse(ctx context.Context, id ProjectID, reqEditors ...RequestEditorFn) (*ListAccessResponse, error)
+
+	// RemoveAccessWithResponse Remove the access of a user or a group
+	//
+	// Removes the share of the user or the group from the project, and
+	// writes `share.remove` with the subject and the role it had, in one
+	// transaction. Nothing else goes with it: the versions the subject
+	// pushed stay. The change takes effect at the next request of
+	// everyone it touches.
+	//
+	// A subject with no share is no error: that delete changes nothing,
+	// writes no audit entry and answers `changed` false.
+	//
+	// The answer holds the project's access after the write, the body of
+	// `GET /projects/{id}/access`, read in the write's transaction. When
+	// the caller removed the share that let them view the project, they
+	// can no longer read that list: the answer leaves `access` out, and
+	// is still a 200, as the removal succeeded.
+	//
+	// Removing the project's last share with Owner, of a user or of a
+	// group, is refused, for an admin too.
+	//
+	// Needs Owner on the project, or a server admin, except for the
+	// caller's own share (kind `user` and the caller's ID), which anyone
+	// who can view the project may remove.
+	//
+	// Refusals:
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 403 `forbidden`: the caller cannot view the project, or the share
+	//   is not the caller's own and the caller is neither an owner of the
+	//   project nor a server admin.
+	// - 404 `not_found`: no project has that ID.
+	// - 409 `last_owner`: the share is the project's last share with
+	//   Owner.
+	// - 422 `invalid_parameter`: the ID or the subject ID is not a UUID, or
+	//   the kind is not `user` or `group`.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /projects/{id}/access/{kind}/{subject_id} (the `RemoveAccess` operationId).
+	RemoveAccessWithResponse(ctx context.Context, id ProjectID, kind SubjectKindParam, subjectID SubjectID, reqEditors ...RequestEditorFn) (*RemoveAccessResponse, error)
+
+	// SetAccessWithBodyWithResponse Give a user or a group a role, or change it
+	//
+	// Gives the user or the group `role` on the project, or changes the
+	// role it has. Each of the three roles can go to a user or to a
+	// group, Owner included. The caller is recorded as who gave the share,
+	// and the server's clock as when. The change takes effect at the next
+	// request of everyone it touches.
+	//
+	// Giving the role the subject already has changes nothing and writes
+	// no audit entry: the answer has `changed` false and the share as it
+	// was. Otherwise the write and its audit entry, `share.give` (no share
+	// before) or `share.change`, with the subject and the old and the new
+	// role, are one transaction.
+	//
+	// The answer holds the project's access after the write, the body of
+	// `GET /projects/{id}/access`, read in the write's transaction, so a
+	// client needs no second request.
+	//
+	// A project always keeps an owner: lowering the project's last share
+	// with Owner, of a user or of a group, is refused. Two writes to one
+	// project's access run one after the other, so two owners lowering
+	// each other at the same moment cannot leave it with none.
+	//
+	// Needs Owner on the project, or a server admin. Can edit and Can
+	// view change no one's access.
+	//
+	// Refusals:
+	// - 400 `invalid_body`: the body is not a SetAccessRequest, or `role`
+	//   is not one of `owner`, `edit` and `view`. `details` has `field`
+	//   when one field is wrong.
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 403 `forbidden`: the caller is neither an owner of the project nor
+	//   a server admin.
+	// - 404 `not_found`: no project has that ID, with empty `details`; or
+	//   the server has no user or group with that ID (only users who have
+	//   signed in once and groups some token has listed exist), and
+	//   `details` is a SubjectNotFoundDetails.
+	// - 409 `last_owner`: the write would lower the project's last share
+	//   with Owner.
+	// - 422 `invalid_parameter`: the ID or the subject ID is not a UUID, or
+	//   the kind is not `user` or `group`.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /projects/{id}/access/{kind}/{subject_id} (the `SetAccess` operationId).
+	SetAccessWithBodyWithResponse(ctx context.Context, id ProjectID, kind SubjectKindParam, subjectID SubjectID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetAccessResponse, error)
+
+	// SetAccessWithResponse Give a user or a group a role, or change it
+	//
+	// Gives the user or the group `role` on the project, or changes the
+	// role it has. Each of the three roles can go to a user or to a
+	// group, Owner included. The caller is recorded as who gave the share,
+	// and the server's clock as when. The change takes effect at the next
+	// request of everyone it touches.
+	//
+	// Giving the role the subject already has changes nothing and writes
+	// no audit entry: the answer has `changed` false and the share as it
+	// was. Otherwise the write and its audit entry, `share.give` (no share
+	// before) or `share.change`, with the subject and the old and the new
+	// role, are one transaction.
+	//
+	// The answer holds the project's access after the write, the body of
+	// `GET /projects/{id}/access`, read in the write's transaction, so a
+	// client needs no second request.
+	//
+	// A project always keeps an owner: lowering the project's last share
+	// with Owner, of a user or of a group, is refused. Two writes to one
+	// project's access run one after the other, so two owners lowering
+	// each other at the same moment cannot leave it with none.
+	//
+	// Needs Owner on the project, or a server admin. Can edit and Can
+	// view change no one's access.
+	//
+	// Refusals:
+	// - 400 `invalid_body`: the body is not a SetAccessRequest, or `role`
+	//   is not one of `owner`, `edit` and `view`. `details` has `field`
+	//   when one field is wrong.
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 403 `forbidden`: the caller is neither an owner of the project nor
+	//   a server admin.
+	// - 404 `not_found`: no project has that ID, with empty `details`; or
+	//   the server has no user or group with that ID (only users who have
+	//   signed in once and groups some token has listed exist), and
+	//   `details` is a SubjectNotFoundDetails.
+	// - 409 `last_owner`: the write would lower the project's last share
+	//   with Owner.
+	// - 422 `invalid_parameter`: the ID or the subject ID is not a UUID, or
+	//   the kind is not `user` or `group`.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /projects/{id}/access/{kind}/{subject_id} (the `SetAccess` operationId).
+	SetAccessWithResponse(ctx context.Context, id ProjectID, kind SubjectKindParam, subjectID SubjectID, body SetAccessJSONRequestBody, reqEditors ...RequestEditorFn) (*SetAccessResponse, error)
 
 	// DeletePublicationWithResponse Remove the record of a reference
 	//
@@ -4278,6 +5480,33 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /projects/{id}/versions/{version} (the `GetVersion` operationId).
 	GetVersionWithResponse(ctx context.Context, id ProjectID, version VersionID, reqEditors ...RequestEditorFn) (*GetVersionResponse, error)
 
+	// SearchUsersWithResponse Find users to give access to
+	//
+	// Returns the users whose username holds `search`, ignoring case
+	// (a username is stored in lower case, and `search` is lowercased the
+	// same way), a page at a time, ordered by username. No `search` lists
+	// every user.
+	// A user exists on the server once they have signed in: a person who
+	// never has cannot be found, and the answer is an empty list. A user
+	// is a UserRef: no email is returned or searched.
+	//
+	// Needs a valid access token, and no role: any signed-in user may
+	// search.
+	//
+	// Refusals:
+	// - 401 `unauthorized`: the token is missing, expired, malformed or not
+	//   from the server's identity provider.
+	// - 422 `invalid_parameter`: `search` is not text or is longer than
+	//   1024 characters, `limit` is out of range, or `cursor` was not
+	//   issued by this server for this list.
+	// - 503 `identity_provider_unavailable`: the server has not reached its
+	//   identity provider yet.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /users (the `SearchUsers` operationId).
+	SearchUsersWithResponse(ctx context.Context, params *SearchUsersParams, reqEditors ...RequestEditorFn) (*SearchUsersResponse, error)
+
 	// GetServerVersionWithResponse What the server is
 	//
 	// Returns the server's build and the version of this API it serves.
@@ -4505,6 +5734,89 @@ func (r GetCurrentUserResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetCurrentUserResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// SearchGroupsResponse401Headers the declared response headers of an HTTP 401 response for SearchGroups
+type SearchGroupsResponse401Headers struct {
+	WWWAuthenticate string
+}
+
+type SearchGroupsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *GroupList
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *InvalidParameter
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *IdentityProviderUnavailable
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *UnexpectedError
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *SearchGroupsResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SearchGroupsResponse) GetJSON200() *GroupList {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r SearchGroupsResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r SearchGroupsResponse) GetJSON422() *InvalidParameter {
+	return r.JSON422
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r SearchGroupsResponse) GetJSON500() *InternalError {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r SearchGroupsResponse) GetJSON503() *IdentityProviderUnavailable {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r SearchGroupsResponse) GetJSONDefault() *UnexpectedError {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SearchGroupsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SearchGroupsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SearchGroupsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SearchGroupsResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -5010,6 +6322,318 @@ func (r GetProjectResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetProjectResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// ListAccessResponse401Headers the declared response headers of an HTTP 401 response for ListAccess
+type ListAccessResponse401Headers struct {
+	WWWAuthenticate string
+}
+
+type ListAccessResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AccessList
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *InvalidParameter
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *IdentityProviderUnavailable
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *UnexpectedError
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *ListAccessResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListAccessResponse) GetJSON200() *AccessList {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListAccessResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListAccessResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListAccessResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r ListAccessResponse) GetJSON422() *InvalidParameter {
+	return r.JSON422
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r ListAccessResponse) GetJSON500() *InternalError {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r ListAccessResponse) GetJSON503() *IdentityProviderUnavailable {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ListAccessResponse) GetJSONDefault() *UnexpectedError {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListAccessResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListAccessResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListAccessResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListAccessResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// RemoveAccessResponse401Headers the declared response headers of an HTTP 401 response for RemoveAccess
+type RemoveAccessResponse401Headers struct {
+	WWWAuthenticate string
+}
+
+type RemoveAccessResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AccessWriteResult
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *LastOwner
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *InvalidParameter
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *IdentityProviderUnavailable
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *UnexpectedError
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *RemoveAccessResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RemoveAccessResponse) GetJSON200() *AccessWriteResult {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r RemoveAccessResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r RemoveAccessResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r RemoveAccessResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r RemoveAccessResponse) GetJSON409() *LastOwner {
+	return r.JSON409
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r RemoveAccessResponse) GetJSON422() *InvalidParameter {
+	return r.JSON422
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r RemoveAccessResponse) GetJSON500() *InternalError {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r RemoveAccessResponse) GetJSON503() *IdentityProviderUnavailable {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r RemoveAccessResponse) GetJSONDefault() *UnexpectedError {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RemoveAccessResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RemoveAccessResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RemoveAccessResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RemoveAccessResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// SetAccessResponse401Headers the declared response headers of an HTTP 401 response for SetAccess
+type SetAccessResponse401Headers struct {
+	WWWAuthenticate string
+}
+
+type SetAccessResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AccessWriteResult
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *InvalidBody
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *SubjectNotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *LastOwner
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *InvalidParameter
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *IdentityProviderUnavailable
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *UnexpectedError
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *SetAccessResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetAccessResponse) GetJSON200() *AccessWriteResult {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r SetAccessResponse) GetJSON400() *InvalidBody {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r SetAccessResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r SetAccessResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r SetAccessResponse) GetJSON404() *SubjectNotFound {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r SetAccessResponse) GetJSON409() *LastOwner {
+	return r.JSON409
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r SetAccessResponse) GetJSON422() *InvalidParameter {
+	return r.JSON422
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r SetAccessResponse) GetJSON500() *InternalError {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r SetAccessResponse) GetJSON503() *IdentityProviderUnavailable {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r SetAccessResponse) GetJSONDefault() *UnexpectedError {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SetAccessResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetAccessResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetAccessResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetAccessResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -5931,6 +7555,89 @@ func (r GetVersionResponse) ContentType() string {
 	return ""
 }
 
+// SearchUsersResponse401Headers the declared response headers of an HTTP 401 response for SearchUsers
+type SearchUsersResponse401Headers struct {
+	WWWAuthenticate string
+}
+
+type SearchUsersResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *UserList
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *InvalidParameter
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *IdentityProviderUnavailable
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *UnexpectedError
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *SearchUsersResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SearchUsersResponse) GetJSON200() *UserList {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r SearchUsersResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r SearchUsersResponse) GetJSON422() *InvalidParameter {
+	return r.JSON422
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r SearchUsersResponse) GetJSON500() *InternalError {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r SearchUsersResponse) GetJSON503() *IdentityProviderUnavailable {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r SearchUsersResponse) GetJSONDefault() *UnexpectedError {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SearchUsersResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SearchUsersResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SearchUsersResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SearchUsersResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetServerVersionResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -6016,10 +7723,12 @@ func (c *ClientWithResponses) ListAuditEntriesWithResponse(ctx context.Context, 
 
 // GetAuthConfigWithResponse How the server authenticates
 //
-// Says how a client authenticates to this server: with no credentials
-// (`type: none`), or with an access token from the identity provider
-// named here (`type: oidc`). A client calls it before it has any
-// credentials, so it needs no token and never answers 401.
+// Says how a client authenticates to this server: with a JWT it makes
+// itself, whose `user` claim names the caller and which is not
+// verified (`type: dummy`, for development and testing), or with an
+// access token from the identity provider named here (`type: oidc`).
+// A client calls it before it has any credentials, so it needs no
+// token and never answers 401.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -6035,8 +7744,8 @@ func (c *ClientWithResponses) GetAuthConfigWithResponse(ctx context.Context, req
 // GetCurrentUserWithResponse Who the caller is
 //
 // Returns the user the request runs as. Needs a valid access token,
-// or nothing on a server whose authentication type is `none`, where it
-// returns the built-in user `anonymous`, an admin.
+// or on a server whose authentication type is `dummy`, a JWT with a
+// `user` claim.
 //
 // This is the only response that holds an email, and only the
 // caller's own.
@@ -6056,6 +7765,38 @@ func (c *ClientWithResponses) GetCurrentUserWithResponse(ctx context.Context, re
 		return nil, err
 	}
 	return ParseGetCurrentUserResponse(rsp)
+}
+
+// SearchGroupsWithResponse Find groups to give access to
+//
+// Returns the groups whose name holds `search`, ignoring the case of
+// the ASCII letters A to Z (a letter outside ASCII matches only
+// itself), a page at a time, ordered by name. No `search` lists every
+// group. A group exists on the server once some token has listed it in
+// its `groups` claim: one no token has named cannot be found, and the
+// answer is an empty list. Its members are not returned.
+//
+// Needs a valid access token, and no role: any signed-in user may
+// search.
+//
+// Refusals:
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 422 `invalid_parameter`: `search` is not text or is longer than
+//     1024 characters, `limit` is out of range, or `cursor` was not
+//     issued by this server for this list.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /groups (the `SearchGroups` operationId).
+func (c *ClientWithResponses) SearchGroupsWithResponse(ctx context.Context, params *SearchGroupsParams, reqEditors ...RequestEditorFn) (*SearchGroupsResponse, error) {
+	rsp, err := c.SearchGroups(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSearchGroupsResponse(rsp)
 }
 
 // GetHealthWithResponse Whether the server is up
@@ -6308,6 +8049,201 @@ func (c *ClientWithResponses) GetProjectWithResponse(ctx context.Context, id Pro
 		return nil, err
 	}
 	return ParseGetProjectResponse(rsp)
+}
+
+// ListAccessWithResponse List who has access to the project
+//
+// Returns every share of the project: its subject (a user or a
+// group), its role, who gave it and when. Users come first, then
+// groups, each ordered by name. A group is one entry: its members are
+// not listed. The list is not paged: a project has few shares.
+//
+// It also returns the caller's own role on the project, as `GET
+// /projects/{id}` does (`owner` for a server admin), so a client knows
+// without another request whether the caller can change access: only
+// `owner` can.
+//
+// Needs Can view on the project, or a server admin.
+//
+// Refusals:
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 403 `forbidden`: the caller cannot view the project.
+//   - 404 `not_found`: no project has that ID.
+//   - 422 `invalid_parameter`: the ID is not a UUID.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /projects/{id}/access (the `ListAccess` operationId).
+func (c *ClientWithResponses) ListAccessWithResponse(ctx context.Context, id ProjectID, reqEditors ...RequestEditorFn) (*ListAccessResponse, error) {
+	rsp, err := c.ListAccess(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListAccessResponse(rsp)
+}
+
+// RemoveAccessWithResponse Remove the access of a user or a group
+//
+// Removes the share of the user or the group from the project, and
+// writes `share.remove` with the subject and the role it had, in one
+// transaction. Nothing else goes with it: the versions the subject
+// pushed stay. The change takes effect at the next request of
+// everyone it touches.
+//
+// A subject with no share is no error: that delete changes nothing,
+// writes no audit entry and answers `changed` false.
+//
+// The answer holds the project's access after the write, the body of
+// `GET /projects/{id}/access`, read in the write's transaction. When
+// the caller removed the share that let them view the project, they
+// can no longer read that list: the answer leaves `access` out, and
+// is still a 200, as the removal succeeded.
+//
+// Removing the project's last share with Owner, of a user or of a
+// group, is refused, for an admin too.
+//
+// Needs Owner on the project, or a server admin, except for the
+// caller's own share (kind `user` and the caller's ID), which anyone
+// who can view the project may remove.
+//
+// Refusals:
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 403 `forbidden`: the caller cannot view the project, or the share
+//     is not the caller's own and the caller is neither an owner of the
+//     project nor a server admin.
+//   - 404 `not_found`: no project has that ID.
+//   - 409 `last_owner`: the share is the project's last share with
+//     Owner.
+//   - 422 `invalid_parameter`: the ID or the subject ID is not a UUID, or
+//     the kind is not `user` or `group`.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /projects/{id}/access/{kind}/{subject_id} (the `RemoveAccess` operationId).
+func (c *ClientWithResponses) RemoveAccessWithResponse(ctx context.Context, id ProjectID, kind SubjectKindParam, subjectID SubjectID, reqEditors ...RequestEditorFn) (*RemoveAccessResponse, error) {
+	rsp, err := c.RemoveAccess(ctx, id, kind, subjectID, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRemoveAccessResponse(rsp)
+}
+
+// SetAccessWithBodyWithResponse Give a user or a group a role, or change it
+//
+// Gives the user or the group `role` on the project, or changes the
+// role it has. Each of the three roles can go to a user or to a
+// group, Owner included. The caller is recorded as who gave the share,
+// and the server's clock as when. The change takes effect at the next
+// request of everyone it touches.
+//
+// Giving the role the subject already has changes nothing and writes
+// no audit entry: the answer has `changed` false and the share as it
+// was. Otherwise the write and its audit entry, `share.give` (no share
+// before) or `share.change`, with the subject and the old and the new
+// role, are one transaction.
+//
+// The answer holds the project's access after the write, the body of
+// `GET /projects/{id}/access`, read in the write's transaction, so a
+// client needs no second request.
+//
+// A project always keeps an owner: lowering the project's last share
+// with Owner, of a user or of a group, is refused. Two writes to one
+// project's access run one after the other, so two owners lowering
+// each other at the same moment cannot leave it with none.
+//
+// Needs Owner on the project, or a server admin. Can edit and Can
+// view change no one's access.
+//
+// Refusals:
+//   - 400 `invalid_body`: the body is not a SetAccessRequest, or `role`
+//     is not one of `owner`, `edit` and `view`. `details` has `field`
+//     when one field is wrong.
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 403 `forbidden`: the caller is neither an owner of the project nor
+//     a server admin.
+//   - 404 `not_found`: no project has that ID, with empty `details`; or
+//     the server has no user or group with that ID (only users who have
+//     signed in once and groups some token has listed exist), and
+//     `details` is a SubjectNotFoundDetails.
+//   - 409 `last_owner`: the write would lower the project's last share
+//     with Owner.
+//   - 422 `invalid_parameter`: the ID or the subject ID is not a UUID, or
+//     the kind is not `user` or `group`.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /projects/{id}/access/{kind}/{subject_id} (the `SetAccess` operationId).
+func (c *ClientWithResponses) SetAccessWithBodyWithResponse(ctx context.Context, id ProjectID, kind SubjectKindParam, subjectID SubjectID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetAccessResponse, error) {
+	rsp, err := c.SetAccessWithBody(ctx, id, kind, subjectID, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetAccessResponse(rsp)
+}
+
+// SetAccessWithResponse Give a user or a group a role, or change it
+//
+// Gives the user or the group `role` on the project, or changes the
+// role it has. Each of the three roles can go to a user or to a
+// group, Owner included. The caller is recorded as who gave the share,
+// and the server's clock as when. The change takes effect at the next
+// request of everyone it touches.
+//
+// Giving the role the subject already has changes nothing and writes
+// no audit entry: the answer has `changed` false and the share as it
+// was. Otherwise the write and its audit entry, `share.give` (no share
+// before) or `share.change`, with the subject and the old and the new
+// role, are one transaction.
+//
+// The answer holds the project's access after the write, the body of
+// `GET /projects/{id}/access`, read in the write's transaction, so a
+// client needs no second request.
+//
+// A project always keeps an owner: lowering the project's last share
+// with Owner, of a user or of a group, is refused. Two writes to one
+// project's access run one after the other, so two owners lowering
+// each other at the same moment cannot leave it with none.
+//
+// Needs Owner on the project, or a server admin. Can edit and Can
+// view change no one's access.
+//
+// Refusals:
+//   - 400 `invalid_body`: the body is not a SetAccessRequest, or `role`
+//     is not one of `owner`, `edit` and `view`. `details` has `field`
+//     when one field is wrong.
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 403 `forbidden`: the caller is neither an owner of the project nor
+//     a server admin.
+//   - 404 `not_found`: no project has that ID, with empty `details`; or
+//     the server has no user or group with that ID (only users who have
+//     signed in once and groups some token has listed exist), and
+//     `details` is a SubjectNotFoundDetails.
+//   - 409 `last_owner`: the write would lower the project's last share
+//     with Owner.
+//   - 422 `invalid_parameter`: the ID or the subject ID is not a UUID, or
+//     the kind is not `user` or `group`.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /projects/{id}/access/{kind}/{subject_id} (the `SetAccess` operationId).
+func (c *ClientWithResponses) SetAccessWithResponse(ctx context.Context, id ProjectID, kind SubjectKindParam, subjectID SubjectID, body SetAccessJSONRequestBody, reqEditors ...RequestEditorFn) (*SetAccessResponse, error) {
+	rsp, err := c.SetAccess(ctx, id, kind, subjectID, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetAccessResponse(rsp)
 }
 
 // DeletePublicationWithResponse Remove the record of a reference
@@ -6796,6 +8732,39 @@ func (c *ClientWithResponses) GetVersionWithResponse(ctx context.Context, id Pro
 	return ParseGetVersionResponse(rsp)
 }
 
+// SearchUsersWithResponse Find users to give access to
+//
+// Returns the users whose username holds `search`, ignoring case
+// (a username is stored in lower case, and `search` is lowercased the
+// same way), a page at a time, ordered by username. No `search` lists
+// every user.
+// A user exists on the server once they have signed in: a person who
+// never has cannot be found, and the answer is an empty list. A user
+// is a UserRef: no email is returned or searched.
+//
+// Needs a valid access token, and no role: any signed-in user may
+// search.
+//
+// Refusals:
+//   - 401 `unauthorized`: the token is missing, expired, malformed or not
+//     from the server's identity provider.
+//   - 422 `invalid_parameter`: `search` is not text or is longer than
+//     1024 characters, `limit` is out of range, or `cursor` was not
+//     issued by this server for this list.
+//   - 503 `identity_provider_unavailable`: the server has not reached its
+//     identity provider yet.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /users (the `SearchUsers` operationId).
+func (c *ClientWithResponses) SearchUsersWithResponse(ctx context.Context, params *SearchUsersParams, reqEditors ...RequestEditorFn) (*SearchUsersResponse, error) {
+	rsp, err := c.SearchUsers(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSearchUsersResponse(rsp)
+}
+
 // GetServerVersionWithResponse What the server is
 //
 // Returns the server's build and the version of this API it serves.
@@ -6988,6 +8957,80 @@ func ParseGetCurrentUserResponse(rsp *http.Response) (*GetCurrentUserResponse, e
 	switch {
 	case rsp.StatusCode == 401:
 		var headers GetCurrentUserResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseSearchGroupsResponse parses an HTTP response from a SearchGroupsWithResponse call
+func ParseSearchGroupsResponse(rsp *http.Response) (*SearchGroupsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SearchGroupsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest GroupList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest InvalidParameter
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest IdentityProviderUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest UnexpectedError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers SearchGroupsResponse401Headers
 		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
 			var value string
 			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""}); err != nil {
@@ -7436,6 +9479,291 @@ func ParseGetProjectResponse(rsp *http.Response) (*GetProjectResponse, error) {
 	switch {
 	case rsp.StatusCode == 401:
 		var headers GetProjectResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseListAccessResponse parses an HTTP response from a ListAccessWithResponse call
+func ParseListAccessResponse(rsp *http.Response) (*ListAccessResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListAccessResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AccessList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest InvalidParameter
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest IdentityProviderUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest UnexpectedError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers ListAccessResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseRemoveAccessResponse parses an HTTP response from a RemoveAccessWithResponse call
+func ParseRemoveAccessResponse(rsp *http.Response) (*RemoveAccessResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RemoveAccessResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AccessWriteResult
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest LastOwner
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest InvalidParameter
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest IdentityProviderUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest UnexpectedError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers RemoveAccessResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseSetAccessResponse parses an HTTP response from a SetAccessWithResponse call
+func ParseSetAccessResponse(rsp *http.Response) (*SetAccessResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetAccessResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AccessWriteResult
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest InvalidBody
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest SubjectNotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest LastOwner
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest InvalidParameter
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest IdentityProviderUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest UnexpectedError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers SetAccessResponse401Headers
 		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
 			var value string
 			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""}); err != nil {
@@ -8276,6 +10604,80 @@ func ParseGetVersionResponse(rsp *http.Response) (*GetVersionResponse, error) {
 	switch {
 	case rsp.StatusCode == 401:
 		var headers GetVersionResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseSearchUsersResponse parses an HTTP response from a SearchUsersWithResponse call
+func ParseSearchUsersResponse(rsp *http.Response) (*SearchUsersResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SearchUsersResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest UserList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest InvalidParameter
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest IdentityProviderUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest UnexpectedError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers SearchUsersResponse401Headers
 		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
 			var value string
 			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""}); err != nil {

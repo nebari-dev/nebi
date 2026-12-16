@@ -94,7 +94,7 @@ func runEnvironmentScript(t *testing.T, normalize func(string) string) ([]comman
 	}
 
 	script := []versionStep{
-		/* 0 */ {args: cmdArgs("project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge", "--tag", "first")},
+		/* 0 */ {args: cmdArgs("project", "create", "demo", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge", "--tag", "first")},
 		/* 1 */ {prepare: func() { writeProjectFiles(t, demoDir, manifest+"\n[tasks]\nhello = \"echo hi\"\n", lock) },
 			args: cmdArgs("project", "version", "create", "demo", "-m", "fixture", "--tag", "fx")},
 		/* 2 */ {args: show("fx", "demo", "--spec")},
@@ -431,7 +431,7 @@ func TestVersionDownloadLeavesNoPartialFile(t *testing.T) {
 // with no request to the server; one whose files no refresh has fetched
 // is refused with files_not_fetched.
 func TestVersionEnvironmentServerOnly(t *testing.T) {
-	si := newStandIn(t, apigen.AuthTypeNone)
+	si := newStandIn(t, apigen.AuthTypeDummy)
 	manifest, lock := readFixture(t, "v7-pixi-0.86.0-two-envs")
 	created := time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)
 

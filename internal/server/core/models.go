@@ -92,23 +92,23 @@ const (
 )
 
 // ProjectShare gives a user or a group a role on a project. A project
-// always has at least one share with RoleOwner, and a share with
-// RoleOwner is always a user's.
+// always has at least one share with RoleOwner, of a user or of a group
+// (https://github.com/nebari-dev/nebi/issues/742, assumptions 3 and 4).
+// Each of the three roles can go to a user or to a group.
 //
-// The database refuses a share with another kind or role, and a group's
-// share with Owner (acceptance criterion Roles of
-// https://github.com/nebari-dev/nebi/issues/737), whichever way it is
-// written. The last check sits on SubjectID because gorm takes one check
-// per field.
+// The database refuses a share with another kind or role, whichever way
+// it is written.
 type ProjectShare struct {
 	ProjectID uuid.UUID `gorm:"type:text;primaryKey"`
 	// SubjectKind is "user" or "group", and SubjectID the user's or the
 	// group's ID.
 	SubjectKind string    `gorm:"primaryKey;check:chk_project_shares_kind,subject_kind IN ('user', 'group')"`
-	SubjectID   uuid.UUID `gorm:"type:text;primaryKey;index;check:chk_project_shares_owner_is_user,subject_kind = 'user' OR role <> 'owner'"`
+	SubjectID   uuid.UUID `gorm:"type:text;primaryKey;index"`
 	Role        Role      `gorm:"not null;check:chk_project_shares_role,role IN ('owner', 'edit', 'view')"`
-	CreatedBy   uuid.UUID `gorm:"type:text;not null"`
-	CreatedAt   time.Time
+	// GivenBy is the user who gave the share its role, and GivenAt the
+	// server's clock at that moment. A change of role sets both again.
+	GivenBy uuid.UUID `gorm:"type:text;not null"`
+	GivenAt time.Time `gorm:"not null"`
 }
 
 // TableName is the table of ProjectShare.

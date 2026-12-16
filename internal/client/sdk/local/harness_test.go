@@ -377,7 +377,7 @@ func (f *fakePixi) calls() (lock, install []string) {
 // failingSubmitter is a JobRunner whose Submit always fails.
 type failingSubmitter struct{ *jobs.Memory }
 
-func (failingSubmitter) Submit(context.Context, uuid.UUID, jobs.Type, jobs.Func) (*jobs.Job, error) {
+func (failingSubmitter) Submit(context.Context, uuid.UUID, jobs.Type, jobs.Func, ...jobs.SubmitOption) (*jobs.Job, error) {
 	return nil, errors.New("queue unavailable")
 }
 
@@ -501,7 +501,8 @@ func (h *harness) insertRow(p *Project) {
 
 func specRequest(name string) CreateProjectRequest {
 	return CreateProjectRequest{
-		Name: name,
+		Description: "First version",
+		Name:        name,
 		Spec: &artifact.Spec{
 			Platforms: []string{"linux-64", "osx-arm64"},
 			Channels:  []string{"conda-forge"},

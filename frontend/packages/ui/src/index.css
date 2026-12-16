@@ -5,8 +5,8 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --font-sans: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
-  --font-mono: "Fira Code", monospace;
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
   --radius: 0.625rem;
   --duration-fast: 100ms;
   --duration-base: 200ms;
@@ -183,7 +183,9 @@
   --header-action-hover: #d9d9dc;
   --sign-out-foreground: #d2161c;
   --info: oklch(95.08% 0.0232 264.46);
-  --info-foreground: oklch(55.04% 0.2158 264.34);
+  /* One step darker than the design's 55.04%, which is 4.41:1 on --info:
+     small text on it (the Running badge) needs 4.5:1. */
+  --info-foreground: oklch(53% 0.2158 264.34);
 }
 
 .dark {
@@ -255,17 +257,24 @@ body {
   font-family: var(--font-sans);
   background-color: var(--color-canvas);
   color: var(--color-canvas-foreground);
+  /* The prototype's body smoothing: without it text renders heavier. */
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
-pre,
-code,
-.font-mono {
-  font-family: var(--font-mono);
-  font-size: 0.875rem; /* 14px */
-}
+/* In the base layer, so a size utility (text-xs on a mono ID, a log) wins
+   over these defaults. */
+@layer base {
+  pre,
+  code,
+  .font-mono {
+    font-family: var(--font-mono);
+    font-size: 0.875rem; /* 14px */
+  }
 
-pre {
-  font-size: 0.9375rem; /* 15px for better readability in logs */
+  pre {
+    font-size: 0.9375rem; /* 15px for better readability in logs */
+  }
 }
 
 /* Hide scrollbars while keeping scroll behavior */

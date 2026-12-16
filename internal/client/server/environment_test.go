@@ -72,7 +72,7 @@ func (e envEnv) recordFiles(t *testing.T, p *local.Project, manifest, lock strin
 	if err := os.WriteFile(filepath.Join(p.Path, artifact.LockFile), []byte(lock), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	res, err := e.opts.Service.CreateResolvedVersion(context.Background(), p.ID, "", tags)
+	res, err := e.opts.Service.CreateResolvedVersion(context.Background(), p.ID, "Recorded by hand", tags)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -409,13 +409,13 @@ func unzipTest(t *testing.T, data []byte) {
 // is files_not_fetched. Without a connection, it is not found.
 func TestVersionEnvironmentServerOnly(t *testing.T) {
 	e := newEnvEnv(t)
-	si := newStandIn(t, apigen.AuthTypeNone)
+	si := newStandIn(t, apigen.AuthTypeDummy)
 	p := e.createProject(t, "linked")
 	first, err := e.opts.Service.ResolveVersion(context.Background(), p.ID, "latest")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec := postJSON(e.h, api.Prefix+"/server/connect", `{"url": "`+si.URL()+`"}`); rec.Code != http.StatusOK {
+	if rec := postJSON(e.h, api.Prefix+"/server/connect", `{"url": "`+si.URL()+`", "username": "dev"}`); rec.Code != http.StatusOK {
 		t.Fatalf("connect: %d %s", rec.Code, rec.Body)
 	}
 	var conn sdkserver.Connection

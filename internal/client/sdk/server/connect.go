@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 	"github.com/nebari-dev/nebi/internal/client/sdk/server/serverapi"
 	"github.com/nebari-dev/nebi/internal/client/secrets"
 	"gorm.io/gorm"
@@ -20,7 +21,7 @@ import (
 type ServerInfo struct {
 	// URL is the normalized base URL.
 	URL string `json:"url"`
-	// Auth is AuthNone or AuthSignIn.
+	// Auth is AuthDummy or AuthSignIn.
 	Auth AuthKind `json:"auth"`
 }
 
@@ -57,8 +58,8 @@ func (s *Service) probe(ctx context.Context, u serverURL) (*serverapi.AuthConfig
 		return nil, "", err
 	}
 	switch cfg.Type {
-	case serverapi.AuthTypeNone:
-		return cfg, AuthNone, nil
+	case serverapi.AuthTypeDummy:
+		return cfg, AuthDummy, nil
 	case serverapi.AuthTypeOIDC:
 		if cfg.IssuerURL == "" || cfg.ClientID == "" {
 			return nil, "", fmt.Errorf("%w: %s names no identity provider", ErrUnsupportedServer, c.host)
@@ -79,16 +80,34 @@ func whoAmI(ctx context.Context, c *apiClient) (*serverapi.CurrentUser, error) {
 	if errors.As(err, &serverErr) {
 		return nil, fmt.Errorf("%w: %w", ErrUnsupportedServer, err)
 	}
-	return user, err
+	if err != nil {
+		return nil, err
+	}
+	// The ID is what "you" is matched by, so it is stored canonical, as
+	// the IDs of the users in the server's other answers are.
+	id, err := uuid.Parse(user.ID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s answered /auth/me with a user ID %.64q that is not a UUID", ErrUnsupportedServer, c.host, user.ID)
+	}
+	user.ID = id.String()
+	return user, nil
 }
 
-// ConnectRequest connects to a server with no credentials or with a token.
+// ConnectRequest connects to a server with a token, or to a dummy server
+// as a user.
 type ConnectRequest struct {
 	// URL is the server's URL, with or without a scheme.
 	URL string
-	// Token is an access token. Leave it empty for a server with
-	// authentication disabled.
+	// Token is an access token. It works on a dummy server too, where it
+	// is any JWT with a user claim. Leave it empty to connect to a dummy
+	// server as Username.
 	Token string
+	// Username is the user to connect to a dummy server as, and Groups
+	// the groups the user is in there (auth.oidc_admin_groups names those
+	// whose members are admins). Only for a dummy server, and not with a
+	// Token.
+	Username string
+	Groups   []string
 }
 
 // String masks Token, so a request can be printed or logged. A pointer to a
@@ -110,7 +129,7 @@ func (r ConnectRequest) String() string {
 	if r.Token != "" {
 		token = "***"
 	}
-	return fmt.Sprintf("{URL:%s Token:%s}", shown, token)
+	return fmt.Sprintf("{URL:%s Token:%s Username:%s Groups:%v}", shown, token, r.Username, r.Groups)
 }
 
 // GoString masks Token for %#v.
@@ -119,11 +138,13 @@ func (r ConnectRequest) GoString() string { return r.String() }
 // LogValue masks Token for log/slog.
 func (r ConnectRequest) LogValue() slog.Value { return slog.StringValue(r.String()) }
 
-// Connect connects with no credentials, to a server with authentication
-// disabled, or with an access token the caller passes, which is never
-// refreshed. Nothing is stored until the server has accepted the
-// credentials: it reads GET /auth/config, then GET /auth/me with the
-// token, and only then stores the token and the connection.
+// Connect connects to a dummy server as a user, with the token it makes
+// for the user and groups of the request (stored in the connection's row,
+// not in the secret store), or to any server with an access token the
+// caller passes, which is never refreshed. Nothing is stored until the
+// server has accepted the credentials: it reads GET /auth/config, then GET
+// /auth/me with the token, and only then stores the token and the
+// connection.
 //
 // A stored connection is replaced only when this succeeds, and its tokens
 // are deleted after the new connection is stored. A successful connect
@@ -132,13 +153,19 @@ func (r ConnectRequest) LogValue() slog.Value { return slog.StringValue(r.String
 // refresh does not fail the connect.
 //
 // It returns ErrInvalidURL, ErrUnreachable, ErrUnsupportedServer,
-// ErrAuthRequired (no token, and the server needs one),
-// ErrAuthNotSupported (a token, and the server has authentication
-// disabled), ErrAuthFailed (the server refused the token), and, for a
-// token, the secret store's errors: secrets.ErrNoSecretStore when there is
-// no keyring and no NEBI_SECRETS_KEY.
+// ErrAuthRequired (no token, and the server needs one, or no username for
+// a dummy server), ErrAuthNotSupported (a username or groups, and the
+// server is not a dummy server), local.ErrInvalidRequest (a token with a
+// username or groups, or a username or group that cannot be one),
+// ErrAuthFailed (the server refused the token), and, for a token, the
+// secret store's errors: secrets.ErrNoSecretStore when there is no keyring
+// and no NEBI_SECRETS_KEY.
 func (s *Service) Connect(ctx context.Context, req ConnectRequest) (*Connection, error) {
 	u, err := normalizeURL(req.URL)
+	if err != nil {
+		return nil, err
+	}
+	dummyUser, dummyGroups, err := dummyCredentials(req)
 	if err != nil {
 		return nil, err
 	}
@@ -146,34 +173,40 @@ func (s *Service) Connect(ctx context.Context, req ConnectRequest) (*Connection,
 	if err != nil {
 		return nil, err
 	}
-	auth := AuthNone
+	asUser := dummyUser != "" || len(dummyGroups) > 0
+	var auth AuthKind
+	token := req.Token
 	switch {
-	case kind == AuthNone && req.Token != "":
-		return nil, fmt.Errorf("%w: %s", ErrAuthNotSupported, u.Host())
-	case kind == AuthSignIn && req.Token == "":
-		return nil, fmt.Errorf("%w: %s", ErrAuthRequired, u.Host())
+	case asUser && kind != AuthDummy:
+		return nil, fmt.Errorf("%w: %s signs in with an identity provider; a username and groups are only for a dummy server", ErrAuthNotSupported, u.Host())
 	case req.Token != "":
 		auth = AuthToken
 		if err := s.checkSecretStore(); err != nil {
 			return nil, err
 		}
+	case kind == AuthDummy && dummyUser != "":
+		auth = AuthDummy
+		token = dummyToken(dummyUser, dummyGroups)
+	case kind == AuthDummy:
+		return nil, fmt.Errorf("%w: %s is a dummy server: give a username or a token", ErrAuthRequired, u.Host())
+	default:
+		return nil, fmt.Errorf("%w: %s", ErrAuthRequired, u.Host())
 	}
-	c, err := s.candidate(u, req.Token)
+	c, err := s.candidate(u, token)
 	if err != nil {
 		return nil, err
 	}
 	user, err := whoAmI(ctx, c)
 	if err != nil {
-		if auth == AuthNone && errors.Is(err, ErrAuthFailed) {
-			return nil, fmt.Errorf("%w: %s refused a request without credentials", ErrAuthRequired, u.Host())
-		}
 		return nil, err
 	}
 	now := s.now()
-	conn := &Connection{ID: uuid.New(), URL: u.String(), Auth: auth, ConnectedAt: now, VerifiedAt: now}
+	conn := &Connection{ID: uuid.New(), URL: u.String(), Auth: auth, ConnectedAt: now, VerifiedAt: now,
+		UserID: user.ID, Username: user.Username, Email: user.Email}
 	if auth == AuthToken {
-		conn.Username, conn.Email = user.Username, user.Email
 		conn.TokenExpiry = jwtExpiry(req.Token)
+	} else {
+		conn.DummyUser, conn.DummyGroups = dummyUser, dummyGroups
 	}
 	if err := s.storeConnection(ctx, conn, &credentials{access: req.Token}, nil); err != nil {
 		return nil, err
@@ -192,7 +225,7 @@ func (s *Service) checkSecretStore() error {
 }
 
 // storeConnection stores conn, and cred's tokens unless conn.Auth is
-// AuthNone, in place of the stored connection.
+// AuthDummy, in place of the stored connection.
 //
 // from is the sign-in that got the tokens, nil for Connect. A sign-in that
 // is no longer the pending one (it was cancelled, or replaced by a newer
@@ -223,7 +256,7 @@ func (s *Service) storeConnection(ctx context.Context, conn *Connection, cred *c
 	if from != nil && !s.isPendingSignIn(from) {
 		return fmt.Errorf("%w: it was cancelled, or replaced by a newer sign-in, a connect or a disconnect", ErrSignInNotFound)
 	}
-	if conn.Auth != AuthNone {
+	if conn.Auth != AuthDummy {
 		if err := s.putTokens(conn.ID, cred); err != nil {
 			return err
 		}
@@ -243,7 +276,7 @@ func (s *Service) storeConnection(ctx context.Context, conn *Connection, cred *c
 	})
 	if err != nil {
 		err = fmt.Errorf("storing the server connection: %w", err)
-		if conn.Auth != AuthNone {
+		if conn.Auth != AuthDummy {
 			if delErr := s.deleteTokens(conn.ID); delErr != nil {
 				s.orphans[conn.ID] = true
 				err = errors.Join(err, delErr)
@@ -259,7 +292,7 @@ func (s *Service) storeConnection(ctx context.Context, conn *Connection, cred *c
 	for _, o := range old {
 		s.retired[o.ID] = true
 	}
-	if conn.Auth == AuthNone {
+	if conn.Auth == AuthDummy {
 		s.swapCredentialsLocked(nil)
 	} else {
 		cred.connID, cred.expiry = conn.ID, conn.TokenExpiry
@@ -267,7 +300,7 @@ func (s *Service) storeConnection(ctx context.Context, conn *Connection, cred *c
 	}
 	s.credMu.unlock()
 	for _, o := range old {
-		if o.Auth != AuthNone {
+		if o.Auth != AuthDummy {
 			if err := s.deleteTokens(o.ID); err != nil {
 				s.orphans[o.ID] = true
 			}
@@ -351,7 +384,7 @@ func (s *Service) GetConnection(ctx context.Context) (*Connection, error) {
 }
 
 // Verify asks the server who the client is, with the stored credentials,
-// and updates Username, Email, VerifiedAt and AuthExpired. It returns
+// and updates UserID, Username, Email, VerifiedAt and AuthExpired. It returns
 // ErrNotConnected, ErrAuthExpired, ErrUnreachable, ErrUnsupportedServer
 // and the secret store's errors.
 func (s *Service) Verify(ctx context.Context) (*Connection, error) {
@@ -364,10 +397,7 @@ func (s *Service) Verify(ctx context.Context) (*Connection, error) {
 		return nil, err
 	}
 	// The server's answer already cleared AuthExpired and UnreachableSince.
-	updates := map[string]any{"verified_at": s.now()}
-	if c.conn.Auth != AuthNone {
-		updates["username"], updates["email"] = user.Username, user.Email
-	}
+	updates := map[string]any{"verified_at": s.now(), "user_id": user.ID, "username": user.Username, "email": user.Email}
 	if err := s.db.WithContext(ctx).Model(&Connection{}).Where("id = ?", c.conn.ID).Updates(updates).Error; err != nil {
 		return nil, fmt.Errorf("updating the server connection: %w", err)
 	}
@@ -402,7 +432,7 @@ func (s *Service) Disconnect(ctx context.Context) error {
 	if err := s.credMu.lock(ctx); err != nil {
 		return err
 	}
-	if conn.Auth != AuthNone {
+	if conn.Auth != AuthDummy {
 		if err := s.deleteTokens(conn.ID); err != nil {
 			s.credMu.unlock()
 			return err
@@ -426,6 +456,50 @@ func (s *Service) Disconnect(ctx context.Context) error {
 	s.credMu.unlock()
 	s.dropSignIn()
 	return nil
+}
+
+// maxDummyUserBytes is the longest user claim a dummy server takes, once
+// trimmed and lowercased: the server's core.MaxSubjectBytes.
+const maxDummyUserBytes = 255
+
+// dummyCredentials checks the username and groups of a connect request,
+// for a dummy server. The username is trimmed and lowercased, as the
+// server does; each group is trimmed. A token with either, a username
+// that is too long, or a blank group is local.ErrInvalidRequest.
+func dummyCredentials(req ConnectRequest) (string, []string, error) {
+	user := strings.ToLower(strings.TrimSpace(req.Username))
+	var groups []string
+	for _, g := range req.Groups {
+		g = strings.TrimSpace(g)
+		if g == "" {
+			return "", nil, fmt.Errorf("%w: a group name is blank", local.ErrInvalidRequest)
+		}
+		groups = append(groups, g)
+	}
+	if req.Token != "" && (user != "" || len(groups) > 0) {
+		return "", nil, fmt.Errorf("%w: a token, and a username or groups: connect with one or the other", local.ErrInvalidRequest)
+	}
+	if user == "" && len(groups) > 0 {
+		return "", nil, fmt.Errorf("%w: groups need a username", local.ErrInvalidRequest)
+	}
+	if len(user) > maxDummyUserBytes {
+		return "", nil, fmt.Errorf("%w: the username is longer than %d bytes", local.ErrInvalidRequest, maxDummyUserBytes)
+	}
+	return user, groups, nil
+}
+
+// dummyToken is the token of an AuthDummy connection: an unsigned JWT
+// whose header is {"alg":"none","typ":"JWT"}, whose payload holds the user
+// and groups claims, and whose third part is empty. The server reads its
+// user claim and verifies nothing.
+func dummyToken(user string, groups []string) string {
+	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`))
+	claims := struct {
+		User   string   `json:"user"`
+		Groups []string `json:"groups,omitempty"`
+	}{User: user, Groups: groups}
+	payload, _ := json.Marshal(claims) // a string and strings always marshal
+	return header + "." + base64.RawURLEncoding.EncodeToString(payload) + "."
 }
 
 // jwtExpiry is the exp claim of token when it is a JWT, for TokenExpiry.

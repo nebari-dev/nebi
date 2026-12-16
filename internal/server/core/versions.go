@@ -109,8 +109,9 @@ type CreatedProject struct {
 	// Role is the caller's role on it: RoleOwner when Created, and the
 	// role the caller holds when the push was sent again.
 	Role Role
-	// Owners are the users who were given Owner: the caller when Created.
-	Owners []UserRef
+	// Owners are the users and the groups that were given Owner, as
+	// ProjectEntry.Owners has them: the caller when Created.
+	Owners []Subject
 	// Version is the project's first version, the one the push sent.
 	Version VersionSummary
 	// Latest is the project's latest version: Version when Created.
@@ -219,7 +220,7 @@ func (s *Service) CreateProject(ctx context.Context, caller Caller, req CreatePr
 		out = &CreatedProject{
 			Project:      p,
 			Role:         RoleOwner,
-			Owners:       []UserRef{caller.User.Ref()},
+			Owners:       []Subject{userSubject(caller.User)},
 			Version:      first,
 			Latest:       first,
 			VersionCount: 1,

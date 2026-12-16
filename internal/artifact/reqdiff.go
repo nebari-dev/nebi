@@ -9,7 +9,8 @@ import "fmt"
 //
 // Each entry is one line of display text. Conda and PyPI packages share
 // the lists, conda packages first, then PyPI packages, each sorted by
-// normalized name as in Manifest.Dependencies:
+// normalized name (not in the order of the pixi.toml, which
+// Manifest.Dependencies keeps):
 //
 //   - Added and Removed: the name, then the Spec when it is not empty,
 //     as "seaborn" or "numpy >=2".
@@ -41,6 +42,9 @@ func (c RequirementChanges) Empty() bool {
 //
 // It returns an error wrapping ErrInvalid when either manifest does not
 // parse.
+//
+// The lines are rendered from the structured diff Compare returns
+// (RequestedDiff's Added, Removed and Changed), so the two never disagree.
 func DiffRequirements(base, next string) (RequirementChanges, error) {
 	changes := RequirementChanges{Added: []string{}, Removed: []string{}, Changed: []string{}}
 	nextManifest, err := ParseManifest(next)
@@ -55,29 +59,76 @@ func DiffRequirements(base, next string) (RequirementChanges, error) {
 		}
 		before = baseManifest.Dependencies
 	}
+	diff := diffRequirements(before, nextManifest.Dependencies)
+	for _, c := range diff.Added {
+		changes.Added = append(changes.Added, requirementLine(*c.To))
+	}
+	for _, c := range diff.Removed {
+		changes.Removed = append(changes.Removed, requirementLine(*c.Base))
+	}
+	for _, c := range diff.Changed {
+		changes.Changed = append(changes.Changed, changeLine(*c.Base, *c.To))
+	}
+	return changes, nil
+}
+
+// RequirementChange is one requested package that differs between the two
+// sides of a comparison: added (Base is nil), removed (To is nil) or given
+// another requirement (both are set, and their Spec differs).
+type RequirementChange struct {
+	// Name is the package name as the "to" side writes it, or as the base
+	// writes it when the package was removed.
+	Name string      `json:"name"`
+	Kind PackageKind `json:"kind"`
+	// Base and To are the requirement on each side, null on the side that
+	// does not request the package. Spec is the one-line form.
+	Base *Requirement `json:"base"`
+	To   *Requirement `json:"to"`
+}
+
+// requirementDiff is the structured difference of two lists of requested
+// packages: what RequestedDiff and DiffRequirements report. Each list is
+// sorted by normalized name, conda packages first (sortedByName). The
+// lists are never nil.
+type requirementDiff struct {
+	Added, Removed, Changed []RequirementChange
+	Unchanged               int
+}
+
+// diffRequirements compares the requested packages of a base (before) and
+// a "to" side (after). A package is the same on both sides when its kind
+// and its normalized name match (requirementKey); it has changed when its
+// Spec differs. Both sides are sorted by normalized name first
+// (sortedByName), whatever order the caller passes them in, as
+// Manifest.Dependencies keeps the order of the pixi.toml: Added and
+// Changed then follow the sorted after, Removed the sorted before, so
+// each list is sorted the same way.
+func diffRequirements(before, after []Requirement) requirementDiff {
+	before, after = sortedByName(before), sortedByName(after)
+	d := requirementDiff{Added: []RequirementChange{}, Removed: []RequirementChange{}, Changed: []RequirementChange{}}
 	old := make(map[requirementKey]Requirement, len(before))
 	for _, r := range before {
 		old[r.key()] = r
 	}
-	// Both lists are sorted the same way (sortRequirements), so the
-	// output is too: walk next for added and changed, before for removed.
-	current := make(map[requirementKey]bool, len(nextManifest.Dependencies))
-	for _, r := range nextManifest.Dependencies {
+	current := make(map[requirementKey]bool, len(after))
+	for _, r := range after {
 		current[r.key()] = true
 		was, ok := old[r.key()]
 		switch {
 		case !ok:
-			changes.Added = append(changes.Added, requirementLine(r))
+			d.Added = append(d.Added, RequirementChange{Name: r.Name, Kind: r.Kind, To: &r})
 		case was.Spec != r.Spec:
-			changes.Changed = append(changes.Changed, changeLine(was, r))
+			d.Changed = append(d.Changed, RequirementChange{Name: r.Name, Kind: r.Kind, Base: &was, To: &r})
+		default:
+			d.Unchanged++
 		}
 	}
 	for _, r := range before {
 		if !current[r.key()] {
-			changes.Removed = append(changes.Removed, requirementLine(r))
+			d.Removed = append(d.Removed, RequirementChange{Name: r.Name, Kind: r.Kind, Base: &r})
 		}
 	}
-	return changes, nil
+	return d
 }
 
 // requirementLine is the Added or Removed text of r.

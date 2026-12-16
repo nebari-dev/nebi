@@ -212,11 +212,11 @@ func (h *linkHarness) mustRebase(projectID uuid.UUID) []local.RebasedVersion {
 	if done.Status != jobs.StatusCompleted {
 		h.t.Fatalf("rebase job ended %s: %s", done.Status, done.Error)
 	}
-	var moved []local.RebasedVersion
-	if err := json.Unmarshal(done.Result, &moved); err != nil {
+	var res RebaseResult
+	if err := json.Unmarshal(done.Result, &res); err != nil {
 		h.t.Fatalf("the rebase job's result %s: %v", done.Result, err)
 	}
-	return moved
+	return res.Rebased
 }
 
 // recordAt records a version of the project on its latest, with manifest

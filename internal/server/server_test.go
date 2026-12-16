@@ -12,12 +12,15 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"gorm.io/gorm"
@@ -26,6 +29,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/server"
 	"github.com/nebari-dev/nebi/internal/server/core"
 	"github.com/nebari-dev/nebi/internal/server/core/coretest"
+	"github.com/nebari-dev/nebi/internal/server/servertest"
 )
 
 const clientID = "nebi"
@@ -46,6 +50,16 @@ type options struct {
 	// env are the NEBI_ variables Run sees. No other variable is seen.
 	env             map[string]string
 	shutdownTimeout time.Duration
+	// idpDown: start does not wait for the server to reach its identity
+	// provider, only for it to answer.
+	idpDown bool
+}
+
+// testUI is the server UI app the tests serve, in place of the embedded
+// build, which is an empty file when the frontend was not built.
+var testUI = fstest.MapFS{
+	"index.html":        {Data: []byte(`<html><head></head><body><script type="module" src="/assets/index-t.js"></script></body></html>`)},
+	"assets/index-t.js": {Data: []byte(`console.log("ui")`)},
 }
 
 // configFile writes a configuration file for d with extra after its
@@ -86,6 +100,7 @@ func start(t *testing.T, d coretest.Database, base string, o options) *instance 
 		Listener:        ln,
 		LogOutput:       in.logs,
 		ShutdownTimeout: o.shutdownTimeout,
+		UIAssets:        testUI,
 	}
 	go func() { in.done <- server.Run(ctx, cfg) }()
 	t.Cleanup(func() {
@@ -103,6 +118,9 @@ func start(t *testing.T, d coretest.Database, base string, o options) *instance 
 	for {
 		health, err := tryDo(http.MethodGet, in.URL+base+"/api/v1/health", "", nil)
 		if err == nil && health.status == http.StatusOK {
+			if o.idpDown {
+				return in
+			}
 			me, err := tryDo(http.MethodGet, in.URL+base+"/api/v1/auth/me", "", nil)
 			if err == nil && me.status != http.StatusServiceUnavailable {
 				return in
@@ -223,7 +241,7 @@ func TestRunServesTheAPI(t *testing.T) {
 			t.Fatalf("version: %d %s", v.status, v.body)
 		}
 		vj := v.json(t)
-		if vj["version"] != "v1.2.3" || vj["commit"] != "abc1234" || vj["api_version"] != "1.0" {
+		if vj["version"] != "v1.2.3" || vj["commit"] != "abc1234" || vj["api_version"] != "1.1" {
 			t.Errorf("version: %s", v.body)
 		}
 		for _, gone := range []string{"mode", "features", "logout_url"} {
@@ -260,12 +278,45 @@ func TestRunServesTheAPI(t *testing.T) {
 			t.Errorf("audit log as a user who is not an admin: %d %s", r.status, r.body)
 		}
 
-		// Nothing outside /api/v1 is served, in the error format.
-		for _, path := range []string{"/", "/index.html", "/docs/index.html", "/api/v2/health", "/api/v1"} {
+		// Under /api/v1, a path that is not a route is a JSON 404.
+		for _, path := range []string{"/api/v1", "/api/v1/", "/api/v1/nothing", "/api/v1/projects/x/y/z"} {
 			r := do(t, http.MethodGet, in.URL+path, "", nil)
 			if r.status != http.StatusNotFound || r.errorCode(t) != "not_found" {
 				t.Errorf("GET %s: %d %s", path, r.status, r.body)
 			}
+		}
+		// Any other path gets the server UI: the app for a route of its
+		// own, with its headers, and its hashed bundles. The page may talk
+		// to the identity provider's origin and no other.
+		issuer, err := url.Parse(idp.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		idpOrigin := issuer.Scheme + "://" + issuer.Host
+		for _, path := range []string{"/", "/projects", "/projects/deep/link", "/login", "/auth/callback", "/index.html", "/docs/index.html", "/api/v2/health", "/api"} {
+			r := do(t, http.MethodGet, in.URL+path, "", nil)
+			if r.status != http.StatusOK || !strings.HasPrefix(r.header.Get("Content-Type"), "text/html") || !bytes.Contains(r.body, []byte("index-t.js")) {
+				t.Errorf("GET %s: %d %q %s", path, r.status, r.header.Get("Content-Type"), r.body)
+				continue
+			}
+			policy := r.header.Get("Content-Security-Policy")
+			if !strings.Contains(policy, "connect-src 'self' "+idpOrigin+";") || !strings.Contains(policy, "frame-ancestors 'none'") {
+				t.Errorf("GET %s: Content-Security-Policy %q", path, policy)
+			}
+			if r.header.Get("Cache-Control") != "no-store" || r.header.Get("X-Frame-Options") != "DENY" {
+				t.Errorf("GET %s: headers %v", path, r.header)
+			}
+		}
+		if r := do(t, http.MethodGet, in.URL+"/assets/index-t.js", "", nil); r.status != http.StatusOK || r.header.Get("Cache-Control") != "public, max-age=31536000, immutable" {
+			t.Errorf("GET a hashed bundle: %d %v", r.status, r.header)
+		}
+		// The API's responses have none of the page's headers, and the UI
+		// takes no write.
+		if r := do(t, http.MethodGet, api+"/health", "", nil); r.header.Get("Content-Security-Policy") != "" {
+			t.Errorf("health has the UI's headers: %v", r.header)
+		}
+		if r := do(t, http.MethodPost, in.URL+"/projects", "", nil); r.status != http.StatusMethodNotAllowed {
+			t.Errorf("POST /projects: %d %s", r.status, r.body)
 		}
 		// No CORS header for anyone.
 		req, _ := http.NewRequest(http.MethodGet, api+"/health", nil)
@@ -288,20 +339,129 @@ func TestRunServesTheAPI(t *testing.T) {
 
 func TestRunBasePath(t *testing.T) {
 	d := sqliteDatabase(t)
-	in := start(t, d, "/nebi", options{yaml: "server:\n  base_path: /nebi/\nauth:\n  type: none\n"})
+	in := start(t, d, "/nebi", options{yaml: "server:\n  base_path: /nebi/\nauth:\n  type: dummy\n"})
 	if r := do(t, http.MethodGet, in.URL+"/nebi/api/v1/version", "", nil); r.status != http.StatusOK {
 		t.Errorf("version under the base path: %d %s", r.status, r.body)
 	}
-	for _, path := range []string{"/api/v1/health", "/nebi", "/nebi/", "/other/api/v1/health"} {
-		if r := do(t, http.MethodGet, in.URL+path, "", nil); r.status != http.StatusNotFound {
+	// Outside the base path nothing is served, in the API's error format.
+	for _, path := range []string{"/api/v1/health", "/", "/projects", "/nebix/projects", "/other/api/v1/health"} {
+		if r := do(t, http.MethodGet, in.URL+path, "", nil); r.status != http.StatusNotFound || r.errorCode(t) != "not_found" {
 			t.Errorf("GET %s: %d %s", path, r.status, r.body)
 		}
+	}
+	if r := do(t, http.MethodGet, in.URL+"/nebi/api/v1/nothing", "", nil); r.status != http.StatusNotFound || r.errorCode(t) != "not_found" {
+		t.Errorf("GET an unknown API path under the base path: %d %s", r.status, r.body)
+	}
+	// Under it, the UI, which knows the base path, and on a dummy server
+	// talks to its own origin only.
+	for _, path := range []string{"/nebi", "/nebi/", "/nebi/projects", "/nebi/login"} {
+		r := do(t, http.MethodGet, in.URL+path, "", nil)
+		if r.status != http.StatusOK || !bytes.Contains(r.body, []byte(`window.__NEBI_BASE_PATH__="/nebi"`)) || !bytes.Contains(r.body, []byte(`src="/nebi/assets/index-t.js"`)) {
+			t.Errorf("GET %s: %d %s", path, r.status, r.body)
+		}
+		if policy := r.header.Get("Content-Security-Policy"); !strings.Contains(policy, "connect-src 'self';") {
+			t.Errorf("GET %s: Content-Security-Policy %q", path, policy)
+		}
+	}
+	if r := do(t, http.MethodGet, in.URL+"/nebi/assets/index-t.js", "", nil); r.status != http.StatusOK {
+		t.Errorf("GET a bundle under the base path: %d", r.status)
+	}
+}
+
+// TestRunServerUIReachesTheTokenEndpoint starts an oidc server whose
+// identity provider has its token endpoint on another origin than its
+// issuer, as Google does, and cannot be reached at first. The server
+// starts and serves its UI all the same, with a policy that lets the page
+// reach the issuer only; once the server has read the provider's discovery
+// document, the policy also names the token endpoint's origin, and no
+// other endpoint's (https://github.com/nebari-dev/nebi/issues/742,
+// assumptions 32 and 41).
+func TestRunServerUIReachesTheTokenEndpoint(t *testing.T) {
+	t.Parallel()
+	var up atomic.Bool
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !up.Load() {
+			http.Error(w, "down", http.StatusBadGateway)
+			return
+		}
+		if r.URL.Path != "/.well-known/openid-configuration" {
+			http.NotFound(w, r)
+			return
+		}
+		self := "http://" + r.Host
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"issuer":                                self,
+			"authorization_endpoint":                "https://login.example.net/authorize",
+			"token_endpoint":                        "https://tokens.example.net/oauth2/token",
+			"userinfo_endpoint":                     "https://userinfo.example.org/me",
+			"revocation_endpoint":                   "https://revoke.example.org/revoke",
+			"end_session_endpoint":                  "https://logout.example.org/logout",
+			"jwks_uri":                              "https://keys.example.org/certs",
+			"response_types_supported":              []string{"code"},
+			"subject_types_supported":               []string{"public"},
+			"id_token_signing_alg_values_supported": []string{"RS256"},
+		})
+	}))
+	t.Cleanup(provider.Close)
+	issuer, err := url.Parse(provider.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuerOrigin := issuer.Scheme + "://" + issuer.Host
+
+	in := start(t, sqliteDatabase(t), "", options{
+		yaml:    fmt.Sprintf("auth:\n  type: oidc\n  oidc_issuer_url: %s\n  oidc_client_id: %s\n", provider.URL, clientID),
+		idpDown: true,
+	})
+	connectSrc := func(path string) string {
+		t.Helper()
+		r := do(t, http.MethodGet, in.URL+path, "", nil)
+		if r.status != http.StatusOK || !bytes.Contains(r.body, []byte("index-t.js")) {
+			t.Fatalf("GET %s: %d %s", path, r.status, r.body)
+		}
+		for d := range strings.SplitSeq(r.header.Get("Content-Security-Policy"), ";") {
+			if v, ok := strings.CutPrefix(strings.TrimSpace(d), "connect-src "); ok {
+				return v
+			}
+		}
+		t.Fatalf("GET %s: no connect-src in %q", path, r.header.Get("Content-Security-Policy"))
+		return ""
+	}
+
+	// The provider cannot be reached: the UI is served, and the page may
+	// reach the issuer, for the discovery document, and nothing else.
+	if r := do(t, http.MethodGet, in.URL+"/api/v1/auth/me", "", nil); r.status != http.StatusServiceUnavailable {
+		t.Fatalf("auth/me before the provider is reached: %d %s", r.status, r.body)
+	}
+	for _, path := range []string{"/", "/login"} {
+		if got := connectSrc(path); got != "'self' "+issuerOrigin {
+			t.Errorf("GET %s while the provider is down: connect-src %q", path, got)
+		}
+	}
+
+	up.Store(true)
+	want := "'self' " + issuerOrigin + " https://tokens.example.net"
+	deadline := time.Now().Add(20 * time.Second)
+	for connectSrc("/") != want {
+		if time.Now().After(deadline) {
+			t.Fatalf("connect-src is %q after the provider came back, want %q\nlogs:\n%s", connectSrc("/"), want, in.logs)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	for _, path := range []string{"/login", "/auth/callback", "/projects"} {
+		if got := connectSrc(path); got != want {
+			t.Errorf("GET %s: connect-src %q, want %q", path, got, want)
+		}
+	}
+	if strings.Contains(in.logs.String(), "token_endpoint is not an http or https URL") {
+		t.Errorf("a warning about the token endpoint:\n%s", in.logs)
 	}
 }
 
 func TestRunBodyLimit(t *testing.T) {
 	d := sqliteDatabase(t)
-	in := start(t, d, "", options{yaml: "auth:\n  type: none\nlimits:\n  request_body_bytes: 1024\n"})
+	in := start(t, d, "", options{yaml: "auth:\n  type: dummy\nlimits:\n  request_body_bytes: 1024\n"})
 	r := do(t, http.MethodGet, in.URL+"/api/v1/health", "", strings.NewReader(strings.Repeat("x", 1025)))
 	if r.status != http.StatusRequestEntityTooLarge || r.errorCode(t) != "body_too_large" {
 		t.Errorf("a body over limits.request_body_bytes: %d %s", r.status, r.body)
@@ -311,24 +471,60 @@ func TestRunBodyLimit(t *testing.T) {
 	}
 }
 
-func TestRunWithoutAuthentication(t *testing.T) {
+// TestRunDummy checks acceptance criterion Config of
+// https://github.com/nebari-dev/nebi/issues/744: auth.type dummy starts
+// the server with a warning, a request carries a JWT whose user claim is
+// the caller, and an admin is a member of a group of
+// auth.oidc_admin_groups, whose default is admin.
+func TestRunDummy(t *testing.T) {
 	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
 		t.Parallel()
 		// Only the database and auth.type are set: everything else has
 		// its default.
-		in := start(t, d, "", options{env: map[string]string{"NEBI_AUTH_TYPE": "none"}})
-		me := do(t, http.MethodGet, in.URL+"/api/v1/auth/me", "", nil)
-		if mej := me.json(t); me.status != http.StatusOK || mej["username"] != core.AnonymousUsername || mej["admin"] != true {
-			t.Errorf("auth/me: %d %s", me.status, me.body)
+		in := start(t, d, "", options{env: map[string]string{"NEBI_AUTH_TYPE": "dummy"}})
+		if r := do(t, http.MethodGet, in.URL+"/api/v1/auth/me", "", nil); r.status != http.StatusUnauthorized || r.errorCode(t) != "unauthorized" {
+			t.Errorf("auth/me without a token: %d %s", r.status, r.body)
 		}
-		if r := do(t, http.MethodGet, in.URL+"/api/v1/admin/audit-log", "", nil); r.status != http.StatusOK {
-			t.Errorf("audit log: %d %s", r.status, r.body)
+		alice := servertest.DummyToken("alice")
+		me := do(t, http.MethodGet, in.URL+"/api/v1/auth/me", alice, nil)
+		if mej := me.json(t); me.status != http.StatusOK || mej["username"] != "alice" || mej["admin"] != false {
+			t.Errorf("auth/me of alice: %d %s", me.status, me.body)
 		}
-		if r := do(t, http.MethodGet, in.URL+"/api/v1/auth/config", "", nil); r.json(t)["type"] != "none" {
-			t.Errorf("auth/config: %s", r.body)
+		if r := do(t, http.MethodGet, in.URL+"/api/v1/admin/audit-log", alice, nil); r.status != http.StatusForbidden {
+			t.Errorf("audit log of alice, in no admin group: %d %s", r.status, r.body)
 		}
-		if !strings.Contains(in.logs.String(), "authentication is disabled") {
-			t.Errorf("no warning that authentication is disabled; logs:\n%s", in.logs)
+		bob := servertest.DummyToken("bob", "admin")
+		if r := do(t, http.MethodGet, in.URL+"/api/v1/admin/audit-log", bob, nil); r.status != http.StatusOK {
+			t.Errorf("audit log of bob, in the admin group: %d %s", r.status, r.body)
+		}
+		if r := do(t, http.MethodGet, in.URL+"/api/v1/auth/config", "", nil); r.status != http.StatusOK || strings.TrimSpace(string(r.body)) != `{"type":"dummy"}` {
+			t.Errorf("auth/config: %d %s", r.status, r.body)
+		}
+		if !strings.Contains(in.logs.String(), "auth.type is dummy") {
+			t.Errorf("no warning that the server believes any token; logs:\n%s", in.logs)
+		}
+	})
+	// The warning is the only sign of a dummy server, so no log.level
+	// hides it (assumption 13).
+	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
+		t.Parallel()
+		for _, o := range []options{
+			{yaml: "auth:\n  type: dummy\nlog:\n  level: error\n"},
+			{yaml: "auth:\n  type: dummy\nlog:\n  level: error\n  format: json\n"},
+			{env: map[string]string{"NEBI_AUTH_TYPE": "dummy", "NEBI_LOG_LEVEL": "error"}},
+		} {
+			in := start(t, d, "", o)
+			if r := do(t, http.MethodGet, in.URL+"/api/v1/auth/config", "", nil); strings.TrimSpace(string(r.body)) != `{"type":"dummy"}` {
+				t.Errorf("auth/config with %+v: %d %s", o, r.status, r.body)
+			}
+			logs := in.logs.String()
+			if !strings.Contains(logs, "auth.type is dummy: tokens are not verified") {
+				t.Errorf("no warning that the server believes any token at log.level error, %+v; logs:\n%s", o, logs)
+			}
+			// Nothing else gets through at that level.
+			if strings.Contains(logs, "starting nebi-server") {
+				t.Errorf("log.level error, %+v, lets an info line through; logs:\n%s", o, logs)
+			}
 		}
 	})
 }
@@ -343,7 +539,7 @@ server:
   mode: production
   allowed_origins: "https://hub.example.com"
 auth:
-  type: none
+  type: dummy
 worker:
   max_parallel_jobs: 0
 storage:
@@ -399,7 +595,7 @@ func TestRunEnvironmentAndFlagsOverrideTheFile(t *testing.T) {
 			Host:       "127.0.0.1",
 			Port:       port,
 			ConfigFile: path,
-			LookupEnv:  lookupIn(map[string]string{"NEBI_AUTH_TYPE": "none"}),
+			LookupEnv:  lookupIn(map[string]string{"NEBI_AUTH_TYPE": "dummy"}),
 			LogOutput:  logs,
 		})
 	}()
@@ -457,7 +653,7 @@ func TestRunRefusesTheOldServersDatabase(t *testing.T) {
 				before := tables(t, db)
 
 				err := refuse(t, server.Config{
-					ConfigFile: configFile(t, d, "auth:\n  type: none\n"),
+					ConfigFile: configFile(t, d, "auth:\n  type: dummy\n"),
 					LookupEnv:  lookupIn(nil),
 					Listener:   mustListen(t),
 					LogOutput:  io.Discard,
@@ -589,9 +785,14 @@ func pushInBackground(in *instance, token string, body []byte) <-chan response {
 func TestRunLetsARunningRequestFinish(t *testing.T) {
 	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
 		t.Parallel()
-		in := start(t, d, "", options{yaml: "auth:\n  type: none\n"})
+		in := start(t, d, "", options{yaml: "auth:\n  type: dummy\n"})
+		// The user is made before the lock, so the push waits on it.
+		token := servertest.DummyToken("carol")
+		if r := do(t, http.MethodGet, in.URL+"/api/v1/auth/me", token, nil); r.status != http.StatusOK {
+			t.Fatalf("auth/me: %d %s", r.status, r.body)
+		}
 		lock := lockDatabase(t, d, "projects")
-		answered := pushInBackground(in, "", firstPush(t, "carol"))
+		answered := pushInBackground(in, token, firstPush(t, "carol"))
 		waitForWaiter(t, d)
 
 		in.stop()
@@ -719,7 +920,7 @@ func rawRequest(t *testing.T, in *instance, raw string) time.Duration {
 // before the read timeout of 30 seconds.
 func TestRunReadHeaderTimeout(t *testing.T) {
 	t.Parallel()
-	in := start(t, sqliteDatabase(t), "", options{yaml: "auth:\n  type: none\n"})
+	in := start(t, sqliteDatabase(t), "", options{yaml: "auth:\n  type: dummy\n"})
 	took := rawRequest(t, in, "GET /api/v1/health HTTP/1.1\r\nHost: nebi\r\n")
 	if took < testReadHeaderTimeout {
 		t.Errorf("the server closed the connection after %s, before the read header timeout of %s", took, testReadHeaderTimeout)
@@ -730,7 +931,7 @@ func TestRunReadHeaderTimeout(t *testing.T) {
 // reading it once server.read_timeout_seconds passes.
 func TestRunReadTimeout(t *testing.T) {
 	t.Parallel()
-	in := start(t, sqliteDatabase(t), "", options{yaml: "auth:\n  type: none\nserver:\n  read_timeout_seconds: 1\n"})
+	in := start(t, sqliteDatabase(t), "", options{yaml: "auth:\n  type: dummy\nserver:\n  read_timeout_seconds: 1\n"})
 	took := rawRequest(t, in, "POST /api/v1/projects HTTP/1.1\r\nHost: nebi\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n{")
 	if took < time.Second {
 		t.Errorf("the server answered after %s, before the read timeout of 1s", took)
@@ -743,10 +944,15 @@ func TestRunReadTimeout(t *testing.T) {
 func TestRunWriteTimeout(t *testing.T) {
 	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
 		t.Parallel()
-		in := start(t, d, "", options{yaml: "auth:\n  type: none\nserver:\n  read_timeout_seconds: 1\n"})
+		in := start(t, d, "", options{yaml: "auth:\n  type: dummy\nserver:\n  read_timeout_seconds: 1\n"})
+		// The user is made before the lock, so the push waits on it.
+		token := servertest.DummyToken("frank")
+		if r := do(t, http.MethodGet, in.URL+"/api/v1/auth/me", token, nil); r.status != http.StatusOK {
+			t.Fatalf("auth/me: %d %s", r.status, r.body)
+		}
 		lock := lockDatabase(t, d, "projects")
 		sent := time.Now()
-		answered := pushInBackground(in, "", firstPush(t, "frank"))
+		answered := pushInBackground(in, token, firstPush(t, "frank"))
 		waitForWaiter(t, d)
 		time.Sleep(time.Until(sent.Add(time.Second + testWriteTimeoutGrace + time.Second)))
 		lock.release()
@@ -846,23 +1052,25 @@ func TestRunRefusesAnInvalidConfiguration(t *testing.T) {
 		want string
 	}{
 		{"unknown auth type", "auth:\n  type: basic\n", nil, `auth.type (NEBI_AUTH_TYPE) is "basic"`},
+		{"auth type none, which dummy replaced", "auth:\n  type: none\n", nil, `auth.type (NEBI_AUTH_TYPE) is "none": it must be "oidc" or "dummy"`},
+		{"auth type none from the environment", "", map[string]string{"NEBI_AUTH_TYPE": "none"}, `auth.type (NEBI_AUTH_TYPE) is "none": it must be "oidc" or "dummy"`},
 		{"oidc without an issuer", "auth:\n  type: oidc\n  oidc_client_id: nebi\n", nil, "auth.oidc_issuer_url (NEBI_AUTH_OIDC_ISSUER_URL) must be set"},
 		{"oidc by default without an issuer", "", nil, "auth.oidc_issuer_url (NEBI_AUTH_OIDC_ISSUER_URL) must be set"},
 		{"oidc without a client ID", "auth:\n  oidc_issuer_url: https://idp.example.com\n", nil, "auth.oidc_client_id (NEBI_AUTH_OIDC_CLIENT_ID) must be set"},
 		{"an issuer that is not a URL", "auth:\n  oidc_issuer_url: idp.example.com\n  oidc_client_id: nebi\n", nil, "auth.oidc_issuer_url (NEBI_AUTH_OIDC_ISSUER_URL) is \"idp.example.com\": it must be an http or https URL"},
 		{"a discovery URL that is not a URL", "auth:\n  oidc_issuer_url: https://idp.example.com\n  oidc_client_id: nebi\n  oidc_discovery_url: ftp://idp\n", nil, "auth.oidc_discovery_url"},
-		{"port zero", "auth:\n  type: none\nserver:\n  port: 0\n", nil, "server.port (NEBI_SERVER_PORT) is 0"},
-		{"port too high", "auth:\n  type: none\n", map[string]string{"NEBI_SERVER_PORT": "70000"}, "server.port (NEBI_SERVER_PORT) is 70000"},
-		{"port not a number", "auth:\n  type: none\n", map[string]string{"NEBI_SERVER_PORT": "http"}, "server.port"},
-		{"negative read timeout", "auth:\n  type: none\nserver:\n  read_timeout_seconds: -1\n", nil, "server.read_timeout_seconds"},
-		{"base path that is not a path", "auth:\n  type: none\nserver:\n  base_path: /a b\n", nil, `server.base_path (NEBI_SERVER_BASE_PATH) is not valid: the base path "/a b" is not a plain path`},
-		{"unknown database driver", "auth:\n  type: none\n", map[string]string{"NEBI_DATABASE_DRIVER": "mysql"}, `database.driver (NEBI_DATABASE_DRIVER) is "mysql"`},
-		{"negative pool size", "auth:\n  type: none\n", map[string]string{"NEBI_DATABASE_MAX_OPEN_CONNS": "-1"}, "database.max_open_conns"},
-		{"SQLite DSN with a query", "auth:\n  type: none\n", map[string]string{"NEBI_DATABASE_DSN": "nebi.db?_pragma=foreign_keys(1)"}, "no query string"},
-		{"unknown log level", "auth:\n  type: none\nlog:\n  level: loud\n", nil, `log.level (NEBI_LOG_LEVEL) is "loud"`},
-		{"unknown log format", "auth:\n  type: none\nlog:\n  format: xml\n", nil, `log.format (NEBI_LOG_FORMAT) is "xml"`},
-		{"body limit zero", "auth:\n  type: none\nlimits:\n  request_body_bytes: 0\n", nil, "limits.request_body_bytes (NEBI_LIMITS_REQUEST_BODY_BYTES) is 0"},
-		{"configuration file that is not YAML", "auth: [type: none\n", nil, "reading the configuration file"},
+		{"port zero", "auth:\n  type: dummy\nserver:\n  port: 0\n", nil, "server.port (NEBI_SERVER_PORT) is 0"},
+		{"port too high", "auth:\n  type: dummy\n", map[string]string{"NEBI_SERVER_PORT": "70000"}, "server.port (NEBI_SERVER_PORT) is 70000"},
+		{"port not a number", "auth:\n  type: dummy\n", map[string]string{"NEBI_SERVER_PORT": "http"}, "server.port"},
+		{"negative read timeout", "auth:\n  type: dummy\nserver:\n  read_timeout_seconds: -1\n", nil, "server.read_timeout_seconds"},
+		{"base path that is not a path", "auth:\n  type: dummy\nserver:\n  base_path: /a b\n", nil, `server.base_path (NEBI_SERVER_BASE_PATH) is not valid: the base path "/a b" is not a plain path`},
+		{"unknown database driver", "auth:\n  type: dummy\n", map[string]string{"NEBI_DATABASE_DRIVER": "mysql"}, `database.driver (NEBI_DATABASE_DRIVER) is "mysql"`},
+		{"negative pool size", "auth:\n  type: dummy\n", map[string]string{"NEBI_DATABASE_MAX_OPEN_CONNS": "-1"}, "database.max_open_conns"},
+		{"SQLite DSN with a query", "auth:\n  type: dummy\n", map[string]string{"NEBI_DATABASE_DSN": "nebi.db?_pragma=foreign_keys(1)"}, "no query string"},
+		{"unknown log level", "auth:\n  type: dummy\nlog:\n  level: loud\n", nil, `log.level (NEBI_LOG_LEVEL) is "loud"`},
+		{"unknown log format", "auth:\n  type: dummy\nlog:\n  format: xml\n", nil, `log.format (NEBI_LOG_FORMAT) is "xml"`},
+		{"body limit zero", "auth:\n  type: dummy\nlimits:\n  request_body_bytes: 0\n", nil, "limits.request_body_bytes (NEBI_LIMITS_REQUEST_BODY_BYTES) is 0"},
+		{"configuration file that is not YAML", "auth: [type: dummy\n", nil, "reading the configuration file"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -907,7 +1115,7 @@ func TestRunRefusesAnInvalidConfiguration(t *testing.T) {
 		err := refuse(t, server.Config{
 			Host:       "127.0.0.1",
 			Port:       ln.Addr().(*net.TCPAddr).Port,
-			ConfigFile: configFile(t, d, "auth:\n  type: none\n"),
+			ConfigFile: configFile(t, d, "auth:\n  type: dummy\n"),
 			LookupEnv:  lookupIn(nil),
 			LogOutput:  io.Discard,
 		})
@@ -925,7 +1133,7 @@ func TestRunRefusesAnInvalidConfiguration(t *testing.T) {
 			DSN:    filepath.Join(dir, "nebi.db"),
 		}}
 		err := refuse(t, server.Config{
-			ConfigFile: configFile(t, d, "auth:\n  type: none\n"),
+			ConfigFile: configFile(t, d, "auth:\n  type: dummy\n"),
 			LookupEnv:  lookupIn(nil),
 			Listener:   mustListen(t),
 			LogOutput:  io.Discard,
@@ -949,7 +1157,7 @@ func TestRunRefusesAnInvalidConfiguration(t *testing.T) {
 			DSN:    "postgres://nebi:nebi@" + addr + "/nebi?sslmode=disable&connect_timeout=5",
 		}}
 		err := refuse(t, server.Config{
-			ConfigFile: configFile(t, d, "auth:\n  type: none\n"),
+			ConfigFile: configFile(t, d, "auth:\n  type: dummy\n"),
 			LookupEnv:  lookupIn(nil),
 			Listener:   mustListen(t),
 			LogOutput:  io.Discard,

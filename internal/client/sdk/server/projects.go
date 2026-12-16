@@ -43,16 +43,19 @@ type ServerProject struct {
 	// ID is the project's ID on the server, a UUID.
 	ID   string `gorm:"type:text;primaryKey" json:"id"`
 	Name string `gorm:"not null;index" json:"name"`
-	// Owners are the usernames of the project's owners. Never nil.
-	Owners []string `gorm:"type:text;serializer:json" json:"owners"`
-	Role   Role     `gorm:"not null" json:"role"`
+	// Owners are the users and the groups with Owner on the project, users
+	// first, each by name. Never nil.
+	Owners []Subject `gorm:"type:text;serializer:json" json:"owners"`
+	Role   Role      `gorm:"not null" json:"role"`
 	// LatestVersionID is the last version in the project's line.
-	LatestVersionID   string    `gorm:"type:text;not null" json:"latest_version_id"`
-	LatestDescription string    `gorm:"type:text" json:"latest_description,omitempty"`
-	LatestPushedBy    string    `json:"latest_pushed_by"`
-	LatestPushedAt    time.Time `json:"latest_pushed_at"`
-	VersionCount      int       `gorm:"not null" json:"version_count"`
-	CreatedAt         time.Time `json:"created_at"`
+	LatestVersionID   string `gorm:"type:text;not null" json:"latest_version_id"`
+	LatestDescription string `gorm:"type:text" json:"latest_description,omitempty"`
+	LatestPushedBy    string `json:"latest_pushed_by"`
+	// LatestPushedByID is the ID on the server of who pushed it.
+	LatestPushedByID string    `gorm:"type:text" json:"latest_pushed_by_id"`
+	LatestPushedAt   time.Time `json:"latest_pushed_at"`
+	VersionCount     int       `gorm:"not null" json:"version_count"`
+	CreatedAt        time.Time `json:"created_at"`
 }
 
 // TableName keeps the client table apart from the server's tables.
@@ -76,14 +79,50 @@ type ServerProjectSummary struct {
 	LocalProjects []LocalProjectRef `json:"local_projects"`
 }
 
-// ServerProjectList is the copy of the server project list.
+// ServerProjectList is a page of the copy of the server project list.
 type ServerProjectList struct {
-	// Projects are ordered by name, ignoring case, and then by ID. Never
-	// nil.
+	// Projects are in the order of the list's sort. Never nil.
 	Projects []ServerProjectSummary `json:"projects"`
 	// SyncedAt is Connection.ProjectsSyncedAt: nil until the first refresh
 	// that succeeded.
 	SyncedAt *time.Time `json:"synced_at,omitempty"`
+	// Next is where the next page starts, the position of the last project
+	// of this one; nil on the last page.
+	Next *ServerProjectPosition `json:"-"`
+}
+
+// ServerProjectSort is the order of the server project list.
+type ServerProjectSort string
+
+const (
+	// SortNameAsc orders by name, ignoring case, A to Z. The default.
+	SortNameAsc ServerProjectSort = "name_asc"
+	// SortNameDesc orders by name, ignoring case, Z to A.
+	SortNameDesc ServerProjectSort = "name_desc"
+	// SortPushedNewest orders by when the latest version was pushed, the
+	// most recent first.
+	SortPushedNewest ServerProjectSort = "pushed_newest"
+	// SortPushedOldest orders by when the latest version was pushed, the
+	// earliest first.
+	SortPushedOldest ServerProjectSort = "pushed_oldest"
+)
+
+// Valid reports whether s is one of the sorts.
+func (s ServerProjectSort) Valid() bool {
+	switch s {
+	case SortNameAsc, SortNameDesc, SortPushedNewest, SortPushedOldest:
+		return true
+	}
+	return false
+}
+
+// ServerProjectPosition is a place in the sorted list: the sort key of a
+// project and its ID. A page that starts after it holds the projects
+// that sort after it, whether or not that project is still in the copy.
+type ServerProjectPosition struct {
+	Name     string    `json:"n"`
+	PushedAt time.Time `json:"t"`
+	ID       string    `json:"i"`
 }
 
 // ListServerProjectsOptions narrows ListServerProjects.
@@ -91,6 +130,13 @@ type ListServerProjectsOptions struct {
 	// Search keeps the projects whose name contains it, ignoring case and
 	// surrounding spaces. Empty keeps all of them.
 	Search string
+	// Sort is the order; empty is SortNameAsc.
+	Sort ServerProjectSort
+	// Limit is the most projects of the page; 0 is no limit.
+	Limit int
+	// After starts the page after that position, the Next of the page
+	// before; nil starts at the first project.
+	After *ServerProjectPosition
 }
 
 // ListServerProjects reads this machine's copy of the server project list.
@@ -101,7 +147,10 @@ type ListServerProjectsOptions struct {
 //
 // Search keeps the projects whose name contains opts.Search, ignoring case
 // and the spaces around the query; an empty or blank query keeps all of
-// them. The list is not paged: the caller has the whole copy.
+// them. The list is paged by keyset: a page starts after opts.After, in
+// opts.Sort's order, so a project is on no two pages and none is skipped
+// when the copy changes between them, other than one whose name or push
+// time changed.
 func (s *Service) ListServerProjects(ctx context.Context, opts ListServerProjectsOptions) (*ServerProjectList, error) {
 	db := s.db.WithContext(ctx)
 	var (
@@ -117,11 +166,12 @@ func (s *Service) ListServerProjects(ctx context.Context, opts ListServerProject
 			return fmt.Errorf("reading the copy of the server project list: %w", err)
 		}
 		rows = searchProjects(rows, opts.Search)
+		rows, next := pageProjects(rows, opts)
 		linked, err := linkedLocalProjects(tx, conn.URL, nil)
 		if err != nil {
 			return err
 		}
-		out = &ServerProjectList{Projects: summaries(rows, linked), SyncedAt: conn.ProjectsSyncedAt}
+		out = &ServerProjectList{Projects: summaries(rows, linked), SyncedAt: conn.ProjectsSyncedAt, Next: next}
 		return nil
 	})
 	if err != nil {
@@ -149,6 +199,58 @@ func searchProjects(rows []ServerProject, query string) []ServerProject {
 		return out[i].ID < out[j].ID
 	})
 	return out
+}
+
+// positionOf is the place of r in the sorted list.
+func positionOf(r ServerProject) ServerProjectPosition {
+	return ServerProjectPosition{Name: r.Name, PushedAt: r.LatestPushedAt, ID: r.ID}
+}
+
+// sortsBefore reports whether a sorts before b in sort's order: by name
+// ignoring case, or by push time with a project that has none last both
+// ways, and then by ID.
+func sortsBefore(sort ServerProjectSort, a, b ServerProjectPosition) bool {
+	switch sort {
+	case SortPushedNewest, SortPushedOldest:
+		if az, bz := a.PushedAt.IsZero(), b.PushedAt.IsZero(); az != bz {
+			return bz
+		}
+		if !a.PushedAt.Equal(b.PushedAt) {
+			if sort == SortPushedNewest {
+				return a.PushedAt.After(b.PushedAt)
+			}
+			return a.PushedAt.Before(b.PushedAt)
+		}
+	default:
+		if x, y := strings.ToLower(a.Name), strings.ToLower(b.Name); x != y {
+			if sort == SortNameDesc {
+				return x > y
+			}
+			return x < y
+		}
+	}
+	return a.ID < b.ID
+}
+
+// pageProjects orders rows by opts.Sort, keeps those after opts.After and
+// at most opts.Limit of them, and returns where the next page starts, nil
+// when none follows.
+func pageProjects(rows []ServerProject, opts ListServerProjectsOptions) ([]ServerProject, *ServerProjectPosition) {
+	order := opts.Sort
+	if order == "" {
+		order = SortNameAsc
+	}
+	sort.SliceStable(rows, func(i, j int) bool { return sortsBefore(order, positionOf(rows[i]), positionOf(rows[j])) })
+	if opts.After != nil {
+		start := sort.Search(len(rows), func(i int) bool { return sortsBefore(order, *opts.After, positionOf(rows[i])) })
+		rows = rows[start:]
+	}
+	if opts.Limit <= 0 || len(rows) <= opts.Limit {
+		return rows, nil
+	}
+	rows = rows[:opts.Limit]
+	next := positionOf(rows[len(rows)-1])
+	return rows, &next
 }
 
 // linkedLocalProjects returns the local projects linked to each server
@@ -186,7 +288,7 @@ func summaries(rows []ServerProject, linked map[string][]LocalProjectRef) []Serv
 			refs = []LocalProjectRef{}
 		}
 		if r.Owners == nil {
-			r.Owners = []string{}
+			r.Owners = []Subject{}
 		}
 		out[i] = ServerProjectSummary{ServerProject: r, LocalProjects: refs}
 	}
@@ -254,8 +356,10 @@ const maxProjectListBytes = 256 << 20
 // the list is stored. They stop at the first that finds the server
 // unreachable or the credentials expired.
 //
-// A refresh is a direct call, not a job: it belongs to no project.
-func (s *Service) RefreshServerProjects(ctx context.Context) (*ServerProjectList, error) {
+// A refresh is a direct call, not a job: it belongs to no project. It
+// returns the page of the stored copy that page asks for, as
+// ListServerProjects does.
+func (s *Service) RefreshServerProjects(ctx context.Context, page ListServerProjectsOptions) (*ServerProjectList, error) {
 	if _, err := s.Verify(ctx); err != nil {
 		return nil, err
 	}
@@ -268,7 +372,7 @@ func (s *Service) RefreshServerProjects(ctx context.Context) (*ServerProjectList
 		return nil, err
 	}
 	s.refreshLinks(ctx, c, rows)
-	return s.ListServerProjects(ctx, ListServerProjectsOptions{})
+	return s.ListServerProjects(ctx, page)
 }
 
 // readAndStoreProjects reads the list and stores it, reading again when
@@ -450,18 +554,19 @@ func serverProjectOf(host string, p serverapi.Project) (ServerProject, error) {
 	if n := utf8.RuneCountInString(p.LatestVersion.Description); n > artifact.MaxDescriptionLen {
 		return bad(fmt.Sprintf("a latest description of %d characters, more than %d", n, artifact.MaxDescriptionLen))
 	}
-	users := append([]serverapi.UserRef{p.LatestVersion.PushedBy}, p.Owners...)
-	for _, u := range users {
-		switch {
-		case len(u.Username) > maxUsernameBytes:
-			return bad(fmt.Sprintf("a username of %d bytes, more than %d", len(u.Username), maxUsernameBytes))
-		case !storableText(u.Username):
-			return bad("a username that is not valid UTF-8 text, or holds a NUL character")
-		}
+	switch name := p.LatestVersion.PushedBy.Username; {
+	case len(name) > maxUsernameBytes:
+		return bad(fmt.Sprintf("a username of %d bytes, more than %d", len(name), maxUsernameBytes))
+	case !storableText(name):
+		return bad("a username that is not valid UTF-8 text, or holds a NUL character")
 	}
-	owners := make([]string, 0, len(p.Owners))
+	owners := make([]Subject, 0, len(p.Owners))
 	for _, o := range p.Owners {
-		owners = append(owners, o.Username)
+		owner, err := subjectOf(host, o)
+		if err != nil {
+			return ServerProject{}, err
+		}
+		owners = append(owners, owner)
 	}
 	return ServerProject{
 		ID:                p.ID,
@@ -471,6 +576,7 @@ func serverProjectOf(host string, p serverapi.Project) (ServerProject, error) {
 		LatestVersionID:   p.LatestVersion.ID,
 		LatestDescription: p.LatestVersion.Description,
 		LatestPushedBy:    p.LatestVersion.PushedBy.Username,
+		LatestPushedByID:  canonicalID(p.LatestVersion.PushedBy.ID),
 		LatestPushedAt:    p.LatestVersion.PushedAt.UTC(),
 		VersionCount:      p.VersionCount,
 		CreatedAt:         p.CreatedAt.UTC(),
@@ -738,6 +844,6 @@ func (s *Service) emptyProjectCopy(tx *gorm.DB) error { return deleteProjectCopy
 // this returns, and after a first push, which does not depend on it
 // either (assumption 36 of https://github.com/nebari-dev/nebi/issues/734).
 func (s *Service) refreshProjectsAfterConnect(ctx context.Context) error {
-	_, err := s.RefreshServerProjects(ctx)
+	_, err := s.RefreshServerProjects(ctx, ListServerProjectsOptions{Limit: 1})
 	return err
 }

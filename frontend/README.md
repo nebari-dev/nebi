@@ -1,304 +1,161 @@
 # Nebi Frontend
 
-Modern React frontend for the Nebi environment management system.
+The two web apps of Nebi and the components they share, as npm workspaces:
 
-## Tech Stack
+- `apps/client`: the client UI, served by `nebi-web` (in the browser, on
+  `127.0.0.1`) and by the desktop app (in its window). It calls the client
+  API, `/api/v1` of the process that serves it.
+- `apps/server`: the team server's UI, served by `nebi-server`. It calls the
+  team server's API.
+- `packages/ui` (`@nebi/ui`): presentational components, theme and styles,
+  shared by both apps.
 
-- **React 19** with TypeScript
-- **Vite** - Fast build tool and dev server
-- **Tailwind CSS v4** - Utility-first CSS framework
-- **shadcn/ui** - Beautiful, accessible component library
-- **TanStack Query (React Query)** - Powerful server state management
-- **Zustand** - Lightweight client state (auth session, app mode)
-- **React Router v7** - Client-side routing
-- **Axios** - HTTP client
-- **Lucide React** - Icon library
+## Tech stack
 
-## Features
+React 19 and TypeScript, Vite, Tailwind CSS v4 with the Nebari design system
+(shadcn/ui on Base UI, `packages/ui/src/components/ui`), TanStack Query for
+server data, Zustand for the little UI state there is, React Router v7,
+lucide-react icons, openapi-typescript for the API types, Vitest with MSW for
+unit tests, Playwright with axe for end-to-end and accessibility tests, and
+Biome for lint and format.
 
-- ✅ Sign-in through the identity provider (OIDC, PKCE); local client login bypass
-- ✅ Environment management (create, view, delete)
-- ✅ Package installation and removal
-- ✅ Real-time job status updates (2-second polling)
-- ✅ Job log viewing
-- ✅ Responsive design with Tailwind CSS
-- ✅ Clean, minimal UI with shadcn components
-
-## Project Structure
+## Layout
 
 ```text
 frontend/
 ├── apps/
-│   ├── client/           # Local browser / desktop app → dist/client
-│   └── server/           # Team server app → dist/server
-├── packages/
-│   └── ui/               # Presentational components, theme, and styles
-├── public/               # Assets shared by both builds
-├── e2e/                  # Browser and accessibility tests
-├── package.json          # npm workspaces and root commands
-└── package-lock.json     # One dependency lockfile
+│   ├── client/               # The client UI → dist/client
+│   │   └── src/
+│   │       ├── api/          # One module per resource of the client API, http.ts, errors.ts,
+│   │       │                 # types.ts and schema.gen.ts (generated: never edit)
+│   │       ├── hooks/        # One file per resource: query keys and shared reads;
+│   │       │                 # useStartJob, useJobLog, useServerActions, useUnsavedChangesGuard
+│   │       ├── lib/          # errors (the error map), polling, jobs, preferences, basePath, queryClient
+│   │       ├── store/        # watchedJobs, listState, session (Zustand)
+│   │       ├── components/   # The frame (layout/), job toasts, QueryState, dialogs
+│   │       ├── features/     # Feature pieces several pages share, one directory each
+│   │       ├── pages/        # One directory per page, loaded when first visited
+│   │       ├── routes.tsx    # The routes
+│   │       └── test/         # Test setup, MSW, rendering helpers
+│   └── server/               # The team server's UI → dist/server
+├── packages/ui/              # @nebi/ui: presentational only
+├── public/                   # Icons shared by both builds
+├── e2e/                      # The server UI on Vite with the API mocked, and shared helpers
+├── e2e-client/               # The client UI against a real nebi-web and team server
+├── e2e-server/               # The server UI against a real nebi-server
+└── scripts/                  # copy-dist.mjs, generate-client-types.mjs
 ```
 
-Each app owns its routing, API clients, data hooks, stores, and domain types
-under `src/`. `@nebi/ui` takes props and emits events; it
-must not import either app, fetch application data, or depend on app stores.
+`@nebi/ui` takes props and emits events: it never imports an app, calls an
+API or reads an app's store.
 
-The Go entry point selects the client or server bundle. Both apps retain the
-original `modeStore`, mode-dependent branches, and local/remote workflows.
-`/version` loads runtime mode, features, and the gateway logout URL before
-routing, including the existing desktop fallback when the request fails.
-Local mode bypasses login and uses `networkMode: 'always'` for its loopback API;
-team mode authenticates and uses `'online'`.
+### The client app
 
-`make build-frontend` and the Wails build hook use `npm run build:embed` to
-build both apps and replace the copies in `internal/frontend/dist`.
-`internal/frontend.ClientApp()` and `ServerApp()` expose the appropriate assets;
-the same package handles static files and SPA fallback. Wails uses the client
-bundle. Runtime branding, CSP nonces, and proxy base paths are preserved.
+- **API.** The types come from the client API's spec,
+  `internal/client/api/openapi/clientapi_swagger.json`, generated into
+  `apps/client/src/api/schema.gen.ts` by `npm run generate:client-types`
+  (`make swagger` runs it, and CI fails when the file is stale). Each
+  resource has one module in `src/api/` with a typed function for every
+  operation, built on `request()` in `api/http.ts`, which sends same-origin
+  requests under the base path and throws one `ApiError` (`status`, `code`,
+  `message`, `details`). The page never handles a token: `nebi-web`'s
+  session is an HttpOnly cookie, set by the one-time sign-in URL it prints,
+  and the desktop window needs none. A 401 means `nebi-web` restarted: the
+  app shows the session-over page and retries nothing.
+- **Data.** TanStack Query holds every server read, with `networkMode:
+  'always'` (the API is on this machine). The hooks in `src/hooks/` build
+  their keys with one factory per resource and poll with the intervals of
+  `src/lib/polling.ts`, only while the page is visible and faster while a
+  job runs. A call that starts a job goes through `useStartJob`: the window
+  watches the job, shows it as a toast with Cancel, reports how it ended,
+  and invalidates the keys `src/lib/jobs.ts` lists for its type.
+- **Errors.** `src/lib/errors.ts` has the words for every error code of the
+  API; a test reads the codes from the Go source and fails on a missing one.
+- **Routes.** `/projects`, `/projects/new`, `/projects/:id`,
+  `/projects/:id/versions/new`, `/projects/:id/versions/:version`,
+  `/projects/:id/compare`, `/jobs`, `/jobs/:id`, `/registries`, `/server`;
+  `/` goes to `/projects`, and anything else is not found.
 
-## Getting Started
+### The server app
 
-### Prerequisites
+The server UI of https://github.com/nebari-dev/nebi/issues/742: sign-in
+(`/login`, `/auth/callback`) and one page, `/projects`, the server's
+projects with search and sort in the browser, the share dialog and delete.
+The page signs in at the identity provider itself (authorization code with
+PKCE, `src/auth/oidc.ts`) and keeps the tokens in memory only; on a server
+with `auth.type: dummy` it asks for a username and groups and makes the
+unsigned token itself (`src/auth/dummy.ts`). Its API types are generated
+from `internal/server/api/openapi.yaml` into
+`apps/server/src/api/schema.gen.ts` (`npm run generate:server-types`, which
+`make swagger` runs). It uses `networkMode: 'online'`: the API is across the
+network.
 
-- Node.js 20 (20.19 or newer), or Node.js 22.12 or newer (as required by Vite)
-- npm (the repository uses npm workspaces and a shared lockfile)
-- A matching Nebi backend: `nebi-web` for the client or `nebi-server` for the
-  server frontend, normally running on `http://localhost:8460`
+### Embedding
 
-### Installation
+`make build-frontend` and the Wails build use `npm run build:embed` to build
+both apps and copy each into the embed of its binary:
+`internal/frontend/clientapp/dist` (`nebi-web`, the desktop app) and
+`internal/frontend/serverapp/dist` (`nebi-server`). The binary injects its
+base path as `window.__NEBI_BASE_PATH__`; the apps read their router's
+basename, their API URL and the URLs of the assets their code imports from
+it.
+
+## Getting started
+
+Node.js 22 (22.22.2 or newer), 24 (24.15 or newer) or 26+, and npm. The locked test dependencies set this floor: jsdom needs `^22.22.2 || ^24.15.0 || >=26.0.0`, so Node 23 and 25 are not supported.
 
 ```bash
-# From the repository root
 cd frontend
 npm ci
 ```
 
 ### Development
 
-From `frontend/`, start the UI for the backend you are running:
+From the repository root, `make dev` runs the client UI on Vite
+(http://localhost:8461) and `nebi-web` on `127.0.0.1:8460` with hot reload.
+The Vite proxy sends `/api` to `nebi-web` with the session token from
+`owner.json` in its data directory (`NEBI_DATA_DIR`, or the OS app-data
+directory), so the page itself has no token; requests from other web pages
+get none. `make dev-server` does the same for the server UI and
+`nebi-server`.
+
+From `frontend/`, `npm run dev` and `npm run dev:server` start one Vite
+server each.
+
+### Build
 
 ```bash
-# Client UI for the local web / desktop backend (default)
-npm run dev
-
-# Server UI for the team backend
-npm run dev:server
+npm run build         # both apps, and a typecheck of @nebi/ui
+npm run build:embed   # the same, then copies them into Go's embeds
 ```
 
-Both commands use http://localhost:8461 and should be run separately.
-From the repository root, `make dev` starts the client UI and the local web
-backend (`nebi-web`). It prepares empty embed files when needed; Vite serves the
-UI while Go hot reloads. `make dev-server` runs only the server's API: the
-server UI calls the old server API and is not served.
-
-On the UX rework branch, `nebi-web` serves the new client API (#680), which
-needs the session token and refuses requests for any host but its own
-`127.0.0.1` address. The client dev server proxies `/api` to
-`127.0.0.1:8460` and adds the token from `owner.json` in nebi-web's data
-directory (`NEBI_DATA_DIR`, or the OS app-data directory), so run both with
-the same `NEBI_DATA_DIR`. Requests from other web pages get no token. The
-current client screens still call the old local-mode API, so they do not work
-against it until the reworked screens land.
-
-The dev server includes:
-- Hot Module Replacement (HMR)
-- Proxy to backend API at `/api` → `http://localhost:8460` (client: `http://127.0.0.1:8460`, with the session token)
-
-### Build for Production
+### Tests
 
 ```bash
-# Build both apps and typecheck the shared UI package
-npm run build
+npm test                  # Vitest: client, server and @nebi/ui, once
+npm run test:watch        # the same, watching
+npm run ci                # Biome, as CI runs it
 
-# Build both apps and copy their assets into Go
-npm run build:embed
-
-# Preview the client production build
-npm run preview
+npx playwright install    # once
+npm run test:e2e          # the server UI on Vite with the API mocked, three browsers
+npm run test:e2e:server   # the server UI against a real nebi-server (needs Go)
+npm run test:e2e:client   # the client UI against a real nebi-web and team server (needs Go)
+npm run test:a11y         # the @a11y tests of e2e/ and e2e-client/
 ```
 
-### Testing
+`npm run test:e2e:client` runs `e2e-client/build.mjs`, which builds the
+client app into `nebi-web`'s embed and `.e2e/nebi-web`, a stand-in for pixi
+(`.e2e/fakepixi`, from `internal/client/sdk/exec/fakepixi`) and a team server
+(`.e2e/teamserver`, from `e2e-client/teamserver`, which starts
+`internal/server/servertest` with dummy sign-in). The global setup starts the
+team server and `nebi-web` on an empty data directory and reads the one-time
+sign-in URL `nebi-web` prints. Tests import `test` and `expect` from
+`e2e-client/fixtures.ts`, whose `nebi` fixture signs a page in, creates a
+project and waits for its job through the API, connects to the team server
+as a dummy user, and restarts `nebi-web`.
 
-```bash
-# Run all client, server, and shared UI unit tests once
-npm test
+## Adding a component of the design system
 
-# Watch and rerun unit tests across all three workspaces
-npm run test:watch
-
-# Optionally watch only one project (@nebi/client, @nebi/server, or @nebi/ui)
-npm run test:watch -- --project @nebi/server
-
-# First-time Playwright browser setup
-npx playwright install
-
-# Run Playwright e2e tests, including axe accessibility assertions
-npm run test:e2e
-
-# Run only the accessibility-tagged Playwright flow
-npm run test:a11y
-```
-
-Playwright starts separate client and server Vite instances automatically and
-writes an HTML report to `playwright-report/`. After a run, view it with:
-
-```bash
-npx playwright show-report
-```
-
-## Environment Variables
-
-Create a `.env` file in the frontend directory:
-
-```env
-VITE_API_URL=/api/v1
-```
-
-## Usage
-
-### Client and Server Access
-
-Open http://localhost:8461 while the corresponding Vite server is running.
-
-- **Client:** `/login` redirects to `/projects`; local access does not require
-  signing in. Use **Settings** to connect to a remote team server, then switch
-  between local and remote views.
-- **Server:** With `auth.type: oidc`, `/login` sends you to the identity provider,
-  which redirects back to `/auth/callback` once you have signed in. With
-  `auth.type: none`, access requires no login. See
-  [Server Setup](../docs/src/content/docs/server-setup.md#authentication) for the
-  provider configuration.
-  Both apps retain `/settings` and `/remote/projects/:id` routes, although their
-  remote connection workflows require the local backend's `/remote/*` endpoints.
-
-### Managing Projects
-
-1. Open **Projects** and choose **New Project**.
-2. Enter the project name and configuration in the `pixi.toml` editor.
-3. Choose **Create & Save**, then follow progress in the project's **Jobs** tab.
-
-Select a project to inspect its overview, packages, configuration, and jobs.
-Use its delete action to remove it after confirming the dialog.
-
-### Managing Packages
-
-The **Packages** tab lists installed packages. Edit dependencies in the
-project's **Configuration** tab, then use **Save & Install** to apply them.
-Track the operation in the project's **Jobs** tab.
-
-### Viewing Jobs
-
-1. Navigate to the "Jobs" tab
-2. Click on a job to expand and view:
-   - Job status
-   - Logs
-   - Error messages (if any)
-   - Metadata
-
-Jobs auto-refresh every 2 seconds for real-time updates.
-
-## API Integration
-
-Both apps communicate with their backend through REST APIs:
-
-- **Client:** Uses the local backend, which bypasses authentication. It keeps
-  queries and mutations running while the OS reports offline. Remote-view
-  requests go through that local backend to the connected team server.
-- **Server:** The SPA is a public OIDC client (`oidc-client-ts`, authorization
-  code + PKCE). Access tokens come from the identity provider and are renewed
-  silently. Queries and mutations pause while the browser reports offline.
-- **Updates:** Project, package, and job hooks poll for progress. Client remote
-  queries use their own retry and polling policies to recover from outages.
-
-Both apps use Axios interceptors to attach the access token as a Bearer header
-and redirect to login on authentication failures. Authentication-error redirects
-are bypassed in local mode and when the team server has authentication disabled.
-
-## Styling
-
-The app uses Tailwind CSS v4 with a custom theme:
-
-- Shared theme and component styles are defined in `packages/ui/src/index.css`.
-- Each app imports the shared styles from its own `src/index.css` and scans
-  only its own source tree; the shared stylesheet scans shared UI components.
-- shadcn/ui components for consistency
-- Responsive design with mobile support
-- Dark mode support (theme variables included)
-
-## Key Features
-
-### Real-time Updates
-
-Jobs, environments, and packages automatically refresh every 2 seconds using React Query's `refetchInterval`.
-
-### Protected Routes
-
-The server app protects its main routes and redirects unauthenticated users to
-`/login`. The client app bypasses the login gate. Both apps check access before
-showing administrator routes; the backend enforces permissions according to its
-runtime mode.
-
-### Status Badges
-
-Visual indicators for:
-- Environment status: pending, creating, ready, failed, deleting
-- Job status: pending, running, completed, failed
-- Job type: create, delete, install, remove, update
-
-### Error Handling
-
-- Form validation
-- API error messages
-- Failed job error display
-- Network error handling
-
-## Development Tips
-
-### Adding a New Page
-
-1. Create component in `apps/<client|server>/src/pages/`
-2. Add route in `apps/<client|server>/src/App.tsx`
-3. Add navigation link in `apps/<client|server>/src/components/layout/Layout.tsx`
-
-### Adding a New API Endpoint
-
-1. Add function to appropriate file in `apps/<client|server>/src/api/`
-2. Create custom hook in `apps/<client|server>/src/hooks/` if needed
-3. Use the hook in your component
-
-### Adding a shadcn Component
-
-```bash
-# Install shadcn CLI (if not using manual approach)
-# Or manually create component in packages/ui/src/components/ui/
-```
-
-## Troubleshooting
-
-**Build Errors:**
-- Ensure all type imports use `import type { ... }`
-- Check Tailwind v4 compatibility
-
-**API Connection Issues:**
-- Verify backend is running on port 8460
-- Check proxy configuration in `apps/<client|server>/vite.config.ts`
-- Inspect browser console for CORS errors
-
-**Authentication Issues:**
-- For the server UI, sign out and in again so the identity provider issues a fresh
-  token. Verify the `Authorization: Bearer` header and that the server's
-  `auth.oidc_client_id` matches the token's `aud`.
-- For the client UI, local access requires no login. Check the remote server
-  connection in **Settings** when remote requests fail.
-
-## Future Enhancements
-
-- WebSocket support for real-time log streaming
-- Environment templates
-- Bulk operations
-- Advanced filtering and search
-- Environment health checks dashboard
-
-## License
-
-Same as parent Nebi project
+Components of the Nebari registry go to `packages/ui/src/components/ui`
+(see the `nebari-ui` skill in `.claude/skills`); Biome does not lint that
+directory, as the files are the registry's.

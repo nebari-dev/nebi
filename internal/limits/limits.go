@@ -1,79 +1,16 @@
 package limits
 
-import (
-	"fmt"
-	"runtime"
-)
-
-// Limits captures resource caps for request payloads and asynchronous jobs.
+// Limits captures the size caps on the files of a bundle read from or
+// written to a registry.
 type Limits struct {
-	RequestBodyBytes     int64 `mapstructure:"request_body_bytes" json:"request_body_bytes"`
-	ManifestBytes        int   `mapstructure:"manifest_bytes" json:"manifest_bytes"`
-	LockBytes            int   `mapstructure:"lock_bytes" json:"lock_bytes"`
-	MetadataBytes        int   `mapstructure:"metadata_bytes" json:"metadata_bytes"`
-	PackageStringBytes   int   `mapstructure:"package_string_bytes" json:"package_string_bytes"`
-	ActiveJobsPerUser    int   `mapstructure:"active_jobs_per_user" json:"active_jobs_per_user"`
-	ActiveJobsPerProject int   `mapstructure:"active_jobs_per_project" json:"active_jobs_per_project"`
-	ActiveJobsGlobal     int   `mapstructure:"active_jobs_global" json:"active_jobs_global"`
-	JobTimeoutSeconds    int   `mapstructure:"job_timeout_seconds" json:"job_timeout_seconds"`
-	JobCPUSeconds        int   `mapstructure:"job_cpu_seconds" json:"job_cpu_seconds"`
-	JobStorageBytes      int64 `mapstructure:"job_storage_bytes" json:"job_storage_bytes"`
-	JobLogBytes          int   `mapstructure:"job_log_bytes" json:"job_log_bytes"`
+	ManifestBytes int
+	LockBytes     int
 }
 
-// ProcessLimits captures OS-level limits for child processes.
-type ProcessLimits struct {
-	CPUSeconds int
-	FileBytes  int64
-}
-
-// Defaults returns the documented resource caps used when config omits a value.
+// Defaults returns the size caps on a bundle's files.
 func Defaults() Limits {
 	return Limits{
-		RequestBodyBytes:     20 * 1024 * 1024,
-		ManifestBytes:        1 * 1024 * 1024,
-		LockBytes:            16 * 1024 * 1024,
-		MetadataBytes:        64 * 1024,
-		PackageStringBytes:   256,
-		ActiveJobsPerUser:    4,
-		ActiveJobsPerProject: 2,
-		ActiveJobsGlobal:     100,
-		JobTimeoutSeconds:    2 * 60 * 60,
-		JobCPUSeconds:        defaultCPUSeconds(),
-		JobStorageBytes:      20 * 1024 * 1024 * 1024,
-		JobLogBytes:          4 * 1024 * 1024,
+		ManifestBytes: 1 * 1024 * 1024,
+		LockBytes:     16 * 1024 * 1024,
 	}
-}
-
-func defaultCPUSeconds() int {
-	if runtime.GOOS == "windows" {
-		return 0
-	}
-	return 2 * 60 * 60
-}
-
-func (l Limits) Validate() error {
-	checks := []struct {
-		name  string
-		value int64
-	}{
-		{"request_body_bytes", l.RequestBodyBytes},
-		{"manifest_bytes", int64(l.ManifestBytes)},
-		{"lock_bytes", int64(l.LockBytes)},
-		{"metadata_bytes", int64(l.MetadataBytes)},
-		{"package_string_bytes", int64(l.PackageStringBytes)},
-		{"active_jobs_per_user", int64(l.ActiveJobsPerUser)},
-		{"active_jobs_per_project", int64(l.ActiveJobsPerProject)},
-		{"active_jobs_global", int64(l.ActiveJobsGlobal)},
-		{"job_timeout_seconds", int64(l.JobTimeoutSeconds)},
-		{"job_cpu_seconds", int64(l.JobCPUSeconds)},
-		{"job_storage_bytes", l.JobStorageBytes},
-		{"job_log_bytes", int64(l.JobLogBytes)},
-	}
-	for _, check := range checks {
-		if check.value < 0 {
-			return fmt.Errorf("limits.%s must be non-negative", check.name)
-		}
-	}
-	return nil
 }

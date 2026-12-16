@@ -2,7 +2,6 @@ package server
 
 import (
 	"errors"
-	"net/http"
 	"reflect"
 	"testing"
 	"time"
@@ -18,10 +17,7 @@ import (
 )
 
 // The tests in this file push to the real reworked server, in-process
-// (internal/server/servertest), on each database driver of coretest. While
-// the server's handlers for versions, tags and publication records answer
-// 501 not_implemented, each test skips at the first such answer and names
-// the operation; any other failure fails it.
+// (internal/server/servertest), on each database driver of coretest.
 
 // newRealHarness is a linkHarness connected, as username with a token, to
 // the real server srv. It has no stand-in server: ts and fake are nil.
@@ -37,29 +33,16 @@ func newRealHarness(t *testing.T, srv *servertest.Server, username string) *link
 	return h
 }
 
-// skipIfNotBuilt skips the test when err is the server's 501 for what:
-// its handler is not built yet.
-func skipIfNotBuilt(t *testing.T, err error, what string) {
-	t.Helper()
-	var se *ServerError
-	if errors.As(err, &se) && se.Status == http.StatusNotImplemented {
-		t.Skipf("the reworked server answers 501 not_implemented for %s: its handler in internal/server/api is not built yet", what)
-	}
-}
-
-// realPush pushes as pushNow does, skipping the test on a 501.
+// realPush pushes as pushNow does, without a log.
 func (h *linkHarness) realPush(t *testing.T, req PushRequest) error {
 	t.Helper()
-	err := h.pushNow(req, nil)
-	skipIfNotBuilt(t, err, "a push (createProject, pushVersion, listVersions, getVersion, the tag or the publication operations)")
-	return err
+	return h.pushNow(req, nil)
 }
 
-// realRefresh refreshes, skipping the test on a 501.
+// realRefresh refreshes, failing the test on an error.
 func (h *linkHarness) realRefresh(t *testing.T, projectID uuid.UUID) *ProjectSync {
 	t.Helper()
 	ps, err := h.svc.Refresh(ctxT(t), projectID)
-	skipIfNotBuilt(t, err, "a refresh (listVersions, listTags, listPublications)")
 	if err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
@@ -151,7 +134,6 @@ func (h *linkHarness) teammatePush(t *testing.T, serverID string, base string, d
 		Description: "from the laptop", CreatedAt: v.CreatedAt, Manifest: v.Manifest, Lock: v.Lock,
 	})
 	if err := c.check(resp, err); err != nil {
-		skipIfNotBuilt(t, err, "pushVersion")
 		t.Fatal(err)
 	}
 	return v.ID
@@ -193,7 +175,6 @@ func TestRealServerRefusedPush(t *testing.T) {
 		}
 		resp, err := c.api.SetTagWithResponse(ctxT(t), serverID, "stable", serverapi.SetTagRequest{VersionID: b2, Overwrite: true})
 		if err := c.check(resp, err); err != nil {
-			skipIfNotBuilt(t, err, "setTag")
 			t.Fatal(err)
 		}
 		h.deleteTag(p, "stable")

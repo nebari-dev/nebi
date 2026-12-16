@@ -37,8 +37,9 @@ type ResetResult struct {
 	// Deleted are the IDs of the unpushed versions it deleted, newest
 	// first. Never nil.
 	Deleted []string `json:"deleted"`
-	// Pulled counts the server's versions it recorded here.
-	Pulled int `json:"pulled"`
+	// Pulled are the full IDs of the server's versions it recorded here,
+	// oldest first. Never nil.
+	Pulled []string `json:"pulled"`
 }
 
 // ResetToServer submits a job that resets the project to the server's
@@ -178,11 +179,11 @@ func (s *Service) runReset(ctx context.Context, log io.Writer, projectID uuid.UU
 		// A version was recorded here after the delete.
 		return s.diverged(ctx, c, v)
 	}
-	pulled := len(v.serverOnly())
-	if err := s.pullOnto(ctx, c, log, link, v, "", func(TagSync) bool { return false }); err != nil {
+	pulled, err := s.pullOnto(ctx, c, log, link, v, "", func(TagSync) bool { return false })
+	if err != nil {
 		return err
 	}
-	return jobs.ReportResult(ctx, ResetResult{Deleted: append([]string{}, ids...), Pulled: pulled})
+	return jobs.ReportResult(ctx, ResetResult{Deleted: append([]string{}, ids...), Pulled: pulled.Pulled})
 }
 
 // requireNoUnpushed runs in the transaction of a reset's delete, after the

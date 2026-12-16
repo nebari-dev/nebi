@@ -1,9 +1,13 @@
 package server
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"strconv"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -22,45 +26,129 @@ import (
 // serverProjectList godoc
 //
 //	@Summary		List the server's projects
-//	@Description	Returns this machine's copy of the list of projects the signed-in user can view on the connected server, each with the user's role, its owners, its latest version and the local projects linked to it. It never contacts the server, also when the copy is old, the server is down or the credentials have expired: synced_at says how old the copy is, and is null, with no projects, until the first refresh. search keeps the projects whose name contains it, ignoring case and the spaces around it.
+//	@Description	Returns this machine's copy of the list of projects the signed-in user can view on the connected server, each with the user's role, its owners, its latest version and the local projects linked to it, one page at a time. It never contacts the server, also when the copy is old, the server is down or the credentials have expired: synced_at says how old the copy is, and is null, with no projects, until the first refresh. search keeps the projects whose name contains it, ignoring case and the spaces around it.
+//	@Description
+//	@Description	sort is name_asc (the default) or name_desc, by name ignoring case, or pushed_newest or pushed_oldest, by when the latest version was pushed (a project with none last either way); ties are ordered by ID. The server's own list takes no search or sort, so the copy is searched, sorted and paged here.
+//	@Description
+//	@Description	Paging, as GET /jobs pages: the first page is read without cursor. next_cursor asks for the page after it, and is empty on the last page; send it as cursor with the same search and sort. A cursor is the position, in the sort's order, of the last project of its page, and the next page starts right after it, whatever happened in between: a refresh that changes the copy between two pages lists no project twice and skips none, other than one whose name or push time changed. An unknown sort, a limit outside 1 to 500, a cursor this list did not issue or that was issued for another sort, or a search, sort, limit or cursor given more than once, is 422 invalid_parameter.
 //	@Tags			server
 //	@Produce		json
 //	@Security		SessionToken
 //	@Param			search	query		string	false	"Text the project name contains, ignoring case"
+//	@Param			sort	query		string	false	"The order of the list"	Enums(name_asc, name_desc, pushed_newest, pushed_oldest)	default(name_asc)
+//	@Param			limit	query		int		false	"The most projects on the page"	minimum(1)	maximum(500)	default(100)
+//	@Param			cursor	query		string	false	"Where the page starts: the next_cursor of the page before. Not given for the first page"
 //	@Success		200		{object}	api.ServerProjectList
 //	@Failure		401		{object}	api.ErrorResponse	"unauthorized: the session token"
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		409		{object}	api.ErrorResponse	"not_connected"
+//	@Failure		422		{object}	api.ErrorResponse	"invalid_parameter: sort, limit or cursor (details parameter and value)"
 //	@Router			/server/projects [get]
 func (s *server) serverProjectList(w http.ResponseWriter, r *http.Request) error {
-	list, err := s.opts.Server.ListServerProjects(r.Context(), sdkserver.ListServerProjectsOptions{Search: r.URL.Query().Get("search")})
+	opts, err := serverProjectPage(r)
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, apiconv.ServerProjectList(list))
+	list, err := s.opts.Server.ListServerProjects(r.Context(), opts)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, serverProjectListBody(list, opts.Sort))
 	return nil
+}
+
+// serverProjectListBody is a page of the list, with the cursor of the
+// next.
+func serverProjectListBody(list *sdkserver.ServerProjectList, sort sdkserver.ServerProjectSort) api.ServerProjectList {
+	out := apiconv.ServerProjectList(list)
+	if list.Next != nil {
+		out.NextCursor = encodeServerProjectCursor(sort, *list.Next)
+	}
+	return out
+}
+
+// serverProjectPage decodes the query of GET /server/projects. Each
+// parameter takes one value.
+func serverProjectPage(r *http.Request) (sdkserver.ListServerProjectsOptions, error) {
+	q := r.URL.Query()
+	opts := sdkserver.ListServerProjectsOptions{Sort: sdkserver.SortNameAsc, Limit: api.ServerProjectListDefaultLimit}
+	for _, name := range []string{"search", "sort", "limit", "cursor"} {
+		if v := q[name]; len(v) > 1 {
+			return opts, invalidParameter(name, strings.Join(v, ","), "given more than once")
+		}
+	}
+	opts.Search = q.Get("search")
+	if v := q.Get("sort"); v != "" {
+		if !sdkserver.ServerProjectSort(v).Valid() {
+			return opts, invalidParameter("sort", v, "use name_asc, name_desc, pushed_newest or pushed_oldest")
+		}
+		opts.Sort = sdkserver.ServerProjectSort(v)
+	}
+	if v := q.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > api.ServerProjectListMaxLimit {
+			return opts, invalidParameter("limit", v, "the limit is 1 to "+strconv.Itoa(api.ServerProjectListMaxLimit))
+		}
+		opts.Limit = n
+	}
+	if v := q.Get("cursor"); v != "" {
+		after, err := decodeServerProjectCursor(v, opts.Sort)
+		if err != nil {
+			return opts, err
+		}
+		opts.After = &after
+	}
+	return opts, nil
+}
+
+// A cursor of GET /server/projects is opaque to clients, as one of GET
+// /jobs is. It holds the sort it was issued for and the position of the
+// last project of its page. It is not signed: a client that crafts one
+// can only choose where a list it may read anyway starts.
+type serverProjectCursor struct {
+	Sort     sdkserver.ServerProjectSort     `json:"s"`
+	Position sdkserver.ServerProjectPosition `json:"p"`
+}
+
+func encodeServerProjectCursor(sort sdkserver.ServerProjectSort, p sdkserver.ServerProjectPosition) string {
+	raw, _ := json.Marshal(serverProjectCursor{Sort: sort, Position: p})
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+// decodeServerProjectCursor returns the position in cursor, which must
+// have been issued for sort.
+func decodeServerProjectCursor(cursor string, sort sdkserver.ServerProjectSort) (sdkserver.ServerProjectPosition, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(cursor)
+	var c serverProjectCursor
+	if err != nil || json.Unmarshal(raw, &c) != nil || !c.Sort.Valid() || c.Position.ID == "" {
+		return sdkserver.ServerProjectPosition{}, invalidParameter("cursor", cursor, "not a cursor this list issued")
+	}
+	if c.Sort != sort {
+		return sdkserver.ServerProjectPosition{}, invalidParameter("cursor", cursor, "issued for sort="+string(c.Sort)+": send the sort the cursor was issued for")
+	}
+	return c.Position, nil
 }
 
 // serverProjectRefresh godoc
 //
 //	@Summary		Refresh the server's project list
-//	@Description	Verifies the connection, reads the whole list of projects the signed-in user can view from the server, replaces this machine's copy with it and returns it, as GET /server/projects returns it with no search. If any page fails, the copy and synced_at stay as they were. It also brings the links of this machine's projects on that server up to date: each link gets the server project's name, and a linked project whose server line changed, or that is no longer in the list, is refreshed, which marks it gone or denied when the server says so; those refreshes do not fail the request. It is a direct call, not a job.
+//	@Description	Verifies the connection, reads the whole list of projects the signed-in user can view from the server, every page of it, replaces this machine's copy with it and returns the first page of the copy, as GET /server/projects returns it with no parameters (next_cursor reads on with GET /server/projects). If any page fails, the copy and synced_at stay as they were. It also brings the links of this machine's projects on that server up to date: each link gets the server project's name, and a linked project whose server line changed, or that is no longer in the list, is refreshed, which marks it gone or denied when the server says so; those refreshes do not fail the request. It is a direct call, not a job.
 //	@Tags			server
 //	@Produce		json
 //	@Security		SessionToken
 //	@Success		200	{object}	api.ServerProjectList
 //	@Failure		401	{object}	api.ErrorResponse	"unauthorized: the session token, never the server's credentials"
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		409	{object}	api.ErrorResponse	"not_connected, server_auth_expired or secret_key_invalid"
 //	@Failure		500	{object}	api.ErrorResponse	"secret_store_unavailable"
 //	@Failure		502	{object}	api.ErrorResponse	"server_unreachable, or unsupported_server, also for an error answer of the server"
 //	@Router			/server/projects/refresh [post]
 func (s *server) serverProjectRefresh(w http.ResponseWriter, r *http.Request) error {
-	list, err := s.opts.Server.RefreshServerProjects(r.Context())
+	list, err := s.opts.Server.RefreshServerProjects(r.Context(), sdkserver.ListServerProjectsOptions{Sort: sdkserver.SortNameAsc, Limit: api.ServerProjectListDefaultLimit})
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, apiconv.ServerProjectList(list))
+	writeJSON(w, http.StatusOK, serverProjectListBody(list, sdkserver.SortNameAsc))
 	return nil
 }
 
@@ -74,7 +162,7 @@ func (s *server) serverProjectRefresh(w http.ResponseWriter, r *http.Request) er
 //	@Param			id	path		string	true	"The project's ID on the server"	format(uuid)
 //	@Success		200	{object}	api.ServerProject
 //	@Failure		401	{object}	api.ErrorResponse	"unauthorized: the session token, never the server's credentials"
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"server_project_not_found: no project on the server has that ID"
 //	@Failure		409	{object}	api.ErrorResponse	"not_connected, server_denied (the signed-in user cannot view the project), server_auth_expired or secret_key_invalid"
 //	@Failure		500	{object}	api.ErrorResponse	"secret_store_unavailable"
@@ -101,7 +189,7 @@ func (s *server) serverProjectGet(w http.ResponseWriter, r *http.Request) error 
 //	@Success		202		{object}	api.CreatedProject
 //	@Failure		400		{object}	api.ErrorResponse	"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse	"unauthorized: the session token, never the server's credentials"
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404		{object}	api.ErrorResponse	"server_project_not_found: server_project_id is not a server project ID"
 //	@Failure		409		{object}	api.ErrorResponse	"not_connected; name_taken, path_taken, path_not_empty (the directory holds a pixi.toml or a pixi.lock) or protected_path; secret_key_invalid"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
@@ -124,7 +212,7 @@ func (s *server) projectImportFromServer(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusAccepted, api.CreatedProject{Project: apiconv.Project(p), Job: apiconv.Job(*j, p.Name)})
+	writeJSON(w, http.StatusAccepted, api.CreatedProject{Project: apiconv.Project(p), Job: apiconv.Job(*j)})
 	return nil
 }
 
@@ -138,7 +226,7 @@ func (s *server) projectImportFromServer(w http.ResponseWriter, r *http.Request)
 //	@Param			id	path		string	true	"Project ID"	format(uuid)
 //	@Success		200	{object}	api.ServerLinkList
 //	@Failure		401	{object}	api.ErrorResponse	"unauthorized: the session token"
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found"
 //	@Router			/projects/{id}/server-links [get]
 func (s *server) serverLinkList(w http.ResponseWriter, r *http.Request) error {
@@ -165,7 +253,7 @@ func (s *server) serverLinkList(w http.ResponseWriter, r *http.Request) error {
 //	@Param			link_id	path	string	true	"Link ID"		format(uuid)
 //	@Success		204
 //	@Failure		401	{object}	api.ErrorResponse	"unauthorized: the session token"
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found: no project has that ID, or it has no link with that ID"
 //	@Failure		409	{object}	api.ErrorResponse	"project_busy, whose details carry project_id and job_ids"
 //	@Router			/projects/{id}/server-links/{link_id} [delete]

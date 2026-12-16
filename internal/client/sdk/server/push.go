@@ -47,7 +47,7 @@ type PushRequest struct {
 	ProjectID uuid.UUID
 	// VersionID is the version to push: a version ID, a unique prefix of
 	// one, or a tag. Empty means the newest version on this machine when
-	// the push runs.
+	// the push is asked for.
 	VersionID string
 	// ServerName names the server project on a first push. Empty means
 	// the local project's name. On a project that is linked already it
@@ -198,8 +198,10 @@ type PushedTag struct {
 
 type pushJob struct {
 	projectID uuid.UUID
-	// versionID is the resolved ID of the version asked for, "" for the
-	// newest when the job runs.
+	// versionID is the resolved ID of the version asked for, or of the
+	// newest when the push was asked for; "" only for a project with no
+	// version, which the job refuses. The job brings the server up to it,
+	// and carries it as its VersionID from its submission on.
 	versionID string
 	// serverName is PushRequest.ServerName.
 	serverName string
@@ -244,7 +246,9 @@ func (s *Service) CheckPush(ctx context.Context, req PushRequest) (*PushCheck, e
 // (https://github.com/nebari-dev/nebi/issues/733, "Push").
 //
 // The job refreshes the copy of the server's line, then sends the version
-// asked for (or the newest) and every version it is based on that is not
+// asked for (or the newest when the push is asked for, which the job
+// names as its VersionID from its submission on) and every version it is
+// based on that is not
 // on the server, oldest first, one request each, and records each version
 // the server accepted in the copy in a transaction of its own. A project
 // with no link on the connected server gets a server project, created with
@@ -290,6 +294,7 @@ func (s *Service) Push(ctx context.Context, req PushRequest) (*jobs.Job, error) 
 			Run: func(ctx context.Context, log io.Writer) error {
 				return s.runPush(ctx, log, job)
 			},
+			VersionID: job.versionID,
 		}, nil
 	})
 }
@@ -306,8 +311,18 @@ func (s *Service) preparePush(ctx context.Context, c *apiClient, req PushRequest
 			return nil, err
 		}
 		job.versionID = id
-	} else if _, err := s.local.ListVersions(ctx, req.ProjectID); err != nil {
-		return nil, err
+	} else {
+		// No version means the newest when the push is asked for, not when
+		// the job runs: a job that waits behind another, such as a
+		// create_version, still pushes the version it names from its
+		// submission on.
+		versions, err := s.local.ListVersions(ctx, req.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		if len(versions) > 0 {
+			job.versionID = versions[0].ID
+		}
 	}
 	link, err := linkOn(s.db.WithContext(ctx), req.ProjectID, c.conn.URL)
 	if err != nil {

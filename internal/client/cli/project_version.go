@@ -20,8 +20,8 @@ import (
 func newProjectVersionCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "version",
-		Short: "List, show, create, tag, delete and download the versions of a project",
-		Long: `List, show, create, tag, delete and download the versions of a project.
+		Short: "List, show, create, tag, delete, download and compare the versions of a project",
+		Long: `List, show, create, tag, delete, download and compare the versions of a project.
 
 A version is an immutable snapshot of a project's pixi.toml and pixi.lock. The
 versions of a project are one chain: every new version is recorded on the
@@ -38,6 +38,7 @@ characters of a version ID.`,
 	cmd.AddCommand(newProjectVersionTagCmd())
 	cmd.AddCommand(newProjectVersionDownloadCmd())
 	cmd.AddCommand(newProjectVersionDeleteCmd())
+	cmd.AddCommand(newProjectVersionCompareCmd())
 
 	return cmd
 }
@@ -205,6 +206,10 @@ type versionCreateOptions struct {
 // --from.
 var errFlagsNeedFrom = errors.New("--manifest, --install and --allow-older-base need --from")
 
+// errVersionDescriptionRequired: version create was given no description,
+// or a blank one.
+var errVersionDescriptionRequired = errors.New(`-m/--message is required: describe the new version, such as -m "Pinned numpy"`)
+
 func newProjectVersionCreateCmd() *cobra.Command {
 	var (
 		opts versionCreateOptions
@@ -216,7 +221,8 @@ func newProjectVersionCreateCmd() *cobra.Command {
 		Short: "Create a new version of a project",
 		Long: `Create a new version of a project. It is recorded on the latest version and
 becomes the latest, whatever version it starts from. Without a project, the
-project whose directory holds the current directory is used.
+project whose directory holds the current directory is used. -m is required:
+the description names the version.
 
 Without --from, pixi.toml and pixi.lock as they are in the project directory
 are recorded, for a pixi.toml edited by hand and solved with pixi: pixi.lock
@@ -240,15 +246,15 @@ or installs waits for its job and prints its output; when the job fails or is
 cancelled, it prints why and exits non-zero.
 
 Usage:
-  nebi project version create [project] [-m <description>] [--tag <tag>]...
-  nebi project version create [project] --from <version> [--manifest <file>] [-m <description>]
+  nebi project version create [project] -m <description> [--tag <tag>]...
+  nebi project version create [project] --from <version> -m <description> [--manifest <file>]
                               [--tag <tag>]... [--install] [--allow-older-base]
 
 Examples:
   nebi project version create -m "Pinned numpy by hand"                    # Record the project directory
-  nebi project version create myproject --from latest --manifest pixi.toml # Solve an edited pixi.toml
-  nebi project version create myproject --from v1 --tag v1-again           # Make version v1 the latest again
-  nebi project version create myproject --from v1 --manifest pixi.toml --allow-older-base`,
+  nebi project version create myproject --from latest --manifest pixi.toml -m "Added pandas"  # Solve an edited pixi.toml
+  nebi project version create myproject --from v1 --tag v1-again -m "Back to v1"             # Make version v1 the latest again
+  nebi project version create myproject --from v1 --manifest pixi.toml --allow-older-base -m "Pandas on v1"`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			f := cmd.Flags()
@@ -256,6 +262,10 @@ Examples:
 				opts.from = &from
 			} else if f.Changed("manifest") || opts.install || opts.allowOlderBase {
 				return errFlagsNeedFrom
+			}
+
+			if strings.TrimSpace(opts.description) == "" {
+				return errVersionDescriptionRequired
 			}
 
 			cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
@@ -286,7 +296,7 @@ Examples:
 	f := cmd.Flags()
 	f.StringVar(&from, "from", "", "Version the new one starts from: latest, a tag, a full version ID or a unique prefix of one (default: record the project directory)")
 	f.StringVar(&opts.manifestFile, "manifest", "", "pixi.toml for the new version, solved by nebi; only with --from")
-	f.StringVarP(&opts.description, "message", "m", "", "Description of the new version")
+	f.StringVarP(&opts.description, "message", "m", "", "Description of the new version (required)")
 	f.StringArrayVar(&opts.tags, "tag", nil, "Tag for the new version (may be repeated)")
 	f.BoolVar(&opts.install, "install", false, "Install the new version once it is recorded; only with --from")
 	f.BoolVar(&opts.allowOlderBase, "allow-older-base", false, "Confirm a changed version made from a version that is not the latest, which leaves out what later versions changed; only with --from")
@@ -634,8 +644,8 @@ func runProjectVersionCreate(ctx context.Context, s handle, args []string, opts 
 	if res.Job == nil {
 		fmt.Fprintf(os.Stderr, "Created version %s of project %q, a copy of version %s\n", local.ShortID(res.Version.ID), p.Name, local.ShortID(from.ID))
 
-		if res.InstallError != "" {
-			return errors.New(res.InstallError)
+		if res.InstallError != nil {
+			return errors.New(res.InstallError.Message)
 		}
 
 		return nil

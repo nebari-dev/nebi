@@ -26,7 +26,7 @@ func runPublicationScript(t *testing.T, normalize func(string) string) []command
 	goodHost := strings.TrimPrefix(good, "http://")
 
 	script := []scriptCommand{
-		{"", []string{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge", "--tag", "first"}},
+		{"", []string{"project", "create", "demo", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge", "--tag", "first"}},
 		{"", []string{"publish", "demo"}},
 		{"", []string{"registry", "add", "--name", "good", "--url", good + "/team"}},
 		{"", []string{"publish", "demo"}},

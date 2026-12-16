@@ -31,7 +31,7 @@ import (
 //	@Param			version	path		string	true	"Version: latest, a tag, a server tag, a full version ID or a unique prefix of at least 4 characters"
 //	@Success		200		{object}	api.VersionSpec
 //	@Failure		401		{object}	api.ErrorResponse
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found: the project, or no version or tag matches version"
 //	@Failure		409		{object}	api.ErrorResponse	"ambiguous_version: the prefix matches several versions; files_not_fetched: the version is on the server only and no refresh has fetched its files yet"
 //	@Failure		422		{object}	api.ErrorResponse	"invalid_request: the prefix is shorter than 4 characters; invalid_manifest: the version's pixi.toml cannot be read"
@@ -69,7 +69,7 @@ func (s *server) versionSpec(w http.ResponseWriter, r *http.Request) error {
 //	@Param			platform	query		string	false	"Only this platform, such as linux-64"
 //	@Success		200			{object}	api.VersionPackages
 //	@Failure		401			{object}	api.ErrorResponse
-//	@Failure		403			{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403			{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404			{object}	api.ErrorResponse	"not_found: the project, no version or tag matches version, or the lock has no such platform"
 //	@Failure		409			{object}	api.ErrorResponse	"ambiguous_version: the prefix matches several versions; files_not_fetched: the version is on the server only and no refresh has fetched its files yet"
 //	@Failure		422			{object}	api.ErrorResponse	"invalid_request: the prefix is shorter than 4 characters; invalid_lock: the version's pixi.lock cannot be read or is empty; unsupported_lock_version, with lock_version and supported_lock_versions in details: the lock is in a format nebi does not read"
@@ -106,7 +106,7 @@ func (s *server) versionPackages(w http.ResponseWriter, r *http.Request) error {
 //	@Header			200		{string}	Content-Disposition	"attachment; filename=<project>-<short version ID>.zip"
 //	@Header			200		{string}	Nebi-Version-Id		"The full ID of the version"
 //	@Failure		401		{object}	api.ErrorResponse
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found: the project, or no version or tag matches version"
 //	@Failure		409		{object}	api.ErrorResponse	"ambiguous_version: the prefix matches several versions; files_not_fetched: the version is on the server only and no refresh has fetched its files yet"
 //	@Failure		422		{object}	api.ErrorResponse	"invalid_request: the prefix is shorter than 4 characters"

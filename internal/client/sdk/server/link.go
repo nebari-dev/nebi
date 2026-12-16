@@ -66,9 +66,12 @@ type ServerVersion struct {
 	Author        string    `json:"author"`
 	Description   string    `gorm:"type:text" json:"description,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`
-	// PushedBy is the username of the user who pushed it.
-	PushedBy string    `json:"pushed_by"`
-	PushedAt time.Time `json:"pushed_at"`
+	// PushedBy is the username of the user who pushed it, and PushedByID
+	// the user's ID on the server ("" when the server's ID was not a
+	// UUID).
+	PushedBy   string    `json:"pushed_by"`
+	PushedByID string    `gorm:"type:text" json:"pushed_by_id"`
+	PushedAt   time.Time `json:"pushed_at"`
 	// Manifest and Lock are the version's pixi.toml and pixi.lock. They are
 	// kept only while the version is not on this machine: a refresh fetches
 	// them, and a pull records them in the version row and empties them
@@ -126,7 +129,7 @@ const (
 
 // serverVersionColumns are the columns of a ServerVersion without its
 // files, which can be several MB.
-var serverVersionColumns = []string{"link_id", "id", "base_version_id", "content_hash", "author", "description", "created_at", "pushed_by", "pushed_at"}
+var serverVersionColumns = []string{"link_id", "id", "base_version_id", "content_hash", "author", "description", "created_at", "pushed_by", "pushed_by_id", "pushed_at"}
 
 // errLinkExists: createLink was asked for a second link of a project to
 // one server URL.

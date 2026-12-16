@@ -16,7 +16,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/server/api/apitest"
 )
 
-// syncServer is a server with authentication disabled, an empty project
+// syncServer is a dummy server that answers as dev, an empty project
 // list and empty lines, that counts the requests for the list and for a
 // project's tags.
 type syncServer struct {
@@ -31,10 +31,10 @@ func newSyncServer(t *testing.T) *syncServer {
 	s := &syncServer{}
 	srv := apitest.NewServer(t, &apitest.Stub{
 		GetAuthConfigFunc: func(context.Context, apigen.GetAuthConfigRequestObject) (apigen.GetAuthConfigResponseObject, error) {
-			return apigen.GetAuthConfig200JSONResponse{Type: apigen.AuthTypeNone}, nil
+			return apigen.GetAuthConfig200JSONResponse{Type: apigen.AuthTypeDummy}, nil
 		},
 		GetCurrentUserFunc: func(context.Context, apigen.GetCurrentUserRequestObject) (apigen.GetCurrentUserResponseObject, error) {
-			return apigen.GetCurrentUser200JSONResponse{ID: "00000000-0000-0000-0000-000000000001", Username: "anonymous", Admin: true}, nil
+			return apigen.GetCurrentUser200JSONResponse{ID: "00000000-0000-0000-0000-000000000001", Username: "dev"}, nil
 		},
 		ListProjectsFunc: func(context.Context, apigen.ListProjectsRequestObject) (apigen.ListProjectsResponseObject, error) {
 			s.projectLists.Add(1)
@@ -84,7 +84,7 @@ func TestOwnerRunsAutomaticPull(t *testing.T) {
 
 	// A first run of the app connects, and links a project.
 	first := start(t, testOptions(t, jobs.OwnerWeb, dir))
-	if _, err := first.conn.Connect(context.Background(), sdkserver.ConnectRequest{URL: srv.url}); err != nil {
+	if _, err := first.conn.Connect(context.Background(), sdkserver.ConnectRequest{URL: srv.url, Username: "dev"}); err != nil {
 		t.Fatal(err)
 	}
 	projectID := createProject(t, first, "demo")

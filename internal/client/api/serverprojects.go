@@ -47,8 +47,9 @@ type ServerProject struct {
 	// ID is the project's ID on the server.
 	ID   string `json:"id" swaggertype:"string" format:"uuid" example:"7c4b2a10-3e5f-4d6a-9b8c-1d2e3f4a5b6c"`
 	Name string `json:"name" example:"data-science"`
-	// Owners are the usernames of the project's owners.
-	Owners []string `json:"owners" example:"alice"`
+	// Owners are the users and the groups with Owner on the project, users
+	// first, each by name. A server project always has one.
+	Owners []ServerSubject `json:"owners"`
 	// Role is the signed-in user's highest role on the project. A server
 	// admin is told owner.
 	Role string `json:"role" enums:"owner,edit,view" example:"owner"`
@@ -59,8 +60,11 @@ type ServerProject struct {
 	// it; empty when it has none.
 	LatestDescription string `json:"latest_description" example:"Add pandas"`
 	// LatestPushedBy is the username of who pushed that version.
-	LatestPushedBy string    `json:"latest_pushed_by" example:"alice"`
-	LatestPushedAt time.Time `json:"latest_pushed_at" example:"2026-12-11T10:00:00Z"`
+	LatestPushedBy string `json:"latest_pushed_by" example:"alice"`
+	// LatestPushedByID is their ID on the server: the connection's
+	// user_id when it was you.
+	LatestPushedByID string    `json:"latest_pushed_by_id" example:"6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b"`
+	LatestPushedAt   time.Time `json:"latest_pushed_at" example:"2026-12-11T10:00:00Z"`
 	// VersionCount is how many versions the project's line has.
 	VersionCount int       `json:"version_count" example:"4"`
 	CreatedAt    time.Time `json:"created_at" example:"2026-11-30T10:00:00Z"`
@@ -74,12 +78,38 @@ type ServerProject struct {
 // ServerProjectList is the body of GET /server/projects and POST
 // /server/projects/refresh.
 type ServerProjectList struct {
-	// Projects are ordered by name, ignoring case, and then by ID.
+	// Projects are the projects of this page, in the order sort asks for.
 	Projects []ServerProject `json:"projects"`
 	// SyncedAt is when the whole list was last read from the server, or
 	// null when it never was: the list is then empty until a refresh.
-	SyncedAt *time.Time `json:"synced_at" example:"2026-12-11T10:00:05Z"`
+	SyncedAt *time.Time `json:"synced_at" example:"2026-12-11T10:00:05Z" extensions:"x-nullable"`
+	// NextCursor is the cursor of the next page: send it as cursor, with
+	// the same search and sort. Empty on the last page. Opaque to the
+	// client.
+	NextCursor string `json:"next_cursor" example:""`
 }
+
+// The sorts and the paging of GET /server/projects, which pages as GET
+// /jobs does.
+const (
+	// ServerProjectSortNameAsc orders by name, ignoring case, A to Z, and
+	// then by ID. The default.
+	ServerProjectSortNameAsc = "name_asc"
+	// ServerProjectSortNameDesc orders by name, ignoring case, Z to A.
+	ServerProjectSortNameDesc = "name_desc"
+	// ServerProjectSortPushedNewest orders by when the latest version was
+	// pushed, the most recent first.
+	ServerProjectSortPushedNewest = "pushed_newest"
+	// ServerProjectSortPushedOldest orders by when the latest version was
+	// pushed, the earliest first.
+	ServerProjectSortPushedOldest = "pushed_oldest"
+
+	// ServerProjectListDefaultLimit is the limit of a page when none is
+	// given.
+	ServerProjectListDefaultLimit = 100
+	// ServerProjectListMaxLimit is the highest limit a page may have.
+	ServerProjectListMaxLimit = 500
+)
 
 // ImportServerProjectRequest is the body of POST
 // /projects/import-from-server.
@@ -153,11 +183,11 @@ type ServerLink struct {
 	ProjectServerLink
 	// StatusAt is when Status was set to its current value; null while it
 	// has never changed.
-	StatusAt *time.Time `json:"status_at" example:"2026-12-11T10:00:00Z"`
+	StatusAt *time.Time `json:"status_at" example:"2026-12-11T10:00:00Z" extensions:"x-nullable"`
 	// SyncedAt is when the server's line was last read, or null.
-	SyncedAt *time.Time `json:"synced_at" example:"2026-12-11T10:00:00Z"`
+	SyncedAt *time.Time `json:"synced_at" example:"2026-12-11T10:00:00Z" extensions:"x-nullable"`
 	// LatestVersionID is the server's latest version as of synced_at.
-	LatestVersionID *string `json:"latest_version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
+	LatestVersionID *string `json:"latest_version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a" extensions:"x-nullable"`
 	// ServerVersions is how many versions this machine's copy of the
 	// server's line holds.
 	ServerVersions int `json:"server_versions" example:"4"`
@@ -165,11 +195,11 @@ type ServerLink struct {
 	// list. Both are null when the copy does not hold the project: after a
 	// disconnect, when the link is not active, when access was removed or
 	// the project was deleted, and before the list is first read.
-	Owners []string `json:"owners" example:"alice"`
-	Role   *string  `json:"role" enums:"owner,edit,view" example:"owner"`
+	Owners []ServerSubject `json:"owners"`
+	Role   *string         `json:"role" enums:"owner,edit,view" example:"owner" extensions:"x-nullable"`
 	// Sync is the project's sync state with this link, or null when the
 	// link is not active.
-	Sync *ServerLinkSync `json:"sync"`
+	Sync *ServerLinkSync `json:"sync" extensions:"x-nullable"`
 }
 
 // ServerLinkList is the body of GET /projects/{id}/server-links.

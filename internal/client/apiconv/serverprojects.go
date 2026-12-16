@@ -11,11 +11,12 @@ func ServerProject(p sdkserver.ServerProjectSummary) api.ServerProject {
 	out := api.ServerProject{
 		ID:                p.ID,
 		Name:              p.Name,
-		Owners:            nonNilStrings(p.Owners),
+		Owners:            ServerSubjects(p.Owners),
 		Role:              string(p.Role),
 		LatestVersionID:   p.LatestVersionID,
 		LatestDescription: p.LatestDescription,
 		LatestPushedBy:    p.LatestPushedBy,
+		LatestPushedByID:  p.LatestPushedByID,
 		LatestPushedAt:    p.LatestPushedAt,
 		VersionCount:      p.VersionCount,
 		CreatedAt:         p.CreatedAt,
@@ -68,7 +69,7 @@ func ServerLink(d sdkserver.LinkDetails) api.ServerLink {
 	}
 	if p := d.ServerProject; p != nil {
 		role := string(p.Role)
-		out.Owners, out.Role = nonNilStrings(p.Owners), &role
+		out.Owners, out.Role = ServerSubjects(p.Owners), &role
 	}
 	if ps := d.Sync; ps != nil {
 		out.Sync = &api.ServerLinkSync{

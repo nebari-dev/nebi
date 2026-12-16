@@ -1,74 +1,58 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { projectsApi } from '@/api/projects';
-import type { CreateProjectRequest } from '@/types';
+import {
+  type QueryClient,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
+import { isApiError } from '@/api/errors';
+import { type Project, projectsApi } from '@/api/projects';
 
-export const useProjects = () => {
+export const projectKeys = {
+  /** Every project the caller can view, all pages of GET /projects. */
+  all: ['projects', 'all'] as const,
+};
+
+/**
+ * Every project the caller can view. A refetch keeps the rows it had until
+ * the new list arrives.
+ */
+export function useAllProjects() {
   return useQuery({
-    queryKey: ['projects'],
-    queryFn: projectsApi.list,
-    refetchInterval: 2000, // Poll every 2 seconds for status updates
+    queryKey: projectKeys.all,
+    queryFn: ({ signal }) => projectsApi.listAll(signal),
   });
-};
+}
 
-export const useProject = (id: string) => {
-  return useQuery({
-    queryKey: ['projects', id],
-    queryFn: () => projectsApi.get(id),
-    enabled: !!id,
-    refetchInterval: 2000,
-  });
-};
+/**
+ * Takes the project out of the cached list at once, and fetches the list
+ * again. For a project that was deleted, or that the caller can no longer
+ * see: the share dialog (part 6 of
+ * https://github.com/nebari-dev/nebi/issues/742) calls it on `not_found`
+ * and `forbidden` too.
+ */
+export function dropProject(queryClient: QueryClient, id: string): void {
+  queryClient.setQueryData<Project[]>(projectKeys.all, (projects) =>
+    projects?.filter((p) => p.id !== id),
+  );
+  void queryClient.invalidateQueries({ queryKey: projectKeys.all });
+}
 
-export const useCreateProject = () => {
+/**
+ * Deletes a project from the server. On success, and on `not_found` (it is
+ * gone already), its row leaves the list.
+ */
+export function useDeleteProject() {
   const queryClient = useQueryClient();
-
   return useMutation({
-    mutationFn: (data: CreateProjectRequest) => projectsApi.create(data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['projects'] });
+    mutationFn: (project: Project) => projectsApi.remove(project.id),
+    onSuccess: (_data, project) => dropProject(queryClient, project.id),
+    onError: (error, project) => {
+      if (isApiError(error) && error.code === 'not_found') {
+        dropProject(queryClient, project.id);
+      } else if (isApiError(error) && error.code === 'forbidden') {
+        // The caller's role changed under the list: read it again.
+        void queryClient.invalidateQueries({ queryKey: projectKeys.all });
+      }
     },
   });
-};
-
-export const useDeleteProject = () => {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: (id: string) => projectsApi.delete(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['projects'] });
-    },
-  });
-};
-
-export const useInstallProject = (id: string) => {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: () => projectsApi.install(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['projects'] });
-      queryClient.invalidateQueries({ queryKey: ['jobs'] });
-    },
-  });
-};
-
-export const useUninstallProject = (id: string) => {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: () => projectsApi.uninstall(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['projects'] });
-      queryClient.invalidateQueries({ queryKey: ['jobs'] });
-    },
-  });
-};
-
-export const useProjectTags = (id: string) => {
-  return useQuery({
-    queryKey: ['projects', id, 'tags'],
-    queryFn: () => projectsApi.listTags(id),
-    enabled: !!id,
-  });
-};
+}

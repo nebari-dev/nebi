@@ -62,25 +62,48 @@ type ProjectSummary struct {
 	// failure from before a restart has no job.
 	JobID *uuid.UUID `json:"job_id,omitempty"`
 
-	// InstalledVersion is the ID of the version nebi last recorded as
-	// installed (InstalledVersionID); nil when none is recorded. It is
-	// kept when the environment is no longer on disk, so check State to
-	// know whether it is installed now.
-	InstalledVersion *string `json:"installed_version"`
-	// LastInstalledVersion is the ID of the version most recently
-	// installed with success (LastInstalledVersionID); nil when none was.
-	// Unlike InstalledVersion it is kept by an uninstall and a failed
-	// install, so the list can offer to install it again.
-	LastInstalledVersion *string `json:"last_installed_version"`
-	// LatestVersion is the latest version's ID, the one no other version
+	// InstalledVersionID is the ID of the version nebi last recorded as
+	// installed (Project.InstalledVersionID); nil when none is recorded.
+	// It is kept when the environment is no longer on disk, so check State
+	// to know whether it is installed now.
+	InstalledVersionID *string `json:"installed_version_id"`
+	// LastInstalledVersionID is the ID of the version most recently
+	// installed with success (Project.LastInstalledVersionID); nil when
+	// none was. Unlike InstalledVersionID it is kept by an uninstall and a
+	// failed install, so the list can offer to install it again.
+	LastInstalledVersionID *string `json:"last_installed_version_id"`
+	// LatestVersionID is the latest version's ID, the one no other version
 	// of the project is based on; nil when there are no versions.
-	LatestVersion *string `json:"latest_version"`
+	LatestVersionID *string `json:"latest_version_id"`
+	// InstalledVersion and LatestVersion are the versions InstalledVersionID
+	// and LatestVersionID name, as the list shows them; nil when the ID is
+	// nil. They are read for the whole list at once (see readProjects).
+	InstalledVersion *VersionBrief `json:"installed_version"`
+	LatestVersion    *VersionBrief `json:"latest_version"`
+	// OfferInstallLatest says whether the list offers to install the
+	// latest version in place of uninstalling: the project is installed
+	// (State is StateInstalled), its latest version is not the installed
+	// one, and the latest version is not the one the user passed over by
+	// installing an older version on purpose (Project.PassedOverVersionID).
+	// Only versions on this machine count: a version that is on a server
+	// only becomes the latest once it is pulled.
+	OfferInstallLatest bool `json:"offer_install_latest"`
 
 	// SizeBytes is the cached size of Path on disk. Nil until it has been
 	// computed: sizes are computed in the background, so a project's first
 	// listing has no size.
 	SizeBytes *int64 `json:"size_bytes"`
 
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// VersionBrief is a version as the project list shows it, with no files.
+type VersionBrief struct {
+	ID          string `json:"id"`
+	Description string `json:"description"`
+	// Tags are the version's tags ordered by name, with "latest" first on
+	// the latest version, as ListVersions has them. Never nil.
+	Tags      []string  `json:"tags"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
@@ -224,6 +247,9 @@ func (s *Service) readProjects(ctx context.Context, ids []uuid.UUID) ([]projectR
 				return nil, err
 			}
 		}
+		if err := s.versionBriefs(ctx, details); err != nil {
+			return nil, err
+		}
 		after, err := s.projectJobs(ctx, pending)
 		if err != nil {
 			return nil, err
@@ -263,6 +289,72 @@ func (s *Service) readProjects(ctx context.Context, ids []uuid.UUID) ([]projectR
 		}
 	}
 	return kept, nil
+}
+
+// versionBriefs sets InstalledVersion and LatestVersion of each detail
+// from its InstalledVersionID and LatestVersionID, with two queries for
+// all of them: one for the versions and one for their tags. A version
+// deleted since the IDs were read leaves its brief nil.
+func (s *Service) versionBriefs(ctx context.Context, details []*ProjectDetail) error {
+	type key struct {
+		project uuid.UUID
+		id      string
+	}
+	var projectIDs []uuid.UUID
+	var versionIDs []string
+	for _, d := range details {
+		for _, id := range []*string{d.InstalledVersionID, d.LatestVersionID} {
+			if id != nil {
+				projectIDs = append(projectIDs, d.ID)
+				versionIDs = append(versionIDs, *id)
+			}
+		}
+	}
+	if len(versionIDs) == 0 {
+		return nil
+	}
+	db := s.db.WithContext(ctx)
+	// The two IN lists select a superset of the pairs wanted; the maps
+	// keep only the versions of the right projects.
+	var rows []ProjectVersion
+	if err := db.Select("id", "project_id", "description", "created_at").
+		Where("project_id IN ? AND id IN ?", projectIDs, versionIDs).Find(&rows).Error; err != nil {
+		return fmt.Errorf("reading the installed and latest versions: %w", err)
+	}
+	versions := make(map[key]ProjectVersion, len(rows))
+	for _, v := range rows {
+		versions[key{v.ProjectID, v.ID}] = v
+	}
+	var tags []ProjectTag
+	if err := db.Where("project_id IN ? AND version_id IN ?", projectIDs, versionIDs).
+		Order("name").Find(&tags).Error; err != nil {
+		return fmt.Errorf("reading the tags of the installed and latest versions: %w", err)
+	}
+	tagged := make(map[key][]string)
+	for _, t := range tags {
+		k := key{t.ProjectID, t.VersionID}
+		tagged[k] = append(tagged[k], t.Name)
+	}
+	brief := func(d *ProjectDetail, id *string) *VersionBrief {
+		if id == nil {
+			return nil
+		}
+		v, ok := versions[key{d.ID, *id}]
+		if !ok {
+			return nil
+		}
+		names := []string{}
+		if d.LatestVersionID != nil && *d.LatestVersionID == v.ID {
+			names = append(names, LatestTag)
+		}
+		names = append(names, tagged[key{d.ID, v.ID}]...)
+		return &VersionBrief{ID: v.ID, Description: v.Description, Tags: names, CreatedAt: v.CreatedAt}
+	}
+	for _, d := range details {
+		d.InstalledVersion = brief(d, d.InstalledVersionID)
+		d.LatestVersion = brief(d, d.LatestVersionID)
+	}
+	return nil
 }
 
 // projectJobs reads the jobs of each project.
@@ -327,19 +419,28 @@ func (s *Service) describe(ctx context.Context, p *Project, projectJobs []jobs.J
 	}
 	return &ProjectDetail{
 		ProjectSummary: ProjectSummary{
-			ID:                   p.ID,
-			Name:                 p.Name,
-			Path:                 p.Path,
-			State:                state,
-			JobID:                jobID,
-			InstalledVersion:     p.InstalledVersionID,
-			LastInstalledVersion: p.LastInstalledVersionID,
-			LatestVersion:        info.Latest,
-			SizeBytes:            size,
-			CreatedAt:            p.CreatedAt,
+			ID:                     p.ID,
+			Name:                   p.Name,
+			Path:                   p.Path,
+			State:                  state,
+			JobID:                  jobID,
+			InstalledVersionID:     p.InstalledVersionID,
+			LastInstalledVersionID: p.LastInstalledVersionID,
+			LatestVersionID:        info.Latest,
+			OfferInstallLatest:     offerInstallLatest(state, p.InstalledVersionID, info.Latest, p.PassedOverVersionID),
+			SizeBytes:              size,
+			CreatedAt:              p.CreatedAt,
 		},
 		VersionCount: info.Count,
 	}, nil
+}
+
+// offerInstallLatest is ProjectSummary.OfferInstallLatest for a project in
+// state, with installed, latest and passedOver its InstalledVersionID,
+// latest version and PassedOverVersionID.
+func offerInstallLatest(state State, installed, latest, passedOver *string) bool {
+	return state == StateInstalled && installed != nil && latest != nil &&
+		*installed != *latest && !sameVersion(passedOver, latest)
 }
 
 // envInstalled reports whether the project has an environment on disk.

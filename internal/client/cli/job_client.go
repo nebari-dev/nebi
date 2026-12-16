@@ -14,8 +14,10 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 )
 
-// ListJobs calls GET /jobs with the filter f. Each status and type goes
-// as a parameter of its own.
+// ListJobs calls GET /jobs with the filter f and returns every matching
+// job, in f.Sort: it reads the pages of the largest size until
+// next_cursor is empty. f.After and f.Limit are not used. Each status and
+// type goes as a parameter of its own.
 func (c *Client) ListJobs(ctx context.Context, f jobs.ListFilter) ([]api.Job, error) {
 	q := url.Values{}
 	for _, s := range f.Statuses {
@@ -27,18 +29,23 @@ func (c *Client) ListJobs(ctx context.Context, f jobs.ListFilter) ([]api.Job, er
 	if f.ProjectID != uuid.Nil {
 		q.Set("project_id", f.ProjectID.String())
 	}
-	if f.Limit > 0 {
-		q.Set("limit", strconv.Itoa(f.Limit))
+	if f.Sort != "" {
+		q.Set("sort", string(f.Sort))
 	}
+	q.Set("limit", strconv.Itoa(api.JobListMaxLimit))
 
-	path := "/jobs"
-	if len(q) > 0 {
-		path += "?" + q.Encode()
+	var list []api.Job
+	for {
+		var page api.JobList
+		if _, err := c.doJSON(ctx, http.MethodGet, "/jobs?"+q.Encode(), nil, &page); err != nil {
+			return nil, err
+		}
+		list = append(list, page.Jobs...)
+		if page.NextCursor == "" {
+			return list, nil
+		}
+		q.Set("cursor", page.NextCursor)
 	}
-
-	var out api.JobList
-	_, err := c.doJSON(ctx, http.MethodGet, path, nil, &out)
-	return out.Jobs, err
 }
 
 // GetJob calls GET /jobs/{id}.

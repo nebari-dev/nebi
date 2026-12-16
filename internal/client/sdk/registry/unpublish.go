@@ -63,8 +63,9 @@ func (s *Service) Unpublish(ctx context.Context, publicationID uuid.UUID) (*jobs
 			return nil, err
 		}
 		return &local.IdleJob{
-			Type: jobs.TypeUnpublish,
-			Run:  s.unpublishJob(pub.ID),
+			Type:      jobs.TypeUnpublish,
+			Run:       s.unpublishJob(pub.ID),
+			VersionID: pub.VersionID,
 			// Put the row back as it was, error and job included.
 			Undo: func(ctx context.Context) error {
 				if err := db.WithContext(ctx).Save(pub).Error; err != nil {
@@ -171,7 +172,7 @@ func (s *Service) unpublishTarget(ctx context.Context, pubID uuid.UUID, log io.W
 		fmt.Fprintf(log, "%s is already gone from the registry\n", where)
 		return outcome{}
 	case ctx.Err() == nil && errors.Is(err, ErrDeleteUnsupported):
-		return s.setUnpublishSupport(ctx, t.rec.ID, Unsupported, failedWith(CodeUnpublishUnsupported, err))
+		return s.setUnpublishSupport(ctx, t.rec.ID, Unsupported, failedWith(CodeUnpublishUnsupported, fmt.Errorf("%w: %w", ErrUnpublishUnsupported, err)))
 	default:
 		return failedWith(errorCode(ctx, err), err)
 	}

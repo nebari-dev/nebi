@@ -2,6 +2,11 @@ package secrets
 
 import (
 	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -16,7 +21,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nebari-dev/nebi/internal/crypto"
+	"github.com/google/uuid"
 )
 
 // testSecretsKey and otherSecretsKey are two values of NEBI_SECRETS_KEY.
@@ -250,20 +255,179 @@ func TestSecretsKeyIsChecked(t *testing.T) {
 	}
 }
 
-// TestDerivedKeyIsThisStoresOwn checks that the key differs from the one a
-// server derives from the same string, and that neither store opens what
-// the other sealed.
+// The secrets file as its format is written down, with nothing of this
+// package's code: the tests below decrypt what the store wrote, and seal
+// what it must read, with this independent implementation.
+//
+//   - The key is HKDF-SHA256 (RFC 5869) of NEBI_SECRETS_KEY, with no salt
+//     and the info "nebi/v1/client-secrets", 32 bytes long.
+//   - The file is JSON: {"version": 1, "check": <sealed>, "secrets":
+//     {<entry name>: <sealed>}}. The entry name of registry/<id> is <id>,
+//     and of any other key the key itself.
+//   - A sealed value is "enc:v1:" and the standard base64, with padding, of
+//     a 12-byte nonce, the AES-256-GCM ciphertext and its 16-byte tag.
+//   - The additional data of the check value is
+//     "nebi/v1/client-secrets/check", and its plaintext "nebi registry
+//     secrets". The additional data of the secret of a key is
+//     "nebi/v1/client-secrets/<key>".
+const (
+	formatInfo       = "nebi/v1/client-secrets"
+	formatCheckAAD   = "nebi/v1/client-secrets/check"
+	formatCheckValue = "nebi registry secrets"
+	formatPrefix     = "enc:v1:"
+)
+
+// formatKey derives a key from root and info as RFC 5869 does, by hand:
+// with no salt, extract is HMAC-SHA256 keyed with 32 zero bytes, and 32
+// bytes of output are one block of expand, HMAC-SHA256(PRK, info || 0x01).
+func formatKey(root, info string) []byte {
+	extract := hmac.New(sha256.New, make([]byte, sha256.Size))
+	extract.Write([]byte(root))
+	prk := extract.Sum(nil)
+	expand := hmac.New(sha256.New, prk)
+	expand.Write([]byte(info))
+	expand.Write([]byte{1})
+	return expand.Sum(nil)
+}
+
+func formatAEAD(t *testing.T, key []byte) cipher.AEAD {
+	t.Helper()
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return aead
+}
+
+// formatSeal seals plaintext under key and aad, with a random nonce.
+func formatSeal(t *testing.T, key []byte, aad, plaintext string) string {
+	t.Helper()
+	aead := formatAEAD(t, key)
+	nonce := make([]byte, aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		t.Fatal(err)
+	}
+	sealed := aead.Seal(nonce, nonce, []byte(plaintext), []byte(aad))
+	return formatPrefix + base64.StdEncoding.EncodeToString(sealed)
+}
+
+// formatOpen opens a sealed value under key and aad.
+func formatOpen(t *testing.T, key []byte, aad, value string) (string, error) {
+	t.Helper()
+	encoded, ok := strings.CutPrefix(value, formatPrefix)
+	if !ok {
+		return "", fmt.Errorf("%q does not start with %s", value, formatPrefix)
+	}
+	sealed, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return "", err
+	}
+	aead := formatAEAD(t, key)
+	if len(sealed) < aead.NonceSize()+aead.Overhead() {
+		return "", fmt.Errorf("a sealed value of %d bytes", len(sealed))
+	}
+	plaintext, err := aead.Open(nil, sealed[:aead.NonceSize()], sealed[aead.NonceSize():], []byte(aad))
+	return string(plaintext), err
+}
+
+// TestSecretsFileFormat decrypts the file the store wrote with the
+// independent implementation above, and has the store read a file that
+// implementation wrote.
+func TestSecretsFileFormat(t *testing.T) {
+	key := formatKey(testSecretsKey, formatInfo)
+	if derived, err := deriveSecretsKey(testSecretsKey); err != nil || !bytes.Equal(derived, key) {
+		t.Fatalf("the store derives another key than HKDF-SHA256 with info %q: %v", formatInfo, err)
+	}
+
+	t.Run("the store's file opens", func(t *testing.T) {
+		dir := t.TempDir()
+		store := newTestFileStore(t, dir, testSecretsKey)
+		registryID := uuid.New()
+		registry, server := RegistryKey(registryID), newKey(true)
+		want := map[string]string{registry: "registry-secret", server: "server-token"}
+		for k, secret := range want {
+			if err := store.Set(k, secret); err != nil {
+				t.Fatalf("Set %s: %v", k, err)
+			}
+		}
+
+		data, err := os.ReadFile(filepath.Join(dir, "registry-secrets.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var file struct {
+			Version int               `json:"version"`
+			Check   string            `json:"check"`
+			Secrets map[string]string `json:"secrets"`
+		}
+		dec := json.NewDecoder(bytes.NewReader(data))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&file); err != nil {
+			t.Fatalf("the file is not the documented JSON: %v\n%s", err, data)
+		}
+		if file.Version != 1 {
+			t.Errorf("version = %d, want 1", file.Version)
+		}
+		if got, err := formatOpen(t, key, formatCheckAAD, file.Check); err != nil || got != formatCheckValue {
+			t.Errorf("the check value opens to %q, %v; want %q", got, err, formatCheckValue)
+		}
+		names := map[string]string{registry: registryID.String(), server: server}
+		if len(file.Secrets) != len(names) {
+			t.Errorf("secrets = %v, want the entries %v", file.Secrets, names)
+		}
+		for k, name := range names {
+			sealed, ok := file.Secrets[name]
+			if !ok {
+				t.Errorf("no entry %q for %s", name, k)
+				continue
+			}
+			if got, err := formatOpen(t, key, formatInfo+"/"+k, sealed); err != nil || got != want[k] {
+				t.Errorf("the entry of %s opens to %q, %v; want %q", k, got, err, want[k])
+			}
+			// The additional data ties the value to its key: without it, or
+			// with the check's, it does not open.
+			for _, aad := range []string{"", formatCheckAAD} {
+				if got, err := formatOpen(t, key, aad, sealed); err == nil {
+					t.Errorf("the entry of %s opens with the additional data %q: %q", k, aad, got)
+				}
+			}
+		}
+	})
+
+	t.Run("the store reads a file written to the format", func(t *testing.T) {
+		dir := t.TempDir()
+		registryID := uuid.New()
+		registry, server := RegistryKey(registryID), newKey(true)
+		writeRawSecretsFile(t, dir, fmt.Appendf(nil, `{"version":1,"check":%q,"secrets":{%q:%q,%q:%q}}`,
+			formatSeal(t, key, formatCheckAAD, formatCheckValue),
+			registryID.String(), formatSeal(t, key, formatInfo+"/"+registry, "written-elsewhere"),
+			server, formatSeal(t, key, formatInfo+"/"+server, "token-elsewhere")))
+		store := newTestFileStore(t, dir, testSecretsKey)
+		for k, want := range map[string]string{registry: "written-elsewhere", server: "token-elsewhere"} {
+			if got, err := store.Get(k); err != nil || got != want {
+				t.Errorf("Get %s = %q, %v; want %q", k, got, err, want)
+			}
+		}
+	})
+}
+
+// TestDerivedKeyIsThisStoresOwn checks that the key is a function of
+// NEBI_SECRETS_KEY alone, and that a key derived from the same root secret
+// with another HKDF info string (as the old server's field encryption did,
+// with "nebi/v1/field-encryption") neither opens what this store sealed
+// nor seals a file this store reads.
 func TestDerivedKeyIsThisStoresOwn(t *testing.T) {
 	ours, err := deriveSecretsKey(testSecretsKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	servers, err := crypto.DeriveKey(testSecretsKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(ours) != 32 || bytes.Equal(ours, servers) {
-		t.Fatalf("the derived key has %d bytes and equals the server's: %v", len(ours), bytes.Equal(ours, servers))
+	foreign := formatKey(testSecretsKey, "nebi/v1/field-encryption")
+	if len(ours) != 32 || bytes.Equal(ours, foreign) {
+		t.Fatalf("the derived key has %d bytes and equals one derived with another info: %v", len(ours), bytes.Equal(ours, foreign))
 	}
 	again, _ := deriveSecretsKey(testSecretsKey)
 	other, _ := deriveSecretsKey(otherSecretsKey)
@@ -271,28 +435,23 @@ func TestDerivedKeyIsThisStoresOwn(t *testing.T) {
 		t.Fatal("the derived key is not a function of the key alone")
 	}
 
-	// A file whose values a server sealed from the same root secret.
+	// A file whose values were sealed under the foreign key.
 	dir := t.TempDir()
 	id := newKey(false)
-	check, err := crypto.EncryptField(checkValue, servers)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sealed, err := crypto.EncryptField("server-secret", servers)
-	if err != nil {
-		t.Fatal(err)
-	}
+	check := formatSeal(t, foreign, formatCheckAAD, formatCheckValue)
+	sealed := formatSeal(t, foreign, formatInfo+"/"+id, "foreign-secret")
 	writeSecretsFile(t, dir, secretsFile{Version: 1, Check: check, Secrets: map[string]string{entryName(id): sealed}})
 	store := newTestFileStore(t, dir, testSecretsKey)
 	if got, err := store.Get(id); !errors.Is(err, ErrSecretKey) || got != "" {
-		t.Fatalf("Get of a server-sealed file: got %q, %v; want ErrSecretKey", got, err)
+		t.Fatalf("Get of a file sealed under another key: got %q, %v; want ErrSecretKey", got, err)
 	}
 
-	// And the server's code does not open what this store sealed.
+	// And the foreign key does not open what this store sealed, with the
+	// value's additional data or without any.
 	value := store.seal(secretAAD(id), "client-secret")
-	for _, key := range [][]byte{servers, ours} {
-		if got, err := crypto.DecryptField(value, key); err == nil {
-			t.Fatalf("internal/crypto opened a value of this store: %q", got)
+	for _, aad := range []string{formatInfo + "/" + id, ""} {
+		if got, err := formatOpen(t, foreign, aad, value); err == nil {
+			t.Fatalf("a key derived with another info opened a value of this store: %q", got)
 		}
 	}
 }

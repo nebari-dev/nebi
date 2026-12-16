@@ -150,6 +150,14 @@ func specRequests(t *testing.T, f *lineServer) map[string]specRequest {
 		"deletePublication": {path: project, query: url.Values{"host": {"ghcr.io"}, "repository": {"acme/demo"}, "tag": {"v1"}}},
 		"listProjects":      {query: cursor},
 		"listAuditEntries":  {query: cursor},
+		// Access (https://github.com/nebari-dev/nebi/issues/742): ed's
+		// share, which the admin may change.
+		"listAccess": {path: project},
+		"setAccess": {path: map[string]string{"id": f.project.ID, "kind": "user", "subject_id": f.users["ed"].ID.String()},
+			body: asJSONMap(t, apigen.SetAccessRequest{Role: apigen.RoleView})},
+		"removeAccess": {path: map[string]string{"id": f.project.ID, "kind": "user", "subject_id": f.users["ed"].ID.String()}},
+		"searchUsers":  {query: url.Values{"search": {"a"}, "cursor": {"x"}}},
+		"searchGroups": {query: url.Values{"search": {"a"}, "cursor": {"x"}}},
 	}
 }
 

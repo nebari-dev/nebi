@@ -11,7 +11,7 @@ not kept here: the lock file is all the tests read.
 
 | Directory | Written by | Lock `version:` | What it covers |
 |---|---|---|---|
-| `v7-pixi-0.82.1` | pixi 0.82.1, the version nebi pins (`pixiVersion` in `internal/pixi/installer.go`) | 7 | one environment, two platforms, a conda dependency written as a table with a channel, a PyPI package from the index, one from git and one from a local path |
+| `v7-pixi-0.82.1` | pixi 0.82.1, the minimum version nebi accepts (`MinimumVersion` in `internal/pixi/version.go`) | 7 | one environment, two platforms, a conda dependency written as a table with a channel, a PyPI package from the index, one from git and one from a local path |
 | `v7-pixi-0.86.0-two-envs` | pixi 0.86.0, the latest release on that day | 7 | two environments (`default` and `test`), two platforms, conda packages and a PyPI package from the index |
 | `v6-pixi-0.67.2-two-envs` | pixi 0.67.2, a release from before lock format 7 | 6 | two environments, two platforms, conda packages and PyPI packages from the index, git and a local path |
 

@@ -50,8 +50,12 @@ import (
 type AuthKind string
 
 const (
-	// AuthNone: the server has authentication disabled.
-	AuthNone AuthKind = "none"
+	// AuthDummy: a server with auth.type dummy, for development and
+	// testing (https://github.com/nebari-dev/nebi/issues/744). The client
+	// makes an unsigned token for the connection's DummyUser and
+	// DummyGroups for each request. The token is no secret, so nothing is
+	// kept in the secret store.
+	AuthDummy AuthKind = "dummy"
 	// AuthSignIn: device sign-in, with a refresh token.
 	AuthSignIn AuthKind = "oidc"
 	// AuthToken: an access token the caller passed in. It is never
@@ -61,17 +65,26 @@ const (
 
 // Connection is the server this machine is connected to. There is at most
 // one row. It holds no token: the tokens are in the secret store, under
-// secrets.ServerAccessKey and secrets.ServerRefreshKey of its ID.
+// secrets.ServerAccessKey and secrets.ServerRefreshKey of its ID, except
+// the one of an AuthDummy connection, which is made from DummyUser and
+// DummyGroups for each request.
 type Connection struct {
 	ID uuid.UUID `gorm:"type:text;primaryKey" json:"id"`
 	// URL is the server's base URL: scheme, host, optional port and
 	// optional path, with no trailing slash.
 	URL  string   `gorm:"not null" json:"url"`
 	Auth AuthKind `gorm:"not null" json:"auth"`
-	// Username and Email are who the server says the client is, as of
-	// VerifiedAt. Both are empty when Auth is AuthNone.
+	// UserID, Username and Email are who the server's /auth/me says the
+	// client is, as of VerifiedAt. UserID is the user's ID on the server,
+	// the only safe key for a user: compare it with the IDs of the users
+	// the server returns, never a username.
+	UserID   string `gorm:"type:text" json:"user_id"`
 	Username string `json:"username"`
 	Email    string `json:"email"`
+	// DummyUser and DummyGroups are the user and groups claims of the
+	// token an AuthDummy connection sends. Empty for any other kind.
+	DummyUser   string   `json:"dummy_user,omitempty"`
+	DummyGroups []string `gorm:"serializer:json" json:"dummy_groups,omitempty"`
 	// IssuerURL and ClientID are the identity provider settings the server
 	// published when the user signed in. They are needed to refresh.
 	// Empty unless Auth is AuthSignIn.
@@ -105,11 +118,8 @@ func (Connection) TableName() string { return "client_server_connections" }
 
 // SignedInAs is who the connection is signed in as, for "Signed in as" and
 // the client API's signed_in_as: Email when the server returned one,
-// Username otherwise. It is empty when Auth is AuthNone.
+// Username otherwise.
 func (c *Connection) SignedInAs() string {
-	if c.Auth == AuthNone {
-		return ""
-	}
 	if c.Email != "" {
 		return c.Email
 	}
@@ -184,7 +194,7 @@ type PublishedRef struct {
 // DefaultHTTPTimeout is the limit on a whole request, the reading of its
 // response included, of the HTTP client a Service uses when
 // Options.HTTPClient is nil. It is generous, for the bodies of several
-// MiB later parts send and read over slow links: a request that runs out
+// MiB a push sends and a pull reads over slow links: a request that runs out
 // of time counts as an unreachable server. A server that does not start
 // to answer is caught sooner, by defaultResponseHeaderTimeout.
 const DefaultHTTPTimeout = 15 * time.Minute

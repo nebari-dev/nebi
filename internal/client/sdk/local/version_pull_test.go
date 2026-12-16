@@ -133,7 +133,7 @@ func TestRecordPulledVersionRefusals(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	p, v1 := h.newProject("pulled-refused", false)
-	v2 := h.copyOf(p, v1.ID, "")
+	v2 := h.copyOf(p, v1.ID, "copy")
 	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	good := pulledOn(&v2.ID, "good", "alice", at)
 

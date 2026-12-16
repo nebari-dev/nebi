@@ -14,15 +14,12 @@ import (
 
 // The tests in this file read the server project list of the real
 // reworked server, in-process, on each database driver of coretest, as
-// push_realserver_test.go does. While the server answers listProjects or
-// getProject with 501 not_implemented, each test skips at the first such
-// answer; any other failure fails it.
+// push_realserver_test.go does.
 
-// realListRefresh refreshes the list, skipping the test on a 501.
+// realListRefresh refreshes the list, failing the test on an error.
 func realListRefresh(t *testing.T, h *harness) *ServerProjectList {
 	t.Helper()
-	l, err := h.svc.RefreshServerProjects(ctxT(t))
-	skipIfNotBuilt(t, err, "listProjects")
+	l, err := h.svc.RefreshServerProjects(ctxT(t), ListServerProjectsOptions{})
 	if err != nil {
 		t.Fatalf("RefreshServerProjects: %v", err)
 	}
@@ -84,7 +81,7 @@ func TestRealServerProjectList(t *testing.T) {
 		l := realListRefresh(t, h.harness)
 		var got []string
 		for _, sp := range l.Projects {
-			got = append(got, fmt.Sprintf("%s %s %v %d", sp.Name, sp.Role, sp.Owners, sp.VersionCount))
+			got = append(got, fmt.Sprintf("%s %s %v %d", sp.Name, sp.Role, ownerNames(sp.Owners), sp.VersionCount))
 		}
 		want := []string{"alpha owner [alice] 2", "beta view [bob] 1", "gamma edit [bob] 1"}
 		if !reflect.DeepEqual(got, want) {
@@ -103,7 +100,6 @@ func TestRealServerProjectList(t *testing.T) {
 		}
 
 		one, err := h.svc.GetServerProject(ctxT(t), beta.ID.String())
-		skipIfNotBuilt(t, err, "getProject")
 		if err != nil || one.Name != "beta" || one.Role != RoleView {
 			t.Fatalf("GetServerProject(beta) = %+v, %v", one, err)
 		}
@@ -154,24 +150,35 @@ func TestRealServerProjectListPages(t *testing.T) {
 	})
 }
 
-// A server with authentication disabled lists every project to everyone,
-// with the role owner.
-func TestRealServerProjectListAuthDisabled(t *testing.T) {
+// A dummy server lists every project, with the role owner, to a user who
+// connected in an admin group, and none to a user in no group.
+func TestRealServerProjectListDummyAdmin(t *testing.T) {
 	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
-		srv := servertest.Start(t, d, servertest.Options{AuthDisabled: true})
-		h := newHarness(t)
-		if _, err := h.svc.Connect(ctxT(t), ConnectRequest{URL: srv.URL}); err != nil {
-			t.Fatal(err)
-		}
-		realListRefresh(t, h)
+		srv := servertest.Start(t, d, servertest.Options{Dummy: true, AdminGroups: []string{"admin"}})
 		bob := coretest.AddUser(t, srv.DB, "bob")
 		serverProjectWith(t, srv, "theirs", bob, 1)
+
+		plain := newHarness(t)
+		if _, err := plain.svc.Connect(ctxT(t), ConnectRequest{URL: srv.URL, Username: "dev"}); err != nil {
+			t.Fatal(err)
+		}
+		if l := realListRefresh(t, plain); len(l.Projects) != 0 {
+			t.Fatalf("a user in no group lists %+v", l.Projects)
+		}
+
+		h := newHarness(t)
+		conn, err := h.svc.Connect(ctxT(t), ConnectRequest{URL: srv.URL, Username: "Alice", Groups: []string{"admin"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if conn.Auth != AuthDummy || conn.Username != "alice" || conn.DummyUser != "alice" || !reflect.DeepEqual(conn.DummyGroups, []string{"admin"}) {
+			t.Fatalf("connection %s", describe(conn))
+		}
 		l := realListRefresh(t, h)
-		if len(l.Projects) != 1 || l.Projects[0].Role != RoleOwner || !reflect.DeepEqual(l.Projects[0].Owners, []string{"bob"}) {
+		if len(l.Projects) != 1 || l.Projects[0].Role != RoleOwner || !reflect.DeepEqual(ownerNames(l.Projects[0].Owners), []string{"bob"}) {
 			t.Fatalf("list %+v", l.Projects)
 		}
 		one, err := h.svc.GetServerProject(ctxT(t), l.Projects[0].ID)
-		skipIfNotBuilt(t, err, "getProject")
 		if err != nil || one.Name != "theirs" || one.Role != RoleOwner {
 			t.Fatalf("GetServerProject = %+v, %v", one, err)
 		}

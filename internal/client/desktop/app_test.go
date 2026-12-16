@@ -30,9 +30,12 @@ const waitFor = 10 * time.Second
 type fakeInstance struct {
 	handler   http.Handler
 	shutdowns atomic.Int32
+	active    atomic.Int32
 }
 
 func (f *fakeInstance) InProcessHandler() http.Handler { return f.handler }
+
+func (f *fakeInstance) ActiveJobs() int { return int(f.active.Load()) }
 
 func (f *fakeInstance) Shutdown(context.Context) error {
 	f.shutdowns.Add(1)
@@ -187,7 +190,7 @@ func TestWaitThenServeUI(t *testing.T) {
 	})
 
 	if got.Kind != jobs.OwnerDesktop || got.Port != 0 || got.Status == nil || got.DataDir != "/data" ||
-		got.Window != h.app.win || got.FolderPicker != h.app.win {
+		got.Window != h.app.win || got.FolderPicker != h.app.win || got.FileSaver != h.app.win {
 		t.Fatalf("boot.Start got %+v", got)
 	}
 

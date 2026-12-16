@@ -19,13 +19,13 @@
 // written by hand in internal/server/api/openapi.yaml.
 //
 //	@title						Nebi client API
-//	@version					2.2
-//	@description				The API of the nebi client process (nebi-web or the desktop app) that owns the client database. It listens on 127.0.0.1 only, and answers 403 forbidden_host to a request whose Host header is not its own address. Every route except GET /version needs the session token, as a bearer token or as the session cookie the sign-in URL sets.
+//	@version					3.0
+//	@description				The API of the nebi client process (nebi-web or the desktop app) that owns the client database. It listens on 127.0.0.1 only, and answers 403 forbidden_host to a request whose Host header is neither its own address nor the host of an origin nebi-web allows (--allowed-origin). nebi-web started with --base-path serves every route under that path, before /api/v1. Every route except GET /version needs the session token, as a bearer token or as the session cookie the sign-in URL sets.
 //	@BasePath					/api/v1
 //	@securityDefinitions.apikey	SessionToken
 //	@in							header
 //	@name						Authorization
-//	@description				"Bearer " followed by the session token from owner.json. A browser sends the token instead as the session cookie nebi_session_<port>, which the sign-in URL sets (OpenAPI 2.0 cannot describe a cookie scheme). A request authenticated by that cookie gets 403 forbidden_origin when it comes from another page (Sec-Fetch-Site other than same-origin or none), or when it changes state without the server's own Origin.
+//	@description				"Bearer " followed by the session token from owner.json. A browser sends the token instead as the session cookie nebi_session_<port>, which the sign-in URL sets (OpenAPI 2.0 cannot describe a cookie scheme). Whatever its credential, a request gets 403 forbidden_origin when it carries an Origin other than the server's own or an allowed one, or a Sec-Fetch-Site other than same-origin or none. A request authenticated by the cookie also gets it when it changes state without such an Origin.
 package api
 
 // Prefix is the path every client API route is under.
@@ -39,7 +39,7 @@ const Prefix = "/api/v1"
 // owner that has the same major version and an equal or higher minor
 // version; the CLI checks this before it sends a command to another process
 // (#664).
-const ClientAPIVersion = "2.2"
+const ClientAPIVersion = "3.0"
 
 // ModeLocal is the runtime mode GET /version reports. The client API is
 // only served in local mode.
@@ -52,7 +52,7 @@ type VersionResponse struct {
 	// Commit is the git commit it was built from, when known.
 	Commit string `json:"commit,omitempty" example:"3f031d03"`
 	// ClientAPIVersion is the version of this API, as major.minor.
-	ClientAPIVersion string `json:"client_api_version" example:"2.2"`
+	ClientAPIVersion string `json:"client_api_version" example:"3.0"`
 	// Mode is always "local".
 	Mode string `json:"mode" example:"local"`
 }
@@ -62,6 +62,23 @@ type CapabilitiesResponse struct {
 	// FolderPicker reports whether POST /desktop/pick-folder can show a
 	// native folder dialog. Only the desktop app has one.
 	FolderPicker bool `json:"folder_picker" example:"true"`
+	// SaveFile reports whether POST /desktop/save-file can save a version's
+	// archive or a job's log through a native save dialog. Only the desktop
+	// app has one; in nebi-web a download is a plain link.
+	SaveFile bool `json:"save_file" example:"true"`
+	// AllowedOrigins are the origins whose pages may frame the client UI
+	// and call this API, through the reverse proxy of a host that embeds
+	// nebi-web, such as "https://hub.example.com". The framed UI posts its
+	// messages to the host page with these as the target origin. Empty,
+	// never null, when embedding is off, and always in the desktop app.
+	AllowedOrigins []string `json:"allowed_origins" example:"https://hub.example.com"`
+	// Platform is the pixi platform of the machine the process runs on,
+	// such as osx-arm64 or linux-64: what an install here installs for.
+	// It is read from the operating system and the architecture, not from
+	// pixi, so it is there with no pixi installed. A macOS build for amd64
+	// under Rosetta reports osx-arm64. Empty for a machine pixi has no
+	// platform for.
+	Platform string `json:"platform" example:"osx-arm64"`
 }
 
 // PickFolderResponse is the body of a POST /desktop/pick-folder that chose
@@ -69,4 +86,39 @@ type CapabilitiesResponse struct {
 type PickFolderResponse struct {
 	// Path is the absolute path of the chosen folder.
 	Path string `json:"path" example:"/home/me/nebi-projects/data-science"`
+}
+
+// What POST /desktop/save-file saves.
+const (
+	// SaveVersionArchive is a version's archive, as
+	// GET /projects/{id}/versions/{version}/archive serves it.
+	SaveVersionArchive = "version_archive"
+	// SaveJobLog is a job's kept output, as GET /jobs/{id}/logs serves it.
+	SaveJobLog = "job_log"
+)
+
+// SaveFileRequest is the body of POST /desktop/save-file: what to save.
+// A version_archive names project_id and version; a job_log names job_id.
+// A field the kind does not use is refused.
+type SaveFileRequest struct {
+	// Kind is what to save.
+	Kind string `json:"kind" enums:"version_archive,job_log" example:"version_archive"`
+	// ProjectID is the project of the version, for version_archive.
+	ProjectID string `json:"project_id,omitempty" format:"uuid" example:"1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50"`
+	// Version names the version as the archive route's path does: latest,
+	// a tag, a server tag, a full version ID or a unique prefix of at least
+	// 4 characters. For version_archive.
+	Version string `json:"version,omitempty" example:"4a2e9f1"`
+	// JobID is the job whose log is saved, for job_log.
+	JobID string `json:"job_id,omitempty" format:"uuid" example:"8c4f7a52-5d0e-4c43-9a4f-0b7d0c1e6f21"`
+}
+
+// SaveFileResponse is the body of a POST /desktop/save-file that saved the
+// file.
+type SaveFileResponse struct {
+	// Path is the absolute path of the file written, the one the user chose
+	// in the dialog.
+	Path string `json:"path" example:"/home/me/Downloads/data-science-4a2e9f1.zip"`
+	// SizeBytes is the size of the file written.
+	SizeBytes int64 `json:"size_bytes" example:"48213"`
 }

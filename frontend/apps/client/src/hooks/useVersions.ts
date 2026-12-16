@@ -1,125 +1,100 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { projectsApi } from '@/api/projects';
-import type { RollbackRequest } from '@/types';
+// Versions of a project. The pattern is described in useProjects.ts.
+// Creating and deleting versions and changing tags are in the hooks.ts of
+// src/pages/version-new and src/pages/project-detail.
 
-export const useVersions = (environmentId: string) => {
+import { useQuery } from '@tanstack/react-query';
+import { versionsApi } from '@/api/versions';
+import { pollEvery } from '@/lib/polling';
+
+export const versionKeys = {
+  all: ['versions'] as const,
+  project: (projectId: string) => [...versionKeys.all, projectId] as const,
+  list: (projectId: string) =>
+    [...versionKeys.project(projectId), 'list'] as const,
+  detail: (projectId: string, version: string) =>
+    [...versionKeys.project(projectId), 'detail', version] as const,
+  packages: (projectId: string, version: string, platform?: string) =>
+    [
+      ...versionKeys.project(projectId),
+      'packages',
+      version,
+      platform ?? null,
+    ] as const,
+  spec: (projectId: string, version: string) =>
+    [...versionKeys.project(projectId), 'spec', version] as const,
+  file: (projectId: string, version: string, name: 'pixi.toml' | 'pixi.lock') =>
+    [...versionKeys.project(projectId), 'file', version, name] as const,
+};
+
+/** GET /projects/{id}/versions. */
+export function useVersions(projectId: string) {
   return useQuery({
-    queryKey: ['projects', environmentId, 'versions'],
-    queryFn: () => projectsApi.listVersions(environmentId),
-    enabled: !!environmentId,
+    queryKey: versionKeys.list(projectId),
+    queryFn: ({ signal }) => versionsApi.list(projectId, signal),
+    refetchInterval: pollEvery('idle'),
   });
-};
+}
 
-export const useVersion = (environmentId: string, versionNumber: number) => {
+/** GET /projects/{id}/versions/{version}. */
+export function useVersion(projectId: string, version: string) {
   return useQuery({
-    queryKey: ['projects', environmentId, 'versions', versionNumber],
-    queryFn: () => projectsApi.getVersion(environmentId, versionNumber),
-    enabled: !!environmentId && versionNumber > 0,
+    queryKey: versionKeys.detail(projectId, version),
+    queryFn: ({ signal }) => versionsApi.get(projectId, version, signal),
   });
-};
+}
 
-export const useRollback = (environmentId: string) => {
-  const queryClient = useQueryClient();
+/**
+ * How long what is read from a version's files stays fresh: for good, once
+ * it is read. A version's ID is the hash of its pixi.toml and pixi.lock,
+ * so its specification, its packages and the files themselves never change
+ * under that ID. They are not read again when a job ends and the project's
+ * keys are invalidated: reading them again could only fail, with a 404,
+ * for a version a rebase just moved to another ID or a reset to the server
+ * just deleted, while the page still shows it for a moment. A read that
+ * has no answer yet, or failed, is tried again as usual.
+ */
+export const onceRead = (query: { state: { data: unknown } }) =>
+  query.state.data === undefined ? 0 : ('static' as const);
 
-  return useMutation({
-    mutationFn: (data: RollbackRequest) =>
-      projectsApi.rollback(environmentId, data),
-    onSuccess: () => {
-      // Invalidate relevant queries
-      queryClient.invalidateQueries({
-        queryKey: ['projects', environmentId],
-      });
-      queryClient.invalidateQueries({
-        queryKey: ['projects', environmentId, 'versions'],
-      });
-      queryClient.invalidateQueries({
-        queryKey: ['projects', environmentId, 'packages'],
-      });
-      queryClient.invalidateQueries({ queryKey: ['jobs'] });
-    },
-  });
-};
-
-export const useDownloadLockFile = () => {
-  return useMutation({
-    mutationFn: ({
-      environmentId,
-      versionNumber,
-    }: {
-      environmentId: string;
-      versionNumber: number;
-    }) => projectsApi.downloadLockFile(environmentId, versionNumber),
-    onSuccess: (data, variables) => {
-      // Create a blob and trigger download
-      const blob = new Blob([data], { type: 'text/plain' });
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `pixi-lock-v${variables.versionNumber}.lock`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      window.URL.revokeObjectURL(url);
-    },
-  });
-};
-
-export const useDownloadManifest = () => {
-  return useMutation({
-    mutationFn: ({
-      environmentId,
-      versionNumber,
-    }: {
-      environmentId: string;
-      versionNumber: number;
-    }) => projectsApi.downloadManifest(environmentId, versionNumber),
-    onSuccess: (data, variables) => {
-      // Create a blob and trigger download
-      const blob = new Blob([data], { type: 'text/plain' });
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `pixi-toml-v${variables.versionNumber}.toml`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      window.URL.revokeObjectURL(url);
-    },
-  });
-};
-
-export const useViewLockFile = (
-  environmentId: string,
-  versionNumber: number,
-  enabled: boolean,
-) => {
+/** GET /projects/{id}/versions/{version}/packages. */
+export function useVersionPackages(
+  projectId: string,
+  version: string,
+  platform?: string,
+  enabled = true,
+) {
   return useQuery({
-    queryKey: [
-      'projects',
-      environmentId,
-      'versions',
-      versionNumber,
-      'lock-file',
-    ],
-    queryFn: () => projectsApi.downloadLockFile(environmentId, versionNumber),
-    enabled: enabled && !!environmentId && versionNumber > 0,
+    queryKey: versionKeys.packages(projectId, version, platform),
+    queryFn: ({ signal }) =>
+      versionsApi.packages(projectId, version, platform, signal),
+    staleTime: onceRead,
+    enabled,
   });
-};
+}
 
-export const useViewManifest = (
-  environmentId: string,
-  versionNumber: number,
-  enabled: boolean,
-) => {
+/** GET /projects/{id}/versions/{version}/spec. */
+export function useVersionSpec(projectId: string, version: string) {
   return useQuery({
-    queryKey: [
-      'projects',
-      environmentId,
-      'versions',
-      versionNumber,
-      'manifest',
-    ],
-    queryFn: () => projectsApi.downloadManifest(environmentId, versionNumber),
-    enabled: enabled && !!environmentId && versionNumber > 0,
+    queryKey: versionKeys.spec(projectId, version),
+    queryFn: ({ signal }) => versionsApi.spec(projectId, version, signal),
+    staleTime: onceRead,
   });
-};
+}
+
+/** GET .../pixi.toml or .../pixi.lock of a version, as text. */
+export function useVersionFile(
+  projectId: string,
+  version: string,
+  name: 'pixi.toml' | 'pixi.lock',
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: versionKeys.file(projectId, version, name),
+    queryFn: ({ signal }) =>
+      name === 'pixi.toml'
+        ? versionsApi.pixiToml(projectId, version, signal)
+        : versionsApi.pixiLock(projectId, version, signal),
+    enabled,
+    staleTime: onceRead,
+  });
+}

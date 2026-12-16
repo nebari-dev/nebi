@@ -22,11 +22,13 @@ const (
 	// carry host, status and server_code, as for CodeServerError.
 	CodeUnsupportedServer = "unsupported_server"
 	// CodeServerAuthRequired: a connect without a token to a server that
-	// needs authentication. A client starts a sign-in or asks for a token.
+	// needs one, or without a username and a token to a dummy server. A
+	// client starts a sign-in or asks for a token or a username.
 	CodeServerAuthRequired = "server_auth_required"
-	// CodeServerAuthNotSupported: a connect with a token, or a sign-in, to
-	// a server with authentication disabled. A client connects without
-	// credentials.
+	// CodeServerAuthNotSupported: a connect with a username or groups to
+	// a server that is not a dummy server, or a sign-in to a dummy server.
+	// A client connects with a username or a token to a dummy server, and
+	// signs in or passes a token to any other.
 	CodeServerAuthNotSupported = "server_auth_not_supported"
 	// CodeServerAuthFailed: the server refused the token that was passed
 	// to connect, or the one a sign-in got.
@@ -64,8 +66,11 @@ const (
 
 // What ServerInfo.Auth and ServerConnection.Auth report.
 const (
-	// ServerAuthNone: the server has authentication disabled.
-	ServerAuthNone = "none"
+	// ServerAuthDummy: a server with auth.type dummy, for development and
+	// testing. It believes any JWT with a user claim; a connection of this
+	// kind is to one as the username it was made with, and keeps no
+	// secret.
+	ServerAuthDummy = "dummy"
 	// ServerAuthSignIn: the client signed in through the server's identity
 	// provider and keeps a refresh token. A server that needs
 	// authentication reports it in ServerInfo.
@@ -102,20 +107,27 @@ type ServerURLRequest struct {
 type ServerInfo struct {
 	// URL is the normalized URL, the server's identity on this machine.
 	URL string `json:"url" example:"https://nebi.example.com"`
-	// Auth is how the server authenticates: none, or oidc for a server
-	// that needs a sign-in or a token.
-	Auth string `json:"auth" enums:"none,oidc" example:"oidc"`
+	// Auth is how the server authenticates: dummy, for a server that takes
+	// a username or a token, or oidc for a server that needs a sign-in or a
+	// token.
+	Auth string `json:"auth" enums:"dummy,oidc" example:"oidc"`
 }
 
 // ConnectServerRequest is the body of POST /server/connect.
 type ConnectServerRequest struct {
 	// URL is the server's URL, as in POST /server/probe.
 	URL string `json:"url" example:"https://nebi.example.com"`
-	// Token is an access token from the server's identity provider. It is
-	// write-only: no response returns it. Missing or empty connects with
-	// no credentials, to a server with authentication disabled. It is
-	// never refreshed: the connection reads as expired once it expires.
+	// Token is an access token from the server's identity provider, or
+	// any JWT with a user claim for a dummy server. It is write-only: no
+	// response returns it. It is never refreshed: the connection reads as
+	// expired once it expires. Leave it out to connect to a dummy server
+	// as username.
 	Token string `json:"token,omitempty" format:"password"`
+	// Username is the user to connect to a dummy server as, and Groups the
+	// groups the user is in there. Only for a dummy server, and not with a
+	// token. They are kept in the connection, not in the secret store.
+	Username string   `json:"username,omitempty" example:"alice"`
+	Groups   []string `json:"groups,omitempty" example:"admin"`
 }
 
 // SignIn is the body of POST /server/sign-ins: a device sign-in the user
@@ -138,7 +150,7 @@ type SignInStatus struct {
 	Status string `json:"status" enums:"pending,approved" example:"approved"`
 	// Connection is the stored connection once the sign-in is approved,
 	// and null while it is pending.
-	Connection *ServerConnection `json:"connection"`
+	Connection *ServerConnection `json:"connection" extensions:"x-nullable"`
 }
 
 // ServerConnection is the server this machine is connected to: the body of
@@ -147,14 +159,18 @@ type SignInStatus struct {
 type ServerConnection struct {
 	// URL is the server's normalized URL.
 	URL string `json:"url" example:"https://nebi.example.com"`
-	// Auth is how the client authenticates: none, oidc (signed in, with a
-	// refresh token) or token (an access token it was given).
-	Auth string `json:"auth" enums:"none,oidc,token" example:"oidc"`
+	// Auth is how the client authenticates: dummy (as a username, to a
+	// dummy server), oidc (signed in, with a refresh token) or token (an
+	// access token it was given).
+	Auth string `json:"auth" enums:"dummy,oidc,token" example:"oidc"`
 	// SignedInAs is the email the server returned, or the username when it
-	// returned none. It is empty when auth is none.
+	// returned none.
 	SignedInAs string `json:"signed_in_as" example:"alice@example.com"`
-	// Username and Email are who the server says the client is, as of
-	// verified_at. Both are empty when auth is none.
+	// UserID is the signed-in user's ID on the server, from its
+	// /auth/me: compare it with the IDs of users (owners, shares,
+	// pushed_by_id) to find "you", never the username. Username and Email
+	// are who the server says the client is too, as of verified_at.
+	UserID   string `json:"user_id" example:"6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b"`
 	Username string `json:"username" example:"alice"`
 	Email    string `json:"email" example:"alice@example.com"`
 	// AuthExpired is true when the server refused the stored credentials
@@ -162,13 +178,13 @@ type ServerConnection struct {
 	AuthExpired bool `json:"auth_expired" example:"false"`
 	// TokenExpiry is when the stored access token expires, or null when it
 	// is not known or there is none.
-	TokenExpiry *time.Time `json:"token_expiry" example:"2026-12-11T10:05:00Z"`
+	TokenExpiry *time.Time `json:"token_expiry" example:"2026-12-11T10:05:00Z" extensions:"x-nullable"`
 	// UnreachableSince is when a call first failed to reach the server,
 	// or null when the last call got an answer.
-	UnreachableSince *time.Time `json:"unreachable_since" example:"2026-12-11T10:01:00Z"`
+	UnreachableSince *time.Time `json:"unreachable_since" example:"2026-12-11T10:01:00Z" extensions:"x-nullable"`
 	// ProjectsSyncedAt is when the server project list was last read
 	// whole, or null when it never was.
-	ProjectsSyncedAt *time.Time `json:"projects_synced_at" example:"2026-12-11T10:00:05Z"`
+	ProjectsSyncedAt *time.Time `json:"projects_synced_at" example:"2026-12-11T10:00:05Z" extensions:"x-nullable"`
 	ConnectedAt      time.Time  `json:"connected_at" example:"2026-12-11T10:00:00Z"`
 	// VerifiedAt is when the server last confirmed who the client is.
 	VerifiedAt time.Time `json:"verified_at" example:"2026-12-11T10:00:00Z"`
@@ -179,9 +195,9 @@ type ServerStatus struct {
 	// Connection is the stored connection, or null when this machine is
 	// not connected to a server. A connection says that a URL and
 	// credentials are stored, not that the server can be reached.
-	Connection *ServerConnection `json:"connection"`
+	Connection *ServerConnection `json:"connection" extensions:"x-nullable"`
 	// SecretStore is where the server tokens are kept. With none, only a
-	// server with authentication disabled can be connected, until
+	// dummy server can be connected, with a username, until
 	// NEBI_SECRETS_KEY is set.
 	SecretStore string `json:"secret_store" enums:"keyring,encrypted_file,none" example:"keyring"`
 	// LinkedProjects is how many local projects are linked to a project on

@@ -46,7 +46,7 @@ func TestNoLeaks(t *testing.T) {
 	h := newHarness(t)
 	ctx := ctxT(t)
 	ts := newTestServer(t, apigen.AuthTypeOIDC)
-	none := newTestServer(t, apigen.AuthTypeNone)
+	none := newTestServer(t, apigen.AuthTypeDummy)
 	token := ts.idp.Token(alice)
 	const urlSecret = "url-secret-4d1c"
 	typedURL := "http://alice:" + urlSecret + "@" + ts.host()
@@ -74,8 +74,11 @@ func TestNoLeaks(t *testing.T) {
 	h.assertNothingStored()
 
 	// Refusals of the token, before and after it is stored.
-	_, err = h.svc.Connect(ctx, ConnectRequest{URL: none.URL(), Token: token})
+	_, err = h.svc.Connect(ctx, ConnectRequest{URL: ts.URL(), Username: "alice"})
 	mustErr(t, err, ErrAuthNotSupported)
+	record(err)
+	_, err = h.svc.Connect(ctx, ConnectRequest{URL: none.URL(), Token: token})
+	mustErr(t, err, ErrAuthFailed)
 	record(err)
 	h.store.FailSet(errStoreBroken)
 	_, err = h.svc.Connect(ctx, ConnectRequest{URL: ts.URL(), Token: token})

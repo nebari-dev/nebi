@@ -2,7 +2,7 @@
 title: "What is Nebi?"
 ---
 
-Nebi is a multi-user environment management tool. Think of it as git for environments: you can push, pull, diff, and roll back, with access control built in.
+Nebi is a multi-user environment management tool. Think of it as git for environments: you can push, pull, compare, and roll back, with access control built in.
 
 ## The Problem
 
@@ -79,54 +79,47 @@ pixi run train
 
 When a dependency update breaks your pipeline, you need to know exactly what changed. Diffing a 500-line lockfile in git history isn't practical.
 
-Nebi lets you push snapshots, compare what changed between versions, and roll back when an update breaks your workflow:
+Nebi records versions of your environment, shows what each one holds, and makes an older one the latest again when an update breaks your workflow:
 
 ```bash
-# Push a snapshot of your current environment
-nebi push geo-ml:v1.0
+# Make a project of your pixi.toml; its first version is tagged v1.0
+nebi project create geo-ml -d "First version" --from-file ./pixi.toml --tag v1.0
 
-# Later, after adding packages...
-nebi push geo-ml:v2.0
-nebi diff geo-ml:v1.0 geo-ml:v2.0
+# Later, after adding packages with pixi...
+nebi project version create geo-ml -m "Add rasterio" --tag v2.0
+nebi project version list geo-ml
 
-# Something broke? Roll back.
-nebi pull geo-ml:v1.0
-pixi install
+# What changed between the two?
+nebi project version compare geo-ml v1.0 v2.0
+
+# Something broke? Make v1.0 the latest again and install it.
+nebi project version create geo-ml --from v1.0 -m "Back to v1.0" --install
 ```
 
 ### Share environments across your team
 
-Instead of sharing environments through git repos, Nebi publishes them to an OCI registry (the same standard behind Docker Hub). Anyone on your team can pull and reproduce your setup from anywhere:
+Nebi publishes the versions of an environment to an OCI registry (the same standard behind Docker Hub), or pushes them to a Nebi server. Anyone on your team can import and reproduce your setup from anywhere:
 
 ```bash
 # Publish to an OCI registry
-nebi publish my-project --tag v1.0.0
+nebi publish my-project --registry quay --tag v1.0.0
 
 # A colleague on another machine:
-nebi import quay.io/nebari/data-science:v1.0 -o ./my-project
+nebi import quay.io/nebari/my-project:v1.0.0 --name my-project --install
 ```
 
 ### Control who can modify production dependencies
 
-Role-based access control and OIDC authentication let you enforce who can push, pull, or modify shared environments. Every change is tracked, so you always know who modified what and when.
+OIDC authentication and three roles on each server project, Owner, Can edit and Can view, given to users or groups, decide who can push and pull the versions of an environment, or share it. The server records who pushed each version, and when.
 
-### Use projects by name from anywhere
+### One list of projects, in the CLI and the app
 
-In data science, it's common to reuse the same environment across multiple projects. With both uv and pixi, environments are tied to project directories, so you'd have to `cd` into the source project each time:
-
-```bash
-cd ~/projects/geo-ml && pixi shell   # must cd into the source project
-cd ~/projects/analysis && pixi shell # must cd back again for a different project
-```
-
-Nebi lets you activate any tracked project by name from anywhere:
+The `nebi` CLI, the desktop app and `nebi-web` share one list of projects on your machine: a project created in one is there in the others. Each project is a Pixi workspace in a directory of its own, so you work in it with Pixi:
 
 ```bash
-cd ~/projects/analysis
-nebi shell geo-ml       # no need to cd back
-
-cd ~/projects/dashboard
-nebi shell geo-ml       # same environment, any directory
+nebi project show geo-ml   # prints the project's directory
+cd ~/nebi-projects/geo-ml
+pixi shell
 ```
 
 ## How Does It Compare?
@@ -137,7 +130,7 @@ nebi shell geo-ml       # same environment, any directory
 | Lockfiles with exact versions | Yes | No | Yes | Yes |
 | Fast dependency resolution | Yes | No | Yes | Yes |
 | PyPI + conda-forge in one tool | No | Limited | Yes | Yes |
-| Environment versioning and diffing | No | No | No | Yes |
+| Environment versioning and comparison | No | No | No | Yes |
 | Team sharing via registries | No | No | No | Yes |
 | Role-based access control | No | No | No | Yes |
 

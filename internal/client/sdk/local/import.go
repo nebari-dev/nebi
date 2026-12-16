@@ -312,7 +312,7 @@ func (s *Service) ImportProject(ctx context.Context, req ImportRequest) (*Projec
 	}
 
 	// 3. Submit the import job.
-	job, err := s.jobs.Submit(ctx, p.ID, req.JobType, s.importJob(p.ID, dir, req))
+	job, err := s.submit(ctx, p, req.JobType, s.importJob(p.ID, dir, req), jobs.WithInstall(req.Install))
 	if err != nil {
 		// Nothing ran: undo the reservation so the name and the directory
 		// are free for a retry.
@@ -680,7 +680,7 @@ func (s *Service) checkOutImported(ctx context.Context, projectID uuid.UUID, dir
 		if isStaleLock(err) {
 			return fmt.Errorf("%w: the imported %s does not match its %s; nebi does not solve it again: %v", ErrLockStale, artifact.LockFile, artifact.ManifestFile, err)
 		}
-		return fmt.Errorf("checking %s: %w", artifact.LockFile, err)
+		return fmt.Errorf("%w: %w", ErrLockCheckFailed, err)
 	}
 	// The check ran on the files on disk; make sure they are still the ones
 	// that were written.

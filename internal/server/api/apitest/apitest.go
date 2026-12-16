@@ -9,7 +9,7 @@
 //
 //	stub := &apitest.Stub{
 //		GetAuthConfigFunc: func(context.Context, apigen.GetAuthConfigRequestObject) (apigen.GetAuthConfigResponseObject, error) {
-//			return apigen.GetAuthConfig200JSONResponse{Type: apigen.AuthTypeNone}, nil
+//			return apigen.GetAuthConfig200JSONResponse{Type: apigen.AuthTypeDummy}, nil
 //		},
 //	}
 //	srv := apitest.NewServer(t, stub)
@@ -17,7 +17,9 @@
 //
 // A test that needs to see or refuse a request before it reaches an
 // operation, such as one that checks the Authorization header, wraps
-// Stub.Handler in its own http.Handler.
+// Stub.Handler in its own http.Handler. A stand-in for a dummy server
+// (auth.type dummy) reads the caller of a request with DummyCaller, as the
+// server does.
 //
 // A test that needs the real server, with its database, sign-in and
 // rules, starts it with internal/server/servertest instead.
@@ -29,8 +31,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/nebari-dev/nebi/internal/server/api"
 	"github.com/nebari-dev/nebi/internal/server/api/apigen"
 )
 
@@ -71,6 +75,13 @@ type Stub struct {
 	ListPublicationsFunc  func(context.Context, apigen.ListPublicationsRequestObject) (apigen.ListPublicationsResponseObject, error)
 	SetPublicationFunc    func(context.Context, apigen.SetPublicationRequestObject) (apigen.SetPublicationResponseObject, error)
 	DeletePublicationFunc func(context.Context, apigen.DeletePublicationRequestObject) (apigen.DeletePublicationResponseObject, error)
+
+	// Access to a project (https://github.com/nebari-dev/nebi/issues/742).
+	ListAccessFunc   func(context.Context, apigen.ListAccessRequestObject) (apigen.ListAccessResponseObject, error)
+	SetAccessFunc    func(context.Context, apigen.SetAccessRequestObject) (apigen.SetAccessResponseObject, error)
+	RemoveAccessFunc func(context.Context, apigen.RemoveAccessRequestObject) (apigen.RemoveAccessResponseObject, error)
+	SearchUsersFunc  func(context.Context, apigen.SearchUsersRequestObject) (apigen.SearchUsersResponseObject, error)
+	SearchGroupsFunc func(context.Context, apigen.SearchGroupsRequestObject) (apigen.SearchGroupsResponseObject, error)
 }
 
 var _ apigen.StrictServerInterface = (*Stub)(nil)
@@ -206,6 +217,23 @@ func WriteError(w http.ResponseWriter, status int, code apigen.ErrorCode, messag
 	_ = json.NewEncoder(w).Encode(Error(code, message, details))
 }
 
+// DummyCaller reads the caller of a request to a dummy server, as the
+// server reads it: the user claim of the bearer token, trimmed and
+// lowercased, and its groups claim. ok is false when the request has no
+// bearer token with a usable user claim, which a dummy server answers 401
+// unauthorized.
+func DummyCaller(r *http.Request) (user string, groups []string, ok bool) {
+	scheme, token, found := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !found || !strings.EqualFold(scheme, "Bearer") {
+		return "", nil, false
+	}
+	claims, err := api.DummyClaims(strings.TrimSpace(token))
+	if err != nil {
+		return "", nil, false
+	}
+	return claims.Subject, claims.Groups, true
+}
+
 // writeParamError answers a parameter the generated code could not bind.
 func writeParamError(w http.ResponseWriter, r *http.Request, err error) {
 	name := ""
@@ -303,4 +331,44 @@ func (s *Stub) DeletePublication(ctx context.Context, req apigen.DeletePublicati
 		return nil, ErrNotImplemented
 	}
 	return s.DeletePublicationFunc(ctx, req)
+}
+
+// ListAccess implements apigen.StrictServerInterface.
+func (s *Stub) ListAccess(ctx context.Context, req apigen.ListAccessRequestObject) (apigen.ListAccessResponseObject, error) {
+	if s.ListAccessFunc == nil {
+		return nil, ErrNotImplemented
+	}
+	return s.ListAccessFunc(ctx, req)
+}
+
+// SetAccess implements apigen.StrictServerInterface.
+func (s *Stub) SetAccess(ctx context.Context, req apigen.SetAccessRequestObject) (apigen.SetAccessResponseObject, error) {
+	if s.SetAccessFunc == nil {
+		return nil, ErrNotImplemented
+	}
+	return s.SetAccessFunc(ctx, req)
+}
+
+// RemoveAccess implements apigen.StrictServerInterface.
+func (s *Stub) RemoveAccess(ctx context.Context, req apigen.RemoveAccessRequestObject) (apigen.RemoveAccessResponseObject, error) {
+	if s.RemoveAccessFunc == nil {
+		return nil, ErrNotImplemented
+	}
+	return s.RemoveAccessFunc(ctx, req)
+}
+
+// SearchUsers implements apigen.StrictServerInterface.
+func (s *Stub) SearchUsers(ctx context.Context, req apigen.SearchUsersRequestObject) (apigen.SearchUsersResponseObject, error) {
+	if s.SearchUsersFunc == nil {
+		return nil, ErrNotImplemented
+	}
+	return s.SearchUsersFunc(ctx, req)
+}
+
+// SearchGroups implements apigen.StrictServerInterface.
+func (s *Stub) SearchGroups(ctx context.Context, req apigen.SearchGroupsRequestObject) (apigen.SearchGroupsResponseObject, error) {
+	if s.SearchGroupsFunc == nil {
+		return nil, ErrNotImplemented
+	}
+	return s.SearchGroupsFunc(ctx, req)
 }

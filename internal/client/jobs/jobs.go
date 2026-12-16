@@ -6,7 +6,7 @@
 // process that ran them, and one runner does not see the jobs of another,
 // so every client process that shares a data directory must go through the
 // same runner for its busy checks to hold. The owner lock (TryAcquireOwner,
-// AcquireOwner, ReadOwner) decides which process runs it; see Owner.
+// ReadOwner) decides which process runs it; see Owner.
 package jobs
 
 import (
@@ -84,8 +84,8 @@ func Types() []Type {
 // Valid reports whether t is one of Types.
 func (t Type) Valid() bool { return slices.Contains(Types(), t) }
 
-// Status is where a job is in its life cycle. The values match the job
-// statuses of the server (internal/models.JobStatus).
+// Status is where a job is in its life cycle. The frontend uses the same
+// values.
 type Status string
 
 const (
@@ -146,8 +146,13 @@ type Options struct {
 type Job struct {
 	ID        uuid.UUID `json:"id"`
 	ProjectID uuid.UUID `json:"project_id"`
-	Type      Type      `json:"type"`
-	Status    Status    `json:"status"`
+	// ProjectName is the project's name as the submitter gave it
+	// (WithProjectName), or as a rename since gave it (RenameProject). It
+	// stays when the project is deleted. Empty when the submitter gave
+	// none.
+	ProjectName string `json:"project_name,omitempty"`
+	Type        Type   `json:"type"`
+	Status      Status `json:"status"`
 	// Stage is the last step the job reported with ReportStage, e.g. "lock"
 	// or "install". Empty until the job reports one.
 	Stage string `json:"stage,omitempty"`
@@ -161,12 +166,37 @@ type Job struct {
 	// with ErrorCode. Nil when there are none. It is replaced, never
 	// changed in place, so snapshots share it safely.
 	ErrorDetails json.RawMessage `json:"error_details,omitempty"`
-	// VersionID is the version the job recorded, reported with
-	// ReportVersion. Versions do not point at jobs; the job carries it.
+	// VersionID is the version the job recorded or acts on. Versions do
+	// not point at jobs; the job carries it.
+	//
+	// A job that acts on one version carries it from its submission on
+	// (WithVersion), pending included, and keeps it when it fails or is
+	// cancelled: an install, the version it installs; an uninstall, the
+	// version whose environment it removes (the installed one, or else the
+	// one whose install did not finish; none for an environment nebi did
+	// not install); a publish or an unpublish, the version it publishes or
+	// unpublishes; a push, the version it brings the server up to (the
+	// one asked for, or the newest when the push was asked for).
+	//
+	// A job that records a version (create, create_version,
+	// registry_import, server_import) carries it once it is recorded
+	// (ReportVersion; a server_import reports the one it writes into the
+	// project directory); with install, that is also the version it
+	// installs. Nil for other jobs (delete_files, pull, rebase,
+	// reset_to_server), and until then.
 	VersionID *string `json:"version_id,omitempty"`
+	// Install is set, from its submission on (WithInstall), on a create,
+	// create_version, registry_import or server_import job that also
+	// installs the version it records. False for every other job, an
+	// install job included.
+	Install bool `json:"install,omitempty"`
+	// Progress is how far the stage the job reported last has got, set
+	// with ReportProgress; nil when the stage reports none, and cleared by
+	// ReportStage. It is replaced, never changed in place.
+	Progress *Progress `json:"progress,omitempty"`
 	// Result is what the job reports it did beyond VersionID, as JSON, set
-	// with ReportResult: a rebase reports each moved version's old and new
-	// ID. Nil until the job reports one. It is replaced, never changed in
+	// with ReportResult: push, pull, rebase and reset_to_server jobs
+	// report what they changed. Nil until the job reports one. It is replaced, never changed in
 	// place, so snapshots share it safely.
 	Result    json.RawMessage `json:"result,omitempty"`
 	CreatedAt time.Time       `json:"created_at"`
@@ -232,10 +262,36 @@ func (e *NotCancellableError) Unwrap() error { return ErrNotCancellable }
 type ctxKey struct{}
 
 type jobCtx struct {
-	id            uuid.UUID
-	report        func(stage string)
-	reportVersion func(id string)
-	reportResult  func(result json.RawMessage)
+	id             uuid.UUID
+	report         func(stage string)
+	reportVersion  func(id string)
+	reportResult   func(result json.RawMessage)
+	reportProgress func(p Progress)
+}
+
+// Progress is how far a stage of a running job has got: an install, how
+// many of the environment's conda and PyPI packages are in place, and the
+// one put in place last.
+type Progress struct {
+	// Done of Total items of the stage are done.
+	Done  int `json:"done"`
+	Total int `json:"total"`
+	// Package is the item done last, nil before the first.
+	Package *ProgressPackage `json:"package,omitempty"`
+}
+
+// ProgressPackage is a package an install put in place.
+type ProgressPackage struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	// Kind is conda or pypi.
+	Kind string `json:"kind"`
+	// Channel is the URL of the conda channel the lock resolved it from;
+	// empty for a PyPI package.
+	Channel string `json:"channel"`
+	// Size is its download size as the lock records it, nil when it
+	// records none.
+	Size *int64 `json:"size,omitempty"`
 }
 
 // IDFromContext returns the ID of the job whose body is running with ctx.
@@ -247,16 +303,27 @@ func IDFromContext(ctx context.Context) (uuid.UUID, bool) {
 	return jc.id, true
 }
 
-// ReportStage records the step the running job has reached. It does nothing
-// when ctx does not belong to a job.
+// ReportStage records the step the running job has reached, and clears
+// the progress of the step before. It does nothing when ctx does not
+// belong to a job.
 func ReportStage(ctx context.Context, stage string) {
 	if jc, ok := ctx.Value(ctxKey{}).(*jobCtx); ok {
 		jc.report(stage)
 	}
 }
 
-// ReportVersion records the version the running job created. It does
-// nothing when ctx does not belong to a job.
+// ReportProgress records how far the running job's stage has got,
+// replacing the progress reported before. It does nothing when ctx does
+// not belong to a job.
+func ReportProgress(ctx context.Context, p Progress) {
+	if jc, ok := ctx.Value(ctxKey{}).(*jobCtx); ok {
+		jc.reportProgress(p)
+	}
+}
+
+// ReportVersion records the version the running job created, replacing
+// any VersionID the job had. It does nothing when ctx does not belong to a
+// job.
 func ReportVersion(ctx context.Context, versionID string) {
 	if jc, ok := ctx.Value(ctxKey{}).(*jobCtx); ok {
 		jc.reportVersion(versionID)
@@ -373,10 +440,32 @@ func NewMemory(opts Options) *Memory {
 	}
 }
 
+// SubmitOption sets what a job carries from its submission on.
+type SubmitOption func(*Job)
+
+// WithVersion makes the job carry versionID as its VersionID from its
+// submission on: the one version the job acts on, such as the version an
+// install job installs.
+func WithVersion(versionID string) SubmitOption {
+	return func(j *Job) { j.VersionID = &versionID }
+}
+
+// WithProjectName makes the job carry name as its ProjectName from its
+// submission on.
+func WithProjectName(name string) SubmitOption {
+	return func(j *Job) { j.ProjectName = name }
+}
+
+// WithInstall makes the job carry install as its Install from its
+// submission on: whether a job that records a version also installs it.
+func WithInstall(install bool) SubmitOption {
+	return func(j *Job) { j.Install = install }
+}
+
 // Submit adds run as a job of the given type for projectID and returns a
 // snapshot of it: running when it could start at once, pending otherwise.
 // The job outlives ctx; only Cancel and Close stop it.
-func (m *Memory) Submit(_ context.Context, projectID uuid.UUID, typ Type, run Func) (*Job, error) {
+func (m *Memory) Submit(_ context.Context, projectID uuid.UUID, typ Type, run Func, opts ...SubmitOption) (*Job, error) {
 	if run == nil {
 		return nil, errors.New("job body is nil")
 	}
@@ -402,6 +491,9 @@ func (m *Memory) Submit(_ context.Context, projectID uuid.UUID, typ Type, run Fu
 		run:  run,
 		done: make(chan struct{}),
 		log:  newJobLog(m.logLimit),
+	}
+	for _, opt := range opts {
+		opt(&e.job)
 	}
 	m.jobs[id] = e
 	m.byProj[projectID] = append(m.byProj[projectID], e)
@@ -451,6 +543,16 @@ func (m *Memory) start(e *entry) {
 		report: func(stage string) {
 			m.mu.Lock()
 			e.job.Stage = stage
+			e.job.Progress = nil
+			m.mu.Unlock()
+		},
+		reportProgress: func(p Progress) {
+			if p.Package != nil {
+				pkg := *p.Package
+				p.Package = &pkg
+			}
+			m.mu.Lock()
+			e.job.Progress = &p
 			m.mu.Unlock()
 		},
 		reportVersion: func(versionID string) {
@@ -654,6 +756,18 @@ func (m *Memory) RestoreProject(_ context.Context, projectID uuid.UUID) error {
 	return nil
 }
 
+// RenameProject gives every job of the project the runner keeps, ended or
+// not, name as its ProjectName: the jobs list names a project as it is
+// called now, and a deleted project as it was last called.
+func (m *Memory) RenameProject(_ context.Context, projectID uuid.UUID, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, e := range m.byProj[projectID] {
+		e.job.ProjectName = name
+	}
+	return nil
+}
+
 // ProjectDeleted reports that the project is deleted for good. Call it once
 // the delete has committed, after submitting any job the delete still runs
 // for the project. It ends the project's retirement, and its finished jobs
@@ -696,8 +810,30 @@ func (m *Memory) ProjectJobs(_ context.Context, projectID uuid.UUID) ([]Job, err
 	return out, nil
 }
 
-// ListFilter selects the jobs List returns. Each field left at its zero
-// value matches every job; the fields that are set must all match.
+// Sort is the order List returns jobs in. Both orders follow submission
+// order, which never changes for a job, so a page that starts after a
+// position (ListFilter.After) skips and repeats no job whatever happens
+// to other jobs in between.
+type Sort string
+
+const (
+	// SortNewest lists the most recently submitted job first. The zero
+	// value of Sort means it.
+	SortNewest Sort = "newest"
+	// SortOldest lists the earliest submitted job first.
+	SortOldest Sort = "oldest"
+)
+
+// Sorts returns every Sort. The client API's spec lists the same values
+// for the sort parameter of GET /jobs.
+func Sorts() []Sort { return []Sort{SortNewest, SortOldest} }
+
+// Valid reports whether s is one of Sorts.
+func (s Sort) Valid() bool { return slices.Contains(Sorts(), s) }
+
+// ListFilter selects the jobs List and ListPage return. Statuses, Types
+// and ProjectID left at their zero value match every job; the ones that
+// are set must all match.
 type ListFilter struct {
 	// Statuses matches a job with any of these statuses.
 	Statuses []Status
@@ -705,8 +841,24 @@ type ListFilter struct {
 	Types []Type
 	// ProjectID matches the jobs of one project.
 	ProjectID uuid.UUID
+	// Sort is the order. "" means SortNewest.
+	Sort Sort
+	// After starts the list after the job at this position in Sort: the
+	// Next of the page before. 0 starts at the first job.
+	After uint64
 	// Limit is the most jobs returned. Values below 1 mean no limit.
 	Limit int
+}
+
+// Page is one page of ListPage.
+type Page struct {
+	// Jobs are the matching jobs, in the filter's Sort.
+	Jobs []Job
+	// Next is the position of the last of Jobs, for ListFilter.After, when
+	// more jobs matched than Limit; 0 when none is left. A position is
+	// the job's place in submission order, which stays valid when that job
+	// is dropped.
+	Next uint64
 }
 
 func (f ListFilter) match(j Job) bool {
@@ -715,27 +867,53 @@ func (f ListFilter) match(j Job) bool {
 		(f.ProjectID == uuid.Nil || f.ProjectID == j.ProjectID)
 }
 
-// List returns snapshots of the kept jobs that match f, across every
-// project, newest first. Jobs the runner has dropped (see Memory) are not
-// listed.
+// List returns the jobs of ListPage, without the position of the next
+// page.
 func (m *Memory) List(f ListFilter) []Job {
+	return m.ListPage(f).Jobs
+}
+
+// ListPage returns snapshots of the kept jobs that match f, across every
+// project, in f.Sort, starting after the position f.After, and at most
+// f.Limit of them. Jobs the runner has dropped (see Memory) are not
+// listed.
+//
+// Paging is keyed by submission order: a page holds the matching jobs
+// submitted after (SortOldest) or before (SortNewest) the last job of the
+// page before, as they are when the page is read. No job is listed on two
+// pages, and none is skipped because another job started, finished, was
+// cancelled or dropped, or was submitted, between two pages. A job
+// dropped before its page is read is not on it; one submitted after the
+// first page is on a later page only in SortOldest.
+func (m *Memory) ListPage(f ListFilter) Page {
+	oldest := f.Sort == SortOldest
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	matched := make([]*entry, 0, len(m.jobs))
 	for _, e := range m.jobs {
+		if f.After > 0 && (oldest && e.seq <= f.After || !oldest && e.seq >= f.After) {
+			continue
+		}
 		if f.match(e.job) {
 			matched = append(matched, e)
 		}
 	}
-	slices.SortFunc(matched, func(a, b *entry) int { return cmp.Compare(b.seq, a.seq) })
+	slices.SortFunc(matched, func(a, b *entry) int {
+		if oldest {
+			return cmp.Compare(a.seq, b.seq)
+		}
+		return cmp.Compare(b.seq, a.seq)
+	})
+	var next uint64
 	if f.Limit > 0 && len(matched) > f.Limit {
 		matched = matched[:f.Limit]
+		next = matched[len(matched)-1].seq
 	}
 	out := make([]Job, len(matched))
 	for i, e := range matched {
 		out[i] = e.job
 	}
-	return out
+	return Page{Jobs: out, Next: next}
 }
 
 // Wait blocks until the job has finished or ctx is done, and returns the

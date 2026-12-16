@@ -31,9 +31,11 @@
 //     them too (internal/client/cli), RecoverPublications only once it
 //     builds the registry SDK, which every publication command does first;
 //     nothing runs them without the lock.
-//  8. It publishes owner.json again, with the address and the session
-//     token.
-//  9. It serves the client API, behind the token, and the client UI.
+//  8. It publishes owner.json again, with the address, the session token
+//     and, for nebi-web with a base path (Options.Embedding), the base
+//     path.
+//  9. It serves the client API, behind the token, and the client UI, under
+//     the base path when there is one (server.Guard.Handler).
 //  10. It starts the server SDK's background work (startSync): when a
 //     connection is stored, it refreshes the copy of the server project
 //     list (https://github.com/nebari-dev/nebi/issues/734, "When the list
@@ -73,6 +75,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/server"
 	"github.com/nebari-dev/nebi/internal/client/setup"
 	"github.com/nebari-dev/nebi/internal/client/ui"
+	"github.com/nebari-dev/nebi/internal/client/wire"
 	"gorm.io/gorm"
 )
 
@@ -118,12 +121,19 @@ type Options struct {
 	// Version is published in owner.json and served by GET /version.
 	// NebiVersion is required.
 	Version server.VersionInfo
-	// Assets is the built client UI, usually frontend.ClientApp().
+	// Assets is the built client UI, usually clientapp.Assets().
 	// Required.
 	Assets fs.FS
-	// FolderPicker and Window are the desktop app's; nebi-web has neither.
+	// FolderPicker, FileSaver and Window are the desktop app's; nebi-web
+	// has none of them.
 	FolderPicker server.FolderPicker
+	FileSaver    server.FileSaver
 	Window       server.Window
+	// Embedding is nebi-web's base path and allowed origins, for a host
+	// that embeds it behind its proxy. The zero value turns it off. The
+	// desktop app is never embedded: Start refuses it with Kind
+	// jobs.OwnerDesktop.
+	Embedding server.Embedding
 	// Logger receives progress and errors. It never receives the token.
 	// Nil means slog.Default().
 	Logger *slog.Logger
@@ -208,7 +218,7 @@ func refreshServerProjects(ctx context.Context, conn *sdkserver.Service, logger 
 	if stored.AuthExpired {
 		return
 	}
-	if _, err := conn.RefreshServerProjects(ctx); err != nil && ctx.Err() == nil {
+	if _, err := conn.RefreshServerProjects(ctx, sdkserver.ListServerProjectsOptions{Limit: 1}); err != nil && ctx.Err() == nil {
 		logger.Warn("refreshing the server project list", "error", err)
 	}
 }
@@ -240,6 +250,13 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 		return nil, errors.New("boot: Options.Assets is required")
 	case opts.Port < 0 || opts.Port > 65535:
 		return nil, fmt.Errorf("boot: port %d is out of range", opts.Port)
+	case opts.Kind == jobs.OwnerDesktop && (opts.Embedding.BasePath != "" || len(opts.Embedding.AllowedOrigins) > 0):
+		return nil, errors.New("boot: the desktop app is never embedded; Options.Embedding is for nebi-web")
+	}
+	// The embedding is checked before the lock is taken: a setting that is
+	// wrong touches nothing.
+	if err := opts.Embedding.Check(); err != nil {
+		return nil, fmt.Errorf("boot: %w", err)
 	}
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
@@ -300,39 +317,24 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 	if inst.db, err = openDatabase(dbPath); err != nil {
 		return nil, err
 	}
-	if err := local.Migrate(inst.db); err != nil {
-		return nil, fmt.Errorf("migrating %s: %w", dbPath, err)
-	}
-	if err := registry.Migrate(inst.db); err != nil {
-		return nil, fmt.Errorf("migrating %s: %w", dbPath, err)
-	}
-	if err := sdkserver.Migrate(inst.db); err != nil {
-		return nil, fmt.Errorf("migrating %s: %w", dbPath, err)
+	if err := wire.Migrate(inst.db, dbPath); err != nil {
+		return nil, err
 	}
 	step("database")
 
-	// 6. The runner, pixi and the SDKs. A project's publications and
-	// server links go in the transaction that deletes the project, and a
-	// version's publications in the one that deletes it, which a published
-	// version needs confirmed. A version on a server is not deleted, and
-	// that check runs first: a version that is on a server and published
-	// is refused as on the server, so the user is not asked to unpublish a
-	// version that then cannot be deleted (unpublishing cannot be undone).
-	// TestDeleteChecksServerFirst tests the order.
+	// 6. The runner, pixi and the SDKs.
 	inst.runner = jobs.NewMemory(jobs.Options{ErrorCode: apiconv.JobError})
 	pixi, err := newPixiRunner(ctx, opts.PixiPath)
 	if err != nil {
 		return nil, err
 	}
-	if inst.svc, err = local.New(local.Options{
-		DB:                  inst.db,
-		Jobs:                inst.runner,
-		Pixi:                pixi,
-		DataDir:             owner.Dir(),
-		ProjectsDir:         opts.ProjectsDir,
-		DeleteHooks:         []local.DeleteHook{registry.DeletePublications, sdkserver.DeleteLinks},
-		VersionDeleteChecks: []local.VersionDeleteCheck{sdkserver.CheckVersionDelete, registry.CheckVersionDelete},
-		VersionHooks:        []local.VersionHook{registry.MovePublications, sdkserver.VersionChanged},
+	if inst.svc, err = wire.NewLocal(local.Options{
+		DB:          inst.db,
+		Jobs:        inst.runner,
+		Pixi:        pixi,
+		Platform:    exec.Platform(),
+		DataDir:     owner.Dir(),
+		ProjectsDir: opts.ProjectsDir,
 	}); err != nil {
 		return nil, err
 	}
@@ -364,15 +366,23 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 	inst.recover(ctx)
 	step("recovered")
 
+	// The guard holds the session token, the base path and the allowed
+	// origins, which GET /capabilities reports.
+	session := server.NewSession()
+	if inst.guard, err = server.NewGuard(session, inst.listener.Addr().String(), opts.Embedding); err != nil {
+		return nil, err
+	}
 	apiHandler, err := server.New(server.Options{
-		Service:      inst.svc,
-		Jobs:         inst.runner,
-		Registries:   inst.regs,
-		Server:       inst.conn,
-		Logger:       opts.Logger,
-		Version:      opts.Version,
-		FolderPicker: opts.FolderPicker,
-		Window:       opts.Window,
+		Service:        inst.svc,
+		Jobs:           inst.runner,
+		Registries:     inst.regs,
+		Server:         inst.conn,
+		Logger:         opts.Logger,
+		Version:        opts.Version,
+		FolderPicker:   opts.FolderPicker,
+		FileSaver:      opts.FileSaver,
+		Window:         opts.Window,
+		AllowedOrigins: inst.guard.AllowedOrigins(),
 	})
 	if err != nil {
 		return nil, err
@@ -383,16 +393,13 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 	}
 	inst.inProcess = mount(apiHandler, uiInProcess)
 
-	// 8. Publish the address and token.
-	session := server.NewSession()
-	if inst.guard, err = server.NewGuard(session, inst.listener.Addr().String()); err != nil {
-		return nil, err
-	}
+	// 8. Publish the address, the base path and the token.
 	uiNetwork, err := ui.New(ui.Options{Assets: opts.Assets, Guard: inst.guard, Logger: opts.Logger})
 	if err != nil {
 		return nil, err
 	}
 	info.Address = inst.listener.Addr().String()
+	info.BasePath = inst.guard.BasePath()
 	info.Token = session.Token()
 	if err := owner.Publish(info); err != nil {
 		return nil, fmt.Errorf("publishing owner info: %w", err)
@@ -404,7 +411,7 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 	requestCtx, cancelRequests := context.WithCancel(context.Background())
 	inst.cancelRequests = cancelRequests
 	inst.server = &http.Server{
-		Handler:           inst.guard.RequireHost(mount(inst.guard.RequireToken(apiHandler), uiNetwork)),
+		Handler:           inst.guard.Handler(apiHandler, uiNetwork),
 		BaseContext:       func(net.Listener) context.Context { return requestCtx },
 		ReadHeaderTimeout: readHeaderTimeout,
 		IdleTimeout:       idleTimeout,
@@ -419,7 +426,7 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 	}()
 	// 10. The background work with the server.
 	inst.startSync()
-	opts.Logger.Info("nebi client started", "kind", opts.Kind, "address", inst.Addr(),
+	opts.Logger.Info("nebi client started", "kind", opts.Kind, "address", inst.Addr(), "base_path", inst.guard.BasePath(),
 		"data_dir", owner.Dir(), "pid", os.Getpid())
 	return inst, nil
 }
@@ -455,7 +462,9 @@ func (i *Instance) startSync() {
 	}()
 }
 
-// mount serves the API under /api/ and the UI everywhere else.
+// mount serves the API under /api/ and the UI everywhere else, for the
+// desktop app's window in-process. The listener's handler is
+// server.Guard.Handler.
 func mount(apiHandler, uiHandler http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/api/", apiHandler)
@@ -499,6 +508,13 @@ func (i *Instance) SignInURL() string { return i.guard.SignInURL() }
 // window, which reaches them through Wails in-process, with no socket in
 // between. It checks no token.
 func (i *Instance) InProcessHandler() http.Handler { return i.inProcess }
+
+// ActiveJobs is how many jobs are pending or running: the jobs Shutdown
+// cancels and waits for. The desktop app asks before its window closes
+// while there are any.
+func (i *Instance) ActiveJobs() int {
+	return len(i.runner.List(jobs.ListFilter{Statuses: []jobs.Status{jobs.StatusPending, jobs.StatusRunning}}))
+}
 
 // Done is closed when the server stops serving on its own, such as when the
 // listener fails; Err then says why. Shutdown also closes it.
@@ -548,7 +564,7 @@ func (i *Instance) release(ctx context.Context) error {
 
 	if i.info.Address != "" {
 		stopping := i.info
-		stopping.Address, stopping.Token = "", ""
+		stopping.Address, stopping.BasePath, stopping.Token = "", "", ""
 		if err := i.owner.Publish(stopping); err != nil {
 			errs = append(errs, fmt.Errorf("publishing owner info: %w", err))
 		}

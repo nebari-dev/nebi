@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -106,11 +107,21 @@ func (r *router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 // shutting down, is not a server error and is not logged.
 func (r *router) writeError(w http.ResponseWriter, req *http.Request, err error) {
 	status, body := r.errors.resolve(err)
-	cancelled := errors.Is(err, context.Canceled) && req.Context().Err() != nil
-	if status >= http.StatusInternalServerError && !cancelled {
+	if status >= http.StatusInternalServerError && !cancelled(req, err) {
 		r.logger.Error("client API request failed", "method", req.Method, "path", req.URL.Path, "status", status, "error", err)
 	}
 	writeJSON(w, status, api.ErrorResponse{Error: body})
+}
+
+// cancelled reports whether err is what a request fails with once its
+// context is done. A database transaction that was open at that moment is
+// rolled back by database/sql, and its next statement fails with
+// sql.ErrTxDone, not with the context's error.
+func cancelled(req *http.Request, err error) bool {
+	if req.Context().Err() == nil {
+		return false
+	}
+	return errors.Is(err, context.Canceled) || errors.Is(err, sql.ErrTxDone)
 }
 
 // writeJSON writes v as the JSON response body with status.

@@ -27,8 +27,8 @@ import (
 
 // spStep is one command of a script of server project commands. Its stdin
 // and args may hold placeholders that spRun fills for the run: {server}
-// and {none}, the URLs of the real server and of a stand-in with
-// authentication disabled; {token}, alice's token; {id:<name>}, a server
+// and {none}, the URLs of the real server and of a stand-in for a dummy
+// server; {token}, alice's token; {id:<name>}, a server
 // project's ID; {v:<name>:<i>} and {p:<name>:<i>}, the ID and an
 // eight-character prefix of the i-th version of a server project's line;
 // {random}, a UUID no project has; {path}, a directory of the run. before,
@@ -140,7 +140,7 @@ func spScriptServer(t *testing.T) *spServer {
 func spCompare(t *testing.T, newServer func(*testing.T) *spServer, steps []spStep) []commandResult {
 	t.Helper()
 
-	none := newStandIn(t, apigen.AuthTypeNone)
+	none := newStandIn(t, apigen.AuthTypeDummy)
 
 	var results [2][]commandResult
 
@@ -252,12 +252,12 @@ func TestServerProjectCommandsRouted(t *testing.T) {
 
 	wantSteps(t, steps, got, map[int][]string{
 		3:  {"has not been read yet", "--refresh"},
-		5:  {"Replaced the connection to <none>. No local project is linked to a project on it."},
-		6:  {"NAME", "OWNERS", "demo", "alice", "owner", "other", "team-env", "bob", "view", "Project list read <time>"},
+		5:  {"Replaced the connection to <none>, signed in as dev. No local project is linked to a project on it."},
+		6:  {"NAME", "OWNERS", "demo", "alice", "Owner", "other", "team-env", "bob", "Can view", "Project list read <time>"},
 		7:  {"demo"},
 		8:  {`No server projects match "zzz".`},
 		9:  {`"synced_at": "<time>"`, `"local_projects": []`},
-		10: {"Name:", "demo", "Owners:", "alice", "Your role:", "owner", "Versions:", "3", "Local projects:"},
+		10: {"Name:", "demo", "Owners:", "alice", "Your role:", "Owner", "Versions:", "3", "Local projects:"},
 		11: {`"name": "demo"`, `"version_count": 3`},
 		12: {"Name:", "late"},
 		13: {"no project on the server has that name", `"nosuch"`},
@@ -277,7 +277,7 @@ func TestServerProjectCommandsRouted(t *testing.T) {
 		27: {"import job failed", "no tag or version", "no project was created"},
 		28: {"name is already taken", "choose another local name with --name"},
 		29: {"demo, demo-id, demo-prefix, demo-tag", "team"},
-		30: {"SERVER", "<server>", "demo", "owner", "in_sync"},
+		30: {"SERVER", "<server>", "demo", "Owner", "in_sync"},
 		31: {`"server_links": [`, `"active": true`, `"role": "owner"`, `"state": "in_sync"`},
 		32: {"SERVER_PROJECT", "<server>"},
 		33: {"Server links:", "demo on <server>"},
@@ -404,10 +404,12 @@ func TestServerProjectsEscapeControls(t *testing.T) {
 	// Only the fields that came from the server: the times are normalized.
 	var list struct {
 		Projects []struct {
-			Name              string   `json:"name"`
-			Owners            []string `json:"owners"`
-			LatestDescription string   `json:"latest_description"`
-			LatestPushedBy    string   `json:"latest_pushed_by"`
+			Name   string `json:"name"`
+			Owners []struct {
+				Name string `json:"name"`
+			} `json:"owners"`
+			LatestDescription string `json:"latest_description"`
+			LatestPushedBy    string `json:"latest_pushed_by"`
 		} `json:"projects"`
 	}
 	if err := json.Unmarshal([]byte(got[3].stdout), &list); err != nil {
@@ -415,7 +417,7 @@ func TestServerProjectsEscapeControls(t *testing.T) {
 	}
 
 	for _, p := range list.Projects {
-		if p.Name == "team-env" && (p.Owners[0] != user || p.LatestDescription != desc || p.LatestPushedBy != user) {
+		if p.Name == "team-env" && (p.Owners[0].Name != user || p.LatestDescription != desc || p.LatestPushedBy != user) {
 			t.Errorf("--json changed the server's values: %+v", p)
 		}
 	}
@@ -559,7 +561,7 @@ func TestServerLinkRemoveSeveralLinks(t *testing.T) {
 		cmd("server", "link", "list", "demo"),
 	}
 
-	none := newStandIn(t, apigen.AuthTypeNone)
+	none := newStandIn(t, apigen.AuthTypeDummy)
 
 	var results [2][]commandResult
 
@@ -847,7 +849,7 @@ func TestServerProjectsHostileErrors(t *testing.T) {
 		/* 5 */ cmd("project", "show", "x"),
 	}
 
-	none := newStandIn(t, apigen.AuthTypeNone)
+	none := newStandIn(t, apigen.AuthTypeDummy)
 
 	var results [2][]commandResult
 

@@ -19,6 +19,7 @@ import (
 
 	"github.com/nebari-dev/nebi/internal/server/core"
 	"github.com/nebari-dev/nebi/internal/server/core/coretest"
+	"github.com/nebari-dev/nebi/internal/server/servertest"
 )
 
 const module = "github.com/nebari-dev/nebi"
@@ -85,40 +86,21 @@ func TestHelpNamesNoWorker(t *testing.T) {
 }
 
 // TestNoOldServerPackage checks the acceptance criterion "Removal" of
-// https://github.com/nebari-dev/nebi/issues/737: nebi-server depends on
-// none of the old server's packages, on none of the packages that stay
-// only for cmd/nebi-cli, and on none of the modules only they used.
+// https://github.com/nebari-dev/nebi/issues/737 for what is left after the
+// old server's packages were deleted: nebi-server does not link the test
+// identity provider, the client or the client app, serves no Swagger UI,
+// and does not use gin.
 func TestNoOldServerPackage(t *testing.T) {
 	out, err := osexec.Command(goTool(t), "list", "-deps", ".").CombinedOutput()
 	if err != nil {
 		t.Fatalf("go list: %v\n%s", err, out)
 	}
 	forbidden := []string{
-		// Removed in part 4.
-		module + "/internal/api",
-		module + "/internal/service",
-		module + "/internal/db",
-		module + "/internal/queue",
-		module + "/internal/worker",
-		module + "/internal/executor",
-		module + "/internal/logstream",
-		module + "/internal/metrics",
-		module + "/internal/utils",
-		module + "/internal/logger",
-		module + "/internal/netguard",
-		module + "/internal/swagger",
-		// Kept for cmd/nebi-cli until part 5.
 		module + "/internal/auth",
-		module + "/internal/rbac",
-		module + "/internal/models",
-		module + "/internal/audit",
-		module + "/internal/store",
-		module + "/internal/cliclient",
-		module + "/internal/config",
-		module + "/internal/crypto",
-		// No UI is served until the server UI issue.
-		module + "/internal/frontend",
-		"github.com/casbin/casbin",
+		// The server UI's half of the embed only: never the client app
+		// (https://github.com/nebari-dev/nebi/issues/742, assumption 28).
+		module + "/internal/frontend/clientapp",
+		module + "/internal/client",
 		"github.com/swaggo",
 		"github.com/gin-gonic/gin",
 	}
@@ -132,9 +114,102 @@ func TestNoOldServerPackage(t *testing.T) {
 	}
 }
 
-// TestServeAndStopOnSignal runs the binary with only auth.type none and a
-// database file set, and stops it with SIGTERM.
-// served is a nebi-server running with auth.type none and a SQLite
+// deps returns the packages pkg depends on, itself included.
+func deps(t *testing.T, pkg string) map[string]bool {
+	t.Helper()
+	out, err := osexec.Command(goTool(t), "list", "-deps", pkg).CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list %s: %v\n%s", pkg, err, out)
+	}
+	set := map[string]bool{}
+	for dep := range strings.Lines(string(out)) {
+		set[strings.TrimSpace(dep)] = true
+	}
+	return set
+}
+
+// TestEachBinaryEmbedsItsOwnApp checks assumption 27 of
+// https://github.com/nebari-dev/nebi/issues/742 from the import graph:
+// nebi-server embeds the server UI app and not the client app, and the
+// client binaries, nebi-web and the desktop app, the client app and not
+// the server UI app.
+func TestEachBinaryEmbedsItsOwnApp(t *testing.T) {
+	clientApp, serverApp := module+"/internal/frontend/clientapp", module+"/internal/frontend/serverapp"
+	server := deps(t, ".")
+	if !server[serverApp] || server[clientApp] {
+		t.Errorf("nebi-server: serverapp %v, clientapp %v; want only serverapp", server[serverApp], server[clientApp])
+	}
+	for _, pkg := range []string{module + "/cmd/nebi-web", module} {
+		client := deps(t, pkg)
+		if !client[clientApp] || client[serverApp] {
+			t.Errorf("%s: clientapp %v, serverapp %v; want only clientapp", pkg, client[clientApp], client[serverApp])
+		}
+	}
+}
+
+// assetNames returns the names of the files under dir/assets, Vite's
+// files named with a hash of their content.
+func assetNames(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(dir, "assets"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		if !e.IsDir() {
+			names = append(names, e.Name())
+		}
+	}
+	return names
+}
+
+// TestBinaryHasNoClientApp checks the built nebi-server: it has the
+// hashed files of the server UI app and none of those only the client app
+// has. Both apps have the same font files, from @nebi/ui, so those tell
+// nothing apart. It needs the real builds in the embed directories (npm
+// run build:embed in frontend/, which make build runs); with the empty
+// files of make prepare-frontend-embed there is nothing to tell apart, and
+// it skips.
+func TestBinaryHasNoClientApp(t *testing.T) {
+	clientAssets := assetNames(t, "../../internal/frontend/clientapp/dist")
+	serverAssets := assetNames(t, "../../internal/frontend/serverapp/dist")
+	if len(clientAssets) == 0 || len(serverAssets) == 0 {
+		t.Skip("the frontend is not built into internal/frontend/*/dist (run npm run build:embed in frontend/)")
+	}
+	shared := map[string]bool{}
+	for _, name := range serverAssets {
+		shared[name] = true
+	}
+	var clientOnly []string
+	for _, name := range clientAssets {
+		if !shared[name] {
+			clientOnly = append(clientOnly, name)
+		}
+	}
+	if len(clientOnly) == 0 {
+		t.Fatal("the client app has no file of its own: its bundle should differ from the server UI app's")
+	}
+	binary, err := os.ReadFile(build(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range clientOnly {
+		if bytes.Contains(binary, []byte(name)) {
+			t.Errorf("nebi-server contains the client app's %s", name)
+		}
+	}
+	for _, name := range serverAssets {
+		if !bytes.Contains(binary, []byte(name)) {
+			t.Errorf("nebi-server does not contain the server UI app's %s", name)
+		}
+	}
+}
+
+// served is a nebi-server running with auth.type dummy and a SQLite
 // database in a directory of its own.
 type served struct {
 	cmd    *osexec.Cmd
@@ -164,7 +239,7 @@ func serve(t *testing.T) *served {
 	}
 	s.cmd = osexec.Command(bin, "--host", "127.0.0.1", "--port", strconv.Itoa(port))
 	s.cmd.Dir = dir // no config.yaml
-	s.cmd.Env = environ("NEBI_AUTH_TYPE=none", "NEBI_DATABASE_DSN="+s.dbPath)
+	s.cmd.Env = environ("NEBI_AUTH_TYPE=dummy", "NEBI_DATABASE_DSN="+s.dbPath)
 	s.cmd.Stdout = s.logs
 	s.cmd.Stderr = s.logs
 	if err := s.cmd.Start(); err != nil {
@@ -194,6 +269,8 @@ func serve(t *testing.T) *served {
 	}
 }
 
+// TestServeAndStopOnSignal runs the binary with only auth.type dummy and a
+// database file set, and stops it with SIGTERM.
 func TestServeAndStopOnSignal(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no SIGTERM on Windows")
@@ -249,8 +326,14 @@ func TestSecondSignalEndsTheProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	req, err := http.NewRequest(http.MethodPost, s.url+"/projects", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+servertest.DummyToken("held"))
 	go func() {
-		resp, err := http.Post(s.url+"/projects", "application/json", bytes.NewReader(body))
+		resp, err := http.DefaultClient.Do(req)
 		if err == nil {
 			_ = resp.Body.Close()
 		}

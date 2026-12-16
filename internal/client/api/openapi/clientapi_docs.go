@@ -22,7 +22,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Reports what this process can do beyond the common API, such as showing a native folder dialog, so a client knows which controls to show.",
+                "description": "Reports what this process can do beyond the common API, such as showing a native folder dialog or saving a download through a native save dialog, so a client knows which controls to show, the origins allowed to frame the client UI when nebi-web is embedded behind a host's proxy, and this machine's pixi platform.",
                 "produces": [
                     "application/json"
                 ],
@@ -44,7 +44,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another page",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -84,13 +84,103 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another page",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "folder_picker_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "window_not_ready: the window has closed",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/desktop/save-file": {
+            "post": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Shows the desktop app's native save dialog and writes the file to the path the user chooses, so the bytes never pass through the page. kind version_archive saves what GET /projects/{id}/versions/{version}/archive serves, and offers the name its Content-Disposition gives, \u003cproject\u003e-\u003cshort version ID\u003e.zip. kind job_log saves what GET /jobs/{id}/logs serves, and offers \u003cproject\u003e-\u003ctype\u003e-\u003cshort job ID\u003e.log. What to save is checked before the dialog shows, so an unknown project, version or job is refused without one. A job's log is read once the user has chosen the path, so it holds what the job wrote until then.\n\nThe file is written to a temporary file in the chosen folder and renamed over the chosen path once complete: a failed save leaves no partial file and the file that was there unchanged. A file at the path is replaced, as the dialog confirmed; a symbolic link there is replaced by the file, and what it pointed to is left as it was.\n\nAnswers 204 when the user cancels, and 404 save_file_unavailable when this process has no save dialog (nebi-web, where a download is a link); GET /capabilities reports save_file.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "desktop"
+                ],
+                "summary": "Save a version's archive or a job's log with the native dialog",
+                "parameters": [
+                    {
+                        "description": "What to save",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.SaveFileRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SaveFileResponse"
+                        }
+                    },
+                    "204": {
+                        "description": "The user cancelled the dialog"
+                    },
+                    "400": {
+                        "description": "invalid_body",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "save_file_unavailable; not_found: the project, or no version or tag matches version; unknown_job: the runner does not have the job",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "ambiguous_version: the prefix matches several versions; files_not_fetched: the version is on the server only and no refresh has fetched its files yet",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "body_too_large",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_request: kind is not version_archive or job_log, a field the kind needs is missing or one it does not use is set, or the version prefix is shorter than 4 characters; invalid_path, with path in details: the chosen path cannot be written, such as a folder or a folder the user cannot write to, and the message says why",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -127,7 +217,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another page",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -154,7 +244,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Returns the jobs the serving process keeps, across every project, newest first, without their output. The filters combine; status and type take comma-separated lists, and may be repeated. An unknown status, type or project_id value, a limit that is not a positive integer, or a project_id or limit given more than once, is 422 invalid_parameter, not an empty list.\n\nJobs live in the memory of the serving process. It keeps every pending and running job, the latest finished job of each type for each project, and the 200 most recently finished others. When the process exits, all of its jobs are gone.",
+                "description": "Returns the jobs the serving process keeps, across every project, without their output, one page at a time. The filters combine; status and type take comma-separated lists, and may be repeated. An unknown status, type, project_id or sort value, a limit outside 1 to 500, a cursor this list did not issue or that was issued for the other sort, or a project_id, sort, limit or cursor given more than once, is 422 invalid_parameter, not an empty list.\n\nsort is newest (the default), the most recently created job first, or oldest, the earliest created first. Both follow the order the jobs were created in, which never changes for a job.\n\nPaging: the first page is read without cursor. next_cursor asks for the page after it, and is empty on the last page; send it as cursor with the same filters and sort. A cursor is the position, in creation order, of the last job of its page, and the next page starts right after it, whatever happened in between: no job is listed on two pages, and no job is skipped because another job started, finished, was cancelled, was dropped or was created. Each page shows its jobs as they are when it is read, so a job whose status changed between two pages is on its page only if it matches the status filter then, and a job dropped before its page is read is not on it. A job created after the first page was read is not on a later page with sort newest (read the first page again to see it), and is on the last pages with sort oldest. A cursor stays valid for as long as the process runs.\n\nJobs live in the memory of the serving process. It keeps every pending and running job, the latest finished job of each type for each project, and the 200 most recently finished others. When the process exits, all of its jobs are gone.",
                 "produces": [
                     "application/json"
                 ],
@@ -183,10 +273,29 @@ const docTemplateclientapi = `{
                         "in": "query"
                     },
                     {
+                        "enum": [
+                            "newest",
+                            "oldest"
+                        ],
+                        "type": "string",
+                        "default": "newest",
+                        "description": "newest: the most recently created job first; oldest: the earliest created first",
+                        "name": "sort",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 500,
                         "minimum": 1,
                         "type": "integer",
-                        "description": "The most jobs returned",
+                        "default": 100,
+                        "description": "The most jobs on the page",
                         "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Where the page starts: the next_cursor of the page before. Not given for the first page",
+                        "name": "cursor",
                         "in": "query"
                     }
                 ],
@@ -204,7 +313,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -257,7 +366,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -310,7 +419,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -337,7 +446,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Returns the output the job has kept so far, as plain text: the last 1 MiB it wrote. Use it to download the log; GET /jobs/{id}/logs/stream follows a running job.\n\nJobs live in the memory of the serving process. It keeps every pending and running job, the latest finished job of each type for each project, and the 200 most recently finished others. When the process exits, all of its jobs are gone. A job ID from before a restart, or of a job dropped since, returns 404 unknown_job.",
+                "description": "Returns the output the job has kept so far, as plain text: the last 1 MiB it wrote. Use it to download the log, as \u003cproject\u003e-\u003ctype\u003e-\u003cshort job ID\u003e.log in Content-Disposition (job-\u003ctype\u003e-\u003cshort job ID\u003e.log when the project is gone); GET /jobs/{id}/logs/stream follows a running job. In the desktop app, POST /desktop/save-file saves it through the native dialog instead.\n\nJobs live in the memory of the serving process. It keeps every pending and running job, the latest finished job of each type for each project, and the 200 most recently finished others. When the process exits, all of its jobs are gone. A job ID from before a restart, or of a job dropped since, returns 404 unknown_job.",
                 "produces": [
                     "text/plain"
                 ],
@@ -360,6 +469,12 @@ const docTemplateclientapi = `{
                         "description": "The kept output",
                         "schema": {
                             "type": "string"
+                        },
+                        "headers": {
+                            "Content-Disposition": {
+                                "type": "string",
+                                "description": "attachment; filename=\u003cproject\u003e-\u003ctype\u003e-\u003cshort job ID\u003e.log"
+                            }
                         }
                     },
                     "401": {
@@ -369,7 +484,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -428,7 +543,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -455,7 +570,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Returns every local project, ordered by name, with its links to projects on nebi servers. Sizes come from a cache that is refreshed in the background, so a project's first listing has no size. Each project carries its sync_state relative to the connected server, read from this machine's copy of the server's line: the list makes no server call.",
+                "description": "Returns every local project, ordered by name, with its links to projects on nebi servers. Sizes come from a cache that is refreshed in the background, so a project's first listing has no size. Each project carries its sync_state relative to the connected server and its tag_conflict, read from this machine's copy of the server's line: the list makes no server call.",
                 "produces": [
                     "application/json"
                 ],
@@ -477,7 +592,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -490,7 +605,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Writes the project directory and pixi.toml, records the project and starts its create job, which solves the lock file and records the first version (and installs it with install). Set exactly one of spec and manifest. path, when given, must be absolute. The project is listed at once, in state creating; when the create job fails it stays, in state lock_failed.",
+                "description": "Writes the project directory and pixi.toml, records the project and starts its create job, which solves the lock file and records the first version with description (and installs it with install). Set exactly one of spec and manifest. description is required. path, when given, must be absolute. The project is listed at once, in state creating; when the create job fails it stays, in state lock_failed. With adopt, path is an existing pixi project: its pixi.toml and pixi.lock are checked and recorded in place as the first version before the answer, nothing is written to the directory, and the create job only reports the version (and installs it with install).",
                 "consumes": [
                     "application/json"
                 ],
@@ -532,13 +647,13 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
                     },
                     "409": {
-                        "description": "name_taken, path_taken, path_not_empty or protected_path",
+                        "description": "name_taken, path_taken, path_not_empty or protected_path; with adopt, lock_stale when there is no pixi.lock or it does not match pixi.toml, or working_copy_changed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -550,7 +665,13 @@ const docTemplateclientapi = `{
                         }
                     },
                     "422": {
-                        "description": "invalid_name, no_platform, invalid_manifest or invalid_tag; or invalid_path when path is not absolute, is a file, or the directory or its pixi.toml cannot be created there",
+                        "description": "invalid_name, no_platform, invalid_manifest or invalid_tag; invalid_path when path is not absolute, is a file, or the directory or its pixi.toml cannot be created there, or with adopt is missing or has no pixi.toml; or invalid_request with details field description when the description is empty or blank",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "lock_check_failed: with adopt, the check of pixi.lock failed for another reason than a stale lock",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -596,7 +717,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -659,7 +780,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -671,9 +792,33 @@ const docTemplateclientapi = `{
                         }
                     },
                     "409": {
-                        "description": "ambiguous_registry, whose details carry candidates, a list of {id, name}; name_taken, path_taken, path_not_empty (the directory holds a pixi.toml or a pixi.lock) or protected_path; secret_key_invalid",
+                        "description": "ambiguous_registry, whose details carry candidates (the other codes carry none); name_taken, path_taken, path_not_empty (the directory holds a pixi.toml or a pixi.lock) or protected_path; secret_key_invalid",
                         "schema": {
-                            "$ref": "#/definitions/api.ErrorResponse"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/api.ErrorResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "allOf": [
+                                                {
+                                                    "$ref": "#/definitions/api.ErrorBody"
+                                                },
+                                                {
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "details": {
+                                                            "$ref": "#/definitions/api.AmbiguousRegistryDetails"
+                                                        }
+                                                    }
+                                                }
+                                            ]
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     },
                     "413": {
@@ -746,7 +891,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -829,7 +974,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -888,7 +1033,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -948,7 +1093,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -1029,7 +1174,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -1061,6 +1206,376 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "/projects/{id}/access": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Asks the connected server who has access to the server project the local project is linked to: each share, users first and then groups, with its role, who gave it and when; the signed-in user's role, which is owner for a server admin; and can_manage, true when the user can give, change and remove access (an owner or a server admin). It needs Can view on the project. Nothing is stored: each call asks the server.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "projects"
+                ],
+                "summary": "List who has access to a project on the server",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Local project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ServerAccess"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token, never the server's credentials",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: no local project has that ID (no details), or the server has no such project (details server_project_id)",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "not_linked (no link to the connected server), forbidden (the server refused: the user cannot view the project), not_connected, server_auth_expired or secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "server_unreachable, unsupported_server, or server_error for an error answer the client does not know",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/access/{kind}/{subject_id}": {
+            "put": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Asks the connected server to give the user or the group subject_id a role on the server project the local project is linked to, or to change the role it has: owner (Owner), edit (Can edit) or view (Can view). It needs Owner on the project, or a server admin. Giving the role the subject has changes nothing, and changed is false. The answer holds the share, what changed, and access: who has access to the project after the write, the body of GET /projects/{id}/access, so no second request is needed. Lowering the project's last owner, a user or a group, is refused with last_owner. Find the subject's ID with GET /server/users or GET /server/groups. Nothing is stored here.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "projects"
+                ],
+                "summary": "Give a user or a group a role on a project on the server",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Local project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "enum": [
+                            "user",
+                            "group"
+                        ],
+                        "type": "string",
+                        "description": "Whose share",
+                        "name": "kind",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "The user's or the group's ID",
+                        "name": "subject_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The role",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.SetServerAccessRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ServerAccessWrite"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_body, with details field role for a role that is not owner, edit or view",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token, never the server's credentials",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: no local project has that ID (no details), the server has no such project (details server_project_id), or no such user or group (details subject_kind and subject_id)",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "last_owner, forbidden (the server refused: the user is not an owner or an admin), not_linked, not_connected, server_auth_expired or secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "body_too_large",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_parameter: kind is not user or group, or subject_id is not a UUID (details parameter and value)",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "server_unreachable, unsupported_server, or server_error for an error answer the client does not know",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Asks the connected server to remove the share of the user or the group subject_id from the server project the local project is linked to. It needs Owner on the project, or a server admin, except for the signed-in user's own share, which anyone can remove. A subject with no share is no error: changed is false. The answer holds previous_role, the role removed, and access: who has access to the project after the write, or null when the signed-in user removed the share that let them view the project (a 200, not a 403: the removal succeeded, and the list is theirs no more). Removing the project's last owner is refused with last_owner. The API does not ask for confirmation. Nothing is stored here: the local project keeps its link, and the next sync says when the user can no longer view the project.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "projects"
+                ],
+                "summary": "Remove a user's or a group's access to a project on the server",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Local project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "enum": [
+                            "user",
+                            "group"
+                        ],
+                        "type": "string",
+                        "description": "Whose share",
+                        "name": "kind",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "The user's or the group's ID",
+                        "name": "subject_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ServerAccessWrite"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token, never the server's credentials",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: no local project has that ID (no details), or the server has no such project (details server_project_id)",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "last_owner, forbidden (the server refused: the user is not an owner or an admin), not_linked, not_connected, server_auth_expired or secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_parameter: kind is not user or group, or subject_id is not a UUID (details parameter and value)",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "server_unreachable, unsupported_server, or server_error for an error answer the client does not know",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/compare": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Returns what the version to has that the version base does not, in two parts. requested compares what the two pixi.toml files request, as GET /projects/{id}/versions/{version}/spec reads them: the requested packages of the default feature added, removed and changed, each with its kind and the requirement on each side, the channels and platforms added and removed, the counts, and other_changes, true when the files also differ in what is not compared (other features, environments, per-platform dependencies, tasks and so on). resolved compares what the two pixi.lock files pin, per environment and platform: the packages added, removed and changed (version, or build only), the counts of added, removed, changed and unchanged, and the change in download size, with unknown_sizes counting the packages a lock records no size for, which the change leaves out, and download_size_change_is_lower_bound when every package left out was added, so the real change can only be larger.\n\nbase and to each name a version as for GET /projects/{id}/versions/{version}/spec: latest, a tag, a full version ID or a unique prefix of one, and on a project linked to the connected server also a version on the server only, whose files are read from this machine's copy of the server's line. The body names the full ID of each. The two can be any versions of the project, in either order, or the same version, which reports no change. Nothing contacts the server.\n\nA pixi.lock that is missing, cannot be read or is in a format nebi does not read is not a refusal: resolved.problems names the side and why, resolved.platforms is then empty, and the requested part is still compared. With platform, resolved.platforms keeps that platform's entries only; a platform that one side's lock does not hold is not a refusal: its entry has status added or removed and no packages, and a platform neither holds leaves no entry.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "versions"
+                ],
+                "summary": "Compare two versions of a project",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "The version compared from: latest, a tag, a server tag, a full version ID or a unique prefix of at least 4 characters",
+                        "name": "base",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "The version compared to, named as base",
+                        "name": "to",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only this platform in resolved, such as linux-64",
+                        "name": "platform",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.VersionComparison"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: the project, or no version or tag matches base or to",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "ambiguous_version: a prefix matches several versions; files_not_fetched: a version is on the server only and no refresh has fetched its files yet",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_parameter: base or to is missing; invalid_request: a prefix is shorter than 4 characters; invalid_manifest: a version's pixi.toml cannot be read",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/projects/{id}/install": {
             "post": {
                 "security": [
@@ -1068,7 +1583,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Starts the install job, which writes the version's pixi.toml and pixi.lock into the project directory and runs pixi install. One version is installed at a time: installing another replaces it, and installing the installed one again repairs it. Without version_id it installs the version installed last; when none was, the version whose install did not finish, or else the latest version. version_id is a full version ID; GET /projects/{id}/versions/{version} turns a tag, latest or a prefix into one.\n\nThe install overwrites pixi.toml and pixi.lock, so without force it is refused when they hold changes that are in no version. The job checks the files again when it starts, and fails with the same reason, changing nothing, when they were edited while it waited: read the job's error.",
+                "description": "Starts the install job, which writes the version's pixi.toml and pixi.lock into the project directory and runs pixi install. One version is installed at a time: installing another replaces it, and installing the installed one again repairs it. Without version_id it installs the version installed last; when none was, the version whose install did not finish, or else the latest version. version_id is a full version ID; GET /projects/{id}/versions/{version} turns a tag, latest or a prefix into one. The job's version_id names the version it installs from the start, while it is pending too, and still does when it fails or is cancelled.\n\nThe install overwrites pixi.toml and pixi.lock, so without force it is refused when they hold changes that are in no version. The job checks the files again when it starts, and fails with the same reason, changing nothing, when they were edited while it waited: read the job's error.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1118,7 +1633,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -1189,7 +1704,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -1260,7 +1775,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -1299,7 +1814,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Starts a push job: it refreshes the copy of the server's line, then sends the version asked for (or the newest) and every unpushed version it is based on, oldest first, then the tag changes, then the publication records that changed, also when there is no version to send. A project with no link on the connected server gets a server project, named server_name or the project's name, and the link. A push that stops halfway is not undone. The job fails with error_code not_latest, with the missing versions in error_details, when the versions do not build on the server's latest; with tag_conflict, naming the tags, when a tag changed here and on the server and overwrite_tags is false; and with nothing_to_push, server_name_taken, version_rejected, server_project_gone, server_denied, server_unreachable or server_auth_expired. A job that completes has a result, an api.PushResult: whether it created the server project or linked to one that has the project's first version, the versions the server took, the tag changes it took, and how many publication records it set and removed. A client reports that, not what POST /projects/{id}/push/check expected. The request itself makes no server call.",
+                "description": "Starts a push job: it refreshes the copy of the server's line, then sends the version asked for (or the newest when the push is asked for, which the job's version_id names from the start) and every unpushed version it is based on, oldest first, then the tag changes, then the publication records that changed, also when there is no version to send. A project with no link on the connected server gets a server project, named server_name or the project's name, and the link. A push that stops halfway is not undone. The job fails with error_code not_latest, with the missing versions in error_details, when the versions do not build on the server's latest; with tag_conflict, naming the tags, when a tag changed here and on the server and overwrite_tags is false; and with nothing_to_push, server_name_taken, version_rejected, server_project_gone, server_denied, server_unreachable or server_auth_expired. A job that completes has a result, an api.PushResult: whether it created the server project or linked to one that has the project's first version, the versions the server took, the tag changes it took, and how many publication records it set and removed. A client reports that, not what POST /projects/{id}/push/check expected. The request itself makes no server call.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1349,7 +1864,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -1444,7 +1959,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -1521,7 +2036,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -1604,7 +2119,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -1675,7 +2190,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -1733,7 +2248,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -1792,7 +2307,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -1845,7 +2360,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -1923,7 +2438,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -2011,7 +2526,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -2090,7 +2605,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -2117,7 +2632,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Starts the uninstall job, which removes the project's environment (.pixi/envs). pixi.toml and pixi.lock stay, so the project can be installed again. An environment a failed install left behind is removed too.",
+                "description": "Starts the uninstall job, which removes the project's environment (.pixi/envs). pixi.toml and pixi.lock stay, so the project can be installed again. An environment a failed install left behind is removed too. The job's version_id names the version whose environment it removes from the start: the installed one, or else the one whose install did not finish; it is absent for an environment nebi did not install.",
                 "produces": [
                     "application/json"
                 ],
@@ -2149,7 +2664,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -2214,7 +2729,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -2289,7 +2804,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -2313,7 +2828,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "422": {
-                        "description": "invalid_request when from_version_id is missing; invalid_manifest when the pixi.toml does not parse or validate, or both spec and manifest are set; no_platform; invalid_tag",
+                        "description": "invalid_request when from_version_id is missing, or with details field description when the description is empty or blank; invalid_manifest when the pixi.toml does not parse or validate, or both spec and manifest are set; no_platform; invalid_tag",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -2334,7 +2849,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Starts a publish job that sends the version's pixi.toml and pixi.lock, as recorded, to each target's registry under the target's repository and tag. Every check runs first, so a refused request writes nothing. A registry that refuses the push is not an HTTP error: its publication ends failed with an error_code, and the job fails, after the other targets were tried. Read the outcome from the job and from GET /projects/{id}/publications. An error about one target carries its index in details.target.",
+                "description": "Starts a publish job that sends the version's pixi.toml and pixi.lock, as recorded, to each target's registry under the target's repository and tag. The job's version_id names the version from the start. Every check runs first, so a refused request writes nothing. A registry that refuses the push is not an HTTP error: its publication ends failed with an error_code, and the job fails, after the other targets were tried. Read the outcome from the job and from GET /projects/{id}/publications. An error about one target carries its index in details.target.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2391,7 +2906,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -2469,7 +2984,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -2541,7 +3056,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -2614,7 +3129,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -2696,7 +3211,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -2774,7 +3289,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -2846,7 +3361,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -2918,7 +3433,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -2990,7 +3505,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -3023,14 +3538,14 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Reports whether pixi.toml and pixi.lock in the project directory hold the installed version (clean), differ from it (modified), are gone (missing), or there is no installed version to compare with (no_base).",
+                "description": "Reports whether pixi.toml and pixi.lock in the project directory hold the installed version or another version of the project (clean), hold changes that are in no version (modified), are gone (missing), or no version is installed (no_base).",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "versions"
                 ],
-                "summary": "Compare the project directory with the installed version",
+                "summary": "Say whether the project directory holds changes that are in no version",
                 "parameters": [
                     {
                         "type": "string",
@@ -3055,7 +3570,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -3097,7 +3612,7 @@ const docTemplateclientapi = `{
                         "required": true
                     },
                     {
-                        "description": "The description and tags of the new version; {} for none",
+                        "description": "The description and tags of the new version; the description is required",
                         "name": "body",
                         "in": "body",
                         "required": true,
@@ -3126,7 +3641,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -3150,7 +3665,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "422": {
-                        "description": "invalid_manifest when pixi.toml does not parse; invalid_tag",
+                        "description": "invalid_manifest when pixi.toml does not parse; invalid_tag; invalid_request with details field description when the description is empty or blank",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -3200,7 +3715,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -3227,7 +3742,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Starts an unpublish job that deletes the published content from the registry by its digest, so every tag on it and every pull by its digest stop working, and then deletes the publication. The API does not ask for confirmation. A registry that refuses the delete is not an HTTP error: the job fails, and the publication stays published with an error_code. A registry that refuses it as unsupported is then marked unsupported, and later unpublishes there are refused with unpublish_unsupported without asking it; DELETE /publications/{id} forgets the publication instead.",
+                "description": "Starts an unpublish job that deletes the published content from the registry by its digest, so every tag on it and every pull by its digest stop working, and then deletes the publication. The job's version_id names the version of the publication from the start. The API does not ask for confirmation. A registry that refuses the delete is not an HTTP error: the job fails, and the publication stays published with an error_code. A registry that refuses it as unsupported is then marked unsupported, and later unpublishes there are refused with unpublish_unsupported without asking it; DELETE /publications/{id} forgets the publication instead.",
                 "produces": [
                     "application/json"
                 ],
@@ -3259,7 +3774,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -3308,7 +3823,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -3375,7 +3890,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -3446,7 +3961,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -3506,7 +4021,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -3587,7 +4102,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -3661,7 +4176,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -3732,7 +4247,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -3810,7 +4325,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -3893,7 +4408,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -3905,9 +4420,33 @@ const docTemplateclientapi = `{
                         }
                     },
                     "409": {
-                        "description": "ambiguous_registry, whose details carry candidates, a list of {id, name}; registry_auth_failed; registry_denied, which some registries also answer for a repository that does not exist; secret_key_invalid",
+                        "description": "ambiguous_registry, whose details carry candidates (the other codes carry none); registry_auth_failed; registry_denied, which some registries also answer for a repository that does not exist; secret_key_invalid",
                         "schema": {
-                            "$ref": "#/definitions/api.ErrorResponse"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/api.ErrorResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "allOf": [
+                                                {
+                                                    "$ref": "#/definitions/api.ErrorBody"
+                                                },
+                                                {
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "details": {
+                                                            "$ref": "#/definitions/api.AmbiguousRegistryDetails"
+                                                        }
+                                                    }
+                                                }
+                                            ]
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     },
                     "422": {
@@ -3960,7 +4499,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -3992,7 +4531,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -4019,7 +4558,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Connects with no credentials, to a server with authentication disabled, or with an access token from the server's identity provider, which is never refreshed. The token is write-only: no response returns it, and it is never logged. Nothing is stored until the server has accepted the credentials. A stored connection, to this server or another, is replaced only when this succeeds; a failed attempt leaves it as it was. Projects and their links are not touched. To connect by signing in, use POST /server/sign-ins.",
+                "description": "Connects to a dummy server (auth.type dummy, for development and testing) as username, in groups, or to any server with an access token from its identity provider (any JWT with a user claim for a dummy server), which is never refreshed. A username connection keeps no secret: the client makes an unsigned token for each request. The token is write-only: no response returns it, and it is never logged. Nothing is stored until the server has accepted the credentials. A stored connection, to this server or another, is replaced only when this succeeds; a failed attempt leaves it as it was. Projects and their links are not touched. To connect by signing in, use POST /server/sign-ins.",
                 "consumes": [
                     "application/json"
                 ],
@@ -4032,7 +4571,7 @@ const docTemplateclientapi = `{
                 "summary": "Connect to a server",
                 "parameters": [
                     {
-                        "description": "The server's URL, and a token for a server that needs one",
+                        "description": "The server's URL, and a token, or a username and groups for a dummy server",
                         "name": "body",
                         "in": "body",
                         "required": true,
@@ -4061,13 +4600,13 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
                     },
                     "409": {
-                        "description": "server_auth_required (no token, and the server needs one), server_auth_not_supported (a token, and the server has authentication disabled), server_auth_failed (the server refused the token), secret_store_not_configured (a token, and there is no OS keyring and no NEBI_SECRETS_KEY), or secret_key_invalid",
+                        "description": "server_auth_required (no token, and the server needs one; or no username and no token, and the server is a dummy server), server_auth_not_supported (a username or groups, and the server is not a dummy server), server_auth_failed (the server refused the token), secret_store_not_configured (a token, and there is no OS keyring and no NEBI_SECRETS_KEY), or secret_key_invalid",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -4079,7 +4618,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "422": {
-                        "description": "invalid_server_url",
+                        "description": "invalid_server_url, or invalid_request (a token with a username or groups, groups without a username, a username of more than 255 bytes, or a blank group)",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -4099,6 +4638,87 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "/server/groups": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Asks the connected server for a page of the groups whose name contains search, ignoring the case of the ASCII letters A to Z only, ordered by name, to give one access. Only groups that a sign-in to the server has listed are there. Any signed-in user may search. next_cursor is the cursor of the next page, empty on the last.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "server"
+                ],
+                "summary": "Search the server's groups",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Text the group name contains, ignoring the case of ASCII letters",
+                        "name": "search",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "The most groups of the page, 1 to 500; the server's default is 100",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "next_cursor of the page before",
+                        "name": "cursor",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ServerGroupList"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token, never the server's credentials",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "not_connected, server_auth_expired or secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_parameter: limit is not 1 to 500, or the server refused search or cursor (details parameter)",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "server_unreachable, unsupported_server, or server_error for an error answer the client does not know",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/server/probe": {
             "post": {
                 "security": [
@@ -4106,7 +4726,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Normalizes the URL and asks the server how it authenticates: none (authentication disabled: connect without a token) or oidc (start a sign-in, or connect with an access token). It stores nothing.",
+                "description": "Normalizes the URL and asks the server how it authenticates: dummy (a server for development and testing: connect with a username or a token) or oidc (start a sign-in, or connect with an access token). It stores nothing.",
                 "consumes": [
                     "application/json"
                 ],
@@ -4148,7 +4768,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -4181,7 +4801,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Returns this machine's copy of the list of projects the signed-in user can view on the connected server, each with the user's role, its owners, its latest version and the local projects linked to it. It never contacts the server, also when the copy is old, the server is down or the credentials have expired: synced_at says how old the copy is, and is null, with no projects, until the first refresh. search keeps the projects whose name contains it, ignoring case and the spaces around it.",
+                "description": "Returns this machine's copy of the list of projects the signed-in user can view on the connected server, each with the user's role, its owners, its latest version and the local projects linked to it, one page at a time. It never contacts the server, also when the copy is old, the server is down or the credentials have expired: synced_at says how old the copy is, and is null, with no projects, until the first refresh. search keeps the projects whose name contains it, ignoring case and the spaces around it.\n\nsort is name_asc (the default) or name_desc, by name ignoring case, or pushed_newest or pushed_oldest, by when the latest version was pushed (a project with none last either way); ties are ordered by ID. The server's own list takes no search or sort, so the copy is searched, sorted and paged here.\n\nPaging, as GET /jobs pages: the first page is read without cursor. next_cursor asks for the page after it, and is empty on the last page; send it as cursor with the same search and sort. A cursor is the position, in the sort's order, of the last project of its page, and the next page starts right after it, whatever happened in between: a refresh that changes the copy between two pages lists no project twice and skips none, other than one whose name or push time changed. An unknown sort, a limit outside 1 to 500, a cursor this list did not issue or that was issued for another sort, or a search, sort, limit or cursor given more than once, is 422 invalid_parameter.",
                 "produces": [
                     "application/json"
                 ],
@@ -4194,6 +4814,34 @@ const docTemplateclientapi = `{
                         "type": "string",
                         "description": "Text the project name contains, ignoring case",
                         "name": "search",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "name_asc",
+                            "name_desc",
+                            "pushed_newest",
+                            "pushed_oldest"
+                        ],
+                        "type": "string",
+                        "default": "name_asc",
+                        "description": "The order of the list",
+                        "name": "sort",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 500,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 100,
+                        "description": "The most projects on the page",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Where the page starts: the next_cursor of the page before. Not given for the first page",
+                        "name": "cursor",
                         "in": "query"
                     }
                 ],
@@ -4211,13 +4859,19 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
                     },
                     "409": {
                         "description": "not_connected",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_parameter: sort, limit or cursor (details parameter and value)",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -4232,7 +4886,7 @@ const docTemplateclientapi = `{
                         "SessionToken": []
                     }
                 ],
-                "description": "Verifies the connection, reads the whole list of projects the signed-in user can view from the server, replaces this machine's copy with it and returns it, as GET /server/projects returns it with no search. If any page fails, the copy and synced_at stay as they were. It also brings the links of this machine's projects on that server up to date: each link gets the server project's name, and a linked project whose server line changed, or that is no longer in the list, is refreshed, which marks it gone or denied when the server says so; those refreshes do not fail the request. It is a direct call, not a job.",
+                "description": "Verifies the connection, reads the whole list of projects the signed-in user can view from the server, every page of it, replaces this machine's copy with it and returns the first page of the copy, as GET /server/projects returns it with no parameters (next_cursor reads on with GET /server/projects). If any page fails, the copy and synced_at stay as they were. It also brings the links of this machine's projects on that server up to date: each link gets the server project's name, and a linked project whose server line changed, or that is no longer in the list, is refreshed, which marks it gone or denied when the server says so; those refreshes do not fail the request. It is a direct call, not a job.",
                 "produces": [
                     "application/json"
                 ],
@@ -4254,7 +4908,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -4319,7 +4973,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -4332,6 +4986,291 @@ const docTemplateclientapi = `{
                     },
                     "409": {
                         "description": "not_connected, server_denied (the signed-in user cannot view the project), server_auth_expired or secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "server_unreachable, unsupported_server, or server_error for an error answer the client does not know",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/server/projects/{id}/access": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "As GET /projects/{id}/access, for the server project with that ID on the connected server, imported here or not.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "server"
+                ],
+                "summary": "List who has access to a server project",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "The project's ID on the server",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ServerAccess"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token, never the server's credentials",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: the server has no such project, or id is not a UUID (details server_project_id)",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "forbidden (the server refused: the user cannot view the project), not_connected, server_auth_expired or secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "server_unreachable, unsupported_server, or server_error for an error answer the client does not know",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/server/projects/{id}/access/{kind}/{subject_id}": {
+            "put": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "As PUT /projects/{id}/access/{kind}/{subject_id}, for the server project with that ID on the connected server, imported here or not.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "server"
+                ],
+                "summary": "Give a user or a group a role on a server project",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "The project's ID on the server",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "enum": [
+                            "user",
+                            "group"
+                        ],
+                        "type": "string",
+                        "description": "Whose share",
+                        "name": "kind",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "The user's or the group's ID",
+                        "name": "subject_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The role",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.SetServerAccessRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ServerAccessWrite"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_body, with details field role for a role that is not owner, edit or view",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token, never the server's credentials",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: the server has no such project (details server_project_id), or no such user or group (details subject_kind and subject_id)",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "last_owner, forbidden (the server refused: the user is not an owner or an admin), not_connected, server_auth_expired or secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "body_too_large",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_parameter: kind is not user or group, or subject_id is not a UUID (details parameter and value)",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "server_unreachable, unsupported_server, or server_error for an error answer the client does not know",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "As DELETE /projects/{id}/access/{kind}/{subject_id}, for the server project with that ID on the connected server, imported here or not.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "server"
+                ],
+                "summary": "Remove a user's or a group's access to a server project",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "The project's ID on the server",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "enum": [
+                            "user",
+                            "group"
+                        ],
+                        "type": "string",
+                        "description": "Whose share",
+                        "name": "kind",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "The user's or the group's ID",
+                        "name": "subject_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ServerAccessWrite"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token, never the server's credentials",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found: the server has no such project, or id is not a UUID (details server_project_id)",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "last_owner, forbidden (the server refused: the user is not an owner or an admin), not_connected, server_auth_expired or secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_parameter: kind is not user or group, or subject_id is not a UUID (details parameter and value)",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -4400,13 +5339,13 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
                     },
                     "409": {
-                        "description": "server_auth_not_supported (the server has authentication disabled: connect without a token), secret_store_not_configured (there is no OS keyring and no NEBI_SECRETS_KEY to keep the tokens in), or secret_key_invalid",
+                        "description": "server_auth_not_supported (a dummy server, which has no identity provider: connect with a username or a token), secret_store_not_configured (there is no OS keyring and no NEBI_SECRETS_KEY to keep the tokens in), or secret_key_invalid",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -4478,7 +5417,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -4556,7 +5495,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -4569,6 +5508,87 @@ const docTemplateclientapi = `{
                     },
                     "409": {
                         "description": "sign_in_approved: the sign-in was approved before the cancel, and its connection is stored",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/server/users": {
+            "get": {
+                "security": [
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Asks the connected server for a page of the users whose username contains search, ignoring case, ordered by username, to give one access. Only users who have signed in to the server once are there. Any signed-in user may search. A user has an ID and a username, never an email. next_cursor is the cursor of the next page, empty on the last.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "server"
+                ],
+                "summary": "Search the server's users",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Text the username contains, ignoring case",
+                        "name": "search",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "The most users of the page, 1 to 500; the server's default is 100",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "next_cursor of the page before",
+                        "name": "cursor",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ServerUserList"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthorized: the session token, never the server's credentials",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "not_connected, server_auth_expired or secret_key_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "invalid_parameter: limit is not 1 to 500, or the server refused search or cursor (details parameter)",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "secret_store_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "server_unreachable, unsupported_server, or server_error for an error answer the client does not know",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -4605,7 +5625,7 @@ const docTemplateclientapi = `{
                         }
                     },
                     "403": {
-                        "description": "forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin",
+                        "description": "forbidden_host, or forbidden_origin for a request from a page that is not allowed",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -4687,6 +5707,18 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "api.AmbiguousRegistryDetails": {
+            "type": "object",
+            "properties": {
+                "candidates": {
+                    "description": "Candidates are the saved registries that match the reference's\nhost. Send the pick's ID as registry_id.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.RegistryCandidate"
+                    }
+                }
+            }
+        },
         "api.BundleInfo": {
             "type": "object",
             "properties": {
@@ -4720,18 +5752,68 @@ const docTemplateclientapi = `{
         "api.CapabilitiesResponse": {
             "type": "object",
             "properties": {
+                "allowed_origins": {
+                    "description": "AllowedOrigins are the origins whose pages may frame the client UI\nand call this API, through the reverse proxy of a host that embeds\nnebi-web, such as \"https://hub.example.com\". The framed UI posts its\nmessages to the host page with these as the target origin. Empty,\nnever null, when embedding is off, and always in the desktop app.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "https://hub.example.com"
+                    ]
+                },
                 "folder_picker": {
                     "description": "FolderPicker reports whether POST /desktop/pick-folder can show a\nnative folder dialog. Only the desktop app has one.",
                     "type": "boolean",
                     "example": true
+                },
+                "platform": {
+                    "description": "Platform is the pixi platform of the machine the process runs on,\nsuch as osx-arm64 or linux-64: what an install here installs for.\nIt is read from the operating system and the architecture, not from\npixi, so it is there with no pixi installed. A macOS build for amd64\nunder Rosetta reports osx-arm64. Empty for a machine pixi has no\nplatform for.",
+                    "type": "string",
+                    "example": "osx-arm64"
+                },
+                "save_file": {
+                    "description": "SaveFile reports whether POST /desktop/save-file can save a version's\narchive or a job's log through a native save dialog. Only the desktop\napp has one; in nebi-web a download is a plain link.",
+                    "type": "boolean",
+                    "example": true
+                }
+            }
+        },
+        "api.ChangeCounts": {
+            "type": "object",
+            "properties": {
+                "added": {
+                    "type": "integer",
+                    "example": 1
+                },
+                "changed": {
+                    "type": "integer",
+                    "example": 2
+                },
+                "removed": {
+                    "type": "integer",
+                    "example": 0
+                },
+                "unchanged": {
+                    "type": "integer",
+                    "example": 40
                 }
             }
         },
         "api.ConnectServerRequest": {
             "type": "object",
             "properties": {
+                "groups": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "admin"
+                    ]
+                },
                 "token": {
-                    "description": "Token is an access token from the server's identity provider. It is\nwrite-only: no response returns it. Missing or empty connects with\nno credentials, to a server with authentication disabled. It is\nnever refreshed: the connection reads as expired once it expires.",
+                    "description": "Token is an access token from the server's identity provider, or\nany JWT with a user claim for a dummy server. It is write-only: no\nresponse returns it. It is never refreshed: the connection reads as\nexpired once it expires. Leave it out to connect to a dummy server\nas username.",
                     "type": "string",
                     "format": "password"
                 },
@@ -4739,15 +5821,26 @@ const docTemplateclientapi = `{
                     "description": "URL is the server's URL, as in POST /server/probe.",
                     "type": "string",
                     "example": "https://nebi.example.com"
+                },
+                "username": {
+                    "description": "Username is the user to connect to a dummy server as, and Groups the\ngroups the user is in there. Only for a dummy server, and not with a\ntoken. They are kept in the connection, not in the secret store.",
+                    "type": "string",
+                    "example": "alice"
                 }
             }
         },
         "api.CreateProjectRequest": {
             "type": "object",
             "properties": {
+                "adopt": {
+                    "description": "Adopt makes a project of path, a directory that already is a pixi\nproject: its pixi.toml and pixi.lock are recorded as they are, in\nplace, as the first version (origin resolved), after a check that\npixi.lock matches pixi.toml. Neither file is changed and nothing is\nsolved; the create job only reports the version, and installs it\nwith install. path is required, and spec and manifest must not be\nset (invalid_manifest). Refused before anything is recorded:\ninvalid_path when path is missing, is not a directory or has no\npixi.toml; invalid_manifest when pixi.toml does not parse;\nlock_stale when there is no pixi.lock or it does not match\npixi.toml; lock_check_failed when the check fails otherwise;\nworking_copy_changed when the files changed during the check;\npath_taken when a project already tracks the directory, a directory\ninside it or one that contains it; protected_path. After adopting,\nnebi owns the directory: a delete with delete_files removes it with\neverything in it.",
+                    "type": "boolean",
+                    "example": false
+                },
                 "description": {
+                    "description": "Description is the first version's description, which names it.\nRequired: an empty or blank one is refused with invalid_request, with\ndetails {\"field\": \"description\"}. It is stored trimmed and is not\nwritten to pixi.toml; a [workspace].description in manifest is kept\nas it is.",
                     "type": "string",
-                    "example": "Analysis notebooks"
+                    "example": "First version"
                 },
                 "install": {
                     "description": "Install also installs the environment once the first version is\nrecorded.",
@@ -4762,7 +5855,7 @@ const docTemplateclientapi = `{
                     "example": "data-science"
                 },
                 "path": {
-                    "description": "Path is the project directory. It must be absolute: a relative path,\nor one that starts with ~, is refused with invalid_path. Empty means\nthe default path, which GET /projects/default-path returns. It may be\nan existing directory with no pixi.toml; a delete with delete_files\nthen removes that directory with everything in it. A filesystem root,\nor a directory that is or contains the home directory, the projects\ndirectory or the nebi data directory, is refused with protected_path.",
+                    "description": "Path is the project directory. It must be absolute: a relative path,\nor one that starts with ~, is refused with invalid_path. Empty means\nthe default path, which GET /projects/default-path returns; with\nadopt it is required. It may be an existing directory with no\npixi.toml, or with adopt one that is a pixi project; a delete with\ndelete_files then removes that directory with everything in it. A\nfilesystem root, or a directory that is or contains the home\ndirectory, the projects directory or the nebi data directory, is\nrefused with protected_path.",
                     "type": "string",
                     "example": "/home/me/nebi-projects/data-science"
                 },
@@ -4790,6 +5883,7 @@ const docTemplateclientapi = `{
                     "example": false
                 },
                 "description": {
+                    "description": "Description names the new version. Required: an empty or blank one\nis refused with invalid_request, with details {\"field\":\n\"description\"}. It is stored trimmed.",
                     "type": "string",
                     "example": "Pinned numpy"
                 },
@@ -4847,9 +5941,12 @@ const docTemplateclientapi = `{
             "type": "object",
             "properties": {
                 "install_error": {
-                    "description": "InstallError says why the install of a recorded version could not be\nstarted.",
-                    "type": "string",
-                    "example": ""
+                    "description": "InstallError says why the install of a recorded version could not be\nstarted, as an error answer says it: project_busy when another job\nof the project runs, for example, and internal_error, with a generic\nmessage, for an error with no code of its own.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.ErrorBody"
+                        }
+                    ]
                 },
                 "job": {
                     "$ref": "#/definitions/api.Job"
@@ -4913,6 +6010,7 @@ const docTemplateclientapi = `{
                     "description": "RegistryID names the saved registry whose credentials read the\nbundle. Missing or null means the saved registry that matches the\nreference's host, or anonymous access when none does.",
                     "type": "string",
                     "format": "uuid",
+                    "x-nullable": true,
                     "example": "5b9d6c1e-2f3a-4b8c-9d0e-1a2b3c4d5e6f"
                 }
             }
@@ -4994,6 +6092,19 @@ const docTemplateclientapi = `{
                     "format": "uuid",
                     "example": "8c4f7a52-5d0e-4c43-9a4f-0b7d0c1e6f21"
                 },
+                "install": {
+                    "description": "Install is true for a create, create_version, registry_import or\nserver_import job that also installs the version it records, as its\nrequest asked, from the job's start. False for every other job, an\ninstall job included.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "progress": {
+                    "description": "Progress is how far the job's current stage has got, while it runs\nand when the stage can tell; absent otherwise. Only the install\nstage reports it: the conda and PyPI packages of the environment\nthat are in place, of those the lock resolves for this machine, and\nthe one put in place last. pixi reports no step or package while it\ninstalls, so this is read from the environment's records of its\npackages (conda-meta, and the .dist-info directories of\nsite-packages). pixi installs the PyPI packages after the conda ones,\nall at once when they are downloaded.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.JobProgress"
+                        }
+                    ]
+                },
                 "project_id": {
                     "description": "ProjectID is the project the job works on.",
                     "type": "string",
@@ -5001,16 +6112,17 @@ const docTemplateclientapi = `{
                     "example": "1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50"
                 },
                 "project_name": {
-                    "description": "ProjectName is the project's name, when the project still exists.",
+                    "description": "ProjectName is the project's name, recorded on the job when it was\nsubmitted. A rename of the project changes it on all the project's\njobs, running and ended; a deleted project's jobs keep the name it\nhad last. Absent for a job submitted with no name, such as the file\nremoval that resumes a delete after a restart.",
                     "type": "string",
                     "example": "data-science"
                 },
                 "result": {
-                    "description": "Result is what the job reported it did, once it has: for a rebase, a\nlist of RebasedVersion, each moved version's old and new ID, oldest\nfirst; for a push that completed, a PushResult; for a reset to the\nserver that completed, {\"deleted\": [IDs], \"pulled\": n}. Absent for\nother job types.",
-                    "type": "array",
-                    "items": {
-                        "type": "object"
-                    }
+                    "description": "Result is what a push, pull, rebase or reset_to_server job did, once\nit completed. Absent for other job types, and until then.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.JobResult"
+                        }
+                    ]
                 },
                 "stage": {
                     "description": "Stage is the last step the job reported, such as \"lock\" or \"install\".",
@@ -5055,7 +6167,7 @@ const docTemplateclientapi = `{
                     "example": "install"
                 },
                 "version_id": {
-                    "description": "VersionID is the ID of the project version the job recorded, once it\nhas: the version's hash, 64 lowercase hex characters.",
+                    "description": "VersionID is the ID of the project version the job recorded or acts\non: the version's hash, 64 lowercase hex characters. A job that acts\non one version names it from the start, while it is pending too, and\nstill does when it fails or is cancelled: install, the version it\ninstalls; uninstall, the version whose environment it removes (the\ninstalled one, or else the one whose install did not finish; absent\nfor an environment nebi did not install); publish and unpublish, the\nversion published or unpublished; push, the version it brings the\nserver up to (the one asked for, or the newest when the push was\nasked for). A create, create_version, registry_import or\nserver_import job names the version it recorded (for a\nserver_import, the one it writes into the project directory), once\nit has; with install that is also the version it installs. Absent\nfor delete_files, pull, rebase and reset_to_server jobs.",
                     "type": "string",
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 }
@@ -5065,11 +6177,71 @@ const docTemplateclientapi = `{
             "type": "object",
             "properties": {
                 "jobs": {
-                    "description": "Jobs are the matching jobs, newest first.",
+                    "description": "Jobs are the matching jobs of this page, in the order sort asks for.",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/api.Job"
                     }
+                },
+                "next_cursor": {
+                    "description": "NextCursor is the cursor of the next page: send it as cursor, with\nthe same filters and sort. Empty on the last page. Opaque to the\nclient.",
+                    "type": "string",
+                    "example": "eyJzIjoibmV3ZXN0IiwicCI6NDJ9"
+                }
+            }
+        },
+        "api.JobProgress": {
+            "type": "object",
+            "properties": {
+                "done": {
+                    "description": "Done of Total of the stage's items are done: for an install, the\nconda and PyPI packages in place.",
+                    "type": "integer",
+                    "example": 12
+                },
+                "package": {
+                    "description": "Package is the package put in place last; null before the first.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.JobProgressPackage"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "total": {
+                    "type": "integer",
+                    "example": 26
+                }
+            }
+        },
+        "api.JobProgressPackage": {
+            "type": "object",
+            "properties": {
+                "channel": {
+                    "description": "Channel is the URL of the conda channel it was resolved from; empty\nfor a PyPI package.",
+                    "type": "string",
+                    "example": "https://conda.anaconda.org/conda-forge/"
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "conda",
+                        "pypi"
+                    ],
+                    "example": "conda"
+                },
+                "name": {
+                    "type": "string",
+                    "example": "numpy"
+                },
+                "size": {
+                    "description": "Size is its download size in bytes, null when the lock records none.",
+                    "type": "integer",
+                    "x-nullable": true,
+                    "example": 7900000
+                },
+                "version": {
+                    "type": "string",
+                    "example": "2.1.3"
                 }
             }
         },
@@ -5078,6 +6250,23 @@ const docTemplateclientapi = `{
             "properties": {
                 "job": {
                     "$ref": "#/definitions/api.Job"
+                }
+            }
+        },
+        "api.JobResult": {
+            "type": "object",
+            "properties": {
+                "pull": {
+                    "$ref": "#/definitions/api.PullResult"
+                },
+                "push": {
+                    "$ref": "#/definitions/api.PushResult"
+                },
+                "rebase": {
+                    "$ref": "#/definitions/api.RebaseResult"
+                },
+                "reset_to_server": {
+                    "$ref": "#/definitions/api.ResetResult"
                 }
             }
         },
@@ -5092,6 +6281,61 @@ const docTemplateclientapi = `{
                 "name": {
                     "type": "string",
                     "example": "data-science"
+                }
+            }
+        },
+        "api.LockProblem": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string",
+                    "enum": [
+                        "missing_lock",
+                        "invalid_lock",
+                        "unsupported_lock_version"
+                    ],
+                    "example": "unsupported_lock_version"
+                },
+                "lock_version": {
+                    "description": "LockVersion and SupportedLockVersions are set for\nunsupported_lock_version: the format of the file and the formats\nnebi reads.",
+                    "type": "integer",
+                    "example": 5
+                },
+                "message": {
+                    "description": "Message says what is wrong, for a person.",
+                    "type": "string",
+                    "example": "unsupported pixi.lock version 5: nebi reads versions 6 and 7"
+                },
+                "supported_lock_versions": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    },
+                    "example": [
+                        6,
+                        7
+                    ]
+                }
+            }
+        },
+        "api.LockProblems": {
+            "type": "object",
+            "properties": {
+                "base": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.LockProblem"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "to": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.LockProblem"
+                        }
+                    ],
+                    "x-nullable": true
                 }
             }
         },
@@ -5114,6 +6358,7 @@ const docTemplateclientapi = `{
                 },
                 "base_version_id": {
                     "type": "string",
+                    "x-nullable": true,
                     "example": "4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4"
                 },
                 "changed": {
@@ -5146,9 +6391,13 @@ const docTemplateclientapi = `{
                     "example": "2026-12-11T10:00:00Z"
                 },
                 "pushed_by": {
-                    "description": "PushedBy is the username of the user who pushed it, and PushedAt the\nserver's clock then.",
+                    "description": "PushedBy is the username of the user who pushed it, PushedByID\ntheir ID on the server, and PushedAt the server's clock then.",
                     "type": "string",
                     "example": "bob"
+                },
+                "pushed_by_id": {
+                    "type": "string",
+                    "example": "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b"
                 },
                 "removed": {
                     "type": "array",
@@ -5229,6 +6478,71 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "api.PlatformChanges": {
+            "type": "object",
+            "properties": {
+                "added": {
+                    "description": "Added and Removed are the packages only one side has, sorted as the\npackages of GET /projects/{id}/versions/{version}/packages are. A\npackage is matched by its kind and its normalized name.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.ResolvedPackage"
+                    }
+                },
+                "changed": {
+                    "description": "Changed are the packages both sides have with another version or\nbuild, sorted by the \"to\" side's package.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.ResolvedChange"
+                    }
+                },
+                "counts": {
+                    "description": "Counts counts the packages added, removed, changed and unchanged. A\npackage with the same version and build on both sides is unchanged.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.ChangeCounts"
+                        }
+                    ]
+                },
+                "download_size_change": {
+                    "description": "DownloadSizeChange is how many more bytes the \"to\" side downloads\nthan the base, negative when it downloads fewer: the sizes of the\nadded packages, less those of the removed packages, plus the change\nin size of each changed package whose size both locks record.",
+                    "type": "integer",
+                    "example": 1048576
+                },
+                "download_size_change_is_lower_bound": {
+                    "description": "DownloadSizeChangeIsLowerBound is true when UnknownSizes is not 0 and\nevery package it counts was added: the real change can then only be\nlarger, and a screen words the number \"at least\". When a removed or\nchanged package is left out it is false, and a screen says what\nDownloadSizeChange does not count instead.",
+                    "type": "boolean",
+                    "example": true
+                },
+                "environment": {
+                    "type": "string",
+                    "example": "default"
+                },
+                "platform": {
+                    "type": "string",
+                    "example": "linux-64"
+                },
+                "removed": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.ResolvedPackage"
+                    }
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "both",
+                        "added",
+                        "removed"
+                    ],
+                    "example": "both"
+                },
+                "unknown_sizes": {
+                    "description": "UnknownSizes counts the added, removed and changed packages left out\nof DownloadSizeChange because a lock records no size for them (PyPI\npackages, and the odd conda package).",
+                    "type": "integer",
+                    "example": 1
+                }
+            }
+        },
         "api.PlatformPackages": {
             "type": "object",
             "properties": {
@@ -5279,11 +6593,13 @@ const docTemplateclientapi = `{
                 "installed_version_id": {
                     "description": "InstalledVersionID is the ID of the version installed in the\ndirectory: the version's hash, 64 lowercase hex characters. Null when\nnothing is installed.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
                 "last_installed_version_id": {
                     "description": "LastInstalledVersionID is the ID of the version most recently\ninstalled with success. An uninstall keeps it. Null when none was.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
                 "name": {
@@ -5309,29 +6625,56 @@ const docTemplateclientapi = `{
                     "format": "uuid",
                     "example": "1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50"
                 },
+                "installed_version": {
+                    "description": "InstalledVersion is the version installed_version_id names, with its\ndescription, tags and creation time; null when installed_version_id\nis null.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.VersionBrief"
+                        }
+                    ],
+                    "x-nullable": true
+                },
                 "installed_version_id": {
                     "description": "InstalledVersionID is the ID of the version nebi last installed: the\nversion's hash, 64 lowercase hex characters. Null when none is\nrecorded. Check State to know whether it is on disk now.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
                 "job_id": {
                     "description": "JobID is the job behind State: the active job, or the failed one\nwhile the serving process keeps it. Null when there is none.",
                     "type": "string",
-                    "format": "uuid"
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "last_installed_version_id": {
                     "description": "LastInstalledVersionID is the ID of the version most recently\ninstalled with success, kept by an uninstall and a failed install.\nNull when none was.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+                },
+                "latest_version": {
+                    "description": "LatestVersion is the version latest_version_id names, with its\ndescription, tags and creation time; null when the project has no\nversions.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.VersionBrief"
+                        }
+                    ],
+                    "x-nullable": true
                 },
                 "latest_version_id": {
                     "description": "LatestVersionID is the ID of the latest version, the one no other\nversion of the project is based on; null with no versions.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
                 "name": {
                     "type": "string",
                     "example": "data-science"
+                },
+                "offer_install_latest": {
+                    "description": "OfferInstallLatest is true when the projects list offers Install\nlatest in place of Uninstall: state is installed, latest_version_id\nis not installed_version_id, and the latest version is not one the\nuser passed over by installing an older version on purpose. An\ninstall of a version that is not the latest when it starts passes\nthe latest over; an install of the latest clears that, and a version\nrecorded after it, pulled or made on this machine, is offered again.\nA version that is on the server only does not count until it is\npulled.",
+                    "type": "boolean",
+                    "example": false
                 },
                 "path": {
                     "type": "string",
@@ -5347,6 +6690,7 @@ const docTemplateclientapi = `{
                 "size_bytes": {
                     "description": "SizeBytes is the cached size on disk; null until it is computed.",
                     "type": "integer",
+                    "x-nullable": true,
                     "example": 734003200
                 },
                 "state": {
@@ -5377,6 +6721,11 @@ const docTemplateclientapi = `{
                         "unknown"
                     ],
                     "example": "not_linked"
+                },
+                "tag_conflict": {
+                    "description": "TagConflict is true when a tag of the project is in the conflict\nstate on the connected server: changed here and on the server, to\ndifferent versions, since the two last agreed (state conflict in GET\n/projects/{id}/sync). A tag changed here only (changed_here) is not a\nconflict. It is read with sync_state, from this machine's copy of\nthe server's line, with no server call, so it is as old as the last\nrefresh. False when the project is not linked, or when sync_state is\nunknown.",
+                    "type": "boolean",
+                    "example": false
                 },
                 "version_count": {
                     "type": "integer",
@@ -5499,29 +6848,56 @@ const docTemplateclientapi = `{
                     "format": "uuid",
                     "example": "1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50"
                 },
+                "installed_version": {
+                    "description": "InstalledVersion is the version installed_version_id names, with its\ndescription, tags and creation time; null when installed_version_id\nis null.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.VersionBrief"
+                        }
+                    ],
+                    "x-nullable": true
+                },
                 "installed_version_id": {
                     "description": "InstalledVersionID is the ID of the version nebi last installed: the\nversion's hash, 64 lowercase hex characters. Null when none is\nrecorded. Check State to know whether it is on disk now.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
                 "job_id": {
                     "description": "JobID is the job behind State: the active job, or the failed one\nwhile the serving process keeps it. Null when there is none.",
                     "type": "string",
-                    "format": "uuid"
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "last_installed_version_id": {
                     "description": "LastInstalledVersionID is the ID of the version most recently\ninstalled with success, kept by an uninstall and a failed install.\nNull when none was.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+                },
+                "latest_version": {
+                    "description": "LatestVersion is the version latest_version_id names, with its\ndescription, tags and creation time; null when the project has no\nversions.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.VersionBrief"
+                        }
+                    ],
+                    "x-nullable": true
                 },
                 "latest_version_id": {
                     "description": "LatestVersionID is the ID of the latest version, the one no other\nversion of the project is based on; null with no versions.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
                 "name": {
                     "type": "string",
                     "example": "data-science"
+                },
+                "offer_install_latest": {
+                    "description": "OfferInstallLatest is true when the projects list offers Install\nlatest in place of Uninstall: state is installed, latest_version_id\nis not installed_version_id, and the latest version is not one the\nuser passed over by installing an older version on purpose. An\ninstall of a version that is not the latest when it starts passes\nthe latest over; an install of the latest clears that, and a version\nrecorded after it, pulled or made on this machine, is offered again.\nA version that is on the server only does not count until it is\npulled.",
+                    "type": "boolean",
+                    "example": false
                 },
                 "path": {
                     "type": "string",
@@ -5537,6 +6913,7 @@ const docTemplateclientapi = `{
                 "size_bytes": {
                     "description": "SizeBytes is the cached size on disk; null until it is computed.",
                     "type": "integer",
+                    "x-nullable": true,
                     "example": 734003200
                 },
                 "state": {
@@ -5567,6 +6944,11 @@ const docTemplateclientapi = `{
                         "unknown"
                     ],
                     "example": "not_linked"
+                },
+                "tag_conflict": {
+                    "description": "TagConflict is true when a tag of the project is in the conflict\nstate on the connected server: changed here and on the server, to\ndifferent versions, since the two last agreed (state conflict in GET\n/projects/{id}/sync). A tag changed here only (changed_here) is not a\nconflict. It is read with sync_state, from this machine's copy of\nthe server's line, with no server call, so it is as old as the last\nrefresh. False when the project is not linked, or when sync_state is\nunknown.",
+                    "type": "boolean",
+                    "example": false
                 }
             }
         },
@@ -5674,12 +7056,14 @@ const docTemplateclientapi = `{
                     "description": "JobID is the job that last wrote the publication. Jobs are kept in\nmemory, so it may name one the runner no longer knows.",
                     "type": "string",
                     "format": "uuid",
+                    "x-nullable": true,
                     "example": "8c4f7a52-5d0e-4c43-9a4f-0b7d0c1e6f21"
                 },
                 "registry_id": {
                     "description": "RegistryID is null once the registry has been removed, and for a\nversion imported from a registry that is not saved. The reference\nstill reads correctly: Host, Repository and Tag are kept.",
                     "type": "string",
                     "format": "uuid",
+                    "x-nullable": true,
                     "example": "5b9d6c1e-2f3a-4b8c-9d0e-1a2b3c4d5e6f"
                 },
                 "repository": {
@@ -5789,6 +7173,39 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "api.PullResult": {
+            "type": "object",
+            "properties": {
+                "pulled": {
+                    "description": "Pulled are the versions it recorded here, oldest first; empty when\nthis machine had them all.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "tags": {
+                    "description": "Tags are the tag changes it made here, one per tag name.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.PulledTag"
+                    }
+                }
+            }
+        },
+        "api.PulledTag": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "example": "stable"
+                },
+                "version_id": {
+                    "description": "VersionID is the version the tag is on now; empty when the pull\nremoved it.",
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+                }
+            }
+        },
         "api.PushCheck": {
             "type": "object",
             "properties": {
@@ -5853,9 +7270,87 @@ const docTemplateclientapi = `{
                     "example": "data-science"
                 },
                 "version_id": {
-                    "description": "VersionID is the version to push, with every unpushed version it is\nbased on: latest, a tag, a full version ID or a unique prefix of one,\nresolved among the versions here and on the server as GET\n/projects/{id}/versions/{version} resolves it; one on the server only\nis refused with version_server_only. Empty means the newest version\nhere.",
+                    "description": "VersionID is the version to push, with every unpushed version it is\nbased on: latest, a tag, a full version ID or a unique prefix of one,\nresolved among the versions here and on the server as GET\n/projects/{id}/versions/{version} resolves it; one on the server only\nis refused with version_server_only. Empty means the newest version\nhere when the push is asked for. The push job names the version in\nits version_id from the start.",
                     "type": "string",
                     "example": "latest"
+                }
+            }
+        },
+        "api.PushResult": {
+            "type": "object",
+            "properties": {
+                "created_project": {
+                    "description": "CreatedProject is true when the push created the server project\nwith its first version.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "linked_project": {
+                    "description": "LinkedProject is true when a first push found that the server has a\nproject of that name whose first version is this project's, and\nlinked to it rather than creating one.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "publications_removed": {
+                    "description": "PublicationsRemoved counts the publication records the push removed\nfrom the server.",
+                    "type": "integer",
+                    "example": 0
+                },
+                "publications_set": {
+                    "description": "PublicationsSet counts the publication records the server took.",
+                    "type": "integer",
+                    "example": 0
+                },
+                "pushed": {
+                    "description": "Pushed are the versions the server took, oldest first; a version it\nhad already is not among them.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "tags": {
+                    "description": "Tags are the tag changes the server took, in the order sent.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.PushedTag"
+                    }
+                }
+            }
+        },
+        "api.PushedTag": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "example": "stable"
+                },
+                "version_id": {
+                    "description": "VersionID is the version the tag is on now; empty when the push\nremoved it.",
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+                }
+            }
+        },
+        "api.RebaseResult": {
+            "type": "object",
+            "properties": {
+                "rebased": {
+                    "description": "Rebased are the versions it recorded again, oldest first.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.RebasedVersion"
+                    }
+                }
+            }
+        },
+        "api.RebasedVersion": {
+            "type": "object",
+            "properties": {
+                "new_id": {
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+                },
+                "old_id": {
+                    "type": "string",
+                    "example": "4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4"
                 }
             }
         },
@@ -5863,6 +7358,7 @@ const docTemplateclientapi = `{
             "type": "object",
             "properties": {
                 "description": {
+                    "description": "Description names the new version. Required: an empty or blank one\nis refused with invalid_request, with details {\"field\":\n\"description\"}. It is stored trimmed.",
                     "type": "string",
                     "example": "Pinned numpy by hand"
                 },
@@ -5935,6 +7431,20 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "api.RegistryCandidate": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "5b9d6c1e-2f3a-4b8c-9d0e-1a2b3c4d5e6f"
+                },
+                "name": {
+                    "type": "string",
+                    "example": "GitHub Container Registry"
+                }
+            }
+        },
         "api.RegistryList": {
             "type": "object",
             "properties": {
@@ -5990,6 +7500,81 @@ const docTemplateclientapi = `{
                     "description": "Truncated is true when the registry holds more than were returned.\nThose can still be imported by their reference.",
                     "type": "boolean",
                     "example": false
+                }
+            }
+        },
+        "api.RequestedComparison": {
+            "type": "object",
+            "properties": {
+                "added": {
+                    "description": "Added, Removed and Changed are the requested packages that differ,\nconda packages first, then PyPI packages, each by name. A package is\nthe same on both sides when its kind and its normalized name match,\nso a conda package and a PyPI package of the same name are two\npackages. It has changed when its spec differs.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.RequirementChange"
+                    }
+                },
+                "changed": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.RequirementChange"
+                    }
+                },
+                "channels_added": {
+                    "description": "ChannelsAdded and ChannelsRemoved are the channels only one side\nhas: added in the order the \"to\" side writes them, removed in the\norder the base writes them.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "bioconda"
+                    ]
+                },
+                "channels_removed": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        ""
+                    ]
+                },
+                "counts": {
+                    "description": "Counts counts the requested packages added, removed, changed and\nunchanged.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.ChangeCounts"
+                        }
+                    ]
+                },
+                "other_changes": {
+                    "description": "OtherChanges is true when the two pixi.toml files differ in\nsomething the lists above do not show, such as another feature, an\nenvironment, per-platform dependencies, tasks, the workspace name or\nthe order of the channels. It does not say which, and a screen must\nsay that the files differ there. Formatting, comments and the order\nof keys are not changes.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "platforms_added": {
+                    "description": "PlatformsAdded and PlatformsRemoved are the workspace platforms only\none side has, in the same orders.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "win-64"
+                    ]
+                },
+                "platforms_removed": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        ""
+                    ]
+                },
+                "removed": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.RequirementChange"
+                    }
                 }
             }
         },
@@ -6052,6 +7637,60 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "api.RequirementChange": {
+            "type": "object",
+            "properties": {
+                "base": {
+                    "description": "Base and To are the requirement on each side, null on the side that\ndoes not request the package. Their spec is the one-line form.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.RequestedPackage"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "conda",
+                        "pypi"
+                    ],
+                    "example": "conda"
+                },
+                "name": {
+                    "description": "Name is the package name as the \"to\" side writes it, or as the base\nwrites it when the package was removed.",
+                    "type": "string",
+                    "example": "numpy"
+                },
+                "to": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.RequestedPackage"
+                        }
+                    ],
+                    "x-nullable": true
+                }
+            }
+        },
+        "api.ResetResult": {
+            "type": "object",
+            "properties": {
+                "deleted": {
+                    "description": "Deleted are the unpushed versions it deleted, newest first.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "pulled": {
+                    "description": "Pulled are the server's versions it recorded here, oldest first.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "api.ResetToServerRequest": {
             "type": "object",
             "properties": {
@@ -6068,6 +7707,59 @@ const docTemplateclientapi = `{
                     },
                     "example": [
                         "4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4"
+                    ]
+                }
+            }
+        },
+        "api.ResolvedChange": {
+            "type": "object",
+            "properties": {
+                "base": {
+                    "description": "Base and To are the package as each lock records it.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.ResolvedPackage"
+                        }
+                    ]
+                },
+                "build_only": {
+                    "description": "BuildOnly is true when the version is the same and only the build\nchanged.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "conda",
+                        "pypi"
+                    ],
+                    "example": "conda"
+                },
+                "name": {
+                    "type": "string",
+                    "example": "numpy"
+                },
+                "to": {
+                    "$ref": "#/definitions/api.ResolvedPackage"
+                }
+            }
+        },
+        "api.ResolvedComparison": {
+            "type": "object",
+            "properties": {
+                "platforms": {
+                    "description": "Platforms holds one entry per environment and platform that either\nlock holds, ordered by environment (the default environment first,\nthen by name) and platform. With the platform parameter, only that\nplatform's entries: empty when neither lock holds it.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.PlatformChanges"
+                    }
+                },
+                "problems": {
+                    "description": "Problems says which side's lock could not be read, and why. When\neither side has a problem, Platforms is empty: there is nothing to\ncompare with.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.LockProblems"
+                        }
                     ]
                 }
             }
@@ -6109,6 +7801,7 @@ const docTemplateclientapi = `{
                 "size": {
                     "description": "Size is the download size in bytes, null when the lock records none.\nIt is never 0 for an unknown size.",
                     "type": "integer",
+                    "x-nullable": true,
                     "example": 8388608
                 },
                 "version": {
@@ -6118,14 +7811,132 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "api.SaveFileRequest": {
+            "type": "object",
+            "properties": {
+                "job_id": {
+                    "description": "JobID is the job whose log is saved, for job_log.",
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "8c4f7a52-5d0e-4c43-9a4f-0b7d0c1e6f21"
+                },
+                "kind": {
+                    "description": "Kind is what to save.",
+                    "type": "string",
+                    "enum": [
+                        "version_archive",
+                        "job_log"
+                    ],
+                    "example": "version_archive"
+                },
+                "project_id": {
+                    "description": "ProjectID is the project of the version, for version_archive.",
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50"
+                },
+                "version": {
+                    "description": "Version names the version as the archive route's path does: latest,\na tag, a server tag, a full version ID or a unique prefix of at least\n4 characters. For version_archive.",
+                    "type": "string",
+                    "example": "4a2e9f1"
+                }
+            }
+        },
+        "api.SaveFileResponse": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "description": "Path is the absolute path of the file written, the one the user chose\nin the dialog.",
+                    "type": "string",
+                    "example": "/home/me/Downloads/data-science-4a2e9f1.zip"
+                },
+                "size_bytes": {
+                    "description": "SizeBytes is the size of the file written.",
+                    "type": "integer",
+                    "example": 48213
+                }
+            }
+        },
+        "api.ServerAccess": {
+            "type": "object",
+            "properties": {
+                "can_manage": {
+                    "description": "CanManage is true when the signed-in user can give, change and\nremove access: an owner of the project or a server admin. Anyone can\nremove their own access.",
+                    "type": "boolean",
+                    "example": true
+                },
+                "role": {
+                    "description": "Role is the signed-in user's highest role on the project. A server\nadmin is told owner.",
+                    "type": "string",
+                    "enum": [
+                        "owner",
+                        "edit",
+                        "view"
+                    ],
+                    "example": "owner"
+                },
+                "server_project_id": {
+                    "description": "ServerProjectID is the project's ID on the server.",
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "7c4b2a10-3e5f-4d6a-9b8c-1d2e3f4a5b6c"
+                },
+                "shares": {
+                    "description": "Shares are users first, then groups, each by name.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.ServerShare"
+                    }
+                }
+            }
+        },
+        "api.ServerAccessWrite": {
+            "type": "object",
+            "properties": {
+                "access": {
+                    "description": "Access is who has access to the project after the write, the body\nof GET .../access. It is null when the signed-in user can no longer\nview the project: a DELETE of their own share, when no other share\nor admin status lets them view it. That is the answer, not a\nrefusal: the removal succeeded, and the list is theirs no more.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.ServerAccess"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "changed": {
+                    "description": "Changed is false when the write changed nothing: a PUT of the role\nthe subject already had (share's given_by and given_at are then the\nwrite before's) or a DELETE of a subject with no share.",
+                    "type": "boolean",
+                    "example": true
+                },
+                "previous_role": {
+                    "description": "PreviousRole is the role the subject had, or null when it had no\nshare: after a DELETE, the role removed.",
+                    "type": "string",
+                    "enum": [
+                        "owner",
+                        "edit",
+                        "view"
+                    ],
+                    "x-nullable": true,
+                    "example": "view"
+                },
+                "share": {
+                    "description": "Share is the share as it is after a PUT, and null after a DELETE.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.ServerShare"
+                        }
+                    ],
+                    "x-nullable": true
+                }
+            }
+        },
         "api.ServerConnection": {
             "type": "object",
             "properties": {
                 "auth": {
-                    "description": "Auth is how the client authenticates: none, oidc (signed in, with a\nrefresh token) or token (an access token it was given).",
+                    "description": "Auth is how the client authenticates: dummy (as a username, to a\ndummy server), oidc (signed in, with a refresh token) or token (an\naccess token it was given).",
                     "type": "string",
                     "enum": [
-                        "none",
+                        "dummy",
                         "oidc",
                         "token"
                     ],
@@ -6147,21 +7958,24 @@ const docTemplateclientapi = `{
                 "projects_synced_at": {
                     "description": "ProjectsSyncedAt is when the server project list was last read\nwhole, or null when it never was.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "2026-12-11T10:00:05Z"
                 },
                 "signed_in_as": {
-                    "description": "SignedInAs is the email the server returned, or the username when it\nreturned none. It is empty when auth is none.",
+                    "description": "SignedInAs is the email the server returned, or the username when it\nreturned none.",
                     "type": "string",
                     "example": "alice@example.com"
                 },
                 "token_expiry": {
                     "description": "TokenExpiry is when the stored access token expires, or null when it\nis not known or there is none.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "2026-12-11T10:05:00Z"
                 },
                 "unreachable_since": {
                     "description": "UnreachableSince is when a call first failed to reach the server,\nor null when the last call got an answer.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "2026-12-11T10:01:00Z"
                 },
                 "url": {
@@ -6169,8 +7983,12 @@ const docTemplateclientapi = `{
                     "type": "string",
                     "example": "https://nebi.example.com"
                 },
+                "user_id": {
+                    "description": "UserID is the signed-in user's ID on the server, from its\n/auth/me: compare it with the IDs of users (owners, shares,\npushed_by_id) to find \"you\", never the username. Username and Email\nare who the server says the client is too, as of verified_at.",
+                    "type": "string",
+                    "example": "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b"
+                },
                 "username": {
-                    "description": "Username and Email are who the server says the client is, as of\nverified_at. Both are empty when auth is none.",
                     "type": "string",
                     "example": "alice"
                 },
@@ -6181,14 +7999,45 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "api.ServerGroup": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "8a9b0c1d-2e3f-4a5b-8c6d-7e8f9a0b1c2d"
+                },
+                "name": {
+                    "type": "string",
+                    "example": "data-team"
+                }
+            }
+        },
+        "api.ServerGroupList": {
+            "type": "object",
+            "properties": {
+                "groups": {
+                    "description": "Groups are ordered by name.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.ServerGroup"
+                    }
+                },
+                "next_cursor": {
+                    "description": "NextCursor is the cursor of the next page; empty on the last.",
+                    "type": "string",
+                    "example": ""
+                }
+            }
+        },
         "api.ServerInfo": {
             "type": "object",
             "properties": {
                 "auth": {
-                    "description": "Auth is how the server authenticates: none, or oidc for a server\nthat needs a sign-in or a token.",
+                    "description": "Auth is how the server authenticates: dummy, for a server that takes\na username or a token, or oidc for a server that needs a sign-in or a\ntoken.",
                     "type": "string",
                     "enum": [
-                        "none",
+                        "dummy",
                         "oidc"
                     ],
                     "example": "oidc"
@@ -6217,17 +8066,15 @@ const docTemplateclientapi = `{
                 "latest_version_id": {
                     "description": "LatestVersionID is the server's latest version as of synced_at.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
                 "owners": {
                     "description": "Owners and Role come from this machine's copy of the server project\nlist. Both are null when the copy does not hold the project: after a\ndisconnect, when the link is not active, when access was removed or\nthe project was deleted, and before the list is first read.",
                     "type": "array",
                     "items": {
-                        "type": "string"
-                    },
-                    "example": [
-                        "alice"
-                    ]
+                        "$ref": "#/definitions/api.ServerSubject"
+                    }
                 },
                 "role": {
                     "type": "string",
@@ -6236,6 +8083,7 @@ const docTemplateclientapi = `{
                         "edit",
                         "view"
                     ],
+                    "x-nullable": true,
                     "example": "owner"
                 },
                 "server_project_id": {
@@ -6272,6 +8120,7 @@ const docTemplateclientapi = `{
                 "status_at": {
                     "description": "StatusAt is when Status was set to its current value; null while it\nhas never changed.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "2026-12-11T10:00:00Z"
                 },
                 "sync": {
@@ -6280,11 +8129,13 @@ const docTemplateclientapi = `{
                         {
                             "$ref": "#/definitions/api.ServerLinkSync"
                         }
-                    ]
+                    ],
+                    "x-nullable": true
                 },
                 "synced_at": {
                     "description": "SyncedAt is when the server's line was last read, or null.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "2026-12-11T10:00:00Z"
                 }
             }
@@ -6375,6 +8226,11 @@ const docTemplateclientapi = `{
                     "type": "string",
                     "example": "alice"
                 },
+                "latest_pushed_by_id": {
+                    "description": "LatestPushedByID is their ID on the server: the connection's\nuser_id when it was you.",
+                    "type": "string",
+                    "example": "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b"
+                },
                 "latest_version_id": {
                     "description": "LatestVersionID is the last version of the project's line on the\nserver.",
                     "type": "string",
@@ -6392,14 +8248,11 @@ const docTemplateclientapi = `{
                     "example": "data-science"
                 },
                 "owners": {
-                    "description": "Owners are the usernames of the project's owners.",
+                    "description": "Owners are the users and the groups with Owner on the project, users\nfirst, each by name. A server project always has one.",
                     "type": "array",
                     "items": {
-                        "type": "string"
-                    },
-                    "example": [
-                        "alice"
-                    ]
+                        "$ref": "#/definitions/api.ServerSubject"
+                    }
                 },
                 "role": {
                     "description": "Role is the signed-in user's highest role on the project. A server\nadmin is told owner.",
@@ -6421,8 +8274,13 @@ const docTemplateclientapi = `{
         "api.ServerProjectList": {
             "type": "object",
             "properties": {
+                "next_cursor": {
+                    "description": "NextCursor is the cursor of the next page: send it as cursor, with\nthe same search and sort. Empty on the last page. Opaque to the\nclient.",
+                    "type": "string",
+                    "example": ""
+                },
                 "projects": {
-                    "description": "Projects are ordered by name, ignoring case, and then by ID.",
+                    "description": "Projects are the projects of this page, in the order sort asks for.",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/api.ServerProject"
@@ -6431,6 +8289,7 @@ const docTemplateclientapi = `{
                 "synced_at": {
                     "description": "SyncedAt is when the whole list was last read from the server, or\nnull when it never was: the list is then empty until a refresh.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "2026-12-11T10:00:05Z"
                 }
             }
@@ -6469,6 +8328,36 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "api.ServerShare": {
+            "type": "object",
+            "properties": {
+                "given_at": {
+                    "type": "string",
+                    "example": "2026-12-11T10:00:00Z"
+                },
+                "given_by": {
+                    "description": "GivenBy is who gave the share its role, and GivenAt when, by the\nserver's clock.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.ServerUser"
+                        }
+                    ]
+                },
+                "role": {
+                    "description": "Role is owner (shown as Owner), edit (Can edit) or view (Can view).",
+                    "type": "string",
+                    "enum": [
+                        "owner",
+                        "edit",
+                        "view"
+                    ],
+                    "example": "edit"
+                },
+                "subject": {
+                    "$ref": "#/definitions/api.ServerSubject"
+                }
+            }
+        },
         "api.ServerStatus": {
             "type": "object",
             "properties": {
@@ -6478,7 +8367,8 @@ const docTemplateclientapi = `{
                         {
                             "$ref": "#/definitions/api.ServerConnection"
                         }
-                    ]
+                    ],
+                    "x-nullable": true
                 },
                 "linked_projects": {
                     "description": "LinkedProjects is how many local projects are linked to a project on\nthe connection's server; 0 with no connection. They stop syncing\nwhile another server is connected.",
@@ -6486,7 +8376,7 @@ const docTemplateclientapi = `{
                     "example": 2
                 },
                 "secret_store": {
-                    "description": "SecretStore is where the server tokens are kept. With none, only a\nserver with authentication disabled can be connected, until\nNEBI_SECRETS_KEY is set.",
+                    "description": "SecretStore is where the server tokens are kept. With none, only a\ndummy server can be connected, with a username, until\nNEBI_SECRETS_KEY is set.",
                     "type": "string",
                     "enum": [
                         "keyring",
@@ -6497,6 +8387,30 @@ const docTemplateclientapi = `{
                 }
             }
         },
+        "api.ServerSubject": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "description": "ID is the user's or the group's ID on the server.",
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "5d6e7f80-1a2b-4c3d-9e8f-0a1b2c3d4e5f"
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "user",
+                        "group"
+                    ],
+                    "example": "user"
+                },
+                "name": {
+                    "description": "Name is the user's username or the group's name. It is empty for a\nuser or a group the server no longer has: name it by its ID.",
+                    "type": "string",
+                    "example": "alice"
+                }
+            }
+        },
         "api.ServerURLRequest": {
             "type": "object",
             "properties": {
@@ -6504,6 +8418,52 @@ const docTemplateclientapi = `{
                     "description": "URL is the server's URL. With no scheme it gets https://; http:// is\nkept as typed, for a local server; a path is kept, for a server\nbehind a base path. User info, a query or a fragment is refused.",
                     "type": "string",
                     "example": "nebi.example.com"
+                }
+            }
+        },
+        "api.ServerUser": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "5d6e7f80-1a2b-4c3d-9e8f-0a1b2c3d4e5f"
+                },
+                "username": {
+                    "type": "string",
+                    "example": "alice"
+                }
+            }
+        },
+        "api.ServerUserList": {
+            "type": "object",
+            "properties": {
+                "next_cursor": {
+                    "description": "NextCursor is the cursor of the next page; empty on the last.",
+                    "type": "string",
+                    "example": ""
+                },
+                "users": {
+                    "description": "Users are ordered by username.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.ServerUser"
+                    }
+                }
+            }
+        },
+        "api.SetServerAccessRequest": {
+            "type": "object",
+            "properties": {
+                "role": {
+                    "description": "Role is owner, edit or view.",
+                    "type": "string",
+                    "enum": [
+                        "owner",
+                        "edit",
+                        "view"
+                    ],
+                    "example": "edit"
                 }
             }
         },
@@ -6560,7 +8520,8 @@ const docTemplateclientapi = `{
                         {
                             "$ref": "#/definitions/api.ServerConnection"
                         }
-                    ]
+                    ],
+                    "x-nullable": true
                 },
                 "status": {
                     "type": "string",
@@ -6598,6 +8559,7 @@ const docTemplateclientapi = `{
                 "latest_version_id": {
                     "description": "LatestVersionID is the server's latest version as of SyncedAt.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
                 "server_project_id": {
@@ -6627,11 +8589,13 @@ const docTemplateclientapi = `{
                 },
                 "status_at": {
                     "type": "string",
+                    "x-nullable": true,
                     "example": "2026-12-11T10:00:00Z"
                 },
                 "synced_at": {
                     "description": "SyncedAt is when the server's line was last read with success; null\nwhen it never was.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "2026-12-11T10:00:00Z"
                 }
             }
@@ -6719,10 +8683,12 @@ const docTemplateclientapi = `{
             "properties": {
                 "name": {
                     "type": "string",
+                    "x-nullable": true,
                     "example": "GitHub"
                 },
                 "namespace": {
                     "type": "string",
+                    "x-nullable": true,
                     "example": "nebari-dev"
                 },
                 "reset_unpublish": {
@@ -6733,10 +8699,12 @@ const docTemplateclientapi = `{
                 "secret": {
                     "description": "Secret is the new password or token. It is write-only: no response\nreturns it. Missing keeps the stored one, and \"\" deletes it.",
                     "type": "string",
-                    "format": "password"
+                    "format": "password",
+                    "x-nullable": true
                 },
                 "username": {
                     "type": "string",
+                    "x-nullable": true,
                     "example": "octocat"
                 }
             }
@@ -6751,6 +8719,7 @@ const docTemplateclientapi = `{
                 "base_version_id": {
                     "description": "BaseVersionID is the version this one is recorded on, the version\nbefore it in the project's one chain. Null only for the first\nversion of a project.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4"
                 },
                 "content_hash": {
@@ -6802,9 +8771,13 @@ const docTemplateclientapi = `{
                     "example": "2026-12-11T10:00:00Z"
                 },
                 "pushed_by": {
-                    "description": "PushedBy is the username of the user who pushed the version to the\nserver, and PushedAt the server's clock then. Absent for a version\nthat is not on the server.",
+                    "description": "PushedBy is the username of the user who pushed the version to the\nserver, PushedByID their ID on the server (the connection's user_id\nwhen it was you), and PushedAt the server's clock then. Absent for a\nversion that is not on the server.",
                     "type": "string",
                     "example": "alice"
+                },
+                "pushed_by_id": {
+                    "type": "string",
+                    "example": "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b"
                 },
                 "server_publications": {
                     "description": "ServerPublications are the publication records the server has for\nthe version, as last read.",
@@ -6844,6 +8817,65 @@ const docTemplateclientapi = `{
                         "latest",
                         "v1"
                     ]
+                }
+            }
+        },
+        "api.VersionBrief": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string",
+                    "example": "2026-11-30T10:00:00Z"
+                },
+                "description": {
+                    "type": "string",
+                    "example": "Added seaborn"
+                },
+                "id": {
+                    "description": "ID is the version's full ID, 64 lowercase hex characters.",
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
+                },
+                "tags": {
+                    "description": "Tags are the version's tags ordered by name, with latest first on the\nlatest version, as GET /projects/{id}/versions has them. Never null.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "latest",
+                        "v2"
+                    ]
+                }
+            }
+        },
+        "api.VersionComparison": {
+            "type": "object",
+            "properties": {
+                "base_version_id": {
+                    "description": "BaseVersionID and ToVersionID are the full IDs of the versions base\nand to named.",
+                    "type": "string",
+                    "example": "4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4"
+                },
+                "requested": {
+                    "description": "Requested compares what the two pixi.toml files ask for.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.RequestedComparison"
+                        }
+                    ]
+                },
+                "resolved": {
+                    "description": "Resolved compares what the two pixi.lock files pin.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.ResolvedComparison"
+                        }
+                    ]
+                },
+                "to_version_id": {
+                    "type": "string",
+                    "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 }
             }
         },
@@ -6908,7 +8940,7 @@ const docTemplateclientapi = `{
                 "client_api_version": {
                     "description": "ClientAPIVersion is the version of this API, as major.minor.",
                     "type": "string",
-                    "example": "2.2"
+                    "example": "3.0"
                 },
                 "commit": {
                     "description": "Commit is the git commit it was built from, when known.",
@@ -6938,7 +8970,7 @@ const docTemplateclientapi = `{
                     }
                 },
                 "dependencies": {
-                    "description": "Dependencies are the requested packages of the default feature, the\ntop-level [dependencies] (conda) and [pypi-dependencies] tables:\nconda packages first, then PyPI packages, each by name.",
+                    "description": "Dependencies are the requested packages of the default feature, the\ntop-level [dependencies] (conda) and [pypi-dependencies] tables:\nconda packages first, then PyPI packages, each in the order pixi.toml\nlists them. Packages of other features and per-platform packages are\nnot here: unread_tables names them.",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/api.RequestedPackage"
@@ -6986,7 +9018,7 @@ const docTemplateclientapi = `{
             "type": "object",
             "properties": {
                 "status": {
-                    "description": "Status is clean when the files hold the installed version, modified\nwhen they differ from it (as after a hand edit), missing when the\ndirectory or its pixi.toml is gone, and no_base when no version is\ninstalled to compare with.",
+                    "description": "Status is clean when the files hold the installed version or another\nversion of the project, modified when they hold changes that are in\nno version (as after a hand edit), missing when the directory or its\npixi.toml is gone, and no_base when no version is installed.",
                     "type": "string",
                     "enum": [
                         "clean",
@@ -7001,7 +9033,7 @@ const docTemplateclientapi = `{
     },
     "securityDefinitions": {
         "SessionToken": {
-            "description": "\"Bearer \" followed by the session token from owner.json. A browser sends the token instead as the session cookie nebi_session_\u003cport\u003e, which the sign-in URL sets (OpenAPI 2.0 cannot describe a cookie scheme). A request authenticated by that cookie gets 403 forbidden_origin when it comes from another page (Sec-Fetch-Site other than same-origin or none), or when it changes state without the server's own Origin.",
+            "description": "\"Bearer \" followed by the session token from owner.json. A browser sends the token instead as the session cookie nebi_session_\u003cport\u003e, which the sign-in URL sets (OpenAPI 2.0 cannot describe a cookie scheme). Whatever its credential, a request gets 403 forbidden_origin when it carries an Origin other than the server's own or an allowed one, or a Sec-Fetch-Site other than same-origin or none. A request authenticated by the cookie also gets it when it changes state without such an Origin.",
             "type": "apiKey",
             "name": "Authorization",
             "in": "header"
@@ -7011,12 +9043,12 @@ const docTemplateclientapi = `{
 
 // SwaggerInfoclientapi holds exported Swagger Info so clients can modify it
 var SwaggerInfoclientapi = &swag.Spec{
-	Version:          "2.2",
+	Version:          "3.0",
 	Host:             "",
 	BasePath:         "/api/v1",
 	Schemes:          []string{},
 	Title:            "Nebi client API",
-	Description:      "The API of the nebi client process (nebi-web or the desktop app) that owns the client database. It listens on 127.0.0.1 only, and answers 403 forbidden_host to a request whose Host header is not its own address. Every route except GET /version needs the session token, as a bearer token or as the session cookie the sign-in URL sets.",
+	Description:      "The API of the nebi client process (nebi-web or the desktop app) that owns the client database. It listens on 127.0.0.1 only, and answers 403 forbidden_host to a request whose Host header is neither its own address nor the host of an origin nebi-web allows (--allowed-origin). nebi-web started with --base-path serves every route under that path, before /api/v1. Every route except GET /version needs the session token, as a bearer token or as the session cookie the sign-in URL sets.",
 	InfoInstanceName: "clientapi",
 	SwaggerTemplate:  docTemplateclientapi,
 	LeftDelim:        "{{",

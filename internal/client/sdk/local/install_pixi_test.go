@@ -71,7 +71,7 @@ func testRealPixiInstallUninstall(t *testing.T, r *sdkexec.Runner, platform stri
 	}
 
 	manifest := fmt.Sprintf("[workspace]\nchannels = [\"conda-forge\"]\nplatforms = [%q]\n\n[dependencies]\nzlib = \"*\"\n", platform)
-	p, job, err := h.svc.CreateProject(ctx, CreateProjectRequest{Name: "real-pixi", Manifest: manifest})
+	p, job, err := h.svc.CreateProject(ctx, CreateProjectRequest{Description: "First version", Name: "real-pixi", Manifest: manifest})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func testRealPixiInstallUninstall(t *testing.T, r *sdkexec.Runner, platform stri
 		t.Fatal("uninstall must keep pixi.toml and pixi.lock")
 	}
 	d := h.detail(p.ID)
-	if d.State != StateNotInstalled || d.InstalledVersion != nil || deref(d.LastInstalledVersion) != v1.ID {
+	if d.State != StateNotInstalled || d.InstalledVersionID != nil || deref(d.LastInstalledVersionID) != v1.ID {
 		t.Fatalf("after uninstall want not_installed, last installed version 1, got %+v", d)
 	}
 }

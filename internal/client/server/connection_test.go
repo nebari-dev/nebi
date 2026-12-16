@@ -24,6 +24,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/google/uuid"
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/jobs"
 	sdkserver "github.com/nebari-dev/nebi/internal/client/sdk/server"
@@ -35,7 +36,7 @@ import (
 // these, and never a token.
 var connectionKeys = []string{
 	"auth", "auth_expired", "connected_at", "email", "projects_synced_at", "signed_in_as",
-	"token_expiry", "unreachable_since", "url", "username", "verified_at",
+	"token_expiry", "unreachable_since", "url", "user_id", "username", "verified_at",
 }
 
 // connectionHandler returns a handler over a fresh database whose server
@@ -80,12 +81,12 @@ func TestServerGetWithoutConnection(t *testing.T) {
 
 func TestServerProbe(t *testing.T) {
 	h := connectionHandler(t, secrets.NewMemoryStore(secrets.KindKeyring))
-	none := newStandIn(t, apigen.AuthTypeNone)
+	none := newStandIn(t, apigen.AuthTypeDummy)
 	oidcServer := newStandIn(t, apigen.AuthTypeOIDC)
 
 	for _, tt := range []struct {
 		url, auth string
-	}{{none.URL() + "/", "none"}, {strings.ToUpper(oidcServer.URL()), "oidc"}} {
+	}{{none.URL() + "/", "dummy"}, {strings.ToUpper(oidcServer.URL()), "oidc"}} {
 		info := decodeResponse[api.ServerInfo](t, postJSON(h, "/api/v1/server/probe", fmt.Sprintf(`{"url":%q}`, tt.url)), http.StatusOK)
 		if info.Auth != tt.auth || !strings.HasPrefix(info.URL, "http://127.0.0.1:") || strings.HasSuffix(info.URL, "/") {
 			t.Errorf("probe %s = %+v", tt.url, info)
@@ -104,20 +105,29 @@ func TestServerProbe(t *testing.T) {
 
 func TestServerConnectVerifyDisconnect(t *testing.T) {
 	h := connectionHandler(t, secrets.NewMemoryStore(secrets.KindKeyring))
-	none := newStandIn(t, apigen.AuthTypeNone)
+	none := newStandIn(t, apigen.AuthTypeDummy)
 
 	wantError(t, do(h, http.MethodPost, "/api/v1/server/verify"), http.StatusConflict, api.CodeNotConnected)
 	wantError(t, do(h, http.MethodDelete, "/api/v1/server"), http.StatusConflict, api.CodeNotConnected)
 
-	// A missing token connects with no credentials.
-	rec := postJSON(h, "/api/v1/server/connect", fmt.Sprintf(`{"url":%q}`, none.URL()))
+	// A dummy server: neither a token nor a username is refused, and a
+	// username connects as that user, in the groups.
+	wantError(t, postJSON(h, "/api/v1/server/connect", fmt.Sprintf(`{"url":%q}`, none.URL())), http.StatusConflict, api.CodeServerAuthRequired)
+	wantError(t, postJSON(h, "/api/v1/server/connect", fmt.Sprintf(`{"url":%q,"token":"x","username":"alice"}`, none.URL())),
+		http.StatusUnprocessableEntity, api.CodeInvalidRequest)
+	rec := postJSON(h, "/api/v1/server/connect", fmt.Sprintf(`{"url":%q,"username":"Alice","groups":["admin"]}`, none.URL()))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("connect = %d %s", rec.Code, rec.Body)
 	}
 	wantKeys(t, rec.Body.Bytes(), connectionKeys)
 	conn := decodeResponse[api.ServerConnection](t, rec, http.StatusOK)
-	if conn.URL != none.URL() || conn.Auth != api.ServerAuthNone || conn.SignedInAs != "" || conn.AuthExpired || conn.ConnectedAt.IsZero() {
+	if conn.URL != none.URL() || conn.Auth != api.ServerAuthDummy || conn.SignedInAs != "alice" || conn.Username != "alice" ||
+		conn.AuthExpired || conn.ConnectedAt.IsZero() || conn.TokenExpiry != nil {
 		t.Fatalf("connect = %+v", conn)
+	}
+	// The user's ID is the server's, from /auth/me.
+	if id, err := uuid.Parse(conn.UserID); err != nil || id.String() != conn.UserID {
+		t.Fatalf("connect user_id = %q, want the server's user ID", conn.UserID)
 	}
 
 	// GET /server returns it, and makes no call to the server.
@@ -137,9 +147,9 @@ func TestServerConnectVerifyDisconnect(t *testing.T) {
 		t.Fatalf("GET /server made %d calls to the server", n)
 	}
 
-	// An empty token connects with no credentials too.
-	conn = decodeResponse[api.ServerConnection](t, postJSON(h, "/api/v1/server/connect", fmt.Sprintf(`{"url":%q,"token":""}`, none.URL())), http.StatusOK)
-	if conn.Auth != api.ServerAuthNone {
+	// An empty token is no token.
+	conn = decodeResponse[api.ServerConnection](t, postJSON(h, "/api/v1/server/connect", fmt.Sprintf(`{"url":%q,"token":"","username":"bob"}`, none.URL())), http.StatusOK)
+	if conn.Auth != api.ServerAuthDummy || conn.Username != "bob" {
 		t.Fatalf("connect with an empty token = %+v", conn)
 	}
 
@@ -178,7 +188,7 @@ func TestServerConnectWithToken(t *testing.T) {
 	store := secrets.NewMemoryStore(secrets.KindKeyring)
 	h := connectionHandler(t, store)
 	si := newStandIn(t, apigen.AuthTypeOIDC)
-	none := newStandIn(t, apigen.AuthTypeNone)
+	none := newStandIn(t, apigen.AuthTypeDummy)
 	token := si.idp.Token(alice)
 
 	connect := func(url, token string) *httptest.ResponseRecorder {
@@ -187,7 +197,10 @@ func TestServerConnectWithToken(t *testing.T) {
 	}
 
 	wantError(t, connect(si.URL(), ""), http.StatusConflict, api.CodeServerAuthRequired)
-	wantError(t, connect(none.URL(), token), http.StatusConflict, api.CodeServerAuthNotSupported)
+	// A username is only for a dummy server.
+	wantError(t, postJSON(h, "/api/v1/server/connect", fmt.Sprintf(`{"url":%q,"username":"alice"}`, si.URL())), http.StatusConflict, api.CodeServerAuthNotSupported)
+	// A token works on a dummy server when it has a user claim.
+	wantError(t, connect(none.URL(), "not-a-token"), http.StatusConflict, api.CodeServerAuthFailed)
 	wantError(t, connect(si.URL(), "not-a-token"), http.StatusConflict, api.CodeServerAuthFailed)
 	if store.Len() != 0 || getServer(t, h).Connection != nil {
 		t.Fatal("a refused connect stored something")
@@ -228,7 +241,7 @@ func TestServerConnectWithToken(t *testing.T) {
 func TestServerConnectWithoutSecretStore(t *testing.T) {
 	h := connectionHandler(t, secrets.NewMemoryStore(secrets.KindNone))
 	si := newStandIn(t, apigen.AuthTypeOIDC)
-	none := newStandIn(t, apigen.AuthTypeNone)
+	none := newStandIn(t, apigen.AuthTypeDummy)
 
 	if st := getServer(t, h); st.SecretStore != "none" {
 		t.Fatalf("secret_store %q, want none", st.SecretStore)
@@ -239,7 +252,8 @@ func TestServerConnectWithoutSecretStore(t *testing.T) {
 		t.Errorf("message %q does not name NEBI_SECRETS_KEY", body.Message)
 	}
 	wantError(t, postJSON(h, "/api/v1/server/sign-ins", fmt.Sprintf(`{"url":%q}`, si.URL())), http.StatusConflict, api.CodeSecretStoreNotConfigured)
-	decodeResponse[api.ServerConnection](t, postJSON(h, "/api/v1/server/connect", fmt.Sprintf(`{"url":%q}`, none.URL())), http.StatusOK)
+	// A dummy server is connected as a user, with nothing to keep.
+	decodeResponse[api.ServerConnection](t, postJSON(h, "/api/v1/server/connect", fmt.Sprintf(`{"url":%q,"username":"alice"}`, none.URL())), http.StatusOK)
 }
 
 // startSignIn starts a sign-in to url through the API.
@@ -256,7 +270,7 @@ func startSignIn(t *testing.T, h http.Handler, url string) api.SignIn {
 func TestServerSignIn(t *testing.T) {
 	h := connectionHandler(t, secrets.NewMemoryStore(secrets.KindKeyring))
 	si := newStandIn(t, apigen.AuthTypeOIDC)
-	none := newStandIn(t, apigen.AuthTypeNone)
+	none := newStandIn(t, apigen.AuthTypeDummy)
 
 	wantError(t, postJSON(h, "/api/v1/server/sign-ins", fmt.Sprintf(`{"url":%q}`, none.URL())), http.StatusConflict, api.CodeServerAuthNotSupported)
 

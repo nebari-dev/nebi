@@ -208,55 +208,47 @@ func byteSort(db *gorm.DB, column string) string {
 	return column
 }
 
-// projectOwners returns, for each of the projects, the users who were
-// given Owner on it, in username order. A project with no owner has no
-// entry. It does not check the caller: it is for a function that has
-// already checked the projects, such as ListProjects over
-// visibleProjects.
-func projectOwners(db *gorm.DB, projectIDs []uuid.UUID) (map[uuid.UUID][]UserRef, error) {
-	out := map[uuid.UUID][]UserRef{}
+// projectOwners returns, for each of the projects, the users and the
+// groups that were given Owner on it: users first, then groups, each in
+// name order, byte by byte. A project with no owner has no entry. It does
+// not check the caller: it is for a function that has already checked the
+// projects, such as ListProjects over visibleProjects.
+func projectOwners(db *gorm.DB, projectIDs []uuid.UUID) (map[uuid.UUID][]Subject, error) {
+	out := map[uuid.UUID][]Subject{}
 	if len(projectIDs) == 0 {
 		return out, nil
 	}
 	var rows []struct {
 		ProjectID uuid.UUID
-		ID        uuid.UUID
-		Username  string
+		Subject   subjectRow `gorm:"embedded"`
 	}
-	if err := db.Table("project_shares").
-		Select("project_shares.project_id, users.id, users.username").
-		Joins("JOIN users ON users.id = project_shares.subject_id").
-		Where("project_shares.subject_kind = ? AND project_shares.role = ? AND project_shares.project_id IN ?", SubjectUser, RoleOwner, projectIDs).
-		Order(byteSort(db, "users.username")).
+	if err := subjectsOfShares(db).
+		Select("project_shares.project_id, "+subjectColumns).
+		Where("project_shares.role = ? AND project_shares.project_id IN ?", RoleOwner, projectIDs).
+		Order(subjectOrder(db)).
 		Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	for _, r := range rows {
-		out[r.ProjectID] = append(out[r.ProjectID], UserRef{ID: r.ID, Username: r.Username})
+		out[r.ProjectID] = append(out[r.ProjectID], r.Subject.subject())
 	}
 	return out, nil
 }
 
-// createShare gives a user or a group a role on a project, in t. A first
-// push calls it to give the pusher Owner in the transaction that creates
-// the project. It writes no audit entry: the action of the function that
-// calls it records the share (project.create for the first push; the
-// sharing issue adds its share.* actions). It returns ErrGroupOwner for a
-// group share with Owner, which the database refuses too.
+// createShare gives a user or a group a role on a project, in t, given by
+// the user by. A first push calls it to give the pusher Owner in the
+// transaction that creates the project, and SetAccess to give a subject
+// with no share its role. It writes no audit entry: the action of the
+// function that calls it records the share (project.create for the first
+// push, share.give for SetAccess).
 func createShare(t tx, projectID uuid.UUID, kind string, subjectID uuid.UUID, role Role, by uuid.UUID) (ProjectShare, error) {
 	if !role.Valid() {
 		return ProjectShare{}, fmt.Errorf("core: a share with the unknown role %q", role)
 	}
-	switch kind {
-	case SubjectUser:
-	case SubjectGroup:
-		if role == RoleOwner {
-			return ProjectShare{}, ErrGroupOwner
-		}
-	default:
+	if !validSubjectKind(kind) {
 		return ProjectShare{}, fmt.Errorf("core: a share with the unknown subject kind %q", kind)
 	}
-	sh := ProjectShare{ProjectID: projectID, SubjectKind: kind, SubjectID: subjectID, Role: role, CreatedBy: by}
+	sh := ProjectShare{ProjectID: projectID, SubjectKind: kind, SubjectID: subjectID, Role: role, GivenBy: by, GivenAt: t.now()}
 	if err := t.Create(&sh).Error; err != nil {
 		return ProjectShare{}, err
 	}

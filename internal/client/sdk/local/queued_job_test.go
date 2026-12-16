@@ -111,7 +111,7 @@ func TestAQueuedInstallOfAVersionThatIsGoneFails(t *testing.T) {
 			p, v1 := h.newProject("queued-install-"+r.name, true)
 			running, release := h.heldJob(p, r.remove(h, p, v1.ID))
 
-			copied, err := h.svc.CreateVersion(context.Background(), CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Install: true})
+			copied, err := h.svc.CreateVersion(context.Background(), CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v1.ID, Install: true})
 			if err != nil || copied.Version == nil || copied.Job == nil {
 				t.Fatalf("want the copy recorded with a queued install: %+v, %v", copied, err)
 			}
@@ -146,7 +146,7 @@ func TestAQueuedCreateFromAVersionThatIsGoneFails(t *testing.T) {
 			v2 := h.copyOf(p, v1.ID, "to go")
 			running, release := h.heldJob(p, r.remove(h, p, v1.ID))
 
-			res, err := h.svc.CreateVersion(context.Background(), CreateVersionRequest{ProjectID: p.ID, FromVersionID: v2.ID, Spec: newerSpec(), Install: true})
+			res, err := h.svc.CreateVersion(context.Background(), CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v2.ID, Spec: newerSpec(), Install: true})
 			if err != nil || res.Job == nil {
 				t.Fatalf("want a queued create_version job: %+v, %v", res, err)
 			}
@@ -208,7 +208,7 @@ func TestACopyRecordedWhileAJobHoldsAStaleChainIsKept(t *testing.T) {
 			running, release := h.heldJob(p, func(ctx context.Context) error {
 				return c.write(h, ctx, p, v1.ID, v2.ID)
 			})
-			copied, err := h.svc.CreateVersion(context.Background(), CreateVersionRequest{ProjectID: p.ID, FromVersionID: v1.ID, Install: true})
+			copied, err := h.svc.CreateVersion(context.Background(), CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: v1.ID, Install: true})
 			if err != nil || copied.Version == nil || copied.Job == nil {
 				t.Fatalf("want the copy recorded with a queued install: %+v, %v", copied, err)
 			}

@@ -97,7 +97,7 @@ func TestVersion(t *testing.T) {
 			t.Errorf("version = %+v, want %+v", v, want)
 		}
 
-		dev := servertest.Start(t, d, servertest.Options{AuthDisabled: true, Configure: func(o *api.Options) {
+		dev := servertest.Start(t, d, servertest.Options{Dummy: true, Configure: func(o *api.Options) {
 			o.Build = api.BuildInfo{}
 		}})
 		decode(t, "GET /version of a dev build", call(t, dev, http.MethodGet, "/version", ""), &v)
@@ -146,10 +146,10 @@ func TestAuthConfig(t *testing.T) {
 			t.Errorf("scopes = %v", c.Scopes)
 		}
 
-		none := servertest.Start(t, d, servertest.Options{AuthDisabled: true})
-		r := call(t, none, http.MethodGet, "/auth/config", "")
-		if r.status != http.StatusOK || strings.TrimSpace(string(r.body)) != `{"type":"none"}` {
-			t.Errorf("auth.type none: %d %s", r.status, r.body)
+		dummy := servertest.Start(t, d, servertest.Options{Dummy: true})
+		r := call(t, dummy, http.MethodGet, "/auth/config", "")
+		if r.status != http.StatusOK || strings.TrimSpace(string(r.body)) != `{"type":"dummy"}` {
+			t.Errorf("auth.type dummy: %d %s", r.status, r.body)
 		}
 	})
 }
@@ -179,10 +179,14 @@ func TestCurrentUser(t *testing.T) {
 			t.Errorf("a user with an unverified email and no admin group: %+v", me)
 		}
 
-		none := servertest.Start(t, d, servertest.Options{AuthDisabled: true})
-		decode(t, "GET /auth/me without authentication", call(t, none, http.MethodGet, "/auth/me", ""), &me)
-		if me.Username != core.AnonymousUsername || !me.Admin || me.Email != "" || me.ID == "" {
-			t.Errorf("the built-in user: %+v", me)
+		dummy := servertest.Start(t, d, servertest.Options{Dummy: true, AdminGroups: []string{"admins"}})
+		decode(t, "GET /auth/me on a dummy server", call(t, dummy, http.MethodGet, "/auth/me", servertest.DummyToken(" Liz ")), &me)
+		if me.Username != "liz" || me.Admin || me.Email != "" || me.ID == "" {
+			t.Errorf("a dummy user in no group: %+v", me)
+		}
+		decode(t, "GET /auth/me of a dummy admin", call(t, dummy, http.MethodGet, "/auth/me", servertest.DummyToken("liz", "admins")), &me)
+		if me.Username != "liz" || !me.Admin {
+			t.Errorf("a dummy user in the admin group: %+v", me)
 		}
 	})
 }
@@ -351,14 +355,21 @@ func TestAuditLog(t *testing.T) {
 	})
 }
 
-func TestAuditLogWithAuthenticationDisabled(t *testing.T) {
+// TestAuditLogOnADummyServer checks that the audit log of a dummy server
+// names the dummy user who signed in, under the issuer dummy.
+func TestAuditLogOnADummyServer(t *testing.T) {
 	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
 		t.Parallel()
-		srv := servertest.Start(t, d, servertest.Options{AuthDisabled: true})
+		srv := servertest.Start(t, d, servertest.Options{Dummy: true, AdminGroups: []string{"admin"}})
 		var log apigen.AuditLog
-		decode(t, "GET /admin/audit-log", call(t, srv, http.MethodGet, "/admin/audit-log", ""), &log)
-		if len(log.Entries) != 1 || log.Entries[0].Action != string(core.ActionUserCreate) ||
-			log.Entries[0].Actor.Username != core.AnonymousUsername || log.Entries[0].Details["built_in"] != true {
+		decode(t, "GET /admin/audit-log", call(t, srv, http.MethodGet, "/admin/audit-log?limit=500", servertest.DummyToken("root", "admin")), &log)
+		var created *apigen.AuditEntry
+		for i, e := range log.Entries {
+			if e.Action == string(core.ActionUserCreate) {
+				created = &log.Entries[i]
+			}
+		}
+		if created == nil || created.Actor.Username != "root" || created.Details["issuer"] != api.DummyIssuer || created.Details["subject"] != "root" {
 			t.Errorf("entries = %+v", log.Entries)
 		}
 	})

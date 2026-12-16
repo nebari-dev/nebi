@@ -21,14 +21,12 @@ func TestNewRefuses(t *testing.T) {
 	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
 		t.Parallel()
 		enabled, _ := d.Service(t, core.Options{})
-		disabled, _ := d.Service(t, core.Options{AuthDisabled: true})
 		oidc := api.AuthOptions{IssuerURL: "https://idp.example.com", ClientID: "nebi"}
 		tests := map[string]api.Options{
 			"no core":                    {Auth: oidc},
 			"oidc without an issuer":     {Core: enabled, Auth: api.AuthOptions{ClientID: "nebi"}},
 			"oidc without a client ID":   {Core: enabled, Auth: api.AuthOptions{IssuerURL: "https://idp.example.com"}},
-			"oidc over a core with none": {Core: disabled, Auth: oidc},
-			"none over a core with oidc": {Core: enabled, Auth: api.AuthOptions{Type: api.AuthNone}},
+			"none, which is no type":     {Core: enabled, Auth: api.AuthOptions{Type: "none"}},
 			"an unknown type":            {Core: enabled, Auth: api.AuthOptions{Type: "basic", IssuerURL: "x", ClientID: "y"}},
 			"a base path with a query":   {Core: enabled, Auth: oidc, BasePath: "/nebi?x=1"},
 			"a base path with a pattern": {Core: enabled, Auth: oidc, BasePath: "/{x}"},

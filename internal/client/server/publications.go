@@ -42,7 +42,7 @@ func publishTargets(in []api.PublishTarget) ([]registry.PublishTarget, error) {
 //	@Param			ref	path		string	true	"Version: latest, a tag, a full version ID or a unique prefix of at least 4 characters"
 //	@Success		200	{object}	api.PublishDefaults
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found: the project or the version"
 //	@Failure		409	{object}	api.ErrorResponse	"ambiguous_version: the prefix matches several versions; version_server_only: the version is on the server only, so pull it first"
 //	@Failure		422	{object}	api.ErrorResponse	"invalid_request: the prefix is shorter than 4 characters"
@@ -67,7 +67,7 @@ func (s *server) publishDefaults(w http.ResponseWriter, r *http.Request) error {
 // publish godoc
 //
 //	@Summary		Publish a version
-//	@Description	Starts a publish job that sends the version's pixi.toml and pixi.lock, as recorded, to each target's registry under the target's repository and tag. Every check runs first, so a refused request writes nothing. A registry that refuses the push is not an HTTP error: its publication ends failed with an error_code, and the job fails, after the other targets were tried. Read the outcome from the job and from GET /projects/{id}/publications. An error about one target carries its index in details.target.
+//	@Description	Starts a publish job that sends the version's pixi.toml and pixi.lock, as recorded, to each target's registry under the target's repository and tag. The job's version_id names the version from the start. Every check runs first, so a refused request writes nothing. A registry that refuses the push is not an HTTP error: its publication ends failed with an error_code, and the job fails, after the other targets were tried. Read the outcome from the job and from GET /projects/{id}/publications. An error about one target carries its index in details.target.
 //	@Tags			publications
 //	@Accept			json
 //	@Produce		json
@@ -78,7 +78,7 @@ func (s *server) publishDefaults(w http.ResponseWriter, r *http.Request) error {
 //	@Success		202		{object}	api.JobResponse
 //	@Failure		400		{object}	api.ErrorResponse	"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found: the project, the version or a target's registry"
 //	@Failure		409		{object}	api.ErrorResponse	"ambiguous_version; reference_taken when another version's publication holds a target's reference; already_published when the version is published to a target's registry under another reference; project_busy, with the project_id and job_ids in details, while a job for the project is pending or running; version_server_only when the version is on the server only, so pull it first"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
@@ -105,7 +105,7 @@ func (s *server) publish(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusAccepted, api.JobResponse{Job: apiconv.Job(*j, "")})
+	writeJSON(w, http.StatusAccepted, api.JobResponse{Job: apiconv.Job(*j)})
 	return nil
 }
 
@@ -119,7 +119,7 @@ func (s *server) publish(w http.ResponseWriter, r *http.Request) error {
 //	@Param			id	path		string	true	"Project ID"	format(uuid)
 //	@Success		200	{object}	api.PublicationList
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found"
 //	@Router			/projects/{id}/publications [get]
 func (s *server) publicationList(w http.ResponseWriter, r *http.Request) error {
@@ -138,14 +138,14 @@ func (s *server) publicationList(w http.ResponseWriter, r *http.Request) error {
 // unpublish godoc
 //
 //	@Summary		Unpublish a publication
-//	@Description	Starts an unpublish job that deletes the published content from the registry by its digest, so every tag on it and every pull by its digest stop working, and then deletes the publication. The API does not ask for confirmation. A registry that refuses the delete is not an HTTP error: the job fails, and the publication stays published with an error_code. A registry that refuses it as unsupported is then marked unsupported, and later unpublishes there are refused with unpublish_unsupported without asking it; DELETE /publications/{id} forgets the publication instead.
+//	@Description	Starts an unpublish job that deletes the published content from the registry by its digest, so every tag on it and every pull by its digest stop working, and then deletes the publication. The job's version_id names the version of the publication from the start. The API does not ask for confirmation. A registry that refuses the delete is not an HTTP error: the job fails, and the publication stays published with an error_code. A registry that refuses it as unsupported is then marked unsupported, and later unpublishes there are refused with unpublish_unsupported without asking it; DELETE /publications/{id} forgets the publication instead.
 //	@Tags			publications
 //	@Produce		json
 //	@Security		SessionToken
 //	@Param			id	path		string	true	"Publication ID"	format(uuid)
 //	@Success		202	{object}	api.JobResponse
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found"
 //	@Failure		409	{object}	api.ErrorResponse	"not_published when the publication is not published; registry_removed when it has no saved registry (its registry was removed, or it was imported without one); unpublish_unsupported when the registry is known not to delete; project_busy, with the project_id and job_ids in details"
 //	@Router			/publications/{id}/unpublish [post]
@@ -158,7 +158,7 @@ func (s *server) unpublish(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusAccepted, api.JobResponse{Job: apiconv.Job(*j, "")})
+	writeJSON(w, http.StatusAccepted, api.JobResponse{Job: apiconv.Job(*j)})
 	return nil
 }
 
@@ -172,7 +172,7 @@ func (s *server) unpublish(w http.ResponseWriter, r *http.Request) error {
 //	@Param			id	path	string	true	"Publication ID"	format(uuid)
 //	@Success		204
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found"
 //	@Failure		409	{object}	api.ErrorResponse	"project_busy, with the project_id and job_ids in details"
 //	@Router			/publications/{id} [delete]

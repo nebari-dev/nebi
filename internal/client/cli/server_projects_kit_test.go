@@ -253,7 +253,7 @@ func (m *spMachine) wait(j *jobs.Job) {
 func (m *spMachine) createProject(name, python string, tags ...string) *local.Project {
 	m.t.Helper()
 
-	p, j, err := m.local.CreateProject(m.t.Context(), local.CreateProjectRequest{Name: name, Manifest: spManifest(name, python), Tags: tags})
+	p, j, err := m.local.CreateProject(m.t.Context(), local.CreateProjectRequest{Description: "First version", Name: name, Manifest: spManifest(name, python), Tags: tags})
 	if err != nil {
 		m.t.Fatal(err)
 	}
@@ -292,7 +292,7 @@ func (m *spMachine) createVersion(p *local.Project, python, description string, 
 	return v.ID
 }
 
-// push pushes the project, a first push or not.
+// push pushes the project's versions, a first push or not.
 func (m *spMachine) push(p *local.Project) {
 	m.t.Helper()
 

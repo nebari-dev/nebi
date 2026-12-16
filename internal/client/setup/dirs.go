@@ -24,9 +24,9 @@ const (
 // DataDir returns the data directory: NEBI_DATA_DIR when it is set, and
 // otherwise the operating system's directory for application data:
 // ~/Library/Application Support/nebi on macOS, %APPDATA%\nebi on Windows
-// and ~/.local/share/nebi elsewhere. It is the CLI's data directory
-// (datadir.Default, which store.DefaultDataDir uses too), so nebi-web, the
-// desktop app and the CLI share the database and with it the owner lock.
+// and ~/.local/share/nebi elsewhere (datadir.Default). nebi-web, the
+// desktop app and the CLI all use it, so they share the database and with
+// it the owner lock.
 func DataDir() (string, error) {
 	dir, err := datadir.Default()
 	if err != nil {
@@ -85,8 +85,7 @@ var homebrewBins = []string{"/opt/homebrew/bin", "/usr/local/bin"}
 // macOS, an app started from Finder or the Dock gets only
 // /usr/bin:/bin:/usr/sbin:/sbin and none of the shell's variables. So it
 // looks where pixi's installer puts it (~/.pixi/bin), then, on macOS, where
-// Homebrew does, and last where older nebi releases put it (~/.local/bin),
-// which can hold a pixi too old to use.
+// Homebrew does.
 func pixiDirs(home, goos string) []string {
 	var dirs []string
 	if home != "" {
@@ -94,9 +93,6 @@ func pixiDirs(home, goos string) []string {
 	}
 	if goos == "darwin" {
 		dirs = append(dirs, homebrewBins...)
-	}
-	if home != "" {
-		dirs = append(dirs, filepath.Join(home, ".local", "bin"))
 	}
 	return dirs
 }

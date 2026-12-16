@@ -62,7 +62,8 @@ func (e *pubEnv) addRegistry(t *testing.T, name, host string) api.Registry {
 func (e *pubEnv) project(t *testing.T, name string) (*local.Project, string) {
 	t.Helper()
 	p, j, err := e.opts.Service.CreateProject(context.Background(), local.CreateProjectRequest{
-		Name: name, Tags: []string{"first"},
+		Description: "First version",
+		Name:        name, Tags: []string{"first"},
 		Spec: &artifact.Spec{Platforms: []string{"linux-64"}, Channels: []string{"conda-forge"}},
 	})
 	if err != nil {

@@ -4,30 +4,62 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"strconv"
 
 	"github.com/google/uuid"
 
 	"github.com/nebari-dev/nebi/internal/client/api"
 )
 
-// ListServerProjects calls GET /server/projects, with search when it is
-// not empty.
+// ListServerProjects reads every page of GET /server/projects, with search
+// when it is not empty, in the default sort, by name.
 func (c *Client) ListServerProjects(ctx context.Context, search string) (api.ServerProjectList, error) {
-	path := "/server/projects"
-	if search != "" {
-		path += "?" + url.Values{"search": {search}}.Encode()
-	}
-
 	var out api.ServerProjectList
-	_, err := c.doJSON(ctx, http.MethodGet, path, nil, &out)
-	return out, err
+	if _, err := c.doJSON(ctx, http.MethodGet, serverProjectsPath(search, ""), nil, &out); err != nil {
+		return out, err
+	}
+	return c.restOfServerProjects(ctx, out, search)
 }
 
-// RefreshServerProjects calls POST /server/projects/refresh.
+// RefreshServerProjects calls POST /server/projects/refresh, which answers
+// the first page of the copy it stored, and reads the other pages with GET
+// /server/projects.
 func (c *Client) RefreshServerProjects(ctx context.Context) (api.ServerProjectList, error) {
 	var out api.ServerProjectList
-	_, err := c.doJSON(ctx, http.MethodPost, "/server/projects/refresh", nil, &out)
-	return out, err
+	if _, err := c.doJSON(ctx, http.MethodPost, "/server/projects/refresh", nil, &out); err != nil {
+		return out, err
+	}
+	return c.restOfServerProjects(ctx, out, "")
+}
+
+// restOfServerProjects adds to first the pages after it, read with its
+// next_cursor until a page has none. The answer has no next_cursor.
+func (c *Client) restOfServerProjects(ctx context.Context, first api.ServerProjectList, search string) (api.ServerProjectList, error) {
+	out := first
+	for cursor := first.NextCursor; cursor != ""; {
+		var page api.ServerProjectList
+		if _, err := c.doJSON(ctx, http.MethodGet, serverProjectsPath(search, cursor), nil, &page); err != nil {
+			return api.ServerProjectList{}, err
+		}
+		out.Projects = append(out.Projects, page.Projects...)
+		out.SyncedAt = page.SyncedAt
+		cursor = page.NextCursor
+	}
+	out.NextCursor = ""
+	return out, nil
+}
+
+// serverProjectsPath is the path of a page of GET /server/projects, of the
+// largest size the client API allows.
+func serverProjectsPath(search, cursor string) string {
+	q := url.Values{"limit": {strconv.Itoa(api.ServerProjectListMaxLimit)}}
+	if search != "" {
+		q.Set("search", search)
+	}
+	if cursor != "" {
+		q.Set("cursor", cursor)
+	}
+	return "/server/projects?" + q.Encode()
 }
 
 // GetServerProject calls GET /server/projects/{id}. The ID is escaped: the

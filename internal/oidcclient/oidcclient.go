@@ -1,9 +1,9 @@
 // Package oidcclient implements the client side of nebi's OIDC login: the
 // RFC 8628 device authorization grant used by the CLI and the desktop app,
-// and a refreshing token source for the stored tokens. Tokens are issued by
-// the identity provider; the nebi server only validates them. Discovery,
-// the device flow, PKCE and token refresh are delegated to go-oidc and
-// golang.org/x/oauth2; this package only adds nebi's defaults and errors.
+// and the refresh of the stored tokens. Tokens are issued by the identity
+// provider; the nebi server only validates them. Discovery, the device flow,
+// PKCE and token refresh are delegated to go-oidc and golang.org/x/oauth2;
+// this package only adds nebi's defaults and errors.
 package oidcclient
 
 import (
@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -136,8 +135,8 @@ func WaitForDeviceToken(ctx context.Context, cfg *oauth2.Config, da *DeviceAutho
 // ErrRefreshRefused, and its message holds the OAuth error code only, never
 // a token.
 //
-// Unlike TokenSource it leaves the decision when to refresh, and sharing
-// one refresh between callers, to the caller.
+// It leaves the decision when to refresh, and sharing one refresh between
+// callers, to the caller.
 func Refresh(ctx context.Context, cfg *oauth2.Config, refreshToken string) (*oauth2.Token, error) {
 	tok, err := cfg.TokenSource(withHTTPClient(ctx), &oauth2.Token{RefreshToken: refreshToken}).Token()
 	if err == nil {
@@ -152,52 +151,4 @@ func Refresh(ctx context.Context, cfg *oauth2.Config, refreshToken string) (*oau
 		return nil, ErrRefreshRefused
 	}
 	return nil, fmt.Errorf("refreshing the token: %w", err)
-}
-
-// TokenSource returns a source that serves tok until it is about to expire
-// and then refreshes it against tokenURL. onRefresh is called with every
-// newly issued token so callers can persist it (providers may rotate the
-// refresh token). Without a refresh token, tok is served as is.
-func TokenSource(ctx context.Context, tokenURL, clientID string, tok *oauth2.Token, onRefresh func(*oauth2.Token) error) oauth2.TokenSource {
-	if tok.RefreshToken == "" || tokenURL == "" {
-		return oauth2.StaticTokenSource(tok)
-	}
-	cfg := &oauth2.Config{
-		ClientID: clientID,
-		Endpoint: oauth2.Endpoint{TokenURL: tokenURL, AuthStyle: oauth2.AuthStyleInParams},
-	}
-	return &notifyingSource{
-		src:       oauth2.ReuseTokenSource(tok, cfg.TokenSource(withHTTPClient(ctx), tok)),
-		last:      tok.AccessToken,
-		onRefresh: onRefresh,
-	}
-}
-
-type notifyingSource struct {
-	src       oauth2.TokenSource
-	onRefresh func(*oauth2.Token) error
-
-	// mu guards last. ReuseTokenSource serialises the refresh itself, but
-	// callers sharing one source (the desktop app serves parallel requests
-	// from it) all observe the new token at once and must not race on it.
-	mu   sync.Mutex
-	last string
-}
-
-func (s *notifyingSource) Token() (*oauth2.Token, error) {
-	tok, err := s.src.Token()
-	if err != nil {
-		return nil, fmt.Errorf("refreshing login (run 'nebi login' again if this persists): %w", err)
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if tok.AccessToken != s.last {
-		s.last = tok.AccessToken
-		if s.onRefresh != nil {
-			if err := s.onRefresh(tok); err != nil {
-				return nil, fmt.Errorf("saving refreshed token: %w", err)
-			}
-		}
-	}
-	return tok, nil
 }

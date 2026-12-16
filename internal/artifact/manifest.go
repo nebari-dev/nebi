@@ -18,7 +18,8 @@
 // (DiffRequirements) and writes a version's download archive
 // (WriteArchive). The last three and the environment specification are
 // the rows of https://github.com/nebari-dev/nebi/issues/733 that need no
-// server.
+// server. Compare compares two versions, their requested and their
+// resolved packages (https://github.com/nebari-dev/nebi/issues/741).
 package artifact
 
 import (
@@ -197,9 +198,14 @@ type Manifest struct {
 	Channels []Channel `json:"channels"`
 	// Dependencies are the requested packages of the default feature: the
 	// top-level [dependencies] (conda) and [pypi-dependencies] tables.
-	// Conda packages come first, then PyPI packages, each sorted by
-	// normalized name (lower case; for PyPI also with runs of '-', '_'
-	// and '.' as one '-').
+	// Conda packages come first, then PyPI packages, each in the order
+	// pixi.toml lists them: the order their keys first appear in the file,
+	// whether as a key under the table's header, a dotted key, a key of an
+	// inline table or a [dependencies.<name>] header (see
+	// dependencyOrder). Packages of other features ([feature.<name>]) and
+	// per-platform packages ([target.<platform>]) are not here: they are
+	// named in UnreadTables, so they have no place in this order.
+	// Comparisons that need the packages by name sort them themselves.
 	Dependencies []Requirement `json:"dependencies"`
 	// UnreadTables names, as sorted dotted TOML paths, what ParseManifest
 	// did not read, so a screen can say what it does not show. See
@@ -269,29 +275,46 @@ func (p Package) VersionSpec() (string, error) {
 // pushed pixi.toml with this function and must not refuse one that pixi
 // accepts.
 func ParseManifest(content string) (*Manifest, error) {
+	m, _, err := parseManifest(content)
+	return m, err
+}
+
+// parsedManifest is a pixi.toml as ParseManifest decodes it: the TOML
+// document and the key of the workspace table it read.
+type parsedManifest struct {
+	doc      map[string]any
+	tableKey string
+}
+
+// parseManifest is ParseManifest, also returning the decoded document.
+func parseManifest(content string) (*Manifest, parsedManifest, error) {
 	doc, err := decodeManifest(content)
 	if err != nil {
-		return nil, err
+		return nil, parsedManifest{}, err
 	}
 	tableKey, table, ok := workspaceTableKey(doc)
 	if !ok {
-		return nil, fmt.Errorf("%w: missing [workspace] table", ErrInvalid)
+		return nil, parsedManifest{}, fmt.Errorf("%w: missing [workspace] table", ErrInvalid)
 	}
 	m := &Manifest{Platforms: []string{}}
 	if m.Name, err = optionalString(table, "name"); err != nil {
-		return nil, err
+		return nil, parsedManifest{}, err
 	}
 	if m.Description, err = optionalString(table, "description"); err != nil {
-		return nil, err
+		return nil, parsedManifest{}, err
 	}
 	if m.Platforms, err = readPlatforms(table["platforms"]); err != nil {
-		return nil, err
+		return nil, parsedManifest{}, err
+	}
+	order, err := dependencyOrder(content)
+	if err != nil {
+		return nil, parsedManifest{}, err
 	}
 	unread := newPathSet()
 	m.Channels = readChannels(table, tableKey, unread)
-	m.Dependencies = readDependencies(doc, unread)
+	m.Dependencies = readDependencies(doc, order, unread)
 	m.UnreadTables = unreadTables(doc, tableKey, table, unread)
-	return m, nil
+	return m, parsedManifest{doc: doc, tableKey: tableKey}, nil
 }
 
 func workspaceTable(doc map[string]any) (map[string]any, bool) {

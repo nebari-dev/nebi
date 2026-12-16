@@ -2,6 +2,7 @@ package apiconv
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -28,9 +29,18 @@ func TestCreatedVersion(t *testing.T) {
 	}
 
 	failed := func(string) (*local.ProjectVersionSummary, error) { return nil, errors.New("gone") }
-	got = CreatedVersion(&local.CreateVersionResult{Version: v, InstallError: "no install"}, failed, job)
-	if got.Version == nil || got.Version.Description != "d" || got.Version.Tags == nil || len(got.Version.Tags) != 0 || got.InstallError != "no install" {
+	got = CreatedVersion(&local.CreateVersionResult{Version: v, InstallError: errors.New("no install")}, failed, job)
+	if got.Version == nil || got.Version.Description != "d" || got.Version.Tags == nil || len(got.Version.Tags) != 0 ||
+		got.InstallError == nil || got.InstallError.Code != api.CodeInternal || got.InstallError.Message != "internal error" {
 		t.Errorf("recorded version that cannot be read: %+v", got)
+	}
+
+	// An install that could not start because the project is busy is
+	// project_busy, as the answer to a refused request is.
+	busy := fmt.Errorf("version abc is recorded, but its install could not be started: %w", local.ErrProjectBusy)
+	got = CreatedVersion(&local.CreateVersionResult{Version: v, InstallError: busy}, read, job)
+	if got.InstallError == nil || got.InstallError.Code != api.CodeProjectBusy || got.InstallError.Message != busy.Error() {
+		t.Errorf("busy install: %+v", got.InstallError)
 	}
 
 	id := uuid.New()

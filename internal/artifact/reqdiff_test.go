@@ -83,6 +83,31 @@ pytest = "*"
 	}
 }
 
+// The lists are sorted by normalized name, conda first, whatever order the
+// two files list their packages in (Manifest.Dependencies keeps the file's
+// order), and a reorder alone changes nothing.
+func TestDiffRequirementsSortsByName(t *testing.T) {
+	base := "[workspace]\n[pypi-dependencies]\nzz-old = \"*\"\nAA_old = \"*\"\n[dependencies]\nzlib = \"1\"\nyaml = \"*\"\nbzip2 = \"1\"\nold-b = \"*\"\nold-a = \"*\"\n"
+	next := "[workspace]\n[pypi-dependencies]\nzz-new = \"*\"\nAA_new = \"*\"\n[dependencies]\nnew-b = \"*\"\nbzip2 = \"2\"\nyaml = \"*\"\nzlib = \"2\"\nnew-a = \"*\"\n"
+	got, err := DiffRequirements(base, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := RequirementChanges{
+		Added:   []string{"new-a", "new-b", "AA_new (pypi)", "zz-new (pypi)"},
+		Removed: []string{"old-a", "old-b", "AA_old (pypi)", "zz-old (pypi)"},
+		Changed: []string{"bzip2 1 -> 2", "zlib 1 -> 2"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got\n %#v\nwant\n %#v", got, want)
+	}
+
+	reordered := "[workspace]\n[dependencies]\nold-a = \"*\"\nold-b = \"*\"\nbzip2 = \"1\"\nyaml = \"*\"\nzlib = \"1\"\n[pypi-dependencies]\nAA_old = \"*\"\nzz-old = \"*\"\n"
+	if got, err := DiffRequirements(base, reordered); err != nil || !got.Empty() {
+		t.Errorf("a reorder alone: %#v, %v; want no change", got, err)
+	}
+}
+
 func TestDiffRequirementsFirstVersion(t *testing.T) {
 	got, err := DiffRequirements("", "[workspace]\n[dependencies]\npython = \"3.12.*\"\nzlib = \"*\"\n[pypi-dependencies]\nsix = \">=1.16\"\n")
 	if err != nil {

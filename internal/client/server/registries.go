@@ -25,7 +25,7 @@ func registryID(r *http.Request) (uuid.UUID, error) {
 //	@Security		SessionToken
 //	@Success		200	{object}	api.RegistryList
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		409	{object}	api.ErrorResponse	"secret_key_invalid: NEBI_SECRETS_KEY is too short, or is not the key the secrets were written with"
 //	@Failure		500	{object}	api.ErrorResponse	"secret_store_unavailable"
 //	@Router			/registries [get]
@@ -50,7 +50,7 @@ func (s *server) registryList(w http.ResponseWriter, r *http.Request) error {
 //	@Success		201		{object}	api.Registry
 //	@Failure		400		{object}	api.ErrorResponse	"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		409		{object}	api.ErrorResponse	"name_taken; secret_store_not_configured when a secret is given and there is no OS keyring and no NEBI_SECRETS_KEY; or secret_key_invalid"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
 //	@Failure		422		{object}	api.ErrorResponse	"invalid_registry: the name is empty, the URL has no valid host, or the namespace is not a valid repository path"
@@ -81,7 +81,7 @@ func (s *server) registryAdd(w http.ResponseWriter, r *http.Request) error {
 //	@Param			id	path		string	true	"Registry ID"	format(uuid)
 //	@Success		200	{object}	api.Registry
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found"
 //	@Failure		409	{object}	api.ErrorResponse	"secret_key_invalid"
 //	@Failure		500	{object}	api.ErrorResponse	"secret_store_unavailable"
@@ -112,7 +112,7 @@ func (s *server) registryGet(w http.ResponseWriter, r *http.Request) error {
 //	@Success		200		{object}	api.Registry
 //	@Failure		400		{object}	api.ErrorResponse	"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found"
 //	@Failure		409		{object}	api.ErrorResponse	"name_taken; secret_store_not_configured when a secret is given and there is no OS keyring and no NEBI_SECRETS_KEY; or secret_key_invalid"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
@@ -149,7 +149,7 @@ func (s *server) registryUpdate(w http.ResponseWriter, r *http.Request) error {
 //	@Param			id	path	string	true	"Registry ID"	format(uuid)
 //	@Success		204
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found"
 //	@Failure		409	{object}	api.ErrorResponse	"secret_key_invalid"
 //	@Failure		500	{object}	api.ErrorResponse	"secret_store_unavailable"
@@ -176,7 +176,7 @@ func (s *server) registryRemove(w http.ResponseWriter, r *http.Request) error {
 //	@Param			id	path	string	true	"Registry ID"	format(uuid)
 //	@Success		204
 //	@Failure		401	{object}	api.ErrorResponse	"unauthorized: the session token, never the registry's credentials"
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found"
 //	@Failure		409	{object}	api.ErrorResponse	"registry_auth_failed when the registry refused the credentials, or secret_key_invalid"
 //	@Failure		500	{object}	api.ErrorResponse	"secret_store_unavailable"

@@ -29,7 +29,7 @@ type fakeProjectList struct {
 	// roles and owners override the caller's role (owner) and the owners
 	// (fs.user) of a project, by ID.
 	roles  map[string]apigen.Role
-	owners map[string][]apigen.UserRef
+	owners map[string][]apigen.Subject
 	// answer, when set, answers listProjects in place of the list, for a
 	// server that does not keep the spec. ok false falls back to the list.
 	answer func(cursor *string) (apigen.ListProjectsResponseObject, bool)
@@ -41,7 +41,7 @@ type fakeProjectList struct {
 
 // installProjectList puts a fakeProjectList over fs behind ts's stub.
 func installProjectList(ts *testServer, fs *fakeServer) *fakeProjectList {
-	pl := &fakeProjectList{fs: fs, roles: map[string]apigen.Role{}, owners: map[string][]apigen.UserRef{}}
+	pl := &fakeProjectList{fs: fs, roles: map[string]apigen.Role{}, owners: map[string][]apigen.Subject{}}
 	ts.stub.ListProjectsFunc = pl.listProjects
 	ts.stub.GetProjectFunc = pl.getProject
 	return pl
@@ -53,10 +53,27 @@ func (pl *fakeProjectList) setRole(id string, role apigen.Role) {
 	pl.roles[id] = role
 }
 
-func (pl *fakeProjectList) setOwners(id string, owners ...apigen.UserRef) {
+func (pl *fakeProjectList) setOwners(id string, owners ...apigen.Subject) {
 	pl.mu.Lock()
 	defer pl.mu.Unlock()
 	pl.owners[id] = owners
+}
+
+// userOwner is the user as an owner of a project names it.
+func userOwner(u apigen.UserRef) apigen.Subject {
+	return apigen.Subject{Kind: apigen.SubjectKindUser, ID: u.ID, Name: u.Username}
+}
+
+// ownerNames are the names of owners, a group's with "group:" before it.
+func ownerNames(owners []Subject) []string {
+	out := make([]string, len(owners))
+	for i, o := range owners {
+		out[i] = o.Name
+		if o.Kind == SubjectGroup {
+			out[i] = "group:" + o.Name
+		}
+	}
+	return out
 }
 
 func (pl *fakeProjectList) setAnswer(f func(cursor *string) (apigen.ListProjectsResponseObject, bool)) {
@@ -190,7 +207,7 @@ func newListHarness(t *testing.T, auth apigen.AuthType) *listHarness {
 	t.Helper()
 	lh := newLinkHarnessAuth(t, auth)
 	h := &listHarness{linkHarness: lh, list: installProjectList(lh.ts, lh.fake)}
-	if _, err := h.svc.Connect(ctxT(t), ConnectRequest{URL: h.ts.URL(), Token: h.token}); err != nil {
+	if _, err := h.svc.Connect(ctxT(t), h.connectRequest()); err != nil {
 		t.Fatal(err)
 	}
 	return h
@@ -231,7 +248,7 @@ func names(l *ServerProjectList) []string {
 // mustRefresh refreshes the list and fails the test on an error.
 func (h *listHarness) mustRefresh() *ServerProjectList {
 	h.t.Helper()
-	l, err := h.svc.RefreshServerProjects(ctxT(h.t))
+	l, err := h.svc.RefreshServerProjects(ctxT(h.t), ListServerProjectsOptions{})
 	if err != nil {
 		h.t.Fatalf("RefreshServerProjects: %v", err)
 	}

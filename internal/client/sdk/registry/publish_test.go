@@ -29,8 +29,12 @@ func TestPublishSendsTheVersionNotTheWorkingCopy(t *testing.T) {
 		}
 	}
 
-	if done := e.publish(p.ID, v.ID, PublishTarget{RegistryID: reg.ID, Repository: "team/env", Tag: "v1"}); done.Status != jobs.StatusCompleted {
+	done := e.publish(p.ID, v.ID, PublishTarget{RegistryID: reg.ID, Repository: "team/env", Tag: "v1"})
+	if done.Status != jobs.StatusCompleted {
 		t.Fatalf("publish ended %s: %s", done.Status, done.Error)
+	}
+	if done.VersionID == nil || *done.VersionID != v.ID {
+		t.Errorf("the publish job names version %v, want %s", done.VersionID, v.ID)
 	}
 	got, _, err := mem.Get(context.Background(), Ref{Repository: "team/env", Tag: "v1"})
 	if err != nil {
@@ -249,6 +253,11 @@ func TestPublishResults(t *testing.T) {
 	if done.Status != jobs.StatusFailed {
 		t.Fatalf("job ended %s, want failed", done.Status)
 	}
+	// The job's error wraps the first failed target's, so its code is that
+	// target's cause.
+	if done.ErrorCode != CodeAuthFailed {
+		t.Errorf("job error code %q, want the first failed target's %s", done.ErrorCode, CodeAuthFailed)
+	}
 	for i, c := range codes {
 		row := e.row(p.ID, v.ID, regs[i].ID)
 		if row.Status != PublicationFailed || row.ErrorCode != c.code || row.Digest != "" || !strings.Contains(row.Error, c.err.Error()) {
@@ -431,10 +440,15 @@ func TestPublishCancelledWhilePending(t *testing.T) {
 	if job.Status != jobs.StatusPending {
 		t.Fatalf("job is %s, want pending", job.Status)
 	}
+	if job.VersionID == nil || *job.VersionID != v.ID {
+		t.Fatalf("a pending publish job names version %v, want %s", job.VersionID, v.ID)
+	}
 	if err := e.runner.Cancel(ctx, job.ID); err != nil {
 		t.Fatal(err)
 	}
-	e.wait(job)
+	if done := e.wait(job); done.VersionID == nil || *done.VersionID != v.ID {
+		t.Errorf("a cancelled publish job names version %v, want %s", done.VersionID, v.ID)
+	}
 	list, err := e.svc.ListPublications(ctx, p.ID)
 	if err != nil {
 		t.Fatal(err)

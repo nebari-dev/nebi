@@ -89,7 +89,8 @@ func (p *pendingSignIn) result() (*Connection, error) {
 //
 // It returns ErrInvalidURL, ErrUnreachable, ErrUnsupportedServer (also for
 // an identity provider whose verification URI or user code fails those
-// checks), ErrAuthNotSupported (the server has authentication disabled)
+// checks), ErrAuthNotSupported (a dummy server, which has no identity
+// provider: connect with a username or a token)
 // and secrets.ErrNoSecretStore (there is no keyring and no
 // NEBI_SECRETS_KEY, so the tokens could not be kept).
 func (s *Service) StartSignIn(ctx context.Context, rawURL string) (*SignIn, error) {
@@ -101,8 +102,8 @@ func (s *Service) StartSignIn(ctx context.Context, rawURL string) (*SignIn, erro
 	if err != nil {
 		return nil, err
 	}
-	if kind == AuthNone {
-		return nil, fmt.Errorf("%w: %s", ErrAuthNotSupported, u.Host())
+	if kind == AuthDummy {
+		return nil, fmt.Errorf("%w: %s is a dummy server, with no identity provider: connect with a username or a token", ErrAuthNotSupported, u.Host())
 	}
 	if err := s.checkSecretStore(); err != nil {
 		return nil, err
@@ -189,6 +190,7 @@ func (s *Service) completeSignIn(ctx context.Context, p *pendingSignIn, u server
 		ID:          uuid.New(),
 		URL:         u.String(),
 		Auth:        AuthSignIn,
+		UserID:      user.ID,
 		Username:    user.Username,
 		Email:       user.Email,
 		IssuerURL:   cfg.IssuerURL,

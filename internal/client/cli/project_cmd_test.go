@@ -116,7 +116,7 @@ func captureFile(t *testing.T, f **os.File) (restore func(), captured <-chan str
 func TestProjectCommandsInProcess(t *testing.T) {
 	dataDir := setupCLI(t)
 
-	if _, printed, err := runCLI(t, "project", "create", "demo",
+	if _, printed, err := runCLI(t, "project", "create", "demo", "-d", "First version",
 		"--platform", "linux-64", "--channel", "conda-forge", "--package", "numpy>=1.26", "--tag", "v1"); err != nil {
 		t.Fatalf("create: %v\n%s", err, printed)
 	}
@@ -185,6 +185,59 @@ func TestProjectCommandsInProcess(t *testing.T) {
 	}
 }
 
+// project list names the installed version, and the latest version when
+// Install latest is offered, in its table and its --json.
+func TestProjectListShowsInstalledAndLatestVersions(t *testing.T) {
+	setupCLI(t)
+
+	mustRun(t, "project", "create", "demo", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge", "--install")
+
+	stdout, _ := mustRun(t, "project", "show", "demo", "--json")
+
+	var shown api.ProjectDetail
+	if err := json.Unmarshal([]byte(stdout), &shown); err != nil {
+		t.Fatal(err)
+	}
+
+	// The fake pixi installs nothing: the environment is made here.
+	if err := os.MkdirAll(filepath.Join(shown.Path, ".pixi", "envs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	mustRun(t, "project", "version", "create", "demo", "--from", "latest", "-m", "Added seaborn")
+
+	stdout, _ = mustRun(t, "project", "list", "--json")
+
+	var listed api.ProjectList
+	if err := json.Unmarshal([]byte(stdout), &listed); err != nil {
+		t.Fatal(err)
+	}
+
+	p := listed.Projects[0]
+	if !p.OfferInstallLatest || p.InstalledVersion == nil || p.LatestVersion == nil || p.LatestVersion.Description != "Added seaborn" {
+		t.Fatalf("list --json = %+v, want Install latest offered for “Added seaborn”", p)
+	}
+
+	stdout, _ = mustRun(t, "project", "list")
+
+	installed := "(" + local.ShortID(p.InstalledVersion.ID) + ")"
+	latest := "“Added seaborn” (" + local.ShortID(p.LatestVersion.ID) + ")"
+
+	if !strings.Contains(stdout, "INSTALLED_VERSION") || !strings.Contains(stdout, "INSTALL_LATEST") ||
+		!strings.Contains(stdout, installed) || !strings.Contains(stdout, latest) {
+		t.Fatalf("list wrote %q, want the installed version %s and the latest %s", stdout, installed, latest)
+	}
+
+	// Installing the latest takes the offer away: the row names it as
+	// installed and offers nothing.
+	mustRun(t, "project", "install", "demo", "--version", "latest")
+
+	stdout, _ = mustRun(t, "project", "list")
+	if strings.Contains(stdout, installed) || strings.Count(stdout, latest) != 1 {
+		t.Fatalf("list wrote %q, want %s installed and nothing offered", stdout, latest)
+	}
+}
+
 // TestProjectCommandsWaitWhileLockHeld: while another CLI command owns
 // the database, a command waits for it, names its PID, and never runs the
 // SDK in this process. Here the owner never lets go, so each command waits
@@ -204,7 +257,7 @@ func TestProjectCommandsWaitWhileLockHeld(t *testing.T) {
 	}
 
 	for _, args := range [][]string{
-		{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"},
+		{"project", "create", "demo", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge"},
 		{"project", "list"},
 		{"project", "show", "demo"},
 		{"project", "rename", "demo", "demo2"},
@@ -288,7 +341,7 @@ func TestProjectErrorsNameTheCommandOnce(t *testing.T) {
 	setupCLI(t)
 
 	for _, name := range []string{"demo", "other"} {
-		if _, printed, err := runCLI(t, "project", "create", name, "--platform", "linux-64", "--channel", "conda-forge"); err != nil {
+		if _, printed, err := runCLI(t, "project", "create", name, "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge"); err != nil {
 			t.Fatalf("create %s: %v\n%s", name, err, printed)
 		}
 	}
@@ -299,12 +352,12 @@ func TestProjectErrorsNameTheCommandOnce(t *testing.T) {
 		wantErr error
 	}{
 		{
-			args:    []string{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"},
+			args:    []string{"project", "create", "demo", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge"},
 			want:    `project create failed: project name is already taken: "demo"`,
 			wantErr: local.ErrNameTaken,
 		},
 		{
-			args:    []string{"project", "create", "noplatform", "--channel", "conda-forge"},
+			args:    []string{"project", "create", "noplatform", "-d", "First version", "--channel", "conda-forge"},
 			want:    "project create failed: at least one platform is required",
 			wantErr: local.ErrNoPlatform,
 		},
@@ -369,12 +422,14 @@ func TestProjectCreateUsageErrors(t *testing.T) {
 		wantUsage bool
 		wantErrIs error
 	}{
-		{name: "no manifest input", args: []string{"project", "create", "demo"}, wantUsage: true},
-		{name: "from-file with platform", args: []string{"project", "create", "demo", "--from-file", manifest, "--platform", "linux-64"}, wantUsage: true},
-		{name: "bad package", args: []string{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge", "--package", "numpy>="}, wantUsage: true, wantErrIs: artifact.ErrInvalid},
-		{name: "missing manifest file", args: []string{"project", "create", "demo", "--from-file", filepath.Join(t.TempDir(), "missing.toml")}, wantErrIs: fs.ErrNotExist},
-		{name: "manifest file is a directory", args: []string{"project", "create", "demo", "--from-file", t.TempDir()}},
-		{name: "manifest file is empty", args: []string{"project", "create", "demo", "--from-file", empty}, wantErrIs: errEmptyManifest},
+		{name: "no description", args: []string{"project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"}, wantUsage: true, wantErrIs: errProjectDescriptionRequired},
+		{name: "blank description", args: []string{"project", "create", "demo", "-d", " \t", "--platform", "linux-64", "--channel", "conda-forge"}, wantUsage: true, wantErrIs: errProjectDescriptionRequired},
+		{name: "no manifest input", args: []string{"project", "create", "demo", "-d", "First version"}, wantUsage: true},
+		{name: "from-file with platform", args: []string{"project", "create", "demo", "-d", "First version", "--from-file", manifest, "--platform", "linux-64"}, wantUsage: true},
+		{name: "bad package", args: []string{"project", "create", "demo", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge", "--package", "numpy>="}, wantUsage: true, wantErrIs: artifact.ErrInvalid},
+		{name: "missing manifest file", args: []string{"project", "create", "demo", "-d", "First version", "--from-file", filepath.Join(t.TempDir(), "missing.toml")}, wantErrIs: fs.ErrNotExist},
+		{name: "manifest file is a directory", args: []string{"project", "create", "demo", "-d", "First version", "--from-file", t.TempDir()}},
+		{name: "manifest file is empty", args: []string{"project", "create", "demo", "-d", "First version", "--from-file", empty}, wantErrIs: errEmptyManifest},
 	}
 
 	for _, tc := range testcases {
@@ -458,7 +513,7 @@ func TestProjectCreateJobFails(t *testing.T) {
 			setupCLI(t)
 			newPixiRunner = func(context.Context, string) (local.PixiRunner, error) { return tc.pixi, nil }
 
-			_, printed, err := runCLI(t, "project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge", "--install")
+			_, printed, err := runCLI(t, "project", "create", "demo", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge", "--install")
 			if err == nil {
 				t.Fatal("want an error")
 			}
@@ -503,7 +558,7 @@ func TestProjectCreateJobFails(t *testing.T) {
 func TestProjectCreatePackageCommaIsNotAList(t *testing.T) {
 	setupCLI(t)
 
-	_, printed, err := runCLI(t, "project", "create", "demo",
+	_, printed, err := runCLI(t, "project", "create", "demo", "-d", "First version",
 		"--platform", "linux-64", "--channel", "conda-forge", "--package", "numpy,scipy")
 	if err == nil {
 		t.Fatal("want an error: numpy,scipy is not a package name")
@@ -550,7 +605,7 @@ func TestProjectCreateRelativePath(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, printed, err := runCLI(t, "project", "create", "demo",
+	if _, printed, err := runCLI(t, "project", "create", "demo", "-d", "First version",
 		"--platform", "linux-64", "--channel", "conda-forge", "--path", filepath.Join("work", "demo")); err != nil {
 		t.Fatalf("create: %v\n%s", err, printed)
 	}
@@ -630,7 +685,7 @@ func wantAPIKeys(t *testing.T, got []byte, apiType any, nullKeys ...string) {
 func TestProjectJSONIsTheClientAPIs(t *testing.T) {
 	setupCLI(t)
 
-	if _, printed, err := runCLI(t, "project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge"); err != nil {
+	if _, printed, err := runCLI(t, "project", "create", "demo", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge"); err != nil {
 		t.Fatalf("create: %v\n%s", err, printed)
 	}
 

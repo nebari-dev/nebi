@@ -75,7 +75,7 @@ func (m *machine) wait(j *jobs.Job) jobs.Job {
 
 func (m *machine) createProject(name string) (uuid.UUID, string) {
 	m.t.Helper()
-	p, j, err := m.opts.Service.CreateProject(context.Background(), local.CreateProjectRequest{Name: name, Manifest: syncManifest(name, "python >=3.12")})
+	p, j, err := m.opts.Service.CreateProject(context.Background(), local.CreateProjectRequest{Description: "First version", Name: name, Manifest: syncManifest(name, "python >=3.12")})
 	if err != nil {
 		m.t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func (m *machine) latest(projectID uuid.UUID) string {
 func (m *machine) createVersion(projectID uuid.UUID, name string, deps ...string) string {
 	m.t.Helper()
 	manifest := syncManifest(name, append([]string{"python >=3.12"}, deps...)...)
-	res, err := m.opts.Service.CreateVersion(context.Background(), local.CreateVersionRequest{ProjectID: projectID, FromVersionID: m.latest(projectID), Manifest: &manifest})
+	res, err := m.opts.Service.CreateVersion(context.Background(), local.CreateVersionRequest{Description: "New version", ProjectID: projectID, FromVersionID: m.latest(projectID), Manifest: &manifest})
 	if err != nil {
 		m.t.Fatal(err)
 	}
@@ -226,6 +226,22 @@ func (m *machine) projectState(projectID uuid.UUID) string {
 		}
 	}
 	return detail.SyncState
+}
+
+// tagConflict returns the project's tag_conflict, and checks that the list
+// says the same.
+func (m *machine) tagConflict(projectID uuid.UUID) bool {
+	m.t.Helper()
+	var detail api.ProjectDetail
+	m.decode("project", m.send(http.MethodGet, "/projects/"+projectID.String(), ""), &detail)
+	var list api.ProjectList
+	m.decode("projects", m.send(http.MethodGet, "/projects", ""), &list)
+	for _, p := range list.Projects {
+		if p.ID == projectID.String() && p.TagConflict != detail.TagConflict {
+			m.t.Fatalf("the list says tag_conflict %v, the project %v", p.TagConflict, detail.TagConflict)
+		}
+	}
+	return detail.TagConflict
 }
 
 // importFrom imports the server project as a new project called name.
@@ -389,6 +405,15 @@ func TestSyncRoutesRealServer(t *testing.T) {
 			list[1].PushedBy != "bob" || list[1].PushedAt == nil || !list[1].NewestOnServer || list[1].Origin != "" || list[2].SyncState != api.SyncOnServer {
 			t.Fatalf("versions %+v", list)
 		}
+		// Who pushed it is known by their ID on the server, the user_id of
+		// bob's own connection.
+		bobConn, err := bob.opts.Server.GetConnection(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bobConn.UserID == "" || list[1].PushedByID != bobConn.UserID || ps.Missing[0].PushedByID != bobConn.UserID {
+			t.Fatalf("pushed_by_id %q and %q, want bob's %q", list[1].PushedByID, ps.Missing[0].PushedByID, bobConn.UserID)
+		}
 
 		// A version on the server only is named and read like any other,
 		// and the routes that need it here say to pull it.
@@ -404,7 +429,7 @@ func TestSyncRoutesRealServer(t *testing.T) {
 			"tag":     alice.send(http.MethodPut, p+"/tags/mine", fmt.Sprintf(`{"version_id":%q}`, b2[:8])),
 			"install": alice.send(http.MethodPost, p+"/install", fmt.Sprintf(`{"version_id":%q}`, b2)),
 			"delete":  alice.send(http.MethodDelete, p+"/versions/"+b2[:8], ""),
-			"create":  alice.send(http.MethodPost, p+"/versions", fmt.Sprintf(`{"from_version_id":%q}`, b2)),
+			"create":  alice.send(http.MethodPost, p+"/versions", fmt.Sprintf(`{"from_version_id":%q,"description":"copy"}`, b2)),
 			"publish": alice.send(http.MethodGet, p+"/versions/"+b2+"/publish-defaults", ""),
 			"push":    alice.send(http.MethodPost, p+"/push", fmt.Sprintf(`{"version_id":%q}`, b2[:8])),
 		} {
@@ -433,9 +458,12 @@ func TestSyncRoutesRealServer(t *testing.T) {
 
 		// The rebase moves her version onto Bob's and says to what.
 		j = alice.jobOK("rebase", http.MethodPost, p+"/rebase", "")
-		var moved []api.RebasedVersion
-		if err := json.Unmarshal(j.Result, &moved); err != nil || len(moved) != 1 || moved[0].OldID != a2 || moved[0].NewID == a2 {
-			t.Fatalf("rebase result %s (%v)", j.Result, err)
+		if j.Result == nil || j.Result.Rebase == nil {
+			t.Fatalf("rebase result %+v", j.Result)
+		}
+		moved := j.Result.Rebase.Rebased
+		if len(moved) != 1 || moved[0].OldID != a2 || moved[0].NewID == a2 {
+			t.Fatalf("rebase result %+v", moved)
 		}
 		a2 = moved[0].NewID
 		alice.jobFails("nothing to rebase", http.MethodPost, p+"/rebase", "", api.CodeNothingToRebase)
@@ -456,6 +484,9 @@ func TestSyncRoutesRealServer(t *testing.T) {
 		// A tag moved on both sides conflicts on push; the check names it,
 		// and overwrite_tags settles it.
 		alice.setTag(id, "stable", v1)
+		if alice.tagConflict(id) {
+			t.Fatal("a tag changed here only is a tag conflict")
+		}
 		alice.jobOK("push a tag", http.MethodPost, p+"/push", "{}")
 		bob.jobOK("bob pulls the tag", http.MethodPost, "/projects/"+bid.String()+"/pull", "{}")
 		bob.setTag(bid, "stable", a2)
@@ -464,6 +495,9 @@ func TestSyncRoutesRealServer(t *testing.T) {
 		ps = alice.refresh(id)
 		if len(ps.Tags) != 1 || ps.Tags[0].Name != "stable" || ps.Tags[0].State != api.TagConflict || !ps.TagsDiverged {
 			t.Fatalf("tags %+v", ps.Tags)
+		}
+		if !alice.tagConflict(id) || alice.projectState(id) != api.StateInSync {
+			t.Fatal("a tag in the conflict state is no tag conflict on the project")
 		}
 		alice.decode("check conflict", alice.send(http.MethodPost, p+"/push/check", "{}"), &check)
 		if len(check.TagConflicts) != 1 || check.TagConflicts[0].Name != "stable" {
@@ -475,6 +509,9 @@ func TestSyncRoutesRealServer(t *testing.T) {
 			t.Fatalf("tag_conflict details %v", j.ErrorDetails)
 		}
 		alice.jobOK("overwrite", http.MethodPost, p+"/push", `{"overwrite_tags":true}`)
+		if alice.tagConflict(id) {
+			t.Fatal("the tag conflict stayed after overwrite_tags")
+		}
 
 		// A tag changed here is left by a pull and reset with reset_tags.
 		bob.jobOK("bob pulls the overwritten tag", http.MethodPost, "/projects/"+bid.String()+"/pull", "{}")
@@ -545,12 +582,8 @@ func TestSyncRoutesRealServer(t *testing.T) {
 			t.Fatalf("reset published details %v", j.ErrorDetails)
 		}
 		j = alice.jobOK("reset", http.MethodPost, p+"/reset-to-server", fmt.Sprintf(`{"unpushed_version_ids":[%q],"forget_publications":true}`, a3))
-		var result struct {
-			Deleted []string `json:"deleted"`
-			Pulled  int      `json:"pulled"`
-		}
-		if err := json.Unmarshal(j.Result, &result); err != nil || !slices.Equal(result.Deleted, []string{a3}) || result.Pulled != 1 {
-			t.Fatalf("reset result %s: %v", j.Result, err)
+		if r := j.Result; r == nil || r.ResetToServer == nil || !slices.Equal(r.ResetToServer.Deleted, []string{a3}) || !slices.Equal(r.ResetToServer.Pulled, []string{b4}) {
+			t.Fatalf("reset result %+v", j.Result)
 		}
 		if got := alice.latest(id); got != b4 {
 			t.Fatalf("after the reset, latest %s, want bob's %s", got, b4)

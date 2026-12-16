@@ -6,11 +6,11 @@ import (
 	"github.com/nebari-dev/nebi/internal/server/api/apigen"
 )
 
-// GetAuthConfig says how a client authenticates: with nothing, or with a
-// token from the identity provider it names.
+// GetAuthConfig says how a client authenticates: with a dummy token it
+// makes itself, or with a token from the identity provider it names.
 func (h *handlers) GetAuthConfig(context.Context, apigen.GetAuthConfigRequestObject) (apigen.GetAuthConfigResponseObject, error) {
-	if h.auth.Type == AuthNone {
-		return apigen.GetAuthConfig200JSONResponse{Type: apigen.AuthTypeNone}, nil
+	if h.auth.Type == AuthDummy {
+		return apigen.GetAuthConfig200JSONResponse{Type: apigen.AuthTypeDummy}, nil
 	}
 	return apigen.GetAuthConfig200JSONResponse{
 		Type:      apigen.AuthTypeOIDC,

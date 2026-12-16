@@ -33,7 +33,7 @@ func (s *service) InstallVersion(ctx context.Context, projectID uuid.UUID, versi
 		return api.Job{}, err
 	}
 
-	return s.withNames(ctx, *j)[0], nil
+	return apiJobs(*j)[0], nil
 }
 
 func (s *service) Uninstall(ctx context.Context, projectID uuid.UUID) (api.Job, error) {
@@ -42,5 +42,5 @@ func (s *service) Uninstall(ctx context.Context, projectID uuid.UUID) (api.Job, 
 		return api.Job{}, err
 	}
 
-	return s.withNames(ctx, *j)[0], nil
+	return apiJobs(*j)[0], nil
 }

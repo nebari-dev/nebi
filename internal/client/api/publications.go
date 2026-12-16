@@ -10,7 +10,9 @@ const (
 	CodeAmbiguousVersion = "ambiguous_version"
 	// CodeInvalidRequest: the version ref is malformed, such as a prefix of
 	// fewer than four characters, or a required field of the request is
-	// missing, such as from_version_id or version_id.
+	// missing, such as from_version_id or version_id. When the refusal is
+	// about one field that a form shows, such as the description of a new
+	// version, details carry field, its name in the request.
 	CodeInvalidRequest = "invalid_request"
 	// CodeInvalidTarget: a publish names no target, one registry twice, or
 	// one reference twice. Details carry target, the index of the target,
@@ -73,7 +75,7 @@ type Publication struct {
 	// RegistryID is null once the registry has been removed, and for a
 	// version imported from a registry that is not saved. The reference
 	// still reads correctly: Host, Repository and Tag are kept.
-	RegistryID *string `json:"registry_id" format:"uuid" example:"5b9d6c1e-2f3a-4b8c-9d0e-1a2b3c4d5e6f"`
+	RegistryID *string `json:"registry_id" format:"uuid" example:"5b9d6c1e-2f3a-4b8c-9d0e-1a2b3c4d5e6f" extensions:"x-nullable"`
 	// Host is the registry host, host[:port].
 	Host       string `json:"host" example:"ghcr.io"`
 	Repository string `json:"repository" example:"nebari-dev/data-science"`
@@ -92,7 +94,7 @@ type Publication struct {
 	Error     string `json:"error" example:""`
 	// JobID is the job that last wrote the publication. Jobs are kept in
 	// memory, so it may name one the runner no longer knows.
-	JobID *string `json:"job_id" format:"uuid" example:"8c4f7a52-5d0e-4c43-9a4f-0b7d0c1e6f21"`
+	JobID *string `json:"job_id" format:"uuid" example:"8c4f7a52-5d0e-4c43-9a4f-0b7d0c1e6f21" extensions:"x-nullable"`
 }
 
 // PublicationList is the body of GET /projects/{id}/publications.

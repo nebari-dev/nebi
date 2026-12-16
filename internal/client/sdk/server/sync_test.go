@@ -2,6 +2,7 @@ package server
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
@@ -149,15 +150,15 @@ func TestNotLinkedWithoutTheConnection(t *testing.T) {
 	_, err := h.svc.Refresh(ctx, p.ID)
 	mustErr(t, err, ErrNotConnected)
 
-	other := newTestServer(t, apigen.AuthTypeNone)
-	if _, err := h.svc.Connect(ctx, ConnectRequest{URL: other.URL()}); err != nil {
+	other := newTestServer(t, apigen.AuthTypeDummy)
+	if _, err := h.svc.Connect(ctx, ConnectRequest{URL: other.URL(), Username: "dev"}); err != nil {
 		t.Fatal(err)
 	}
 	check("connected to another server")
 	_, err = h.svc.Refresh(ctx, p.ID)
 	mustErr(t, err, ErrNotLinked)
 
-	if _, err := h.svc.Connect(ctx, ConnectRequest{URL: h.ts.URL()}); err != nil {
+	if _, err := h.svc.Connect(ctx, ConnectRequest{URL: h.ts.URL(), Username: "dev"}); err != nil {
 		t.Fatal(err)
 	}
 	if ps := h.sync(p.ID); ps.State != StateAhead {
@@ -199,6 +200,15 @@ func TestTagStates(t *testing.T) {
 		}
 		if ps.State != StateInSync {
 			t.Fatalf("%s: tags changed the project's state: %s", when, ps.State)
+		}
+		// ProjectStatus says a tag conflicts only in the conflict state,
+		// not when a tag was changed here only.
+		conflict := false
+		for _, l := range lines {
+			conflict = conflict || strings.Fields(l)[1] == string(TagConflict)
+		}
+		if st, err := h.svc.ProjectStatus(ctx, p.ID); err != nil || st.State != StateInSync || st.TagConflict != conflict {
+			t.Fatalf("%s: ProjectStatus %+v %v, want in_sync and tag conflict %v", when, st, err, conflict)
 		}
 	}
 

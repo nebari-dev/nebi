@@ -1,3 +1,6 @@
+// Package pixi checks the version of a pixi binary: CheckVersion refuses
+// one older than MinimumVersion, the oldest pixi nebi runs. The client's
+// pixi runner (internal/client/sdk/exec) is what runs pixi.
 package pixi
 
 import (

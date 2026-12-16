@@ -35,7 +35,8 @@ func (s *service) RefreshServerProjects(ctx context.Context) (api.ServerProjectL
 		return api.ServerProjectList{}, err
 	}
 
-	list, err := conn.RefreshServerProjects(ctx)
+	// The whole copy, as the routed path reads every page of it.
+	list, err := conn.RefreshServerProjects(ctx, sdkserver.ListServerProjectsOptions{})
 	if err != nil {
 		return api.ServerProjectList{}, err
 	}
@@ -68,7 +69,7 @@ func (s *service) ImportServerProject(ctx context.Context, req sdkserver.ImportS
 		return api.Project{}, api.Job{}, err
 	}
 
-	return apiconv.Project(p), apiconv.Job(*j, p.Name), nil
+	return apiconv.Project(p), apiconv.Job(*j), nil
 }
 
 func (s *service) ListServerLinks(ctx context.Context, projectID uuid.UUID) ([]api.ServerLink, error) {

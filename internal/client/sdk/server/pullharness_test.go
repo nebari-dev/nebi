@@ -69,7 +69,12 @@ func (h *linkHarness) teammate(author string, token string) *linkHarness {
 	m := &linkHarness{harness: newHarness(t), runner: jobs.NewMemory(jobs.Options{}), ts: h.ts, fake: h.fake, token: token}
 	m.newLocal(author)
 	m.svc = m.newService()
-	if _, err := m.svc.Connect(ctxT(t), ConnectRequest{URL: h.row().URL, Token: token}); err != nil {
+	// Without a token, on a dummy server, it connects as alice, as h does.
+	req := ConnectRequest{URL: h.row().URL, Token: token}
+	if token == "" {
+		req.Username = "alice"
+	}
+	if _, err := m.svc.Connect(ctxT(t), req); err != nil {
 		t.Fatal(err)
 	}
 	return m

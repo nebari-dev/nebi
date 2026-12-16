@@ -12,8 +12,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/nebari-dev/nebi/internal/limits"
 )
 
 // The cancel tests need real process trees. They run this test binary again
@@ -111,7 +109,7 @@ func TestCancelHelperProcess(t *testing.T) {
 		os.Exit(0)
 	case "owner":
 		helper := helperCommand("parent", dir)
-		cmd := CommandContext(context.Background(), helper.Path, helper.Args[1:], limits.ProcessLimits{})
+		cmd := CommandContext(context.Background(), helper.Path, helper.Args[1:])
 		cmd.Env = helper.Env
 		if err := cmd.Start(); err != nil {
 			fail(err)
@@ -242,7 +240,7 @@ func waitForDetacher(t *testing.T, dir string) map[int]string {
 func TestExitLeavesChildrenRunning(t *testing.T) {
 	dir := t.TempDir()
 	helper := helperCommand("spawn-exit", dir)
-	cmd := CommandContext(context.Background(), helper.Path, helper.Args[1:], limits.ProcessLimits{})
+	cmd := CommandContext(context.Background(), helper.Path, helper.Args[1:])
 	cmd.Env = helper.Env
 	t.Cleanup(func() { killRecorded(dir) })
 	if err := cmd.Run(); err != nil {
@@ -267,7 +265,7 @@ func startHelper(t *testing.T, mode, dir string) (*Cmd, *syncBuffer, context.Can
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	helper := helperCommand(mode, dir)
-	cmd := CommandContext(ctx, helper.Path, helper.Args[1:], limits.ProcessLimits{})
+	cmd := CommandContext(ctx, helper.Path, helper.Args[1:])
 	cmd.Env = helper.Env
 	out := new(syncBuffer)
 	cmd.Stdout, cmd.Stderr = out, out

@@ -691,7 +691,7 @@ func TestResetChecksTheUnpushedVersionsInItsDelete(t *testing.T) {
 }
 
 // A reset that completes reports the versions it deleted, newest first,
-// and how many it pulled.
+// and the versions it pulled, oldest first.
 func TestResetReportsWhatItDid(t *testing.T) {
 	t.Parallel()
 	h := newPushHarness(t)
@@ -704,7 +704,7 @@ func TestResetReportsWhatItDid(t *testing.T) {
 	if err := json.Unmarshal(done.Result, &got); err != nil {
 		t.Fatalf("result %s: %v", done.Result, err)
 	}
-	if want := (ResetResult{Deleted: []string{d.u2.ID, d.u1.ID}, Pulled: 2}); !reflect.DeepEqual(got, want) {
+	if want := (ResetResult{Deleted: []string{d.u2.ID, d.u1.ID}, Pulled: []string{d.s2.ID, d.s3.ID}}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("result %+v, want %+v", got, want)
 	}
 }

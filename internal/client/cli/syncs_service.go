@@ -74,7 +74,7 @@ func (s *service) Push(ctx context.Context, projectID uuid.UUID, req api.PushReq
 		return api.Job{}, err
 	}
 
-	return s.withNames(ctx, *j)[0], nil
+	return apiJobs(*j)[0], nil
 }
 
 func (s *service) Pull(ctx context.Context, projectID uuid.UUID, req api.PullRequest) (api.Job, error) {
@@ -90,7 +90,7 @@ func (s *service) Pull(ctx context.Context, projectID uuid.UUID, req api.PullReq
 		return api.Job{}, err
 	}
 
-	return s.withNames(ctx, *j)[0], nil
+	return apiJobs(*j)[0], nil
 }
 
 func (s *service) Rebase(ctx context.Context, projectID uuid.UUID) (api.Job, error) {
@@ -104,7 +104,7 @@ func (s *service) Rebase(ctx context.Context, projectID uuid.UUID) (api.Job, err
 		return api.Job{}, err
 	}
 
-	return s.withNames(ctx, *j)[0], nil
+	return apiJobs(*j)[0], nil
 }
 
 func (s *service) ResetToServer(ctx context.Context, projectID uuid.UUID, req api.ResetToServerRequest) (api.Job, error) {
@@ -120,7 +120,7 @@ func (s *service) ResetToServer(ctx context.Context, projectID uuid.UUID, req ap
 		return api.Job{}, err
 	}
 
-	return s.withNames(ctx, *j)[0], nil
+	return apiJobs(*j)[0], nil
 }
 
 // DeleteVersion resolves ref and deletes the version, as DELETE
@@ -146,25 +146,26 @@ func (s *service) versionHere(ctx context.Context, projectID uuid.UUID, ref stri
 	return conn.ResolveHere(ctx, projectID, ref)
 }
 
-// syncState is the project's sync state, as GET /projects and GET
-// /projects/{id} carry it: unknown when it cannot be read, so one
-// project's broken copy of the server's line fails neither the list nor
-// the project; 'nebi status' says why. It returns local.ErrNotFound for a
-// project deleted meanwhile.
-func (s *service) syncState(ctx context.Context, projectID uuid.UUID) (string, error) {
+// syncState is the project's sync state and whether one of its tags
+// conflicts with the server, as GET /projects and GET /projects/{id} carry
+// them: unknown and no conflict when they cannot be read, so one project's
+// broken copy of the server's line fails neither the list nor the project;
+// 'nebi status' says why. It returns local.ErrNotFound for a project
+// deleted meanwhile.
+func (s *service) syncState(ctx context.Context, projectID uuid.UUID) (string, bool, error) {
 	// An SDK that cannot be opened fails every project alike.
 	conn, err := s.serverSDK()
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 
-	state, err := conn.ProjectState(ctx, projectID)
+	st, err := conn.ProjectStatus(ctx, projectID)
 	switch {
 	case errors.Is(err, local.ErrNotFound):
-		return "", err
+		return "", false, err
 	case err != nil:
-		return api.StateUnknown, nil
+		return api.StateUnknown, false, nil
 	}
 
-	return string(state), nil
+	return string(st.State), st.TagConflict, nil
 }

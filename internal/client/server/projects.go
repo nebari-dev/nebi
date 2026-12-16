@@ -11,6 +11,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/artifact"
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/apiconv"
+	"github.com/nebari-dev/nebi/internal/client/jobs"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
 )
 
@@ -55,7 +56,7 @@ func localSpec(spec *api.ProjectSpec) *artifact.Spec {
 // projectCreate godoc
 //
 //	@Summary		Create a project
-//	@Description	Writes the project directory and pixi.toml, records the project and starts its create job, which solves the lock file and records the first version (and installs it with install). Set exactly one of spec and manifest. path, when given, must be absolute. The project is listed at once, in state creating; when the create job fails it stays, in state lock_failed.
+//	@Description	Writes the project directory and pixi.toml, records the project and starts its create job, which solves the lock file and records the first version with description (and installs it with install). Set exactly one of spec and manifest. description is required. path, when given, must be absolute. The project is listed at once, in state creating; when the create job fails it stays, in state lock_failed. With adopt, path is an existing pixi project: its pixi.toml and pixi.lock are checked and recorded in place as the first version before the answer, nothing is written to the directory, and the create job only reports the version (and installs it with install).
 //	@Tags			projects
 //	@Accept			json
 //	@Produce		json
@@ -64,10 +65,11 @@ func localSpec(spec *api.ProjectSpec) *artifact.Spec {
 //	@Success		202		{object}	api.CreatedProject
 //	@Failure		400		{object}	api.ErrorResponse	"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
-//	@Failure		409		{object}	api.ErrorResponse	"name_taken, path_taken, path_not_empty or protected_path"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
+//	@Failure		409		{object}	api.ErrorResponse	"name_taken, path_taken, path_not_empty or protected_path; with adopt, lock_stale when there is no pixi.lock or it does not match pixi.toml, or working_copy_changed"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
-//	@Failure		422		{object}	api.ErrorResponse	"invalid_name, no_platform, invalid_manifest or invalid_tag; or invalid_path when path is not absolute, is a file, or the directory or its pixi.toml cannot be created there"
+//	@Failure		422		{object}	api.ErrorResponse	"invalid_name, no_platform, invalid_manifest or invalid_tag; invalid_path when path is not absolute, is a file, or the directory or its pixi.toml cannot be created there, or with adopt is missing or has no pixi.toml; or invalid_request with details field description when the description is empty or blank"
+//	@Failure		500		{object}	api.ErrorResponse	"lock_check_failed: with adopt, the check of pixi.lock failed for another reason than a stale lock"
 //	@Router			/projects [post]
 func (s *server) projectCreate(w http.ResponseWriter, r *http.Request) error {
 	var req api.CreateProjectRequest
@@ -80,24 +82,39 @@ func (s *server) projectCreate(w http.ResponseWriter, r *http.Request) error {
 	if req.Path != "" && !filepath.IsAbs(req.Path) {
 		return fmt.Errorf("%w: path %q must be absolute", local.ErrInvalidPath, req.Path)
 	}
-	p, j, err := s.opts.Service.CreateProject(r.Context(), apiToLocalCreateProjectRequest(req))
+	var (
+		p   *local.Project
+		j   *jobs.Job
+		err error
+	)
+	if req.Adopt {
+		// The directory's own pixi.toml is the manifest.
+		if req.Spec != nil || req.Manifest != "" {
+			return fmt.Errorf("%w: adopt records the directory's pixi.toml: set neither spec nor manifest", local.ErrInvalidManifest)
+		}
+		p, j, err = s.opts.Service.AdoptProject(r.Context(), local.AdoptProjectRequest{
+			Name: req.Name, Path: req.Path, Description: req.Description, Tags: req.Tags, Install: req.Install,
+		})
+	} else {
+		p, j, err = s.opts.Service.CreateProject(r.Context(), apiToLocalCreateProjectRequest(req))
+	}
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusAccepted, api.CreatedProject{Project: apiconv.Project(p), Job: apiconv.Job(*j, p.Name)})
+	writeJSON(w, http.StatusAccepted, api.CreatedProject{Project: apiconv.Project(p), Job: apiconv.Job(*j)})
 	return nil
 }
 
 // projectList godoc
 //
 //	@Summary		List projects
-//	@Description	Returns every local project, ordered by name, with its links to projects on nebi servers. Sizes come from a cache that is refreshed in the background, so a project's first listing has no size. Each project carries its sync_state relative to the connected server, read from this machine's copy of the server's line: the list makes no server call.
+//	@Description	Returns every local project, ordered by name, with its links to projects on nebi servers. Sizes come from a cache that is refreshed in the background, so a project's first listing has no size. Each project carries its sync_state relative to the connected server and its tag_conflict, read from this machine's copy of the server's line: the list makes no server call.
 //	@Tags			projects
 //	@Produce		json
 //	@Security		SessionToken
 //	@Success		200	{object}	api.ProjectList
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Router			/projects [get]
 func (s *server) projectList(w http.ResponseWriter, r *http.Request) error {
 	projects, err := s.opts.Service.ListProjects(r.Context())
@@ -113,8 +130,8 @@ func (s *server) projectList(w http.ResponseWriter, r *http.Request) error {
 	refs := make([]*api.ProjectSummary, len(projects))
 	for i, p := range projects {
 		out.Projects[i] = apiconv.ProjectSummary(p)
-		if state, ok := states[p.ID]; ok {
-			out.Projects[i].SyncState = state
+		if ps, ok := states[p.ID]; ok {
+			ps.set(&out.Projects[i])
 		}
 		refs[i] = &out.Projects[i]
 	}
@@ -135,7 +152,7 @@ func (s *server) projectList(w http.ResponseWriter, r *http.Request) error {
 //	@Param			id	path		string	true	"Project ID"	format(uuid)
 //	@Success		200	{object}	api.ProjectDetail
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found"
 //	@Router			/projects/{id} [get]
 func (s *server) projectGet(w http.ResponseWriter, r *http.Request) error {
@@ -148,9 +165,11 @@ func (s *server) projectGet(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	out := apiconv.ProjectDetail(p)
-	if out.SyncState, err = s.syncState(r, id); err != nil {
+	ps, err := s.syncState(r, id)
+	if err != nil {
 		return err
 	}
+	ps.set(&out.ProjectSummary)
 	if err := s.withServerLinks(r, &out.ProjectSummary); err != nil {
 		return err
 	}
@@ -171,7 +190,7 @@ func (s *server) projectGet(w http.ResponseWriter, r *http.Request) error {
 //	@Success		200		{object}	api.Project
 //	@Failure		400		{object}	api.ErrorResponse	"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found"
 //	@Failure		409		{object}	api.ErrorResponse	"name_taken"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
@@ -206,7 +225,7 @@ func (s *server) projectRename(w http.ResponseWriter, r *http.Request) error {
 //	@Success		202				{object}	api.JobResponse
 //	@Success		204
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found"
 //	@Failure		409	{object}	api.ErrorResponse	"project_busy, with details project_id and job_ids; protected_path; or path_taken when the directory holds another project"
 //	@Failure		422	{object}	api.ErrorResponse	"invalid_parameter"
@@ -230,7 +249,7 @@ func (s *server) projectDelete(w http.ResponseWriter, r *http.Request) error {
 		w.WriteHeader(http.StatusNoContent)
 		return nil
 	}
-	writeJSON(w, http.StatusAccepted, api.JobResponse{Job: apiconv.Job(*j, "")})
+	writeJSON(w, http.StatusAccepted, api.JobResponse{Job: apiconv.Job(*j)})
 	return nil
 }
 
@@ -245,7 +264,7 @@ func (s *server) projectDelete(w http.ResponseWriter, r *http.Request) error {
 //	@Param			exclude_id	query		string	false	"A project whose name does not count"	format(uuid)
 //	@Success		200			{object}	api.ProjectName
 //	@Failure		401			{object}	api.ErrorResponse
-//	@Failure		403			{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403			{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		409			{object}	api.ErrorResponse	"name_taken"
 //	@Failure		422			{object}	api.ErrorResponse	"invalid_name, or invalid_parameter for exclude_id"
 //	@Router			/projects/validate-name [get]
@@ -277,7 +296,7 @@ func (s *server) projectValidateName(w http.ResponseWriter, r *http.Request) err
 //	@Param			name	query		string	true	"The project name"
 //	@Success		200		{object}	api.ProjectPath
 //	@Failure		401		{object}	api.ErrorResponse
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		422		{object}	api.ErrorResponse	"invalid_name"
 //	@Router			/projects/default-path [get]
 func (s *server) projectDefaultPath(w http.ResponseWriter, r *http.Request) error {

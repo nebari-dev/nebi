@@ -40,6 +40,7 @@ Environment variables:
 	rootCmd.AddCommand(newImportCmd())
 	rootCmd.AddCommand(newJobCmd())
 	rootCmd.AddCommand(newStatusCmd(), newPushCmd(), newPullCmd(), newRebaseCmd())
+	addVersion(rootCmd)
 
 	return rootCmd
 }

@@ -95,7 +95,7 @@ func serverStatus(t *testing.T) api.ServerStatus {
 // same output and returns the same errors as in this process. No output
 // holds the token.
 func TestServerCommandsRouted(t *testing.T) {
-	none := newStandIn(t, apigen.AuthTypeNone)
+	none := newStandIn(t, apigen.AuthTypeDummy)
 	oidcServer := newStandIn(t, apigen.AuthTypeOIDC)
 	token := oidcServer.idp.Token(alice)
 	down := closedURL(t)
@@ -113,7 +113,7 @@ func TestServerCommandsRouted(t *testing.T) {
 		{"", []string{"server", "status", "--json"}},
 		{"", []string{"server", "status", "--verify"}},
 		{token + "\n", []string{"server", "connect", oidcServer.URL(), "--token-stdin"}},
-		{token + "\n", []string{"server", "connect", none.URL(), "--token-stdin"}},
+		{"", []string{"server", "connect", oidcServer.URL(), "--user", "alice"}},
 		{"not-a-token\n", []string{"server", "connect", oidcServer.URL(), "--token-stdin"}},
 		{"", []string{"server", "connect", oidcServer.URL(), "--token-stdin"}},
 		{"", []string{"server", "status"}},
@@ -144,7 +144,7 @@ func TestServerCommandsRouted(t *testing.T) {
 
 	wantErr := map[int]string{
 		3: "not connected", 4: "not connected", 5: "invalid server URL", 6: "could not be reached",
-		12: "authentication disabled", 13: "refused the token", 14: "no token on stdin", 17: "without confirmation",
+		12: "only for a dummy server", 13: "refused the token", 14: "no token on stdin", 17: "without confirmation",
 	}
 	for i, r := range routed {
 		if want, ok := wantErr[i]; ok != (r.err != "") || !strings.Contains(r.err, want) {
@@ -161,8 +161,8 @@ func TestServerCommandsRouted(t *testing.T) {
 	for i, want := range map[int]string{
 		0:  "Not connected to a server",
 		2:  "Not connected to a server",
-		7:  "Connected to <none>, which has authentication disabled",
-		11: "Replaced the connection to <none>. No local project is linked to a project on it.\nConnected to <oidc> with the access token, signed in as alice@example.com",
+		7:  "Connected to <none>, signed in as dev",
+		11: "Replaced the connection to <none>, signed in as dev. No local project is linked to a project on it.\nConnected to <oidc> with the access token, signed in as alice@example.com",
 		18: "Disconnected from <oidc>. Local projects and their versions stay on this machine.",
 		19: "Not connected to a server",
 	} {
@@ -175,7 +175,7 @@ func TestServerCommandsRouted(t *testing.T) {
 		t.Errorf("status --json without a connection printed %q", got)
 	}
 
-	for _, want := range []string{"Server:", "<none>", "none: the server has authentication disabled", "Project list read:", "never"} {
+	for _, want := range []string{"Server:", "<none>", "a username, on a dummy server", "Signed in as:       dev", "Project list read:", "never"} {
 		if !strings.Contains(routed[8].stdout, want) {
 			t.Errorf("status printed %q, want %q", routed[8].stdout, want)
 		}
@@ -278,7 +278,7 @@ func signInBrowser(t *testing.T, act func(userCode string)) *[]string {
 // the app too.
 func TestServerSignIn(t *testing.T) {
 	si := newStandIn(t, apigen.AuthTypeOIDC)
-	none := newStandIn(t, apigen.AuthTypeNone)
+	none := newStandIn(t, apigen.AuthTypeDummy)
 	results := map[bool][]commandResult{}
 
 	for _, path := range serverPaths {
@@ -407,7 +407,7 @@ func TestServerSignIn(t *testing.T) {
 // with the same message.
 func TestServerCommandsRoutedErrorsAreTyped(t *testing.T) {
 	si := newStandIn(t, apigen.AuthTypeOIDC)
-	none := newStandIn(t, apigen.AuthTypeNone)
+	none := newStandIn(t, apigen.AuthTypeDummy)
 	token := si.idp.Token(alice)
 
 	for _, path := range serverPaths {
@@ -421,7 +421,9 @@ func TestServerCommandsRoutedErrorsAreTyped(t *testing.T) {
 			}{
 				{"", []string{"server", "connect", "https://user:pw@example.com"}, sdkserver.ErrInvalidURL},
 				{"", []string{"server", "connect", closedURL(t)}, sdkserver.ErrUnreachable},
-				{token, []string{"server", "connect", none.URL(), "--token-stdin"}, sdkserver.ErrAuthNotSupported},
+				{"", []string{"server", "connect", si.URL(), "--user", "alice"}, sdkserver.ErrAuthNotSupported},
+				{"", []string{"server", "connect", si.URL(), "--group", "admin"}, sdkserver.ErrAuthNotSupported},
+				{token, []string{"server", "connect", none.URL(), "--token-stdin"}, sdkserver.ErrAuthFailed},
 				{"x", []string{"server", "connect", si.URL(), "--token-stdin"}, sdkserver.ErrAuthFailed},
 				{"", []string{"server", "disconnect", "--force"}, sdkserver.ErrNotConnected},
 			} {
@@ -479,8 +481,12 @@ func TestServerCommandsRoutedErrorsAreTyped(t *testing.T) {
 			t.Fatalf("status %+v, want no connection and no store", st)
 		}
 
-		if _, _, err := runCLI(t, "server", "connect", none.URL()); err != nil {
-			t.Fatalf("connect to a server with authentication disabled and no store: %v", err)
+		if _, _, err := runCLI(t, "server", "connect", none.URL(), "--user", "alice"); err != nil {
+			t.Fatalf("connect to a dummy server and no store: %v", err)
+		}
+
+		if st := serverStatus(t); st.Connection == nil || st.Connection.SignedInAs != "alice" || st.Connection.Auth != api.ServerAuthDummy {
+			t.Fatalf("status %+v, want alice on the dummy server", st.Connection)
 		}
 	})
 }
@@ -489,7 +495,7 @@ func TestServerCommandsRoutedErrorsAreTyped(t *testing.T) {
 // terminal, and does nothing unless the answer is yes.
 func TestServerDisconnectConfirms(t *testing.T) {
 	setupCLI(t)
-	none := newStandIn(t, apigen.AuthTypeNone)
+	none := newStandIn(t, apigen.AuthTypeDummy)
 
 	orig := stdinIsTerminal
 	stdinIsTerminal = func(io.Reader) bool { return true }
@@ -500,7 +506,7 @@ func TestServerDisconnectConfirms(t *testing.T) {
 	}
 
 	_, stderr, err := runWithStdin(t, "n\n", "server", "disconnect")
-	if err != nil || !strings.Contains(stderr, "Disconnect from "+none.URL()+"?") || !strings.Contains(stderr, "Aborted.") {
+	if err != nil || !strings.Contains(stderr, "Disconnect from "+none.URL()+", signed in as dev?") || !strings.Contains(stderr, "Aborted.") {
 		t.Fatalf("disconnect answered no: %v\n%s", err, stderr)
 	}
 

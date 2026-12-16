@@ -3,10 +3,10 @@ version: 2
 
 before:
   hooks:
-    # Build frontend before creating release
-    - sh -c "cd frontend && npm ci && npm run build"
-    # Copy frontend dist to internal/frontend/dist for embedding
-    - sh -c "rm -rf internal/frontend/dist && cp -r frontend/dist internal/frontend/dist"
+    # Build both frontend apps and copy each into the embed of its binary:
+    # internal/frontend/clientapp/dist (nebi-web) and serverapp/dist
+    # (nebi-server)
+    - sh -c "cd frontend && npm ci && npm run build:embed"
 
 builds:
   - id: nebi-cli
@@ -24,10 +24,11 @@ builds:
     ignore:
       - goos: windows
         goarch: arm64
+    # The CLI's version lives in the package that prints it, not in its main.
     ldflags:
       - -s -w
-      - -X main.Version={{.Version}}
-      - -X main.Commit={{.Commit}}
+      - -X github.com/nebari-dev/nebi/internal/client/cli.Version={{.Version}}
+      - -X github.com/nebari-dev/nebi/internal/client/cli.Commit={{.Commit}}
   - id: nebi-server
     main: ./cmd/nebi-server
     binary: nebi-server

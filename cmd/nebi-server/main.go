@@ -26,7 +26,8 @@ var (
 var rootCmd = &cobra.Command{
 	Use:   "nebi-server",
 	Short: "Run the Nebi team server",
-	Long: `Start the Nebi team server: the HTTP API under <server.base_path>/api/v1.
+	Long: `Start the Nebi team server: the HTTP API under <server.base_path>/api/v1,
+and the server UI at every other path under <server.base_path>.
 
 It reads config.yaml from the working directory or /etc/nebi, and NEBI_
 environment variables, which override the file (NEBI_ and the key in upper
@@ -40,10 +41,12 @@ case with "." as "_"):
 
 Authentication is delegated to an OpenID Connect provider; the server
 accepts the access tokens it issues and issues none itself:
-  NEBI_AUTH_TYPE               oidc (default) or none (no authentication)
+  NEBI_AUTH_TYPE               oidc (default), or dummy for development and
+                               testing only: any JWT with a "user" claim is
+                               believed, nothing is verified
+  NEBI_AUTH_OIDC_ADMIN_GROUPS  groups whose members are admins, also with dummy
   NEBI_AUTH_OIDC_ISSUER_URL    issuer; must match the tokens' "iss" claim
   NEBI_AUTH_OIDC_CLIENT_ID     the client the tokens are issued for
-  NEBI_AUTH_OIDC_ADMIN_GROUPS  identity-provider groups whose members are admins
   NEBI_AUTH_OIDC_SCOPES        scopes clients request (default openid,profile,email)
   NEBI_AUTH_OIDC_DISCOVERY_URL optional back-channel discovery URL
 

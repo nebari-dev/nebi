@@ -43,6 +43,8 @@ type CreateVersionRequest struct {
 	Spec     *artifact.Spec
 	Manifest *string
 
+	// Description is required: an empty or blank one is refused with a
+	// *FieldError for "description". It is stored trimmed.
 	Description string
 	Tags        []string
 	// Install installs the new version once it is recorded, with the
@@ -69,8 +71,8 @@ type CreateVersionResult struct {
 	Version *ProjectVersion `json:"version,omitempty"`
 	Job     *jobs.Job       `json:"job,omitempty"`
 	// InstallError says why the install of a recorded Version could not be
-	// started.
-	InstallError string `json:"install_error,omitempty"`
+	// started. It wraps the error Submit returned, such as ErrProjectBusy.
+	InstallError error `json:"-"`
 }
 
 // CreateVersion makes a new version of a project from one of its
@@ -113,7 +115,8 @@ type CreateVersionResult struct {
 // ErrInvalidTag, and one already on another version ErrTagExists.
 //
 // Besides the errors in #661's table, CreateVersion returns
-// ErrInvalidRequest when FromVersionID is not set, ErrWorkingCopyModified
+// ErrInvalidRequest when FromVersionID is not set, a *FieldError (which
+// matches ErrInvalidRequest) for a Description that is empty or blank, ErrWorkingCopyModified
 // (#682) as above, and ErrWorkingCopyMissing when Install is asked for and
 // the project directory is gone. While the project's import has not ended
 // it refuses with a *BusyError, whichever way the version would be made
@@ -137,6 +140,9 @@ func (s *Service) CreateVersion(ctx context.Context, req CreateVersionRequest) (
 		return nil, fmt.Errorf("%w: the version to create from is required", ErrInvalidRequest)
 	}
 	// Before a solve, which would record nothing in the end.
+	if req.Description, err = newVersionDescription(req.Description); err != nil {
+		return nil, err
+	}
 	if err := checkVersionText(s.author, req.Description); err != nil {
 		return nil, err
 	}
@@ -187,7 +193,7 @@ func (s *Service) CreateVersion(ctx context.Context, req CreateVersionRequest) (
 			return nil, err
 		}
 	}
-	job, err := s.jobs.Submit(ctx, p.ID, jobs.TypeCreateVersion, s.createVersionJob(versionJob{
+	job, err := s.submit(ctx, p, jobs.TypeCreateVersion, s.createVersionJob(versionJob{
 		projectID:   p.ID,
 		dir:         p.Path,
 		from:        from,
@@ -195,7 +201,7 @@ func (s *Service) CreateVersion(ctx context.Context, req CreateVersionRequest) (
 		description: req.Description,
 		tags:        tags,
 		install:     req.Install,
-	}))
+	}), jobs.WithInstall(req.Install))
 	if err != nil {
 		return nil, fmt.Errorf("submitting create_version job: %w", err)
 	}
@@ -226,12 +232,12 @@ func (s *Service) copyVersion(ctx context.Context, p *Project, from *ProjectVers
 	if !req.Install {
 		return res, nil
 	}
-	job, err := s.jobs.Submit(ctx, p.ID, jobs.TypeInstall, func(ctx context.Context, log io.Writer) error {
+	job, err := s.submit(ctx, p, jobs.TypeInstall, func(ctx context.Context, log io.Writer) error {
 		return s.installStep(ctx, p.ID, p.Path, v, false, log)
-	})
+	}, jobs.WithVersion(v.ID))
 	if err != nil {
 		// The version exists, so this is not a failed create.
-		res.InstallError = fmt.Sprintf("version %s is recorded, but its install could not be started: %v", ShortID(v.ID), err)
+		res.InstallError = fmt.Errorf("version %s is recorded, but its install could not be started: %w", ShortID(v.ID), err)
 		return res, nil
 	}
 	res.Job = job
@@ -364,7 +370,7 @@ func (s *Service) solveInPlace(ctx context.Context, j versionJob, log io.Writer)
 		}
 	}()
 	if err := s.pixi.Lock(ctx, j.dir, log); err != nil {
-		return workingCopy{}, fmt.Errorf("pixi lock: %w", err)
+		return workingCopy{}, pixiFailed(err, ErrLockFailed, "pixi lock")
 	}
 	solved, err = readSolved(j.dir)
 	if err != nil {
@@ -602,8 +608,10 @@ func (s *Service) recordedVersionID(ctx context.Context, projectID uuid.UUID, wc
 // so it counts as a refusal
 // and the state is the same before and after a restart. It writes the version's pixi.toml and pixi.lock with atomic renames and
 // runs pixi install, which never changes pixi.lock. On success it sets
-// InstalledVersionID and LastInstalledVersionID to v and clears
-// InstallingVersionID in one statement. A failed, cancelled or interrupted
+// InstalledVersionID and LastInstalledVersionID to v, clears
+// InstallingVersionID and sets PassedOverVersionID to the version that was
+// the latest when the step started, or clears it when that was v, in one
+// statement. A failed, cancelled or interrupted
 // install leaves InstalledVersionID nil, InstallingVersionID set,
 // LastInstalledVersionID as it was and v's files in place. When writing
 // the files fails and leaves them as they were, and they are not v's, or
@@ -611,6 +619,8 @@ func (s *Service) recordedVersionID(ctx context.Context, projectID uuid.UUID, wc
 // WorkingCopyVersionID back, since the directory still holds what it held
 // before.
 func (s *Service) installStep(ctx context.Context, projectID uuid.UUID, dir string, v *ProjectVersion, force bool, log io.Writer) error {
+	// The directory's size changes with the install, however it ends.
+	defer s.remeasure(ctx, projectID, dir)
 	v, err := s.jobVersion(ctx, projectID, v.ID, "choose the version to install again from the project's versions")
 	if err != nil {
 		return err
@@ -621,6 +631,17 @@ func (s *Service) installStep(ctx context.Context, projectID uuid.UUID, dir stri
 	p, err := projectIn(s.db.WithContext(ctx), projectID)
 	if err != nil {
 		return err
+	}
+	// Installing a version that is not the latest when the install starts
+	// passes the latest over on purpose; installing the latest clears it
+	// (see PassedOverVersionID). It is recorded with the success.
+	latest, err := latestVersion(s.db.WithContext(ctx), projectID, "id")
+	if err != nil {
+		return err
+	}
+	var passedOver *string
+	if latest != nil && latest.ID != v.ID {
+		passedOver = &latest.ID
 	}
 	before, beforeErr := readWorkingCopy(dir)
 	if err := s.db.WithContext(ctx).Model(&Project{}).Where("id = ?", projectID).
@@ -648,17 +669,21 @@ func (s *Service) installStep(ctx context.Context, projectID uuid.UUID, dir stri
 		}
 		return err
 	}
-	if err := s.pixi.Install(ctx, dir, log); err != nil {
-		return fmt.Errorf("pixi install: %w", err)
+	stopWatch := watchInstall(ctx, dir, v.Lock, s.platform)
+	err = s.pixi.Install(ctx, dir, log)
+	stopWatch()
+	if err != nil {
+		return pixiFailed(err, ErrInstallFailed, "pixi install")
 	}
 	// The environment is installed: record it even if the job is
 	// cancelled now, or a complete install would look failed. One UPDATE
-	// sets all three columns, so they cannot disagree.
+	// sets all four columns, so they cannot disagree.
 	if err := s.db.WithContext(context.WithoutCancel(ctx)).Model(&Project{}).Where("id = ?", projectID).
 		Updates(map[string]any{
 			"installed_version_id":      v.ID,
 			"last_installed_version_id": v.ID,
 			"installing_version_id":     nil,
+			"passed_over_version_id":    passedOver,
 		}).Error; err != nil {
 		return fmt.Errorf("marking version %s installed: %w", ShortID(v.ID), err)
 	}
@@ -760,6 +785,9 @@ func writeFileAtomic(path, content string) error {
 // takes both files, as they are in the project directory, instead of
 // solving the lock from the pixi.toml.
 //
+// The description is required: an empty or blank one is refused with a
+// *FieldError for "description", which matches ErrInvalidRequest.
+//
 // It returns ErrWorkingCopyMissing when pixi.toml is gone, and ErrLockStale
 // when pixi.lock is missing or does not satisfy pixi.toml
 // (PixiRunner.CheckLock, which changes neither file, reports a
@@ -792,6 +820,12 @@ func (s *Service) CreateResolvedVersion(ctx context.Context, projectID uuid.UUID
 	}
 	tags, err = checkTags(tags)
 	if err != nil {
+		return nil, err
+	}
+	if description, err = newVersionDescription(description); err != nil {
+		return nil, err
+	}
+	if err := checkVersionText(s.author, description); err != nil {
 		return nil, err
 	}
 	if err := s.checkIdle(ctx, p.ID); err != nil {

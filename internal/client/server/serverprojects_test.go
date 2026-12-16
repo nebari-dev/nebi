@@ -194,9 +194,15 @@ func TestServerProjectsAndLinks(t *testing.T) {
 		t.Fatalf("list = %+v", list)
 	}
 	demo := list.Projects[0]
-	if demo.ID != demoID || demo.Role != api.ServerRoleOwner || !slices.Equal(demo.Owners, []string{"alice"}) || demo.VersionCount != 3 ||
+	if demo.ID != demoID || demo.Role != api.ServerRoleOwner || !slices.Equal(ownerNames(demo.Owners), []string{"alice"}) || demo.VersionCount != 3 ||
 		demo.LatestPushedBy != "alice" || demo.LocalProjects == nil || len(demo.LocalProjects) != 0 || demo.LatestVersionID == "" {
 		t.Fatalf("demo = %+v", demo)
+	}
+	// Who pushed it is known by ID too: the connection's user_id, as
+	// alice is the one connected.
+	if conn := getServer(t, h).Connection; demo.LatestPushedByID != alice.ID.String() || conn.UserID != alice.ID.String() {
+		t.Fatalf("demo latest_pushed_by_id = %q, connection user_id = %q, want alice's %s",
+			demo.LatestPushedByID, conn.UserID, alice.ID)
 	}
 	e.gate.offline(func() {
 		got := decodeResponse[api.ServerProjectList](t, do(h, http.MethodGet, "/api/v1/server/projects?search=%20DEM%20"), http.StatusOK)
@@ -311,7 +317,7 @@ func TestServerProjectsAndLinks(t *testing.T) {
 			t.Fatalf("links = %+v", links)
 		}
 		l := links[0]
-		if l.ID != linkID || !l.Active || l.Role == nil || *l.Role != api.ServerRoleOwner || !slices.Equal(l.Owners, []string{"alice"}) ||
+		if l.ID != linkID || !l.Active || l.Role == nil || *l.Role != api.ServerRoleOwner || !slices.Equal(ownerNames(l.Owners), []string{"alice"}) ||
 			l.Sync == nil || l.Sync.State != "in_sync" || l.ServerVersions != 3 || l.SyncedAt == nil || l.LatestVersionID == nil {
 			t.Fatalf("link = %+v, sync %+v", l, l.Sync)
 		}
@@ -470,4 +476,16 @@ func TestServerProjectsErrorTable(t *testing.T) {
 			t.Errorf("resolve(%v) = %d %s, want %d %s", err, status, body.Code, tt.status, tt.code)
 		}
 	}
+}
+
+// ownerNames are the names of owners, a group's with "group:" before it.
+func ownerNames(owners []api.ServerSubject) []string {
+	out := make([]string, len(owners))
+	for i, o := range owners {
+		out[i] = o.Name
+		if o.Kind == api.ServerSubjectGroup {
+			out[i] = "group:" + o.Name
+		}
+	}
+	return out
 }

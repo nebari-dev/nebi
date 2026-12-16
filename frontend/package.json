@@ -16,11 +16,15 @@
     "preview": "npm run preview --workspace @nebi/client --",
     "test": "npm run test --workspaces --if-present",
     "test:e2e": "playwright test",
-    "test:a11y": "playwright test --grep @a11y",
+    "test:e2e:server": "npm run build --workspace @nebi/server && node scripts/copy-dist.mjs server && go -C .. build -o frontend/.e2e/nebi-server ./cmd/nebi-server && playwright test -c playwright.server.config.ts",
+    "test:e2e:client": "node e2e-client/build.mjs && playwright test -c playwright.client.config.ts",
+    "test:a11y": "playwright test --grep @a11y && npm run test:e2e:client -- --grep @a11y",
     "test:watch": "vitest",
     "dev:client": "npm run dev --workspace @nebi/client --",
     "dev:server": "npm run dev --workspace @nebi/server --",
-    "build:embed": "npm run build && node scripts/copy-dist.mjs"
+    "build:embed": "npm run build && node scripts/copy-dist.mjs",
+    "generate:server-types": "openapi-typescript ../internal/server/api/openapi.yaml --output apps/server/src/api/schema.gen.ts",
+    "generate:client-types": "node scripts/generate-client-types.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.13.0",
@@ -37,7 +41,9 @@
     "autoprefixer": "^10.6.1",
     "jsdom": "^30.1.1",
     "msw": "^2.15.0",
+    "openapi-typescript": "^7.13.0",
     "postcss": "^8.5.28",
+    "swagger2openapi": "^7.0.8",
     "tailwindcss": "^4.1.16",
     "typescript": "~6.0.3",
     "vite": "8.3.4",
@@ -46,5 +52,10 @@
   "workspaces": [
     "apps/*",
     "packages/*"
-  ]
+  ],
+  "overrides": {
+    "openapi-typescript": {
+      "typescript": "$typescript"
+    }
+  }
 }

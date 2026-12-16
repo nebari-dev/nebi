@@ -127,7 +127,7 @@ func TestImportProject(t *testing.T) {
 	if d.Name != "renamed-in-tx" {
 		t.Errorf("the write Recorded made was not committed: name %q", d.Name)
 	}
-	if d.State != StateNotInstalled || d.LatestVersion == nil || *d.LatestVersion != v.ID {
+	if d.State != StateNotInstalled || d.LatestVersionID == nil || *d.LatestVersionID != v.ID {
 		t.Errorf("detail = %+v", d.ProjectSummary)
 	}
 	var row Project
@@ -151,6 +151,9 @@ func TestImportProject(t *testing.T) {
 	if _, install := h.pixi.calls(); len(install) != 0 {
 		t.Errorf("installed without Install: %q", install)
 	}
+	if job.Install {
+		t.Error("the job says it installs, without Install")
+	}
 }
 
 func TestImportProjectWithInstall(t *testing.T) {
@@ -158,11 +161,11 @@ func TestImportProjectWithInstall(t *testing.T) {
 	req := importRequest("my-env", &fetchCounter{spec: importedSpec()})
 	req.Install = true
 	p, job := h.mustImport(req)
-	if job.Status != jobs.StatusCompleted || job.Stage != StageInstall {
+	if job.Status != jobs.StatusCompleted || job.Stage != StageInstall || !job.Install {
 		t.Fatalf("job = %+v", job)
 	}
 	d := h.detail(p.ID)
-	if d.State != StateInstalled || d.InstalledVersion == nil || *d.InstalledVersion != *job.VersionID {
+	if d.State != StateInstalled || d.InstalledVersionID == nil || *d.InstalledVersionID != *job.VersionID {
 		t.Errorf("detail = %+v", d.ProjectSummary)
 	}
 }
@@ -281,7 +284,7 @@ func TestImportPaths(t *testing.T) {
 // rules of create.
 func TestImportChecksNameAndPathFirst(t *testing.T) {
 	h := newHarness(t)
-	taken, _ := h.mustCreate(CreateProjectRequest{Name: "taken", Manifest: importManifest})
+	taken, _ := h.mustCreate(CreateProjectRequest{Description: "First version", Name: "taken", Manifest: importManifest})
 	base := h.resolved(t.TempDir())
 	withManifest := filepath.Join(base, "with-manifest")
 	withLock := filepath.Join(base, "with-lock")

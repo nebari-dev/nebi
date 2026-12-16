@@ -103,30 +103,31 @@ func TestParseManifestSpecification(t *testing.T) {
 		t.Errorf("channels = %+v, want %+v", m.Channels, wantChannels)
 	}
 
+	// In the order pixi.toml lists them, conda packages first.
 	want := []Requirement{
-		{Name: "anyver", Kind: KindConda, Version: "*", Channel: "conda-forge", Spec: "channel=conda-forge"},
-		{Name: "flagged", Kind: KindConda, Version: ">=1", Other: map[string]string{"flags": `["cuda","mkl"]`}, Spec: `>=1 flags=["cuda","mkl"]`},
-		{Name: "gitconda", Kind: KindConda, Source: &Source{Kind: SourceGit, Location: "https://github.com/example/repo.git", Branch: "main", Subdirectory: "recipe"},
-			Spec: "git=https://github.com/example/repo.git branch=main subdirectory=recipe"},
-		{Name: "localconda", Kind: KindConda, Source: &Source{Kind: SourcePath, Location: "./localconda"}, Spec: "path=./localconda"},
+		{Name: "python", Kind: KindConda, Version: "3.12.*", Spec: "3.12.*"},
 		{Name: "numpy", Kind: KindConda, Version: ">=2", Build: "py312*", Channel: "conda-forge", Spec: ">=2 build=py312* channel=conda-forge"},
 		{Name: "pkgbn", Kind: KindConda, Version: "1.0", Other: map[string]string{"build-number": ">=1", "subdir": "linux-64", "md5": "0123456789abcdef0123456789abcdef"},
 			Spec: "1.0 build-number=>=1 md5=0123456789abcdef0123456789abcdef subdir=linux-64"},
-		{Name: "python", Kind: KindConda, Version: "3.12.*", Spec: "3.12.*"},
-		{Name: "ruamel.yaml", Kind: KindConda, Version: ">=0.18", Spec: ">=0.18"},
+		{Name: "anyver", Kind: KindConda, Version: "*", Channel: "conda-forge", Spec: "channel=conda-forge"},
 		{Name: "star", Kind: KindConda, Version: "*", Spec: ""},
+		{Name: "ruamel.yaml", Kind: KindConda, Version: ">=0.18", Spec: ">=0.18"},
+		{Name: "localconda", Kind: KindConda, Source: &Source{Kind: SourcePath, Location: "./localconda"}, Spec: "path=./localconda"},
+		{Name: "gitconda", Kind: KindConda, Source: &Source{Kind: SourceGit, Location: "https://github.com/example/repo.git", Branch: "main", Subdirectory: "recipe"},
+			Spec: "git=https://github.com/example/repo.git branch=main subdirectory=recipe"},
 		{Name: "urlconda", Kind: KindConda, Source: &Source{Kind: SourceURL, Location: "https://conda.anaconda.org/conda-forge/noarch/tzdata-2026e-h5d301ff_0.conda"},
 			Spec: "url=https://conda.anaconda.org/conda-forge/noarch/tzdata-2026e-h5d301ff_0.conda"},
-		{Name: "flask", Kind: KindPyPI, Version: "*", Spec: ""},
-		{Name: "gitpy", Kind: KindPyPI, Source: &Source{Kind: SourceGit, Location: "https://github.com/kjd/idna.git", Tag: "v3.10"}, Spec: "git=https://github.com/kjd/idna.git tag=v3.10"},
-		{Name: "gitrev", Kind: KindPyPI, Source: &Source{Kind: SourceGit, Location: "https://github.com/kjd/idna.git", Rev: "729225d"}, Spec: "git=https://github.com/kjd/idna.git rev=729225d"},
-		{Name: "localpy", Kind: KindPyPI, Source: &Source{Kind: SourcePath, Location: "./localpy", Editable: true}, Spec: "path=./localpy editable"},
+		{Name: "flagged", Kind: KindConda, Version: ">=1", Other: map[string]string{"flags": `["cuda","mkl"]`}, Spec: `>=1 flags=["cuda","mkl"]`},
 		{Name: "requests", Kind: KindPyPI, Version: ">=2.31", Extras: []string{"socks", "security"}, Spec: ">=2.31 extras=socks,security"},
 		{Name: "six", Kind: KindPyPI, Version: ">=1.16", Spec: ">=1.16"},
-		{Name: "Some_Name", Kind: KindPyPI, Version: "*", Spec: ""},
+		{Name: "flask", Kind: KindPyPI, Version: "*", Spec: ""},
 		{Name: "torch", Kind: KindPyPI, Version: "==2.5", Index: "https://download.pytorch.org/whl/cpu", Spec: "==2.5 index=https://download.pytorch.org/whl/cpu"},
+		{Name: "localpy", Kind: KindPyPI, Source: &Source{Kind: SourcePath, Location: "./localpy", Editable: true}, Spec: "path=./localpy editable"},
+		{Name: "gitpy", Kind: KindPyPI, Source: &Source{Kind: SourceGit, Location: "https://github.com/kjd/idna.git", Tag: "v3.10"}, Spec: "git=https://github.com/kjd/idna.git tag=v3.10"},
+		{Name: "gitrev", Kind: KindPyPI, Source: &Source{Kind: SourceGit, Location: "https://github.com/kjd/idna.git", Rev: "729225d"}, Spec: "git=https://github.com/kjd/idna.git rev=729225d"},
 		{Name: "urlpy", Kind: KindPyPI, Source: &Source{Kind: SourceURL, Location: "https://files.pythonhosted.org/packages/six-1.17.0-py2.py3-none-any.whl"},
 			Spec: "url=https://files.pythonhosted.org/packages/six-1.17.0-py2.py3-none-any.whl"},
+		{Name: "Some_Name", Kind: KindPyPI, Version: "*", Spec: ""},
 	}
 	if len(m.Dependencies) != len(want) {
 		t.Fatalf("got %d dependencies, want %d: %+v", len(m.Dependencies), len(want), m.Dependencies)
@@ -265,20 +266,77 @@ func TestParseManifestSourceKeysWithoutSource(t *testing.T) {
 	}
 }
 
-// TestParseManifestSortsByNormalizedName checks the order of Dependencies:
-// conda first, then PyPI, each by normalized name.
-func TestParseManifestSortsByNormalizedName(t *testing.T) {
-	m, err := ParseManifest("[workspace]\n[pypi-dependencies]\nZeta = \"*\"\nalpha_beta = \"*\"\nAlpha-Alpha = \"*\"\n[dependencies]\nzlib = \"*\"\nBzip2 = \"*\"\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got []string
-	for _, r := range m.Dependencies {
-		got = append(got, string(r.Kind)+":"+r.Name)
-	}
-	want := []string{"conda:Bzip2", "conda:zlib", "pypi:Alpha-Alpha", "pypi:alpha_beta", "pypi:Zeta"}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("order = %q, want %q", got, want)
+// TestParseManifestKeepsFileOrder checks the order of Dependencies: conda
+// first, then PyPI, each in the order pixi.toml lists them, whatever form
+// the key that first names a package takes.
+func TestParseManifestKeepsFileOrder(t *testing.T) {
+	for _, tt := range []struct {
+		name, manifest string
+		want           []string
+	}{
+		{
+			name:     "PyPI table first, names not sorted",
+			manifest: "[workspace]\n[pypi-dependencies]\nZeta = \"*\"\nalpha_beta = \"*\"\nAlpha-Alpha = \"*\"\n[dependencies]\nzlib = \"*\"\nBzip2 = \"*\"\n",
+			want:     []string{"conda:zlib", "conda:Bzip2", "pypi:Zeta", "pypi:alpha_beta", "pypi:Alpha-Alpha"},
+		},
+		{
+			name:     "the prototype's order",
+			manifest: "[workspace]\n[dependencies]\npython = \"3.12.*\"\nnumpy = \">=2\"\njupyterlab = \"*\"\npandas = \"*\"\nmatplotlib = \"*\"\n",
+			want:     []string{"conda:python", "conda:numpy", "conda:jupyterlab", "conda:pandas", "conda:matplotlib"},
+		},
+		{
+			name:     "dotted keys under the header",
+			manifest: "[workspace]\n[dependencies]\nzlib = \"*\"\nnumpy.version = \">=2\"\nabc = \"*\"\nnumpy.build = \"py*\"\n",
+			want:     []string{"conda:zlib", "conda:numpy", "conda:abc"},
+		},
+		{
+			name:     "dotted keys at the top level",
+			manifest: "dependencies.zlib = \"*\"\npypi-dependencies.six = \"*\"\ndependencies.abc.version = \"1\"\npypi-dependencies.attrs = \"*\"\n[workspace]\n",
+			want:     []string{"conda:zlib", "conda:abc", "pypi:six", "pypi:attrs"},
+		},
+		{
+			name:     "inline tables",
+			manifest: "dependencies = { zlib = \"*\", abc = { version = \"1\" }, mid.version = \"2\" }\npypi-dependencies = { six = \"*\", attrs = \"*\" }\n[workspace]\n",
+			want:     []string{"conda:zlib", "conda:abc", "conda:mid", "pypi:six", "pypi:attrs"},
+		},
+		{
+			name:     "sub-tables",
+			manifest: "[workspace]\n[dependencies]\nzlib = \"*\"\n[dependencies.numpy]\nversion = \">=2\"\n[dependencies.abc]\nversion = \"1\"\n[pypi-dependencies.six]\nversion = \"*\"\n[pypi-dependencies]\nattrs = \"*\"\n",
+			want:     []string{"conda:zlib", "conda:numpy", "conda:abc", "pypi:six", "pypi:attrs"},
+		},
+		{
+			name:     "a sub-table before the table's header",
+			manifest: "[workspace]\n[dependencies.numpy]\nversion = \">=2\"\n[dependencies]\nzlib = \"*\"\n",
+			want:     []string{"conda:numpy", "conda:zlib"},
+		},
+		{
+			name:     "quoted keys, as decoded",
+			manifest: "[workspace]\n[dependencies]\n\"zz.top\" = \"*\"\n'mm' = \"*\"\n\"a\\u0062c\" = \"*\"\naa = \"*\"\n",
+			want:     []string{"conda:zz.top", "conda:mm", "conda:abc", "conda:aa"},
+		},
+		{
+			name:     "features and targets do not count",
+			manifest: "[workspace]\n[feature.x.dependencies]\nzeta = \"*\"\n[target.linux-64.dependencies]\nalpha = \"*\"\n[feature.x.pypi-dependencies]\nmid = \"*\"\n[dependencies]\nb = \"*\"\nalpha = \"*\"\nzeta = \"*\"\n",
+			want:     []string{"conda:b", "conda:alpha", "conda:zeta"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			// Go randomizes map order, so parse more than once: the order
+			// must be the same every time.
+			for range 20 {
+				m, err := ParseManifest(tt.manifest)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var got []string
+				for _, r := range m.Dependencies {
+					got = append(got, string(r.Kind)+":"+r.Name)
+				}
+				if !reflect.DeepEqual(got, tt.want) {
+					t.Fatalf("order = %q, want %q", got, tt.want)
+				}
+			}
+		})
 	}
 }
 

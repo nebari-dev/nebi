@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,66 +13,6 @@ import (
 	"github.com/nebari-dev/nebi/internal/auth/authtest"
 	"golang.org/x/oauth2"
 )
-
-// TestTokenSourceConcurrentRefreshNotifiesOnce pins that callers sharing one
-// refreshing source (the desktop app serves parallel requests from it) do
-// not race on the cached token and persist a refreshed token exactly once.
-// Run with -race.
-func TestTokenSourceConcurrentRefreshNotifiesOnce(t *testing.T) {
-	var tokenCalls atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		tokenCalls.Add(1)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"access_token":"new","token_type":"Bearer","expires_in":3600,"refresh_token":"r2"}`))
-	}))
-	defer srv.Close()
-
-	expired := &oauth2.Token{AccessToken: "old", RefreshToken: "r1", Expiry: time.Now().Add(-time.Hour)}
-	var saved atomic.Int32
-	src := TokenSource(context.Background(), srv.URL, "cli", expired, func(tok *oauth2.Token) error {
-		saved.Add(1)
-		if tok.RefreshToken != "r2" {
-			t.Errorf("onRefresh got refresh token %q, want r2", tok.RefreshToken)
-		}
-		return nil
-	})
-
-	var wg sync.WaitGroup
-	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			tok, err := src.Token()
-			if err != nil {
-				t.Error(err)
-				return
-			}
-			if tok.AccessToken != "new" {
-				t.Errorf("got access token %q, want new", tok.AccessToken)
-			}
-		}()
-	}
-	wg.Wait()
-
-	if got := tokenCalls.Load(); got != 1 {
-		t.Errorf("token endpoint called %d times, want 1", got)
-	}
-	if got := saved.Load(); got != 1 {
-		t.Errorf("onRefresh called %d times, want 1", got)
-	}
-}
-
-func TestTokenSourceWithoutRefreshTokenIsStatic(t *testing.T) {
-	tok := &oauth2.Token{AccessToken: "fixed"}
-	src := TokenSource(context.Background(), "http://unused", "cli", tok, func(*oauth2.Token) error {
-		t.Fatal("onRefresh must not be called")
-		return nil
-	})
-	got, err := src.Token()
-	if err != nil || got.AccessToken != "fixed" {
-		t.Fatalf("got %v, %v", got, err)
-	}
-}
 
 // TestDeviceFlowAgainstProvider runs discovery, the device authorization and
 // the token wait against an in-process provider that enforces PKCE, so the

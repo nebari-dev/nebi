@@ -55,9 +55,9 @@ func TestConstraints(t *testing.T) {
 		mustFail("a second project named demo", &core.Project{ID: uuid.New(), CreatedBy: uuid.New(), Name: "demo"})
 
 		// One share per project and subject.
-		mustCreate("an owner share", &core.ProjectShare{ProjectID: p.ID, SubjectKind: core.SubjectUser, SubjectID: ada.ID, Role: core.RoleOwner, CreatedBy: ada.ID})
-		mustCreate("a group share", &core.ProjectShare{ProjectID: p.ID, SubjectKind: core.SubjectGroup, SubjectID: g.ID, Role: core.RoleView, CreatedBy: ada.ID})
-		mustFail("a second share for the same user", &core.ProjectShare{ProjectID: p.ID, SubjectKind: core.SubjectUser, SubjectID: ada.ID, Role: core.RoleEdit, CreatedBy: ada.ID})
+		mustCreate("an owner share", &core.ProjectShare{ProjectID: p.ID, SubjectKind: core.SubjectUser, SubjectID: ada.ID, Role: core.RoleOwner, GivenBy: ada.ID})
+		mustCreate("a group share", &core.ProjectShare{ProjectID: p.ID, SubjectKind: core.SubjectGroup, SubjectID: g.ID, Role: core.RoleView, GivenBy: ada.ID})
+		mustFail("a second share for the same user", &core.ProjectShare{ProjectID: p.ID, SubjectKind: core.SubjectUser, SubjectID: ada.ID, Role: core.RoleEdit, GivenBy: ada.ID})
 
 		// No two versions of a project share a base, and the primary key
 		// is the project and the ID.

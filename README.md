@@ -30,9 +30,7 @@
 
 > **⚠️ Alpha Software**: Nebi is currently in alpha. APIs, UI, CLI and available features may change without notice. Not recommended for production use.
 
-![Nebi Demo](https://raw.githubusercontent.com/nebari-dev/nebi-video-demo-automation/25e0139cf70cc0e9f8a2cf938fddd85ecd83adee/assets/demo.gif)
-
-![Nebi CLI Demo](assets/nebi-demo.gif)
+![A project in the Nebi client UI](docs/public/img/ui-project-page.png)
 
 ## What is Nebi?
 
@@ -43,11 +41,12 @@ Nebi builds on Pixi to add what teams need: version history, rollback, sharing e
 **Key features:**
 
 - Install system libraries alongside Python packages (via Pixi)
-- Push, pull, and diff versioned environments across machines
+- Record versions of an environment, and compare any two of them
+- Push and pull the versions of an environment across machines through a Nebi server
 - Share environments through OCI registries (Quay.io, GHCR, etc.)
 - Roll back when a dependency update breaks your workflow
-- Control who can modify shared environments with role-based access
-- Activate any project by name from any directory
+- Control who can change a shared environment with the roles Owner, Can edit and Can view
+- One list of projects in the CLI, the desktop app and the local web app
 
 ## Quick Start
 
@@ -70,7 +69,7 @@ pixi global install nebi-cli
 pixi global install nebi-desktop
 ```
 
-> TODO for the split-binary release: publish/verify Pixi packages for `nebi-server` and `nebi-web` before documenting them as installable with Pixi.
+> TODO for the split-binary release: publish/verify Pixi packages for `nebi-server` and `nebi-web` before documenting them as installable with Pixi (https://github.com/nebari-dev/nebi/issues/749).
 
 [Alternative installation methods](#alternative-installation-methods) are also available.
 
@@ -78,74 +77,67 @@ pixi global install nebi-desktop
 
 #### Set up
 
-Start a local Nebi web app:
+The `nebi` CLI works on the same projects as the desktop app and the local web app, `nebi-web`, which serves the client UI on `127.0.0.1:8460` and prints a one-time sign-in URL to open in your browser. Until `nebi-web` has its own Pixi package, install it with the shell script below or build it from source.
+
+To push and pull versions, the CLI needs a Nebi server (`nebi-server`, see [Server Setup](https://nebi.nebari.dev/server-setup/)). `nebi-web` is not one: it serves only the local client API. Connect to your server:
 
 ```bash
-nebi-web
+nebi server connect https://nebi.example.com
 ```
 
-This serves the local web UI and API on `127.0.0.1:8460` and prints a one-time sign-in URL (`http://127.0.0.1:8460/?token=…`) to open in your browser.
+#### Create a project and push its versions
 
-Until `nebi-web` has its own Pixi package, install it with the shell script below or build it from source.
-
-To push and pull environments, the CLI needs a Nebi server (`nebi-server`, see [Server Setup](https://nebi.nebari.dev/docs/server-setup)). `nebi-web` is not one: it serves only the local client API. In a new terminal, log in to your server:
+Make a project of a pixi project you already have, in place, with its first version tagged `v1.0`:
 
 ```bash
-nebi login https://nebi.example.com
+nebi project create myproject -d "First version" --adopt ./my-project --tag v1.0
 ```
 
-#### Track and push your environment
+Or create a new one from a `pixi.toml` with `--from-file ./pixi.toml`, or from `--platform`, `--channel` and `--package`.
 
-Initialize nebi in your project:
-
-```bash
-cd my-project
-nebi init
-```
-
-Push your environment to the server:
+Push its versions to the server:
 
 ```bash
 nebi push myproject
 ```
 
-Or tag a specific version:
+After a change made with `pixi` in the project directory, record it as a new version, see what changed, and push again:
 
 ```bash
-nebi push myproject:v1.0
+nebi project version create myproject -m "Pinned numpy" --tag v1.1
+nebi project version compare myproject v1.0 v1.1
+nebi push myproject
 ```
 
-Once pushed, your project appears on the server dashboard:
-
-![Project](assets/projects.png)
-
-#### Pull on another machine
-
-Pull an environment on another machine:
+Give a teammate a role on the server project:
 
 ```bash
-nebi pull myproject:v1.0
+nebi server project access set myproject bob edit
 ```
 
-Verify what version you're running with `nebi status`:
+#### Import on another machine
+
+On another machine, your teammate imports the project from the server, and installs it:
 
 ```bash
-nebi status
+nebi import --from-server myproject --install
 ```
 
-```text
-Project: myproject
-Path:      /Users/you/my-project
-Server:    http://localhost:8460
-Origin:    myproject:v1.0 (pull)
+See where it is relative to the server with `nebi status`:
+
+```bash
+nebi status myproject
 ```
 
 ## Documentation
 
-- [CLI Guide](https://nebi.nebari.dev/docs/cli-guide) - Full CLI usage and workflows
-- [CLI Reference](https://nebi.nebari.dev/docs/cli-reference) - All commands and flags
-- [Server Setup](https://nebi.nebari.dev/docs/server-setup) - Configuration and environment variables
-- [Architecture](https://nebi.nebari.dev/docs/architecture) - How the CLI, server, and OCI registries fit together
+- [Local CLI Workflows](https://nebi.nebari.dev/cli-local/): projects, versions and registries on your machine
+- [Team CLI Workflows](https://nebi.nebari.dev/cli-team/): push, pull, rebase and sharing with a Nebi server
+- [CLI Reference](https://nebi.nebari.dev/cli-reference/): every command and flag, generated from the CLI with `make docs-cli`
+- [Nebi UI](https://nebi.nebari.dev/ui/): the client UI of the desktop app and `nebi-web`, and the server UI
+- [Embedding Nebi](https://nebi.nebari.dev/embedding/): `nebi-web` inside another web application, such as JupyterLab
+- [Server Setup](https://nebi.nebari.dev/server-setup/): configuration and environment variables
+- [Nebi Components](https://nebi.nebari.dev/nebi-components/): how the CLI, server, and OCI registries fit together
 
 The server's OpenAPI spec is available at `/api/v1/openapi.yaml` on any running Nebi server (e.g. `http://localhost:8460/api/v1/openapi.yaml`).
 
@@ -181,7 +173,7 @@ From a source checkout (prefer a released tag or audited commit):
 make build
 ```
 
-This builds `bin/nebi`, `bin/nebi-server`, and `bin/nebi-web`. Requires Go 1.25+ and Node.js 20+.
+This builds `bin/nebi`, `bin/nebi-server`, and `bin/nebi-web`. Requires Go 1.26+ and Node.js 22 (22.22.2 or newer), 24 (24.15 or newer) or 26+.
 
 ### Build Docker Images Locally
 
@@ -204,7 +196,7 @@ go install github.com/wailsapp/wails/v2/cmd/wails@v2.12.0
 make build-desktop
 ```
 
-Desktop source builds also require Node.js 20+. On Linux, install GTK/WebKit dependencies first as described in [CONTRIBUTING.md](CONTRIBUTING.md#desktop-app).
+Desktop source builds also require Node.js 22 (22.22.2 or newer), 24 (24.15 or newer) or 26+. On Linux, install GTK/WebKit dependencies first as described in [CONTRIBUTING.md](CONTRIBUTING.md#desktop-app).
 
 ## Contributing
 

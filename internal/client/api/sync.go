@@ -95,9 +95,9 @@ const (
 	StateUnknown = "unknown"
 )
 
-// States of a tag relative to the server (TagSync.State).
+// States of a tag relative to the server (TagSync.State), other than
+// in_sync.
 const (
-	TagInSync          = "in_sync"
 	TagChangedHere     = "changed_here"
 	TagChangedOnServer = "changed_on_server"
 	TagConflict        = "conflict"
@@ -114,14 +114,14 @@ type SyncLink struct {
 	// ServerProjectName is its name on the server, as last read.
 	ServerProjectName string `json:"server_project_name" example:"data-science"`
 	// LatestVersionID is the server's latest version as of SyncedAt.
-	LatestVersionID *string `json:"latest_version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
+	LatestVersionID *string `json:"latest_version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a" extensions:"x-nullable"`
 	// SyncedAt is when the server's line was last read with success; null
 	// when it never was.
-	SyncedAt *time.Time `json:"synced_at" example:"2026-12-11T10:00:00Z"`
+	SyncedAt *time.Time `json:"synced_at" example:"2026-12-11T10:00:00Z" extensions:"x-nullable"`
 	// Status is what the last refresh found: ok, or gone (deleted on the
 	// server) or denied (no longer shared with the user).
 	Status   string     `json:"status" enums:"ok,gone,denied" example:"ok"`
-	StatusAt *time.Time `json:"status_at" example:"2026-12-11T10:00:00Z"`
+	StatusAt *time.Time `json:"status_at" example:"2026-12-11T10:00:00Z" extensions:"x-nullable"`
 }
 
 // TagSync is one tag name of a linked project and where it is relative to
@@ -139,15 +139,16 @@ type TagSync struct {
 // not have.
 type MissingVersion struct {
 	ID            string    `json:"id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
-	BaseVersionID *string   `json:"base_version_id" example:"4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4"`
+	BaseVersionID *string   `json:"base_version_id" example:"4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4" extensions:"x-nullable"`
 	ContentHash   string    `json:"content_hash" example:"sha-3a7bd3e2360a"`
 	Author        string    `json:"author" example:"bob"`
 	Description   string    `json:"description" example:"Added seaborn"`
 	CreatedAt     time.Time `json:"created_at" example:"2026-12-11T09:58:00Z"`
-	// PushedBy is the username of the user who pushed it, and PushedAt the
-	// server's clock then.
-	PushedBy string    `json:"pushed_by" example:"bob"`
-	PushedAt time.Time `json:"pushed_at" example:"2026-12-11T10:00:00Z"`
+	// PushedBy is the username of the user who pushed it, PushedByID
+	// their ID on the server, and PushedAt the server's clock then.
+	PushedBy   string    `json:"pushed_by" example:"bob"`
+	PushedByID string    `json:"pushed_by_id" example:"6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b"`
+	PushedAt   time.Time `json:"pushed_at" example:"2026-12-11T10:00:00Z"`
 	// Added, Removed and Changed are the requested packages that differ
 	// from the version's base. All three are empty while a refresh has not
 	// fetched the files of the version or of its base.
@@ -202,7 +203,8 @@ type PushRequest struct {
 	// resolved among the versions here and on the server as GET
 	// /projects/{id}/versions/{version} resolves it; one on the server only
 	// is refused with version_server_only. Empty means the newest version
-	// here.
+	// here when the push is asked for. The push job names the version in
+	// its version_id from the start.
 	VersionID string `json:"version_id,omitempty" example:"latest"`
 	// ServerName names the server project a first push creates. Empty
 	// means the local project's name. On a linked project it must be empty
@@ -351,7 +353,7 @@ type VersionPublishedDetails struct {
 	Publications []VersionPublication `json:"publications"`
 }
 
-// PushResult is the result of a push job that completed (Job.Result): what
+// PushResult is the result of a push job that completed (Job.Result.Push): what
 // the push changed on the server, as the server answered it.
 type PushResult struct {
 	// CreatedProject is true when the push created the server project
@@ -381,8 +383,41 @@ type PushedTag struct {
 	VersionID string `json:"version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
 }
 
+// PullResult is the result of a pull job that completed (Job.Result.Pull):
+// what it brought to this machine.
+type PullResult struct {
+	// Pulled are the versions it recorded here, oldest first; empty when
+	// this machine had them all.
+	Pulled []string `json:"pulled"`
+	// Tags are the tag changes it made here, one per tag name.
+	Tags []PulledTag `json:"tags"`
+}
+
+// PulledTag is a tag change a pull made on this machine.
+type PulledTag struct {
+	Name string `json:"name" example:"stable"`
+	// VersionID is the version the tag is on now; empty when the pull
+	// removed it.
+	VersionID string `json:"version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
+}
+
+// RebaseResult is the result of a rebase job that completed
+// (Job.Result.Rebase).
+type RebaseResult struct {
+	// Rebased are the versions it recorded again, oldest first.
+	Rebased []RebasedVersion `json:"rebased"`
+}
+
+// ResetResult is the result of a reset_to_server job that completed
+// (Job.Result.ResetToServer).
+type ResetResult struct {
+	// Deleted are the unpushed versions it deleted, newest first.
+	Deleted []string `json:"deleted"`
+	// Pulled are the server's versions it recorded here, oldest first.
+	Pulled []string `json:"pulled"`
+}
+
 // RebasedVersion is one version a rebase moved: its ID before and after.
-// The result of a rebase job (Job.Result) is a list of them, oldest first.
 type RebasedVersion struct {
 	OldID string `json:"old_id" example:"4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4"`
 	NewID string `json:"new_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`

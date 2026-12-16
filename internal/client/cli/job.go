@@ -54,7 +54,7 @@ How long a job is kept:
 func newJobListCmd() *cobra.Command {
 	var (
 		statuses, types []string
-		project         string
+		project, sort   string
 		outputJSON      bool
 	)
 
@@ -62,8 +62,9 @@ func newJobListCmd() *cobra.Command {
 		Use:     "list",
 		Aliases: []string{"ls"},
 		Short:   "List jobs, newest first",
-		Long: fmt.Sprintf(`List the jobs the nebi app keeps, newest first. With no nebi app running
-there are none, and nothing is printed (see 'nebi job --help').
+		Long: fmt.Sprintf(`List every job the nebi app keeps, newest first, or oldest first with
+--sort oldest. With no nebi app running there are none, and nothing is
+printed (see 'nebi job --help').
 
 --status and --type can be repeated, or given several values separated by
 commas: a job matches when it has any of them. --project takes a project
@@ -71,19 +72,21 @@ name. The filters combine.
 
 Statuses: %s
 Types:    %s
+Sorts:    %s
 
 Usage:
-  nebi job list [--status <status>]... [--type <type>]... [--project <name>] [--json]
+  nebi job list [--status <status>]... [--type <type>]... [--project <name>] [--sort <sort>] [--json]
 
 Examples:
   nebi job list                                        # List the jobs
   nebi job list --status pending --status running      # List the jobs that have not finished
   nebi job list --type install --project myproject     # List the install jobs of myproject
+  nebi job list --sort oldest                          # List the jobs, oldest first
   nebi job list --json                                 # List the jobs in JSON format`,
-			strings.Join(statusNames(), ", "), strings.Join(typeNames(), ", ")),
+			strings.Join(statusNames(), ", "), strings.Join(typeNames(), ", "), strings.Join(sortNames(), ", ")),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			f, err := jobListFilter(statuses, types)
+			f, err := jobListFilter(statuses, types, sort)
 			if err != nil {
 				return err
 			}
@@ -105,6 +108,7 @@ Examples:
 	f.StringSliceVar(&statuses, "status", nil, "Only jobs with this status (may be repeated)")
 	f.StringSliceVar(&types, "type", nil, "Only jobs of this type (may be repeated)")
 	f.StringVar(&project, "project", "", "Only the jobs of the project with this name")
+	f.StringVar(&sort, "sort", string(jobs.SortNewest), "The order: newest or oldest first")
 	f.BoolVar(&outputJSON, "json", false, "Output as JSON")
 
 	return cmd
@@ -239,6 +243,15 @@ func statusNames() []string {
 	return out
 }
 
+func sortNames() []string {
+	var out []string
+	for _, s := range jobs.Sorts() {
+		out = append(out, string(s))
+	}
+
+	return out
+}
+
 func typeNames() []string {
 	var out []string
 	for _, t := range jobs.Types() {
@@ -248,10 +261,14 @@ func typeNames() []string {
 	return out
 }
 
-// jobListFilter checks the --status and --type values and returns them as
-// a filter. An unknown value fails here, before any request is sent.
-func jobListFilter(statuses, types []string) (jobs.ListFilter, error) {
-	var f jobs.ListFilter
+// jobListFilter checks the --status, --type and --sort values and returns
+// them as a filter. An unknown value fails here, before any request is
+// sent.
+func jobListFilter(statuses, types []string, sort string) (jobs.ListFilter, error) {
+	f := jobs.ListFilter{Sort: jobs.Sort(strings.TrimSpace(sort))}
+	if !f.Sort.Valid() {
+		return jobs.ListFilter{}, fmt.Errorf("unknown --sort %q: use one of %s", sort, strings.Join(sortNames(), ", "))
+	}
 
 	for _, v := range statuses {
 		s := jobs.Status(strings.TrimSpace(v))
@@ -296,7 +313,8 @@ func runJobList(ctx context.Context, s handle, f jobs.ListFilter, projectName *s
 	}
 
 	// --json prints the body of GET /jobs, envelope included, the same on
-	// both paths: an empty list is [], not null.
+	// both paths: an empty list is [], not null. Every page is read, so
+	// next_cursor is empty.
 	if outputJSON {
 		if list == nil {
 			list = []api.Job{}

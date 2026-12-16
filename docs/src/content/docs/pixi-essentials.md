@@ -50,13 +50,19 @@ This removes the package from `pixi.toml` and updates `pixi.lock`.
 
 ## Install the Environment
 
-After pulling a project or editing `pixi.toml` manually, run:
+After editing `pixi.toml` by hand, run:
 
 ```bash
 pixi install
 ```
 
 This resolves dependencies and installs all packages defined in the workspace.
+
+`nebi pull` changes no file in the project directory, so `pixi install` after a pull installs the files that were already there. To install a version you pulled, use nebi, which writes that version's `pixi.toml` and `pixi.lock` and runs `pixi install`:
+
+```bash
+nebi project install my-project --version latest
+```
 
 ## List Installed Packages
 
@@ -83,9 +89,9 @@ pixi run python my_script.py
 Here's how Pixi commands fit into a typical Nebi workflow:
 
 ```bash
-# 1. Create and track a new project
-mkdir my-project && cd my-project
-nebi init
+# 1. Create a new project, in ~/nebi-projects/my-project
+nebi project create my-project -d "Python" --platform linux-64 --channel conda-forge --package python
+cd ~/nebi-projects/my-project
 
 # 2. Activate the environment
 pixi shell
@@ -93,7 +99,10 @@ pixi shell
 # 3. Add dependencies
 pixi add numpy pandas matplotlib
 
-# 4. Push the project to your team
+# 4. Record the change as a new version
+nebi project version create -m "Add numpy, pandas and matplotlib"
+
+# 5. Push the project's versions to your team's server
 nebi push my-project
 ```
 

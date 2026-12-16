@@ -18,7 +18,6 @@ import (
 	"sync"
 
 	"github.com/nebari-dev/nebi/internal/artifact"
-	"github.com/nebari-dev/nebi/internal/limits"
 	"github.com/nebari-dev/nebi/internal/pixi"
 	"github.com/nebari-dev/nebi/internal/process"
 )
@@ -231,7 +230,7 @@ func (r *Runner) run(ctx context.Context, dir string, out io.Writer, args ...str
 	// --manifest-path stops pixi from searching the parent directories
 	// for a manifest when dir has none.
 	args = append(args, "--manifest-path", filepath.Join(dir, artifact.ManifestFile))
-	cmd := process.CommandContext(ctx, r.path, args, limits.ProcessLimits{})
+	cmd := process.CommandContext(ctx, r.path, args)
 	cmd.Dir = dir
 	cmd.Env = commandEnv(os.Environ())
 

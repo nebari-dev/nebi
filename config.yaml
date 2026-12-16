@@ -2,6 +2,10 @@
 # See config.yaml.example for every key.
 
 server:
+  # Loopback only: the dummy authenticator below lets anyone who can reach
+  # the server act as any user. nebi-server itself does not restrict where
+  # it listens; its default is every interface.
+  host: 127.0.0.1
   port: 8460
 
 database:
@@ -10,11 +14,17 @@ database:
   # Example Postgres DSN: "host=localhost user=nebi password=secret dbname=nebi port=5432 sslmode=disable"
 
 auth:
-  # Local development runs without authentication: every request runs as
-  # the built-in admin user, anonymous. Set type: oidc plus oidc_issuer_url
-  # and oidc_client_id to sign in through an identity provider (see
+  # Local development runs with the dummy authenticator: a request carries
+  # any JWT with a "user" claim, which is believed without verifying
+  # anything, so anyone who can reach the server can act as any user. It is
+  # for development and testing only, never for a deployment. Connect with
+  # 'nebi server connect http://localhost:8460 --user <name>', and add
+  # '--group admin' to be an admin. Set type: oidc plus oidc_issuer_url and
+  # oidc_client_id to sign in through an identity provider (see
   # config.yaml.example).
-  type: none
+  type: dummy
+  # Members of these groups are admins, on a dummy server as on oidc.
+  oidc_admin_groups: admin
 
 log:
   format: text  # "text" or "json"

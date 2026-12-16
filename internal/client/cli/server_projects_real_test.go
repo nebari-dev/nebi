@@ -32,7 +32,7 @@ func TestRealServerCLI(t *testing.T) {
 		spConnect(t, s)
 
 		stdout, _ := mustRun(t, "server", "project", "list")
-		for _, want := range []string{"analysis", "alice", "owner", local.ShortID(v2), "move to 3.12"} {
+		for _, want := range []string{"analysis", "alice", "Owner", local.ShortID(v2), "move to 3.12"} {
 			if !strings.Contains(stdout, want) {
 				t.Errorf("list printed %q, want %q", stdout, want)
 			}

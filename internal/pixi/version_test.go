@@ -49,22 +49,6 @@ func TestCompareVersions(t *testing.T) {
 	}
 }
 
-// TestPinnedVersionMeetsMinimum keeps the version nebi installs at or
-// above the version it requires.
-func TestPinnedVersionMeetsMinimum(t *testing.T) {
-	pinned, err := ParseVersion(pixiVersion)
-	if err != nil {
-		t.Fatal(err)
-	}
-	minimum, err := ParseVersion(MinimumVersion)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if compareVersions(pinned, minimum) < 0 {
-		t.Fatalf("pixiVersion %s is older than MinimumVersion %s", pixiVersion, MinimumVersion)
-	}
-}
-
 func TestCheckVersion(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses shell-script stubs")

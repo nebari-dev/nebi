@@ -150,6 +150,9 @@ func TestMain(m *testing.M) {
 	// Tests never touch the real OS keyring, in this process or in the
 	// owner helper.
 	keyring.MockInit()
+	// A connect to a dummy server without --user is as the OS user, which
+	// is dev in every test.
+	osUserName = func() (string, error) { return "dev", nil }
 	if os.Getenv(ownerHelperNoKeyringEnv) != "" {
 		keyring.MockInitWithError(errors.New("no keyring in this test"))
 	}
@@ -420,9 +423,9 @@ func runScript(t *testing.T, normalize func(string) string) []commandResult {
 	t.Helper()
 
 	scripts := [][]string{
-		{"project", "create", "alpha", "--platform", "linux-64", "--channel", "conda-forge", "--tag", "first"},
-		{"project", "create", "beta", "--platform", "linux-64", "--channel", "conda-forge", "--install"},
-		{"project", "create", "alpha", "--platform", "linux-64", "--channel", "conda-forge"},
+		{"project", "create", "alpha", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge", "--tag", "first"},
+		{"project", "create", "beta", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge", "--install"},
+		{"project", "create", "alpha", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge"},
 		{"project", "list"},
 		{"project", "show", "alpha"},
 		{"project", "rename", "alpha", "beta"},
@@ -522,7 +525,7 @@ func TestProjectCommandsRoutedErrorsAreTyped(t *testing.T) {
 		t.Errorf("show of a missing project: error %v, want ErrNotFound", err)
 	}
 
-	if _, _, err := runCLI(t, "project", "create", "third", "--from-file", writeManifest(t, "[workspace]\nchannels = [\"conda-forge\"]\n")); !errors.Is(err, local.ErrNoPlatform) {
+	if _, _, err := runCLI(t, "project", "create", "third", "-d", "First version", "--from-file", writeManifest(t, "[workspace]\nchannels = [\"conda-forge\"]\n")); !errors.Is(err, local.ErrNoPlatform) {
 		t.Errorf("create with no platform: error %v, want ErrNoPlatform", err)
 	}
 }

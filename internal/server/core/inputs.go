@@ -184,6 +184,12 @@ func (r PageRequest) inputs() []input {
 	return []input{{name: "cursor", value: r.Cursor, kind: inParameter}}
 }
 
+// inputs are the strings of a search of users or groups. A search is at
+// most as long as a group name.
+func (r SearchRequest) inputs() []input {
+	return append([]input{{name: "search", value: r.Search, kind: inParameter, max: MaxGroupNameBytes}}, r.Page.inputs()...)
+}
+
 // inputs are the strings of a version list request.
 func (r ListVersionsRequest) inputs() []input {
 	return append([]input{{name: "after", value: r.After, kind: inParameter}}, r.Page.inputs()...)

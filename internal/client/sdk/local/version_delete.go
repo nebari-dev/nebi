@@ -134,7 +134,8 @@ func (s *Service) DeleteVersion(ctx context.Context, req DeleteVersionRequest) e
 // names the version it concerns, and undoes the deletes of the newer
 // versions: nothing is deleted. Otherwise the version's tags and row are
 // deleted, LastInstalledVersionID and WorkingCopyVersionID are cleared when
-// they name it, so no project pointer names a missing version, and
+// they name it and PassedOverVersionID moves to its base, so no project
+// pointer names a missing version, and
 // Options.VersionHooks run with its ID and an empty new ID. An error from a
 // hook undoes everything too. Last, req.Then runs, and the tags it returns
 // are put back (see DeleteVersionsRequest.Then).
@@ -286,6 +287,10 @@ func (s *Service) deleteHead(tx *gorm.DB, p *Project, req DeleteVersionsRequest,
 		}
 	}()
 
+	v, err := versionByIDCols(tx, p.ID, id)
+	if err != nil {
+		return err
+	}
 	if err := tx.Where("project_id = ? AND version_id = ?", p.ID, id).Delete(&ProjectTag{}).Error; err != nil {
 		return fmt.Errorf("deleting the tags of version %s: %w", ShortID(id), err)
 	}
@@ -296,6 +301,12 @@ func (s *Service) deleteHead(tx *gorm.DB, p *Project, req DeleteVersionsRequest,
 		if err := tx.Model(&Project{}).Where("id = ? AND "+col+" = ?", p.ID, id).Update(col, nil).Error; err != nil {
 			return fmt.Errorf("clearing %s: %w", col, err)
 		}
+	}
+	// A version that was passed over goes with every version older than
+	// it: the newest of them is now its base, the new latest version.
+	if err := tx.Model(&Project{}).Where("id = ? AND passed_over_version_id = ?", p.ID, id).
+		Update("passed_over_version_id", v.BaseVersionID).Error; err != nil {
+		return fmt.Errorf("moving passed_over_version_id: %w", err)
 	}
 	for _, hook := range s.versionHooks {
 		if err := hook(tx, p.ID, id, ""); err != nil {

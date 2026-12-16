@@ -1,12 +1,12 @@
 ---
 title: "Nebi"
-description: "Environment management for teams. Push, pull, diff, and roll back reproducible Pixi environments, with access control built in."
+description: "Environment management for teams. Push, pull, compare, and roll back versions of reproducible Pixi environments, with access control built in."
 template: splash
 editUrl: false
 lastUpdated: false
 hero:
   title: "Manage team envs with Nebi"
-  tagline: "Environment management for teams. Push, pull, diff, and roll back reproducible Pixi environments — like git for environments, with access control built in."
+  tagline: "Environment management for teams. Push, pull, compare, and roll back versions of reproducible Pixi environments: like git for environments, with access control built in."
   actions:
     - text: "Get started"
       link: /installation/
@@ -25,8 +25,8 @@ import { Card, CardGrid, Tabs, TabItem } from '@astrojs/starlight/components';
 Nebi is a multi-user environment management tool built on
 [Pixi](https://pixi.sh). Pixi gives you reproducible environments that mix
 PyPI packages with compiled system libraries like GDAL and CUDA; Nebi adds the
-team layer on top — version history, publishing to OCI registries, and
-role-based access control — through a CLI, a web UI, and a desktop app.
+team layer on top: version history, publishing to OCI registries, and
+role-based access control, through a CLI, a web UI, and a desktop app.
 
 </section>
 
@@ -36,15 +36,25 @@ role-based access control — through a CLI, a web UI, and a desktop app.
 
   <Tabs>
     <TabItem label="CLI">
-      <figure>
-        <img src="/nebi-demo.gif" alt="Nebi CLI demo" loading="lazy" />
-        <figcaption>Importing an environment from a public OCI registry and inspecting it locally.</figcaption>
-      </figure>
+
+```bash
+nebi project create demo -d "Python and numpy" --platform linux-64 --platform osx-arm64 --channel conda-forge --package python --package numpy --tag v1
+cd ~/nebi-projects/demo && pixi add pandas
+nebi project version create -m "Add pandas" --tag v2
+nebi project version compare v1 v2 --requested
+```
+
+```text title="Output (trimmed)"
+Requested packages: 1 added, 0 removed, 0 changed, 2 unchanged
+CHANGE  PACKAGE  KIND   BASE  TO
+added   pandas   conda  -     >=3.1.2,<4
+```
+
     </TabItem>
     <TabItem label="Web UI">
       <figure>
-        <img src="https://raw.githubusercontent.com/nebari-dev/nebi-video-demo-automation/25e0139cf70cc0e9f8a2cf938fddd85ecd83adee/assets/demo.gif" alt="Nebi web UI demo" loading="lazy" />
-        <figcaption>Browsing projects, versions, and access controls from the Nebi web UI.</figcaption>
+        <img src="/img/ui-project-page.png" alt="A project page of the Nebi client UI, with its versions" loading="lazy" />
+        <figcaption>A project's versions, the installed one and its packages, in the client UI.</figcaption>
       </figure>
     </TabItem>
   </Tabs>
@@ -52,7 +62,7 @@ role-based access control — through a CLI, a web UI, and a desktop app.
 
 <section class="nebi-section nebi-features nbr-grid-3" aria-labelledby="features">
   <h2 id="features">Features</h2>
-  <p class="nebi-section__subtitle">What Nebi adds on top of Pixi — from local projects through to governed, shareable environments.</p>
+  <p class="nebi-section__subtitle">What Nebi adds on top of Pixi, from local projects through to governed, shareable environments.</p>
 
   <CardGrid>
     <Card title="Built on Pixi">
@@ -61,27 +71,27 @@ role-based access control — through a CLI, a web UI, and a desktop app.
       [Pixi essentials](/pixi-essentials/)
     </Card>
     <Card title="Local-First Projects">
-      Track and manage Pixi workspaces locally. Initialize projects, add dependencies, and work offline with full control over your environments.
+      Track and manage Pixi workspaces locally. Create projects or adopt the pixi projects you have, record versions, and work offline with full control over your environments.
 
       [Work locally](/cli-local/)
     </Card>
     <Card title="Sync and Share">
-      Push project specs to a Nebi server and pull them on another machine. Share reproducible environments with your team using simple version tags.
+      Push a project's versions to a Nebi server and pull them on another machine. Share reproducible environments with your team using simple version tags.
 
       [Share with your team](/cli-team/)
     </Card>
-    <Card title="Diff and Roll Back">
-      Compare project specs across versions or directories to see exactly what changed. When an update breaks your workflow, roll back to a known-good version.
+    <Card title="Compare and Roll Back">
+      Compare two versions of a project to see exactly what changed, in what pixi.toml asks for and in what pixi.lock pins. When an update breaks your workflow, roll back to a known-good version.
 
       [Roll back a version](/examples/version-rollback/)
     </Card>
     <Card title="Publish to OCI Registries">
-      Publish environments to any OCI registry — the same standard behind Docker Hub — so anyone can pull and reproduce your setup from anywhere.
+      Publish environments to any OCI registry, the same standard behind Docker Hub, so anyone can import and reproduce your setup from anywhere.
 
       [Set up a registry](/registry-setup/)
     </Card>
     <Card title="Governance Built In">
-      Role-based access control and OIDC authentication govern who can push, pull, or modify shared environments, and every change is tracked.
+      OIDC authentication and the roles Owner, Can edit and Can view, given to users or groups, govern who can push and pull the versions of an environment, or share it.
 
       [Run a Nebi server](/server-setup/)
     </Card>

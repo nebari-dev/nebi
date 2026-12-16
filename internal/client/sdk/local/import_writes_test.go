@@ -38,15 +38,15 @@ func outsideWrites() []outsideWrite {
 	changed := strings.Replace(importManifest, "3.12.*", "3.13.*", 1)
 	return []outsideWrite{
 		{"CreateVersion, an unchanged copy", func(ctx context.Context, svc *Service, id uuid.UUID, v string) error {
-			_, err := svc.CreateVersion(ctx, CreateVersionRequest{ProjectID: id, FromVersionID: v})
+			_, err := svc.CreateVersion(ctx, CreateVersionRequest{Description: "New version", ProjectID: id, FromVersionID: v})
 			return err
 		}},
 		{"CreateVersion, an unchanged copy with install", func(ctx context.Context, svc *Service, id uuid.UUID, v string) error {
-			_, err := svc.CreateVersion(ctx, CreateVersionRequest{ProjectID: id, FromVersionID: v, Install: true})
+			_, err := svc.CreateVersion(ctx, CreateVersionRequest{Description: "New version", ProjectID: id, FromVersionID: v, Install: true})
 			return err
 		}},
 		{"CreateVersion, a solve", func(ctx context.Context, svc *Service, id uuid.UUID, v string) error {
-			_, err := svc.CreateVersion(ctx, CreateVersionRequest{ProjectID: id, FromVersionID: v, Manifest: &changed, AllowOlderBase: true})
+			_, err := svc.CreateVersion(ctx, CreateVersionRequest{Description: "New version", ProjectID: id, FromVersionID: v, Manifest: &changed, AllowOlderBase: true})
 			return err
 		}},
 		{"CreateResolvedVersion", func(ctx context.Context, svc *Service, id uuid.UUID, _ string) error {
@@ -206,7 +206,7 @@ func TestWritesDuringAnImportAreRefused(t *testing.T) {
 	if _, err := h.svc.SetTag(ctx, SetTagRequest{ProjectID: p.ID, Name: "mine", VersionID: line[0].ID}); err != nil {
 		t.Errorf("SetTag after the import: %v", err)
 	}
-	if res, err := h.svc.CreateVersion(ctx, CreateVersionRequest{ProjectID: p.ID, FromVersionID: line[0].ID}); err != nil || res.Version == nil {
+	if res, err := h.svc.CreateVersion(ctx, CreateVersionRequest{Description: "New version", ProjectID: p.ID, FromVersionID: line[0].ID}); err != nil || res.Version == nil {
 		t.Errorf("CreateVersion after the import: %+v, %v", res, err)
 	}
 	if _, err := h.svc.RenameProject(ctx, p.ID, "renamed"); err != nil {

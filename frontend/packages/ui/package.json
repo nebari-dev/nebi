@@ -5,10 +5,12 @@
   "type": "module",
   "exports": {
     "./styles.css": "./src/index.css",
+    "./fonts": "./src/fonts.ts",
     "./components/*": "./src/components/*.tsx",
     "./hooks/theme-provider": "./src/hooks/theme-provider.tsx",
     "./hooks/use-theme-preference": "./src/hooks/use-theme-preference.ts",
-    "./lib/*": "./src/lib/*.ts"
+    "./lib/*": "./src/lib/*.ts",
+    "./assets/*": "./src/assets/*"
   },
   "scripts": {
     "build": "tsc -b",
@@ -17,6 +19,8 @@
   },
   "dependencies": {
     "@base-ui/react": "^1.8.0",
+    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource/ibm-plex-mono": "^5.3.2",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^1.48.0",
@@ -25,5 +29,8 @@
   "peerDependencies": {
     "react": "^19.1.1",
     "react-dom": "^19.1.1"
+  },
+  "devDependencies": {
+    "axe-core": "~4.13.0"
   }
 }

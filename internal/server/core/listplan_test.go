@@ -16,8 +16,8 @@ import (
 
 // listQueries returns, with its arguments written in, the statement that
 // reads the rows of each paged list: the projects, the tags, the
-// publication records and the audit log, each for a first page and for
-// the page after it.
+// publication records, the audit log, and the users and the groups of a
+// search, each for a first page and for the page after it.
 func listQueries(t *testing.T, svc *core.Service, db *gorm.DB) map[string]string {
 	t.Helper()
 	ctx := context.Background()
@@ -45,7 +45,15 @@ func listQueries(t *testing.T, svc *core.Service, db *gorm.DB) map[string]string
 		entries = append(entries, core.AuditEntry{ID: uuid.New(), At: at.Add(time.Duration(i) * time.Second), ActorID: ada.ID,
 			Action: string(core.ActionProjectDelete), TargetKind: core.TargetProject, TargetID: p.ID.String()})
 	}
-	for _, rows := range []any{&tags, &records, &entries} {
+	var (
+		users  []core.User
+		groups []core.Group
+	)
+	for i := range 40 {
+		users = append(users, core.User{ID: uuid.New(), Username: fmt.Sprintf("u%03d", i)})
+		groups = append(groups, core.Group{ID: uuid.New(), Name: fmt.Sprintf("g%03d", i)})
+	}
+	for _, rows := range []any{&tags, &records, &entries, &users, &groups} {
 		if err := db.Create(rows).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -85,6 +93,15 @@ func listQueries(t *testing.T, svc *core.Service, db *gorm.DB) map[string]string
 			page, err := svc.AuditLog(ctx, admin, req)
 			return page.NextCursor, err
 		}},
+		// A search with no text is a list of every user or group.
+		{"users", func(req core.PageRequest) (string, error) {
+			page, err := svc.SearchUsers(ctx, admin, core.SearchRequest{Page: req})
+			return page.NextCursor, err
+		}},
+		{"groups", func(req core.PageRequest) (string, error) {
+			page, err := svc.SearchGroups(ctx, admin, core.SearchRequest{Page: req})
+			return page.NextCursor, err
+		}},
 	} {
 		name = list.name
 		cursor, err := list.read(core.PageRequest{Limit: limit})
@@ -97,8 +114,8 @@ func listQueries(t *testing.T, svc *core.Service, db *gorm.DB) map[string]string
 		}
 		name = ""
 	}
-	if len(out) != 8 {
-		t.Fatalf("captured %d list statements, want 8: %v", len(out), out)
+	if len(out) != 12 {
+		t.Fatalf("captured %d list statements, want 12: %v", len(out), out)
 	}
 	return out
 }
@@ -129,6 +146,7 @@ func TestListsReadAnIndexInOrder(t *testing.T) {
 			want := map[string]string{
 				"projects": "idx_projects_name_c", "tags": "idx_project_tags_name_c",
 				"publications": "idx_project_publications_ref_c", "audit log": "idx_audit_entries_at",
+				"users": "idx_users_username_c", "groups": "idx_groups_name_c",
 			}[strings.TrimSuffix(name, ", next page")]
 			sorted := strings.Contains(text, "Sort Key") && !strings.Contains(text, "Presorted Key: audit_entries.at")
 			// A next page starts at its cursor in the index, not with a

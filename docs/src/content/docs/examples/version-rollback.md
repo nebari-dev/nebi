@@ -6,7 +6,7 @@ sidebar:
 
 Imagine this scenario: your latest environment update broke your team's pipeline. You know version 2.0 was working fine last week. How do you get everyone back to that version quickly?
 
-This example walks through versioning and rollback: **Alice** publishes multiple versions of an environment, discovers a problem, and rolls back to a known good version.
+This example walks through versioning and rollback: **Alice** records and pushes several versions of an environment, discovers a problem, and makes a known good version the latest again.
 
 ```mermaid
 graph LR
@@ -25,12 +25,12 @@ graph LR
 Alice creates an environment with scikit-learn and a training task.
 
 :::info Follow along
-Clone the example to follow along with this tutorial:
+Clone the example to follow along with this tutorial. `nebi project create --from-file` copies its `pixi.toml` into a new project directory, `~/nebi-projects/ml-pipeline`, solves it, and records the first version, tagged `v1.0`:
 
 ```bash
 git clone https://github.com/nebari-dev/nebi.git
-cd nebi/docs/examples/ml-pipeline
-nebi init
+nebi project create ml-pipeline -d "First version" --from-file nebi/docs/examples/ml-pipeline/pixi.toml --tag v1.0 --install
+cd ~/nebi-projects/ml-pipeline
 ```
 
 :::
@@ -76,22 +76,22 @@ pixi run train
 Accuracy: 1.00
 ```
 
-Then pushes it to the server as `v1.0`:
+Then she connects to the server and pushes the first version:
 
 ```bash
-nebi login http://localhost:8460
-nebi push ml-pipeline:v1.0
+nebi server connect http://localhost:8460
+nebi push ml-pipeline
 ```
 
-## Step 2: Push more versions
+## Step 2: Record and push more versions
 
-Over the next few weeks, Alice updates the environment. Each push creates a new tagged version on the server.
+Over the next few weeks, Alice updates the environment with Pixi in the project directory, and records each change as a new, tagged version.
 
 **v2.0** adds pandas for data exploration:
 
 ```bash
 pixi add "pandas>=2.2"
-nebi push ml-pipeline:v2.0
+nebi project version create -m "Add pandas" --tag v2.0
 ```
 
 **v3.0** updates the train task to load data from a CSV file instead of the built-in dataset:
@@ -118,21 +118,31 @@ print(f'Accuracy: {accuracy_score(y_test, y_pred):.2f}')
 ```
 
 ```bash
-nebi push ml-pipeline:v3.0
+pixi lock
+nebi project version create -m "Train on data.csv" --tag v3.0
 ```
 
 **v4.0** adds matplotlib for plotting:
 
 ```bash
 pixi add "matplotlib>=3.8"
-nebi push ml-pipeline:v4.0
+nebi project version create -m "Add matplotlib" --tag v4.0
+nebi push ml-pipeline
+```
+
+Her team can view the project on the server. Alice gave their group the role Can view once, after the first push:
+
+```bash
+nebi server project access set ml-pipeline data-team view --group
 ```
 
 ## Step 3: Discover the problem
 
-A teammate pulls the latest version and runs the training task:
+A teammate who imported the project with `nebi import --from-server ml-pipeline` pulls the new versions, installs the latest and runs the training task in the project directory:
 
 ```bash
+nebi pull ml-pipeline
+nebi project install ml-pipeline --version latest
 pixi run train
 ```
 
@@ -145,61 +155,64 @@ The task fails because v3.0 changed it to read from a CSV file that doesn't exis
 To figure out which version introduced the broken task, Alice looks at the version history:
 
 ```bash
-nebi project tags ml-pipeline
+nebi project version list ml-pipeline
 ```
 
-```bash title="Output"
-TAG   VERSION  CREATED
-v4.0  5        2026-04-01 03:01
-v3.0  4        2026-04-01 03:01
-v2.0  3        2026-04-01 03:00
-v1.0  2        2026-04-01 03:00
+```text title="Output"
+DESCRIPTION        TAGS         VERSION  ORIGIN    AUTHOR  CREATED              INSTALLED  SYNC               SERVER TAGS
+Add matplotlib     latest,v4.0  019a5ba  resolved  alice   2026-12-15 13:06:36             on server, newest  v4.0
+Train on data.csv  v3.0         01c74e6  resolved  alice   2026-12-15 13:06:34             on server          v3.0
+Add pandas         v2.0         8b379fe  resolved  alice   2026-12-15 13:06:34             on server          v2.0
+First version      v1.0         2ca5a64  created   alice   2026-12-15 13:05:54  yes        on server          v1.0
 ```
 
-To narrow it down, Alice compares each pair of consecutive versions:
+It lists the versions newest first, with their descriptions and tags. To narrow it down, Alice compares each pair of consecutive versions. `--requested` keeps the comparison to what `pixi.toml` asks for:
 
 ```bash
-nebi diff ml-pipeline:v3.0 ml-pipeline:v4.0
+nebi project version compare ml-pipeline v3.0 v4.0 --requested
 ```
 
-```bash title="Output"
---- ml-pipeline:v3.0
-+++ ml-pipeline:v4.0
-@@ pixi.toml @@
- [dependencies]
-+matplotlib = ">=3.8"
+```text title="Output"
+Base: 01c74e60e0c81500828f496dd16b3e467b80b65870b26b8ae495d4ca6469717c
+To:   019a5bae5d597dfbadfca53d390b4e8619cd15361030648dfbf0b835cf49053c
+
+Requested packages: 1 added, 0 removed, 0 changed, 3 unchanged
+CHANGE  PACKAGE     KIND   BASE  TO
+added   matplotlib  conda  -     >=3.8
 ```
 
-No task changes, just a new package. She checks the previous pair:
+Just a new package. She checks the previous pair:
 
 ```bash
-nebi diff ml-pipeline:v2.0 ml-pipeline:v3.0
+nebi project version compare ml-pipeline v2.0 v3.0 --requested
 ```
 
-```bash title="Output"
---- ml-pipeline:v2.0
-+++ ml-pipeline:v3.0
-@@ pixi.toml @@
- [tasks]
--train = "python -c \"\nfrom sklearn.datasets import load_iris\nfrom sklearn.tree import DecisionTreeClassifier\nfrom sklearn.model_selection import train_test_split\nfrom sklearn.metrics import accuracy_score\n\nX, y = load_iris(return_X_y=True)\nX_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.3, random_state=42)\n\nmodel = DecisionTreeClassifier(random_state=42)\nmodel.fit(X_train, y_train)\n\ny_pred = model.predict(X_test)\nprint(f'Accuracy: {accuracy_score(y_test, y_pred):.2f}')\n\" "
-+train = "python -c \"\nimport pandas as pd\nfrom sklearn.tree import DecisionTreeClassifier\nfrom sklearn.model_selection import train_test_split\nfrom sklearn.metrics import accuracy_score\n\ndf = pd.read_csv('data.csv')\nX = df.drop('target', axis=1)\ny = df['target']\nX_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.3, random_state=42)\n\nmodel = DecisionTreeClassifier(random_state=42)\nmodel.fit(X_train, y_train)\n\ny_pred = model.predict(X_test)\nprint(f'Accuracy: {accuracy_score(y_test, y_pred):.2f}')\n\" "
+```text title="Output"
+Base: 8b379fea36d15ddf776e6e2fb1c7ad239746e804df0f626670c618a343b09ac4
+To:   01c74e60e0c81500828f496dd16b3e467b80b65870b26b8ae495d4ca6469717c
+
+Requested packages: 0 added, 0 removed, 0 changed, 3 unchanged
+The pixi.toml files also differ in what is not compared here, such as another feature, an environment, per-platform dependencies, tasks or workspace settings.
 ```
 
-There it is. The train task in v3.0 reads from data.csv instead of the built-in dataset. Alice now knows to roll back to v2.0.
+No package changed, but something else in `pixi.toml` did. `nebi project version show v3.0 ml-pipeline --manifest` prints that file, and there it is: the train task in v3.0 reads from `data.csv` instead of the built-in dataset. Alice now knows to roll back to v2.0.
 
 ## Step 4: Roll back
 
-Alice rolls back by pulling the last known good version:
+Versions are never changed. To roll back, Alice makes a new version that is a copy of v2.0, which becomes the latest, and installs it:
 
 ```bash
-nebi pull ml-pipeline:v2.0
+nebi project version create ml-pipeline --from v2.0 -m "Back to v2.0" --tag v2.1 --install
 ```
 
-```bash title="Output"
-Pulled ml-pipeline:v2.0
+```text title="Output"
+Created version 49593dd of project "ml-pipeline", a copy of version 8b379fe
+Installing version 49593dd of project "ml-pipeline" in ~/nebi-projects/ml-pipeline
+✔ The default environment has been installed.
+Installed version 49593dd of project "ml-pipeline"
 ```
 
-This replaces the local `pixi.toml` and `pixi.lock` with the `v2.0` spec. To verify that the task works again, Alice runs it:
+This writes the `v2.0` `pixi.toml` and `pixi.lock` to the project directory and installs them. To verify that the task works again, Alice runs it:
 
 ```bash
 pixi run train
@@ -209,38 +222,36 @@ pixi run train
 Accuracy: 1.00
 ```
 
-The environment is now back to a working state!
+## Step 5: Share the rollback
 
-## Step 5: Roll back on the server
+Alice pushes the new version:
 
-To restore the working version, Alice opens the Nebi UI, expands the version tagged `v2.0`, and clicks **Rollback to This Version**:
+```bash
+nebi push ml-pipeline
+```
 
-![Rolling back to v2.0 in the Nebi UI](/img/rollback.png)
-
-This creates a new version marked as **Current**, with the same content as v2.0:
-
-![New version created by rollback](/img/active_version.png)
-
-The team can now pull the latest version to get the working environment:
+The team pulls it and installs the latest version to get the working environment:
 
 ```bash
 nebi pull ml-pipeline
+nebi project install ml-pipeline --version latest
 ```
 
 ## What Just Happened
 
 Here's the full flow at a glance:
 
-| Step                 | Command                                |
-|----------------------|----------------------------------------|
-| Push initial version | `nebi push :v1.0`                      |
-| Push updates         | `nebi push :v2.0`, `:v3.0`, `:v4.0`   |
-| View version history | `nebi project tags`                  |
-| Compare versions     | `nebi diff :v2.0 :v4.0`               |
-| Roll back on server  | Nebi UI rollback button                |
-| Pull working version | `nebi pull`                            |
+| Step                    | Command                                                  |
+|-------------------------|----------------------------------------------------------|
+| Create the project      | `nebi project create ml-pipeline -d "First version" --from-file pixi.toml --tag v1.0 --install` |
+| Record updates          | `nebi project version create -m "Add pandas" --tag v2.0`, `v3.0`, `v4.0` |
+| Share them              | `nebi push ml-pipeline`                                  |
+| View version history    | `nebi project version list ml-pipeline`                  |
+| Compare versions        | `nebi project version compare ml-pipeline v2.0 v3.0 --requested` |
+| Roll back               | `nebi project version create ml-pipeline --from v2.0 -m "Back to v2.0" --tag v2.1 --install` |
+| Get the working version | `nebi pull ml-pipeline`, then `nebi project install ml-pipeline --version latest` |
 
-With nebi, every push is versioned and tagged. Rolling back is one click in the UI.
+With nebi, every change is a version, and rolling back is one new version made from a good one.
 
 ## Next Steps
 

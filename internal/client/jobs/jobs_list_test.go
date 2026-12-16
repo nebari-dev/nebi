@@ -65,6 +65,151 @@ func TestList(t *testing.T) {
 	}
 }
 
+// ListPage pages in submission order, newest or oldest first: each page
+// starts right after the last job of the page before, and the last page
+// says so with Next 0.
+func TestListPage(t *testing.T) {
+	m := newRunner(t, Options{})
+	var submitted []uuid.UUID // oldest first
+	for range 5 {
+		j := mustSubmit(t, m, uuid.New(), TypeInstall, noop)
+		mustWait(t, m, j.ID)
+		submitted = append(submitted, j.ID)
+	}
+	newest := slices.Clone(submitted)
+	slices.Reverse(newest)
+
+	for _, tt := range []struct {
+		sort Sort
+		want []uuid.UUID
+	}{{"", newest}, {SortNewest, newest}, {SortOldest, submitted}} {
+		var got []uuid.UUID
+		f := ListFilter{Sort: tt.sort, Limit: 2}
+		for pages := 1; ; pages++ {
+			page := m.ListPage(f)
+			got = append(got, ids(page.Jobs)...)
+			if page.Next == 0 {
+				if pages != 3 {
+					t.Errorf("sort %q: %d pages, want 3", tt.sort, pages)
+				}
+				break
+			}
+			f.After = page.Next
+		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("sort %q: paged %v, want %v", tt.sort, got, tt.want)
+		}
+	}
+
+	// A page exactly as long as the rest is the last one.
+	if page := m.ListPage(ListFilter{Limit: 5}); len(page.Jobs) != 5 || page.Next != 0 {
+		t.Errorf("a full last page: %d jobs, next %d", len(page.Jobs), page.Next)
+	}
+	if !SortNewest.Valid() || !SortOldest.Valid() || Sort("").Valid() || Sort("status").Valid() || len(Sorts()) != 2 {
+		t.Errorf("Sorts() = %v", Sorts())
+	}
+}
+
+// A cursor stays right between two pages while jobs start, finish, are
+// submitted and are dropped: no job is repeated or skipped.
+func TestListPageStableWhileJobsChange(t *testing.T) {
+	for _, sort := range Sorts() {
+		t.Run(string(sort), func(t *testing.T) {
+			m := newRunner(t, Options{MaxRunning: 1, KeepFinished: 1})
+			// Finished jobs of deleted projects, of which only the most
+			// recent is kept, and pending jobs behind a running one.
+			gone := uuid.New()
+			first := mustSubmit(t, m, gone, TypeDeleteFiles, noop)
+			mustWait(t, m, first.ID)
+			if err := m.ProjectDeleted(context.Background(), gone); err != nil {
+				t.Fatal(err)
+			}
+			g := newGate()
+			running := mustSubmit(t, m, uuid.New(), TypeInstall, g.body)
+			g.waitStarted(t)
+			var pending []*Job
+			for range 4 {
+				pending = append(pending, mustSubmit(t, m, uuid.New(), TypeInstall, noop))
+			}
+
+			page := m.ListPage(ListFilter{Sort: sort, Limit: 3})
+			seen := ids(page.Jobs)
+
+			// Between the pages every pending job runs and finishes, a new
+			// job is submitted, and the first job is dropped by a newer
+			// finished job of a deleted project.
+			g.open()
+			for _, j := range pending {
+				mustWait(t, m, j.ID)
+			}
+			gone2 := uuid.New()
+			late := mustSubmit(t, m, gone2, TypeDeleteFiles, noop)
+			mustWait(t, m, late.ID)
+			if err := m.ProjectDeleted(context.Background(), gone2); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := m.Get(first.ID); !errors.Is(err, ErrUnknownJob) {
+				t.Fatalf("the first job is still kept: %v", err)
+			}
+
+			rest := m.ListPage(ListFilter{Sort: sort, After: page.Next})
+			if rest.Next != 0 {
+				t.Fatalf("the rest has a next page: %d", rest.Next)
+			}
+			all := append(seen, ids(rest.Jobs)...)
+
+			var want []uuid.UUID
+			switch sort {
+			case SortNewest:
+				// The first page: the three newest when it was read. The late
+				// job is newer than the cursor, and the first job is gone.
+				want = []uuid.UUID{pending[3].ID, pending[2].ID, pending[1].ID, pending[0].ID, running.ID}
+			case SortOldest:
+				// The first page holds the first job, read before it was
+				// dropped; the late job comes last.
+				want = []uuid.UUID{first.ID, running.ID, pending[0].ID, pending[1].ID, pending[2].ID, pending[3].ID, late.ID}
+			}
+			if !slices.Equal(all, want) {
+				t.Fatalf("paged %v, want %v", all, want)
+			}
+			// Each job is listed as it is when its page is read.
+			for _, j := range rest.Jobs {
+				if j.Active() {
+					t.Errorf("job %s is listed %s after it finished", j.ID, j.Status)
+				}
+			}
+		})
+	}
+}
+
+// Filters apply with a cursor: a page holds the matching jobs after it.
+func TestListPageFiltersWithCursor(t *testing.T) {
+	m := newRunner(t, Options{})
+	p := uuid.New()
+	var installs []uuid.UUID // newest first
+	for range 4 {
+		other := mustSubmit(t, m, uuid.New(), TypeUninstall, noop)
+		mustWait(t, m, other.ID)
+		j := mustSubmit(t, m, p, TypeInstall, noop)
+		mustWait(t, m, j.ID)
+		installs = append([]uuid.UUID{j.ID}, installs...)
+	}
+	for _, f := range []ListFilter{
+		{Types: []Type{TypeInstall}, Limit: 3},
+		{ProjectID: p, Limit: 3},
+		{Statuses: []Status{StatusCompleted}, Types: []Type{TypeInstall}, ProjectID: p, Limit: 3},
+	} {
+		page := m.ListPage(f)
+		if !slices.Equal(ids(page.Jobs), installs[:3]) || page.Next == 0 {
+			t.Fatalf("%+v: first page %v next %d", f, ids(page.Jobs), page.Next)
+		}
+		f.After = page.Next
+		if rest := m.ListPage(f); !slices.Equal(ids(rest.Jobs), installs[3:]) || rest.Next != 0 {
+			t.Fatalf("%+v: second page %v next %d", f, ids(rest.Jobs), rest.Next)
+		}
+	}
+}
+
 func TestListLeavesOutDroppedJobs(t *testing.T) {
 	m := newRunner(t, Options{KeepFinished: 1})
 	// Jobs of deleted projects are not pinned, so only the most recently

@@ -21,8 +21,8 @@ func (o *ownerAPI) ProbeServer(ctx context.Context, url string) (api.ServerInfo,
 	return o.c.ProbeServer(ctx, url)
 }
 
-func (o *ownerAPI) ConnectServer(ctx context.Context, url, token string) (api.ServerConnection, error) {
-	return o.c.ConnectServer(ctx, api.ConnectServerRequest{URL: url, Token: token})
+func (o *ownerAPI) ConnectServer(ctx context.Context, req api.ConnectServerRequest) (api.ServerConnection, error) {
+	return o.c.ConnectServer(ctx, req)
 }
 
 func (o *ownerAPI) StartSignIn(ctx context.Context, url string) (api.SignIn, error) {

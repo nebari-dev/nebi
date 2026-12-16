@@ -14,6 +14,7 @@ import (
 
 	"github.com/nebari-dev/nebi/internal/client/api"
 	"github.com/nebari-dev/nebi/internal/client/sdk/local"
+	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
 	sdkserver "github.com/nebari-dev/nebi/internal/client/sdk/server"
 )
 
@@ -109,6 +110,53 @@ func TestSyncErrorTable(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestFieldError: a refused field of a request is invalid_request with the
+// field in the details; any other invalid_request has no details.
+func TestFieldError(t *testing.T) {
+	status, body, ok := ErrorBody(fmt.Errorf("create: %w", &local.FieldError{Field: "description", Reason: "a new version needs a description"}))
+	if !ok || status != http.StatusUnprocessableEntity || body.Code != api.CodeInvalidRequest ||
+		!reflect.DeepEqual(body.Details, map[string]any{"field": "description"}) || !strings.Contains(body.Message, "needs a description") {
+		t.Errorf("ErrorBody = %d %+v %t, want 422 invalid_request with field description", status, body, ok)
+	}
+
+	_, body, _ = ErrorBody(fmt.Errorf("%w: a version ID is required", local.ErrInvalidRequest))
+	if body.Code != api.CodeInvalidRequest || len(body.Details) != 0 {
+		t.Errorf("ErrorBody = %+v, want invalid_request with no details", body)
+	}
+}
+
+// pixiFailure stands for the error sdk/exec returns when pixi ran and
+// failed.
+type pixiFailure struct{}
+
+func (pixiFailure) Error() string    { return "No candidates were found for foo (exit status 1)" }
+func (pixiFailure) PixiFailed() bool { return true }
+
+// TestJobErrorCodes: the failures of jobs that have a known cause carry a
+// code: pixi failing to lock or install, and each cause of a failed
+// publish or unpublish target, which wraps the target's error.
+func TestJobErrorCodes(t *testing.T) {
+	tests := []struct {
+		err  error
+		code string
+	}{
+		{fmt.Errorf("%w: %w", local.ErrLockFailed, pixiFailure{}), api.CodeLockFailed},
+		{fmt.Errorf("%w: %w", local.ErrInstallFailed, pixiFailure{}), api.CodeInstallFailed},
+		{fmt.Errorf("%w: checking: %w", local.ErrLockCheckFailed, errors.New("boom")), api.CodeLockCheckFailed},
+		{fmt.Errorf("publish failed for ghcr (auth_failed), quay (unreachable): %w", fmt.Errorf("%w: 401", registry.ErrAuthFailed)), api.CodeRegistryAuthFailed},
+		{fmt.Errorf("publish failed for quay (unreachable): %w", registry.ErrUnreachable), api.CodeRegistryUnreachable},
+		{fmt.Errorf("publish failed for quay (denied): %w", registry.ErrDenied), api.CodeRegistryDenied},
+		{fmt.Errorf("publish failed for quay (tag_exists): %w (sha256:00)", registry.ErrTagExists), api.CodeTagExists},
+		{fmt.Errorf("publish failed for quay (registry_removed): %w", registry.ErrRegistryRemoved), api.CodeRegistryRemoved},
+		{fmt.Errorf("unpublish_unsupported: %w: %w", registry.ErrUnpublishUnsupported, registry.ErrDeleteUnsupported), api.CodeUnpublishUnsupported},
+	}
+	for _, tt := range tests {
+		if code, _ := JobError(tt.err); code != tt.code {
+			t.Errorf("JobError(%v) = %q, want %q", tt.err, code, tt.code)
+		}
 	}
 }
 

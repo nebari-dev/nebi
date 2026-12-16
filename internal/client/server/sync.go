@@ -46,35 +46,49 @@ func (s *server) idHere(r *http.Request, projectID uuid.UUID, versionID string, 
 	return err
 }
 
+// projectSync is the sync_state and tag_conflict of a project in GET
+// /projects and GET /projects/{id}.
+type projectSync struct {
+	state       string
+	tagConflict bool
+}
+
+// set writes the two fields on a project.
+func (ps projectSync) set(p *api.ProjectSummary) {
+	p.SyncState, p.TagConflict = ps.state, ps.tagConflict
+}
+
 // syncStates returns the sync state of each project, read from this
 // machine's copy of the server's line. A project deleted since the list
 // was read is left out; any other error fails the request.
-func (s *server) syncStates(r *http.Request, ids []uuid.UUID) map[uuid.UUID]string {
-	out := make(map[uuid.UUID]string, len(ids))
+func (s *server) syncStates(r *http.Request, ids []uuid.UUID) map[uuid.UUID]projectSync {
+	out := make(map[uuid.UUID]projectSync, len(ids))
 	for _, id := range ids {
-		state, err := s.syncState(r, id)
+		ps, err := s.syncState(r, id)
 		if errors.Is(err, local.ErrNotFound) {
 			continue
 		}
-		out[id] = state
+		out[id] = ps
 	}
 	return out
 }
 
-// syncState is the sync_state of a project in GET /projects and GET
-// /projects/{id}: unknown, with the reason logged, when it cannot be read,
-// so one project's broken copy of the server's line fails neither answer.
-// It returns local.ErrNotFound for a project deleted meanwhile.
-func (s *server) syncState(r *http.Request, id uuid.UUID) (string, error) {
-	state, err := s.opts.Server.ProjectState(r.Context(), id)
+// syncState is the sync_state and tag_conflict of a project in GET
+// /projects and GET /projects/{id}, from one read of this machine's copy of
+// the server's line: unknown and no conflict, with the reason logged, when
+// it cannot be read, so one project's broken copy of the server's line
+// fails neither answer. It returns local.ErrNotFound for a project deleted
+// meanwhile.
+func (s *server) syncState(r *http.Request, id uuid.UUID) (projectSync, error) {
+	st, err := s.opts.Server.ProjectStatus(r.Context(), id)
 	switch {
 	case errors.Is(err, local.ErrNotFound):
-		return "", err
+		return projectSync{}, err
 	case err != nil:
 		s.opts.Logger.Warn("reading a project's sync state", "project_id", id, "error", err)
-		return api.StateUnknown, nil
+		return projectSync{state: api.StateUnknown}, nil
 	}
-	return string(state), nil
+	return projectSync{state: string(st.State), tagConflict: st.TagConflict}, nil
 }
 
 // syncGet godoc
@@ -87,7 +101,7 @@ func (s *server) syncState(r *http.Request, id uuid.UUID) (string, error) {
 //	@Param			id	path		string	true	"Project ID"	format(uuid)
 //	@Success		200	{object}	api.ProjectSync
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found"
 //	@Router			/projects/{id}/sync [get]
 func (s *server) syncGet(w http.ResponseWriter, r *http.Request) error {
@@ -113,7 +127,7 @@ func (s *server) syncGet(w http.ResponseWriter, r *http.Request) error {
 //	@Param			id	path		string	true	"Project ID"	format(uuid)
 //	@Success		200	{object}	api.ProjectSync
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found"
 //	@Failure		409	{object}	api.ErrorResponse	"not_connected, not_linked, server_auth_expired, server_project_gone, server_denied, or concurrent_change when another write changed the copy meanwhile"
 //	@Failure		422	{object}	api.ErrorResponse	"version_rejected: a server version does not match its ID; details carry version_id and reason"
@@ -151,7 +165,7 @@ func pushRequest(id uuid.UUID, req api.PushRequest) sdkserver.PushRequest {
 //	@Success		200		{object}	api.PushCheck
 //	@Failure		400		{object}	api.ErrorResponse	"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found: the project or the version"
 //	@Failure		409		{object}	api.ErrorResponse	"not_connected, server_auth_expired, ambiguous_version, no_versions, version_server_only, server_project_gone, server_denied or concurrent_change"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
@@ -178,7 +192,7 @@ func (s *server) pushCheck(w http.ResponseWriter, r *http.Request) error {
 // push godoc
 //
 //	@Summary		Push a project's versions to the server
-//	@Description	Starts a push job: it refreshes the copy of the server's line, then sends the version asked for (or the newest) and every unpushed version it is based on, oldest first, then the tag changes, then the publication records that changed, also when there is no version to send. A project with no link on the connected server gets a server project, named server_name or the project's name, and the link. A push that stops halfway is not undone. The job fails with error_code not_latest, with the missing versions in error_details, when the versions do not build on the server's latest; with tag_conflict, naming the tags, when a tag changed here and on the server and overwrite_tags is false; and with nothing_to_push, server_name_taken, version_rejected, server_project_gone, server_denied, server_unreachable or server_auth_expired. A job that completes has a result, an api.PushResult: whether it created the server project or linked to one that has the project's first version, the versions the server took, the tag changes it took, and how many publication records it set and removed. A client reports that, not what POST /projects/{id}/push/check expected. The request itself makes no server call.
+//	@Description	Starts a push job: it refreshes the copy of the server's line, then sends the version asked for (or the newest when the push is asked for, which the job's version_id names from the start) and every unpushed version it is based on, oldest first, then the tag changes, then the publication records that changed, also when there is no version to send. A project with no link on the connected server gets a server project, named server_name or the project's name, and the link. A push that stops halfway is not undone. The job fails with error_code not_latest, with the missing versions in error_details, when the versions do not build on the server's latest; with tag_conflict, naming the tags, when a tag changed here and on the server and overwrite_tags is false; and with nothing_to_push, server_name_taken, version_rejected, server_project_gone, server_denied, server_unreachable or server_auth_expired. A job that completes has a result, an api.PushResult: whether it created the server project or linked to one that has the project's first version, the versions the server took, the tag changes it took, and how many publication records it set and removed. A client reports that, not what POST /projects/{id}/push/check expected. The request itself makes no server call.
 //	@Tags			sync
 //	@Accept			json
 //	@Produce		json
@@ -188,7 +202,7 @@ func (s *server) pushCheck(w http.ResponseWriter, r *http.Request) error {
 //	@Success		202		{object}	api.JobResponse		"The push job"
 //	@Failure		400		{object}	api.ErrorResponse	"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found: the project or the version"
 //	@Failure		409		{object}	api.ErrorResponse	"not_connected, server_auth_expired, ambiguous_version, version_server_only, project_retired, or project_busy, with project_id and job_ids in details, while a push, pull, rebase or reset of the project is pending or running"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
@@ -208,7 +222,7 @@ func (s *server) push(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusAccepted, api.JobResponse{Job: s.withName(r, *j)})
+	writeJSON(w, http.StatusAccepted, api.JobResponse{Job: apiconv.Job(*j)})
 	return nil
 }
 
@@ -225,7 +239,7 @@ func (s *server) push(w http.ResponseWriter, r *http.Request) error {
 //	@Success		202		{object}	api.JobResponse		"The pull job"
 //	@Failure		400		{object}	api.ErrorResponse	"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found"
 //	@Failure		409		{object}	api.ErrorResponse	"not_connected, not_linked, server_auth_expired, project_retired, or project_busy while a push, pull, rebase or reset of the project is pending or running"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
@@ -246,7 +260,7 @@ func (s *server) pull(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusAccepted, api.JobResponse{Job: s.withName(r, *j)})
+	writeJSON(w, http.StatusAccepted, api.JobResponse{Job: apiconv.Job(*j)})
 	return nil
 }
 
@@ -260,7 +274,7 @@ func (s *server) pull(w http.ResponseWriter, r *http.Request) error {
 //	@Param			id	path		string				true	"Project ID"	format(uuid)
 //	@Success		202	{object}	api.JobResponse		"The rebase job"
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found"
 //	@Failure		409	{object}	api.ErrorResponse	"not_connected, not_linked, server_auth_expired, project_retired, or project_busy while a push, pull, rebase or reset of the project is pending or running"
 //	@Failure		503	{object}	api.ErrorResponse	"runner_closed"
@@ -274,7 +288,7 @@ func (s *server) rebase(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusAccepted, api.JobResponse{Job: s.withName(r, *j)})
+	writeJSON(w, http.StatusAccepted, api.JobResponse{Job: apiconv.Job(*j)})
 	return nil
 }
 
@@ -291,7 +305,7 @@ func (s *server) rebase(w http.ResponseWriter, r *http.Request) error {
 //	@Success		202		{object}	api.JobResponse				"The reset_to_server job"
 //	@Failure		400		{object}	api.ErrorResponse			"invalid_body"
 //	@Failure		401		{object}	api.ErrorResponse
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found"
 //	@Failure		409		{object}	api.ErrorResponse	"not_connected, not_linked, server_auth_expired, project_retired, or project_busy while a push, pull, rebase or reset of the project is pending or running"
 //	@Failure		413		{object}	api.ErrorResponse	"body_too_large"
@@ -312,7 +326,7 @@ func (s *server) resetToServer(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusAccepted, api.JobResponse{Job: s.withName(r, *j)})
+	writeJSON(w, http.StatusAccepted, api.JobResponse{Job: apiconv.Job(*j)})
 	return nil
 }
 
@@ -328,7 +342,7 @@ func (s *server) resetToServer(w http.ResponseWriter, r *http.Request) error {
 //	@Param			forget_publications	query	bool	false	"Delete a published version, and its publication records with it"
 //	@Success		204
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request authenticated by the session cookie from another origin"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found: the project, or no version or tag matches version"
 //	@Failure		409	{object}	api.ErrorResponse	"version_not_head, version_installed, only_version, version_on_server, version_published, version_server_only, ambiguous_version, or project_busy while a job of the project is pending or running"
 //	@Failure		422	{object}	api.ErrorResponse	"invalid_request: the prefix is shorter than 4 characters; invalid_parameter: forget_publications is not a boolean"

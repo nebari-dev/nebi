@@ -38,6 +38,25 @@ type PullRequest struct {
 	ResetTagsSeen []TagSeen
 }
 
+// PullResult is the result (jobs.Job.Result) of a pull job that completed:
+// what it brought to this machine.
+type PullResult struct {
+	// Pulled are the full IDs of the versions it recorded here, oldest
+	// first. Never nil; empty when this machine had them all.
+	Pulled []string `json:"pulled"`
+	// Tags are the tag changes it made here, in the order made, one per
+	// tag name. Never nil.
+	Tags []PulledTag `json:"tags"`
+}
+
+// PulledTag is a tag change a pull made here.
+type PulledTag struct {
+	Name string `json:"name"`
+	// VersionID is the full ID of the version the tag is on now; empty
+	// when the pull removed it.
+	VersionID string `json:"version_id"`
+}
+
 // pullJob is what Pull hands its job.
 type pullJob struct {
 	projectID uuid.UUID
@@ -237,30 +256,37 @@ func (s *Service) runPull(ctx context.Context, log io.Writer, job *pullJob) erro
 			return err
 		}
 	}
-	return s.pullOnto(ctx, c, log, link, v, target, job.reset)
+	res, err := s.pullOnto(ctx, c, log, link, v, target, job.reset)
+	if err != nil {
+		return err
+	}
+	return jobs.ReportResult(ctx, res)
 }
 
 // pullOnto is steps 4 and 5 of a pull of target ("" for the server's
 // latest) onto the view v of a project that is not diverged: it records
 // the versions from the copy, oldest first, and then brings the tags down,
 // with reset saying of each tag name whether to put it back where the
-// server has it when it was changed here (see pullTags).
-func (s *Service) pullOnto(ctx context.Context, c *apiClient, log io.Writer, link *ProjectLink, v *syncView, target string, reset func(TagSync) bool) error {
+// server has it when it was changed here (see pullTags). It returns what
+// it brought.
+func (s *Service) pullOnto(ctx context.Context, c *apiClient, log io.Writer, link *ProjectLink, v *syncView, target string, reset func(TagSync) bool) (PullResult, error) {
+	res := PullResult{Pulled: []string{}, Tags: []PulledTag{}}
 	chain, err := pullChain(v, target)
 	if err != nil {
-		return err
+		return res, err
 	}
 	if len(chain) == 0 {
 		fmt.Fprintln(log, "no version to pull: this machine has it")
 	}
 	for i, sv := range chain {
 		if err := ctx.Err(); err != nil {
-			return err
+			return res, err
 		}
 		jobs.ReportStage(ctx, "pull_versions")
 		if err := s.recordPull(ctx, c, link, sv); err != nil {
-			return err
+			return res, err
 		}
+		res.Pulled = append(res.Pulled, sv.ID)
 		fmt.Fprintf(log, "pulled version %s (%d of %d)\n", local.ShortID(sv.ID), i+1, len(chain))
 		if s.pulled != nil {
 			s.pulled(ctx, sv.ID)
@@ -268,7 +294,12 @@ func (s *Service) pullOnto(ctx context.Context, c *apiClient, log io.Writer, lin
 	}
 
 	jobs.ReportStage(ctx, "pull_tags")
-	return s.pullTags(ctx, log, link, reset)
+	tags, err := s.pullTags(ctx, log, link, reset)
+	if err != nil {
+		return res, err
+	}
+	res.Tags = tags
+	return res, nil
 }
 
 // diverged is the error of a pull of a diverged project: the versions this
@@ -387,15 +418,26 @@ type tagChange struct {
 // local.ChangeTag, which records it as agreed in its transaction after
 // checking that the copy's row of the tag is still the one the change was
 // computed from. A tag that changed here or in the copy meanwhile makes the
-// changes be computed again, at most pullTagRounds times.
-func (s *Service) pullTags(ctx context.Context, log io.Writer, link *ProjectLink, reset func(TagSync) bool) error {
+// changes be computed again, at most pullTagRounds times. It returns the
+// changes made, one per tag name, where each tag is at the end.
+func (s *Service) pullTags(ctx context.Context, log io.Writer, link *ProjectLink, reset func(TagSync) bool) ([]PulledTag, error) {
+	made := []PulledTag{}
+	record := func(name, to string) {
+		for i := range made {
+			if made[i].Name == name {
+				made[i].VersionID = to
+				return
+			}
+		}
+		made = append(made, PulledTag{Name: name, VersionID: to})
+	}
 	for range pullTagRounds {
 		v, err := s.loadView(ctx, link.ProjectID)
 		if err != nil {
-			return err
+			return made, err
 		}
 		if v.link == nil || v.link.ID != link.ID {
-			return linkRemoved(s.db.WithContext(ctx), link.ProjectID)
+			return made, linkRemoved(s.db.WithContext(ctx), link.ProjectID)
 		}
 		changes, notes := planTags(v, reset)
 		stale := false
@@ -406,8 +448,9 @@ func (s *Service) pullTags(ctx context.Context, log io.Writer, link *ProjectLink
 				stale = true
 				continue
 			case err != nil:
-				return err
+				return made, err
 			}
+			record(ch.name, ch.to)
 			switch {
 			case ch.from == "":
 				fmt.Fprintf(log, "set tag %s on version %s\n", ch.name, local.ShortID(ch.to))
@@ -421,10 +464,10 @@ func (s *Service) pullTags(ctx context.Context, log io.Writer, link *ProjectLink
 			for _, n := range notes {
 				fmt.Fprintln(log, n)
 			}
-			return nil
+			return made, nil
 		}
 	}
-	return fmt.Errorf("the tags changed here or on the server while the pull brought them down, %d times; the versions are pulled; pull again for the tags", pullTagRounds)
+	return made, fmt.Errorf("the tags changed here or on the server while the pull brought them down, %d times; the versions are pulled; pull again for the tags", pullTagRounds)
 }
 
 // changeTag makes one tag change here, and records the tag as agreed in

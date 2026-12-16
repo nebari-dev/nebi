@@ -18,6 +18,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/nebari-dev/nebi/internal/artifact"
 	"github.com/nebari-dev/nebi/internal/client/api"
@@ -55,6 +56,7 @@ func newProjectCreateCmd() *cobra.Command {
 	var (
 		packages      []string
 		manifestFname string
+		adoptDir      string
 	)
 
 	cfg := local.CreateProjectRequest{
@@ -73,23 +75,56 @@ The manifest is supplied in one of two ways, which cannot be combined:
                                      at least one platform. Its [workspace].name is
                                      set to <name>.
 
+--description is required: it describes the project's first version, which
+the version list and the app name it by.
+
+--adopt <directory> makes a project of a directory that already is a pixi
+project, in place: its pixi.toml and pixi.lock are recorded as they are as the
+first version, after a check that pixi.lock matches pixi.toml. Nothing in the
+directory is changed and nothing is solved. A directory with no pixi.toml or no
+pixi.lock, a lock that does not match, and a directory that is, is inside or
+contains a project are refused. The manifest and the directory come from
+--adopt, so it cannot be combined with --path, --from-file, --platform,
+--channel or --package; --tag and --install apply. After adopting, nebi owns
+the directory: 'nebi project delete --delete-files' removes it with
+everything in it, your own files included.
+
 The project directory is set with --path. When --path is omitted, the directory
 is ~/nebi-projects/<name>, or $NEBI_PROJECTS_DIR/<name> when it is set. The
 manifest is written to pixi.toml in that directory, which must not already
 contain a pixi.toml.
 
 Usage:
-  nebi project create <name> [--path <dir>] [--platform <platform>]... [--channel <channel>]...
-                             [--package <spec>]... [--from-file <pixi.toml>]
-                             [--description <text>] [--tag <tag>]... [--install]
+  nebi project create <name> --description <text> [--path <dir>] [--platform <platform>]...
+                             [--channel <channel>]... [--package <spec>]... [--from-file <pixi.toml>]
+                             [--tag <tag>]... [--install]
+  nebi project create <name> --description <text> --adopt <dir> [--tag <tag>]... [--install]
 
 Examples:
-  nebi project create myproject --platform linux-64 --channel conda-forge    # Create a project from flags
-  nebi project create myproject --from-file ./pixi.toml                      # Create a project from a pixi.toml file
-  nebi project create myproject --from-file ./pixi.toml --path ./myproject   # Create a project in the given directory`,
+  nebi project create myproject -d "First version" --platform linux-64 --channel conda-forge    # Create a project from flags
+  nebi project create myproject -d "First version" --from-file ./pixi.toml                      # Create a project from a pixi.toml file
+  nebi project create myproject -d "First version" --from-file ./pixi.toml --path ./myproject   # Create a project in the given directory
+  nebi project create myproject -d "First version" --adopt ./my-pixi-project                    # Adopt an existing pixi project in place`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg.Name = args[0]
+
+			if strings.TrimSpace(cfg.Description) == "" {
+				return errProjectDescriptionRequired
+			}
+
+			if f := cmd.Flags(); f.Changed("adopt") {
+				req, err := adoptRequest(f, cfg, adoptDir)
+				if err != nil {
+					return err
+				}
+
+				cmd.SilenceUsage = true // flags and args are valid; later errors are not usage errors
+
+				return withHandle(cmd, "project create", func(ctx context.Context, s handle) error {
+					return runProjectAdopt(ctx, s, req)
+				})
+			}
 
 			if err := parseCreateProjectFlags(&cfg, packages, manifestFname); err != nil {
 				// A manifest file that cannot be read is not a usage error:
@@ -115,11 +150,13 @@ Examples:
 	f.StringSliceVar(&cfg.Spec.Channels, "channel", nil, "Conda channel (may be repeated)")
 	f.StringArrayVar(&packages, "package", nil, "Package specification, one package per flag (may be repeated)")
 	f.StringVar(&manifestFname, "from-file", "", "Path to a pixi.toml file to use as the manifest; cannot be combined with --platform, --channel or --package")
-	f.StringVar(&cfg.Description, "description", "", "Description written to [workspace].description in pixi.toml")
+	f.StringVarP(&cfg.Description, "description", "d", "", "Description of the project's first version (required)")
 	f.StringSliceVar(&cfg.Tags, "tag", nil, "Tag for the project's first version (may be repeated)")
 	f.BoolVar(&cfg.Install, "install", false, "Also run pixi install after pixi lock")
+	f.StringVar(&adoptDir, "adopt", "", "Existing pixi project directory to adopt in place: its pixi.toml and pixi.lock become the first version. 'nebi project delete --delete-files' then removes it with all its contents")
 
 	cmd.MarkFlagDirname("path")
+	cmd.MarkFlagDirname("adopt")
 	cmd.MarkFlagFilename("from-file", "toml")
 
 	return cmd
@@ -232,7 +269,7 @@ printed with a warning that everything in it will be removed, and
 confirmation is requested. --force skips the confirmation. When the input is
 not a terminal, the command refuses unless --force is given.
 
-A project that was pushed to a server is not deleted from the server.
+A project whose versions were pushed to a server is not deleted from the server.
 
 Usage:
   nebi project delete <name> [--delete-files] [--force]
@@ -259,6 +296,38 @@ Examples:
 
 	return cmd
 }
+
+// errAdoptFlags: project create --adopt was given a flag that sets the
+// directory or the manifest, which the adopted directory already sets.
+var errAdoptFlags = errors.New("--adopt cannot be combined with --path, --from-file, --platform, --channel or --package: the directory and its pixi.toml are the project's")
+
+// adoptRequest is the request of project create --adopt, from the flags
+// of the command. It refuses an empty directory and errAdoptFlags.
+func adoptRequest(f *pflag.FlagSet, cfg local.CreateProjectRequest, dir string) (local.AdoptProjectRequest, error) {
+	for _, name := range []string{"path", "from-file", "platform", "channel", "package"} {
+		if f.Changed(name) {
+			return local.AdoptProjectRequest{}, errAdoptFlags
+		}
+	}
+
+	if strings.TrimSpace(dir) == "" {
+		return local.AdoptProjectRequest{}, errors.New("--adopt needs the directory of a pixi project")
+	}
+
+	// As --path: the request carries an absolute path.
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return local.AdoptProjectRequest{}, fmt.Errorf("unable to resolve --adopt %q: %w", dir, err)
+	}
+
+	return local.AdoptProjectRequest{
+		Name: cfg.Name, Path: abs, Description: cfg.Description, Tags: cfg.Tags, Install: cfg.Install,
+	}, nil
+}
+
+// errProjectDescriptionRequired: project create was given no description,
+// or a blank one, for the first version.
+var errProjectDescriptionRequired = errors.New(`--description is required: describe the project's first version, such as --description "First version"`)
 
 // ExitError is a command error with the exit code the process ends with.
 // Execute returns it; its caller exits with Code.
@@ -305,6 +374,25 @@ func runProjectCreate(ctx context.Context, s handle, cfg local.CreateProjectRequ
 
 	fmt.Fprintf(os.Stderr, "Creating project %q at %s\n", p.Name, p.Path)
 
+	return finishCreate(ctx, s, p, job)
+}
+
+// runProjectAdopt adopts a pixi project directory: the first version is
+// recorded before the SDK answers, so the create job only reports it, and
+// installs it with --install.
+func runProjectAdopt(ctx context.Context, s handle, req local.AdoptProjectRequest) error {
+	p, job, err := s.AdoptProject(ctx, req)
+	if err != nil {
+		return err
+	}
+
+	fmt.Fprintf(os.Stderr, "Adopted %s as project %q\n", p.Path, p.Name)
+
+	return finishCreate(ctx, s, p, job)
+}
+
+// finishCreate follows the create job of project p to its end.
+func finishCreate(ctx context.Context, s handle, p api.Project, job api.Job) error {
 	// Wait before s.close: closing the runner cancels running jobs.
 	final, err := waitForJob(ctx, s, job)
 	if err != nil {
@@ -371,7 +459,7 @@ func runProjectList(ctx context.Context, s projects, outputJson bool) error {
 	}
 
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "NAME\tSTATE\tSERVER\tSERVER_PROJECT\tID\tPATH")
+	fmt.Fprintln(w, "NAME\tSTATE\tINSTALLED_VERSION\tINSTALL_LATEST\tSERVER\tSERVER_PROJECT\tID\tPATH")
 
 	for _, p := range projects {
 		// The project's server links: the servers, and the server
@@ -382,8 +470,19 @@ func runProjectList(ctx context.Context, s projects, outputJson bool) error {
 			urls[i], names[i] = l.ServerURL, l.ServerProjectName
 		}
 
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
-			p.Name, p.State, orDash(safeJoin(urls)), orDash(safeJoin(names)), p.ID, p.Path)
+		// The installed version only while it is installed, and the
+		// latest version when the app offers to install it in its place.
+		installed, latest := "-", "-"
+		if p.State == string(local.StateInstalled) {
+			installed = versionName(p.InstalledVersion)
+		}
+
+		if p.OfferInstallLatest {
+			latest = versionName(p.LatestVersion)
+		}
+
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			p.Name, p.State, installed, latest, orDash(safeJoin(urls)), orDash(safeJoin(names)), p.ID, p.Path)
 	}
 
 	if err := w.Flush(); err != nil {
@@ -425,10 +524,13 @@ func runProjectShow(ctx context.Context, s projects, name string, outputJson boo
 	}
 
 	fmt.Fprintf(w, "Versions:\t%d\n", p.VersionCount)
-	fmt.Fprintf(w, "Latest version:\t%s\n", versionText(p.LatestVersionID))
-	fmt.Fprintf(w, "Installed version:\t%s\n", versionText(p.InstalledVersionID))
+	fmt.Fprintf(w, "Latest version:\t%s\n", versionName(p.LatestVersion))
+	fmt.Fprintf(w, "Installed version:\t%s\n", versionName(p.InstalledVersion))
+	fmt.Fprintf(w, "Install latest offered:\t%s\n", yesNo(p.OfferInstallLatest))
 	fmt.Fprintf(w, "Last installed version:\t%s\n", versionText(p.LastInstalledVersionID))
 	fmt.Fprintf(w, "Server links:\t%s\n", serverLinksText(p.ServerLinks))
+	// As of the last refresh: 'nebi status --refresh' reads the server.
+	fmt.Fprintf(w, "Tag conflict:\t%s\n", yesNo(p.TagConflict))
 	fmt.Fprintf(w, "Created:\t%s\n", p.CreatedAt.Local().Format(time.DateTime))
 
 	if err := w.Flush(); err != nil {
@@ -755,6 +857,24 @@ func versionText(id *string) string {
 	}
 
 	return local.ShortID(*id)
+}
+
+// versionName names a version in running text, as the app does (answer 8
+// of https://github.com/nebari-dev/nebi/issues/739): its description in
+// quotes and the short form of its ID in brackets, such as
+// “Added seaborn” (4a2e9f1). A version with no description is named by its
+// ID alone, and no version is "-".
+func versionName(v *api.VersionBrief) string {
+	if v == nil {
+		return "-"
+	}
+
+	id := "(" + local.ShortID(v.ID) + ")"
+	if d := terminalSafe(oneLine(v.Description)); d != "" {
+		return "“" + d + "” " + id
+	}
+
+	return id
 }
 
 // serverLinksText names a project's server links: the server project and

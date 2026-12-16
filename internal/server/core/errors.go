@@ -28,9 +28,11 @@ var (
 	// which says which field. A query or path parameter that is not valid
 	// is an ErrInvalidParameter instead.
 	ErrInvalidField = errors.New("invalid field")
-	// ErrGroupOwner: a group cannot be given Owner, only a user can
-	// (assumption 19 of https://github.com/nebari-dev/nebi/issues/737).
-	ErrGroupOwner = errors.New("only a user can be given Owner, not a group")
+	// ErrLastOwner: the write would remove or lower the project's last
+	// share with Owner, of a user or of a group
+	// (https://github.com/nebari-dev/nebi/issues/742, assumptions 4 and
+	// 21). A 409 last_owner.
+	ErrLastOwner = errors.New("the project's last owner cannot be removed or lowered")
 	// ErrInvalidClaims: the verified claims of a token cannot name a user,
 	// because the issuer or the subject is empty or does not fit the limits
 	// of Claims. A 401 unauthorized.
@@ -106,6 +108,21 @@ func (e *VersionNotFoundError) Is(target error) bool { return target == ErrNotFo
 func versionNotFound(projectID uuid.UUID, versionID string) error {
 	return &VersionNotFoundError{ProjectID: projectID, VersionID: versionID}
 }
+
+// SubjectNotFoundError is the ErrNotFound of a share given to a user or a
+// group the server has not seen. It names the subject, so the HTTP layer
+// can tell it from a project that does not exist.
+type SubjectNotFoundError struct {
+	Kind string
+	ID   uuid.UUID
+}
+
+func (e *SubjectNotFoundError) Error() string {
+	return fmt.Sprintf("no %s has the ID %s: %v", e.Kind, e.ID, ErrNotFound)
+}
+
+// Is makes errors.Is(err, ErrNotFound) true.
+func (e *SubjectNotFoundError) Is(target error) bool { return target == ErrNotFound }
 
 // The refusals of the version, tag and publication endpoints of
 // https://github.com/nebari-dev/nebi/issues/733. The status and code each

@@ -70,7 +70,7 @@ func runInstallScript(t *testing.T, gateDir string, normalize func(string) strin
 	}
 
 	script := []installStep{
-		{args: cmdArgs("project", "create", "demo", "--platform", "linux-64", "--channel", "conda-forge", "--tag", "first")},
+		{args: cmdArgs("project", "create", "demo", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge", "--tag", "first")},
 		{prepare: func() { first = *showProject(t, "demo").LatestVersionID }, args: cmdArgs("project", "install", "demo")},
 		{args: cmdArgs("project", "install", "demo", "--version", "first")},
 		{args: versionArgs(func() string { return first })},
@@ -85,7 +85,7 @@ func runInstallScript(t *testing.T, gateDir string, normalize func(string) strin
 		{args: cmdArgs("project", "uninstall", "demo")},
 		{prepare: touch("demo.fail-install"), args: cmdArgs("project", "install", "demo")},
 		{prepare: func() { release(t, gateDir, "demo.fail-install") }, args: cmdArgs("project", "uninstall", "demo")},
-		{prepare: touch("broken.fail-lock"), args: cmdArgs("project", "create", "broken", "--platform", "linux-64", "--channel", "conda-forge")},
+		{prepare: touch("broken.fail-lock"), args: cmdArgs("project", "create", "broken", "-d", "First version", "--platform", "linux-64", "--channel", "conda-forge")},
 		{args: cmdArgs("project", "install", "broken")},
 		{args: cmdArgs("project", "uninstall", "broken")},
 		{prepare: func() {

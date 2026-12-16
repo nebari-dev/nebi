@@ -115,6 +115,26 @@ func isStaleLock(err error) bool {
 	return errors.As(err, &stale) && stale.StaleLock()
 }
 
+// PixiFailure is implemented by the error PixiRunner returns when pixi
+// ran and failed (internal/client/sdk/exec's CommandError), as against
+// one that did not start. The SDK turns it into ErrLockFailed or
+// ErrInstallFailed.
+type PixiFailure interface {
+	error
+	// PixiFailed reports whether pixi ran and failed.
+	PixiFailed() bool
+}
+
+// pixiFailed wraps err, from PixiRunner's step, with sentinel when pixi
+// ran and failed, and with label otherwise.
+func pixiFailed(err error, sentinel error, label string) error {
+	var pf PixiFailure
+	if errors.As(err, &pf) && pf.PixiFailed() {
+		return fmt.Errorf("%w: %w", sentinel, err)
+	}
+	return fmt.Errorf("%s: %w", label, err)
+}
+
 // DeleteHook deletes rows another part of the client keeps for a project
 // (for example local publications or server links), inside the transaction
 // that deletes the project row.

@@ -163,7 +163,7 @@ function References({
       {publications.map((p) => (
         <li key={p.id}>
           <code className="font-mono text-xs">{referenceOf(p)}</code>
-          {withReason ? `: ${codeText(p.error_code, p.error)}` : null}
+          {withReason ? `: ${codeText(p.error_code)}` : null}
         </li>
       ))}
     </ul>

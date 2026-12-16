@@ -351,6 +351,7 @@ describe('a failed install (x16)', () => {
             id: 'job-3',
             version_id: v2.id,
             error: 'pixi: HTTP status server error (500) downloading numpy',
+            error_code: 'install_failed',
           }),
         ),
       ),
@@ -366,7 +367,7 @@ describe('a failed install (x16)', () => {
       expect(alert).toHaveTextContent('This version couldn’t install'),
     );
     expect(alert).toHaveTextContent(
-      'The install didn’t finish. See the job’s log for details.',
+      'A package download failed while installing.',
     );
     expect(alert).not.toHaveTextContent('pixi');
     expect(

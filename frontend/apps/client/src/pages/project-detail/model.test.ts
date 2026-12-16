@@ -6,6 +6,7 @@ import {
   deleteBlockedReason,
   findVersion,
   initials,
+  installFailureText,
   matchesSearch,
   type PageVersion,
   syncMarker,
@@ -203,5 +204,16 @@ describe('buildGraph', () => {
       above: 'solid',
     });
     expect(g.get(v1.id)).toMatchObject({ join: false, below: null });
+  });
+});
+
+describe('installFailureText', () => {
+  it('says what failed when the job has a code, and names no cause otherwise', () => {
+    expect(installFailureText({ error_code: 'install_failed' })).toBe(
+      'A package download failed while installing.',
+    );
+    expect(installFailureText({})).toBe(
+      'The install didn’t finish. See the job’s log for details.',
+    );
   });
 });

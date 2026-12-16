@@ -134,6 +134,10 @@ var errorTable = []ErrorMapping{
 	// The request was valid and pixi failed: a 500, with the message, which
 	// carries pixi's error and output.
 	{Err: local.ErrLockCheckFailed, Status: http.StatusInternalServerError, Code: api.CodeLockCheckFailed},
+	// Only jobs fail with these: pixi ran and failed. A 500, as for the
+	// check, if a route ever returned one.
+	{Err: local.ErrLockFailed, Status: http.StatusInternalServerError, Code: api.CodeLockFailed},
+	{Err: local.ErrInstallFailed, Status: http.StatusInternalServerError, Code: api.CodeInstallFailed},
 	{Err: local.ErrWorkingCopyChanged, Status: http.StatusConflict, Code: api.CodeWorkingCopyChanged},
 	// Every route that submits a job can get these from the runner.
 	{Err: jobs.ErrProjectRetired, Status: http.StatusConflict, Code: api.CodeProjectRetired},
@@ -176,6 +180,9 @@ var errorTable = []ErrorMapping{
 	{Err: registry.ErrNotPublished, Status: http.StatusConflict, Code: api.CodeNotPublished},
 	{Err: registry.ErrRegistryRemoved, Status: http.StatusConflict, Code: api.CodeRegistryRemoved},
 	{Err: registry.ErrUnpublishUnsupported, Status: http.StatusConflict, Code: api.CodeUnpublishUnsupported},
+	// A publish target whose tag holds other content: the publication's
+	// code, tag_exists, which a tag here on another version has too.
+	{Err: registry.ErrTagExists, Status: http.StatusConflict, Code: api.CodeTagExists},
 
 	{Err: registry.ErrAmbiguousRegistry, Status: http.StatusConflict, Code: api.CodeAmbiguousRegistry, Details: ambiguousDetails},
 	{Err: registry.ErrReferenceNotFound, Status: http.StatusNotFound, Code: api.CodeReferenceNotFound},

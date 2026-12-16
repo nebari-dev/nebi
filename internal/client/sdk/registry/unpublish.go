@@ -172,7 +172,7 @@ func (s *Service) unpublishTarget(ctx context.Context, pubID uuid.UUID, log io.W
 		fmt.Fprintf(log, "%s is already gone from the registry\n", where)
 		return outcome{}
 	case ctx.Err() == nil && errors.Is(err, ErrDeleteUnsupported):
-		return s.setUnpublishSupport(ctx, t.rec.ID, Unsupported, failedWith(CodeUnpublishUnsupported, err))
+		return s.setUnpublishSupport(ctx, t.rec.ID, Unsupported, failedWith(CodeUnpublishUnsupported, fmt.Errorf("%w: %w", ErrUnpublishUnsupported, err)))
 	default:
 		return failedWith(errorCode(ctx, err), err)
 	}

@@ -253,6 +253,11 @@ func TestPublishResults(t *testing.T) {
 	if done.Status != jobs.StatusFailed {
 		t.Fatalf("job ended %s, want failed", done.Status)
 	}
+	// The job's error wraps the first failed target's, so its code is that
+	// target's cause.
+	if done.ErrorCode != CodeAuthFailed {
+		t.Errorf("job error code %q, want the first failed target's %s", done.ErrorCode, CodeAuthFailed)
+	}
 	for i, c := range codes {
 		row := e.row(p.ID, v.ID, regs[i].ID)
 		if row.Status != PublicationFailed || row.ErrorCode != c.code || row.Digest != "" || !strings.Contains(row.Error, c.err.Error()) {

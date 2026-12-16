@@ -27,6 +27,14 @@ const (
 	// than a stale lock, such as pixi failing to run. The message carries
 	// pixi's error and output. A 500: the request was valid.
 	CodeLockCheckFailed = "lock_check_failed"
+	// CodeLockFailed: a create or create_version job ran pixi to solve the
+	// project and pixi failed. Only a job carries it; its log has pixi's
+	// output.
+	CodeLockFailed = "lock_failed"
+	// CodeInstallFailed: a job ran pixi to install a version and pixi
+	// failed, such as for a package download that failed. Only a job
+	// carries it; its log has pixi's output.
+	CodeInstallFailed = "install_failed"
 	// CodeWorkingCopyChanged: a resolved version or an adopt was asked
 	// for, and pixi.toml or pixi.lock in the directory changed while they
 	// were checked. Nothing is recorded; trying again is safe.

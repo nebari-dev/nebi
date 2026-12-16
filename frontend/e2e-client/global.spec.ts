@@ -227,6 +227,9 @@ test('the toasts of a job: running with Cancel, cancelled, finished with Open pr
   await row.getByRole('button', { name: 'Install', exact: true }).click();
   const failed = toast(page, 'Version couldn’t install');
   await expect(failed).toBeVisible();
+  await expect(failed).toContainText(
+    'A package download failed while installing.',
+  );
   await expect(failed).not.toContainText('exit status');
   // An error toast is announced through Base UI's role="alert" copy, and
   // the toast itself is aria-hidden: find its action by its text.

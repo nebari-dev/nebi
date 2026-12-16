@@ -370,7 +370,7 @@ func (s *Service) solveInPlace(ctx context.Context, j versionJob, log io.Writer)
 		}
 	}()
 	if err := s.pixi.Lock(ctx, j.dir, log); err != nil {
-		return workingCopy{}, fmt.Errorf("pixi lock: %w", err)
+		return workingCopy{}, pixiFailed(err, ErrLockFailed, "pixi lock")
 	}
 	solved, err = readSolved(j.dir)
 	if err != nil {
@@ -670,7 +670,7 @@ func (s *Service) installStep(ctx context.Context, projectID uuid.UUID, dir stri
 		return err
 	}
 	if err := s.pixi.Install(ctx, dir, log); err != nil {
-		return fmt.Errorf("pixi install: %w", err)
+		return pixiFailed(err, ErrInstallFailed, "pixi install")
 	}
 	// The environment is installed: record it even if the job is
 	// cancelled now, or a complete install would look failed. One UPDATE

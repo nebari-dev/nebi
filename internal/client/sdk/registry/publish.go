@@ -491,10 +491,13 @@ var errCancelled = errors.New("the job was cancelled before this target finished
 // after another and records each one's outcome on its row as soon as it is
 // known. When the job is cancelled, the target in flight and those not
 // started are recorded as CodeCancelled, and the targets that finished keep
-// their outcome.
+// their outcome. A job with a failed target fails with an error that names
+// every failed target and wraps the first one's error, so the job's code is
+// that target's cause.
 func (s *Service) publishJob(plan *publishPlan, bundle Bundle) jobs.Func {
 	return func(ctx context.Context, log io.Writer) error {
 		var failed []string
+		var first error
 		for i, t := range plan.targets {
 			out := failedWith(CodeCancelled, errCancelled)
 			if ctx.Err() == nil {
@@ -513,10 +516,13 @@ func (s *Service) publishJob(plan *publishPlan, bundle Bundle) jobs.Func {
 			}
 			if out.status == PublicationFailed {
 				failed = append(failed, fmt.Sprintf("%s (%s)", t.name, out.code))
+				if first == nil {
+					first = out.err
+				}
 			}
 		}
 		if len(failed) > 0 {
-			return fmt.Errorf("publish failed for %s", strings.Join(failed, ", "))
+			return fmt.Errorf("publish failed for %s: %w", strings.Join(failed, ", "), first)
 		}
 		return nil
 	}
@@ -669,10 +675,10 @@ func (s *Service) pushBundle(ctx context.Context, reg Registry, ref Ref, bundle 
 			fmt.Fprintf(log, "the tag already holds this version; nothing to push\n")
 			return published(obj.ID)
 		}
-		return failedWith(CodeTagExists, fmt.Errorf("the tag already holds other content (%s), which is not overwritten", obj.ID))
+		return failedWith(CodeTagExists, fmt.Errorf("%w (%s)", ErrTagExists, obj.ID))
 	case ctx.Err() == nil && (errors.Is(err, ErrNotNebiBundle) || errors.Is(err, ErrBundleCorrupt)):
 		// Something is under the tag, and it is not this bundle.
-		return failedWith(CodeTagExists, fmt.Errorf("the tag already holds other content, which is not overwritten: %w", err))
+		return failedWith(CodeTagExists, fmt.Errorf("%w: %w", ErrTagExists, err))
 	case ctx.Err() != nil || !errors.Is(err, ErrReferenceNotFound):
 		// A refused lookup (ErrDenied, ErrAuthFailed) stops the push too:
 		// a tag that can't be read can't be checked, and credentials that

@@ -248,7 +248,7 @@ function RegistryRow({
   const labelId = useId();
   const switchedOff = row.published && !row.busy && !choice.on;
   const failure = row.publication?.error_code
-    ? codeText(row.publication.error_code, row.publication.error)
+    ? codeText(row.publication.error_code)
     : undefined;
   return (
     <li className="flex items-center justify-between gap-4 py-3">

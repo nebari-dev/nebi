@@ -222,10 +222,10 @@ export function channelName(pkg: {
 /**
  * What the failed-install banner says of the job (screens/x16): the error
  * map's words for a typed failure, and never pixi's raw output, which is on
- * the job's page. A failure with no code gets a sentence that names no
- * cause: the prototype's "A package download failed while installing." is
- * its example of one failure, and the job does not say that a download
- * failed.
+ * the job's page. pixi failing is install_failed, whose words are the
+ * prototype's "A package download failed while installing." A failure with
+ * no code, which pixi did not cause (a file that could not be written, say),
+ * gets a sentence that names no cause.
  */
 const INSTALL_FAILED_TEXT =
   'The install didn’t finish. See the job’s log for details.';

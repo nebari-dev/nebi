@@ -126,6 +126,10 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
   tag_exists: 'That tag is on another version.',
   lock_stale: 'The pixi.lock doesn’t match the pixi.toml. Run pixi lock first.',
   lock_check_failed: 'pixi couldn’t check the pixi.lock.',
+  lock_failed:
+    'pixi couldn’t resolve the packages. Check their names and versions.',
+  // The prototype's words for a failed install (screens/x16).
+  install_failed: 'A package download failed while installing.',
   working_copy_changed:
     'The project files changed while being read. Try again.',
 

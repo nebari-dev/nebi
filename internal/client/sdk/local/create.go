@@ -316,7 +316,7 @@ func (s *Service) createJob(projectID uuid.UUID, dir, description string, tags [
 	return func(ctx context.Context, log io.Writer) error {
 		jobs.ReportStage(ctx, StageLock)
 		if err := s.pixi.Lock(ctx, dir, log); err != nil {
-			return fmt.Errorf("pixi lock: %w", err)
+			return pixiFailed(err, ErrLockFailed, "pixi lock")
 		}
 		manifest, err := os.ReadFile(filepath.Join(dir, artifact.ManifestFile))
 		if err != nil {

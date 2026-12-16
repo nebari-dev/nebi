@@ -74,6 +74,14 @@ var (
 	// against pixi.toml for another reason than a stale lock, such as pixi
 	// failing to run. The error carries pixi's error and output.
 	ErrLockCheckFailed = errors.New("unable to check pixi.lock")
+	// ErrLockFailed: pixi ran to solve a new project or version and
+	// failed, such as for a package that no channel has. The job's log
+	// carries pixi's output.
+	ErrLockFailed = errors.New("pixi lock failed")
+	// ErrInstallFailed: pixi ran to install a version and failed, such as
+	// for a package download that failed. The job's log carries pixi's
+	// output.
+	ErrInstallFailed = errors.New("pixi install failed")
 	// ErrWorkingCopyChanged: pixi.toml or pixi.lock in the project
 	// directory changed while CreateResolvedVersion checked them, so what
 	// was checked is not what would be recorded. Trying again is safe.

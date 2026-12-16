@@ -42,8 +42,12 @@ var (
 	// error of a job target whose registry was removed while it ran.
 	ErrRegistryRemoved = errors.New("the publication has no saved registry")
 	// ErrUnpublishUnsupported: Unpublish: the registry is known not to
-	// delete published objects.
+	// delete published objects. Also the error of an unpublish job whose
+	// registry refused the delete as unsupported.
 	ErrUnpublishUnsupported = errors.New("the registry cannot unpublish")
+	// ErrTagExists: the error of a publish target whose tag already holds
+	// other content, which a publish does not overwrite (CodeTagExists).
+	ErrTagExists = errors.New("the tag already holds other content, which is not overwritten")
 )
 
 // Errors of import from a registry (issue #719).

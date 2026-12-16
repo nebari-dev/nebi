@@ -108,6 +108,7 @@ func newService(ctx context.Context, owner *jobs.Owner) (_ *service, err error) 
 		DB:          s.db,
 		Jobs:        s.runner,
 		Pixi:        pixi,
+		Platform:    exec.Platform(),
 		DataDir:     owner.Dir(),
 		ProjectsDir: setup.ProjectsDir(),
 	})

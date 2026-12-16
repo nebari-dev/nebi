@@ -50,6 +50,8 @@ import {
   isLinked,
   isYours,
   type PageVersion,
+  packageText,
+  stageText,
   syncMarker,
 } from './model';
 import { CompareAction } from './slots/compare/CompareAction';
@@ -72,20 +74,6 @@ interface VersionDetailProps {
 
 const BUSY_REASON =
   'This project has a job running. Wait for it, or cancel it.';
-
-/** Words for the stage of a running install job. */
-function stageText(stage: string | undefined): string {
-  switch (stage) {
-    case 'lock':
-      return 'resolving packages';
-    case 'install':
-      return 'installing packages';
-    case 'fetch':
-      return 'downloading';
-    default:
-      return 'starting';
-  }
-}
 
 export function VersionDetail({
   project,
@@ -200,6 +188,7 @@ export function VersionDetail({
           <InstallProgress
             jobId={active?.jobId}
             stage={installJob.data?.stage}
+            progress={installJob.data?.progress}
           />
         ) : null}
         {done && ours ? (
@@ -524,10 +513,13 @@ function DeleteVersionControl({
 function InstallProgress({
   jobId,
   stage,
+  progress,
 }: {
   jobId: string | undefined;
   stage: string | undefined;
+  progress: Job['progress'];
 }) {
+  const current = stage === 'install' ? packageText(progress?.package) : null;
   return (
     <div
       role="status"
@@ -535,18 +527,23 @@ function InstallProgress({
     >
       <span className="flex items-center gap-2 font-medium text-sm">
         <Spinner size="sm" aria-hidden="true" />
-        Installing · {stageText(stage)}
+        Installing · {stageText(stage, progress)}
       </span>
-      {jobId ? (
-        <Button
-          variant="link"
-          size="xs"
-          className="text-info-foreground"
-          render={<Link to={`/jobs/${jobId}`} />}
-        >
-          View log
-        </Button>
-      ) : null}
+      <span className="flex min-w-0 items-center gap-4">
+        {current ? (
+          <span className="truncate font-mono text-xs">{current}</span>
+        ) : null}
+        {jobId ? (
+          <Button
+            variant="link"
+            size="xs"
+            className="text-info-foreground"
+            render={<Link to={`/jobs/${jobId}`} />}
+          >
+            View log
+          </Button>
+        ) : null}
+      </span>
     </div>
   );
 }

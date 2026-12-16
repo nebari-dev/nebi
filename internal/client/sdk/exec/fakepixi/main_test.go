@@ -1,6 +1,9 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/nebari-dev/nebi/internal/artifact"
@@ -52,5 +55,37 @@ func TestLockForIsReadable(t *testing.T) {
 	again, _ := lockFor(manifest)
 	if again != content {
 		t.Error("the same pixi.toml got two locks")
+	}
+}
+
+// An install writes a conda-meta record for each conda package of the
+// lock, named as conda installers name them, so nebi's install progress
+// counts them.
+func TestInstallWritesRecords(t *testing.T) {
+	t.Chdir(t.TempDir())
+	content, err := lockFor(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("pixi.lock", []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := install(); code != 0 {
+		t.Fatalf("install = %d", code)
+	}
+	entries, err := os.ReadDir(filepath.Join(".pixi", "envs", "default", "conda-meta"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range entries {
+		got = append(got, e.Name())
+	}
+	want := []string{
+		"libfake-1.0.0-h0000000_0.json", "numpy-2.0.0-h0000000_0.json", "openssl-3.6.5-h0000000_0.json",
+		"python-3.12.0-h0000000_0.json", "rich-1.0.0-h0000000_0.json",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("records = %v, want %v", got, want)
 	}
 }

@@ -6094,6 +6094,14 @@ const docTemplateclientapi = `{
                     "type": "boolean",
                     "example": false
                 },
+                "progress": {
+                    "description": "Progress is how far the job's current stage has got, while it runs\nand when the stage can tell; absent otherwise. Only the install\nstage reports it: the conda packages of the environment that are in\nplace, of those the lock resolves for this machine, and the one put\nin place last. pixi reports no step or package while it installs,\nso this is read from the environment's conda-meta records. PyPI\npackages are not counted.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.JobProgress"
+                        }
+                    ]
+                },
                 "project_id": {
                     "description": "ProjectID is the project the job works on.",
                     "type": "string",
@@ -6176,6 +6184,53 @@ const docTemplateclientapi = `{
                     "description": "NextCursor is the cursor of the next page: send it as cursor, with\nthe same filters and sort. Empty on the last page. Opaque to the\nclient.",
                     "type": "string",
                     "example": "eyJzIjoibmV3ZXN0IiwicCI6NDJ9"
+                }
+            }
+        },
+        "api.JobProgress": {
+            "type": "object",
+            "properties": {
+                "done": {
+                    "description": "Done of Total of the stage's items are done: for an install, the\nconda packages in place.",
+                    "type": "integer",
+                    "example": 12
+                },
+                "package": {
+                    "description": "Package is the package put in place last; null before the first.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.JobProgressPackage"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "total": {
+                    "type": "integer",
+                    "example": 26
+                }
+            }
+        },
+        "api.JobProgressPackage": {
+            "type": "object",
+            "properties": {
+                "channel": {
+                    "description": "Channel is the URL of the conda channel it was resolved from.",
+                    "type": "string",
+                    "example": "https://conda.anaconda.org/conda-forge/"
+                },
+                "name": {
+                    "type": "string",
+                    "example": "numpy"
+                },
+                "size": {
+                    "description": "Size is its download size in bytes, null when the lock records none.",
+                    "type": "integer",
+                    "x-nullable": true,
+                    "example": 7900000
+                },
+                "version": {
+                    "type": "string",
+                    "example": "2.1.3"
                 }
             }
         },

@@ -190,6 +190,10 @@ type Job struct {
 	// installs the version it records. False for every other job, an
 	// install job included.
 	Install bool `json:"install,omitempty"`
+	// Progress is how far the stage the job reported last has got, set
+	// with ReportProgress; nil when the stage reports none, and cleared by
+	// ReportStage. It is replaced, never changed in place.
+	Progress *Progress `json:"progress,omitempty"`
 	// Result is what the job reports it did beyond VersionID, as JSON, set
 	// with ReportResult: push, pull, rebase and reset_to_server jobs
 	// report what they changed. Nil until the job reports one. It is replaced, never changed in
@@ -258,10 +262,33 @@ func (e *NotCancellableError) Unwrap() error { return ErrNotCancellable }
 type ctxKey struct{}
 
 type jobCtx struct {
-	id            uuid.UUID
-	report        func(stage string)
-	reportVersion func(id string)
-	reportResult  func(result json.RawMessage)
+	id             uuid.UUID
+	report         func(stage string)
+	reportVersion  func(id string)
+	reportResult   func(result json.RawMessage)
+	reportProgress func(p Progress)
+}
+
+// Progress is how far a stage of a running job has got: an install, how
+// many of the environment's packages are in place, and the one put in
+// place last.
+type Progress struct {
+	// Done of Total items of the stage are done.
+	Done  int `json:"done"`
+	Total int `json:"total"`
+	// Package is the item done last, nil before the first.
+	Package *ProgressPackage `json:"package,omitempty"`
+}
+
+// ProgressPackage is a package an install put in place.
+type ProgressPackage struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	// Channel is the URL of the channel the lock resolved it from.
+	Channel string `json:"channel"`
+	// Size is its download size as the lock records it, nil when it
+	// records none.
+	Size *int64 `json:"size,omitempty"`
 }
 
 // IDFromContext returns the ID of the job whose body is running with ctx.
@@ -273,11 +300,21 @@ func IDFromContext(ctx context.Context) (uuid.UUID, bool) {
 	return jc.id, true
 }
 
-// ReportStage records the step the running job has reached. It does nothing
-// when ctx does not belong to a job.
+// ReportStage records the step the running job has reached, and clears
+// the progress of the step before. It does nothing when ctx does not
+// belong to a job.
 func ReportStage(ctx context.Context, stage string) {
 	if jc, ok := ctx.Value(ctxKey{}).(*jobCtx); ok {
 		jc.report(stage)
+	}
+}
+
+// ReportProgress records how far the running job's stage has got,
+// replacing the progress reported before. It does nothing when ctx does
+// not belong to a job.
+func ReportProgress(ctx context.Context, p Progress) {
+	if jc, ok := ctx.Value(ctxKey{}).(*jobCtx); ok {
+		jc.reportProgress(p)
 	}
 }
 
@@ -503,6 +540,16 @@ func (m *Memory) start(e *entry) {
 		report: func(stage string) {
 			m.mu.Lock()
 			e.job.Stage = stage
+			e.job.Progress = nil
+			m.mu.Unlock()
+		},
+		reportProgress: func(p Progress) {
+			if p.Package != nil {
+				pkg := *p.Package
+				p.Package = &pkg
+			}
+			m.mu.Lock()
+			e.job.Progress = &p
 			m.mu.Unlock()
 		},
 		reportVersion: func(versionID string) {

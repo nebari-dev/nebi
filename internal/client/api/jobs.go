@@ -68,6 +68,14 @@ type Job struct {
 	// request asked, from the job's start. False for every other job, an
 	// install job included.
 	Install bool `json:"install" example:"false"`
+	// Progress is how far the job's current stage has got, while it runs
+	// and when the stage can tell; absent otherwise. Only the install
+	// stage reports it: the conda packages of the environment that are in
+	// place, of those the lock resolves for this machine, and the one put
+	// in place last. pixi reports no step or package while it installs,
+	// so this is read from the environment's conda-meta records. PyPI
+	// packages are not counted.
+	Progress *JobProgress `json:"progress,omitempty"`
 	// Result is what a push, pull, rebase or reset_to_server job did, once
 	// it completed. Absent for other job types, and until then.
 	Result    *JobResult `json:"result,omitempty"`
@@ -77,6 +85,27 @@ type Job struct {
 	StartedAt *time.Time `json:"started_at,omitempty" example:"2026-11-30T10:00:01Z"`
 	// FinishedAt is absent until the job finishes.
 	FinishedAt *time.Time `json:"finished_at,omitempty" example:"2026-11-30T10:02:30Z"`
+}
+
+// JobProgress is how far a running job's stage has got.
+type JobProgress struct {
+	// Done of Total of the stage's items are done: for an install, the
+	// conda packages in place.
+	Done  int `json:"done" example:"12"`
+	Total int `json:"total" example:"26"`
+	// Package is the package put in place last; null before the first.
+	Package *JobProgressPackage `json:"package" extensions:"x-nullable"`
+}
+
+// JobProgressPackage is a package an install put in place, as the lock
+// records it.
+type JobProgressPackage struct {
+	Name    string `json:"name" example:"numpy"`
+	Version string `json:"version" example:"2.1.3"`
+	// Channel is the URL of the conda channel it was resolved from.
+	Channel string `json:"channel" example:"https://conda.anaconda.org/conda-forge/"`
+	// Size is its download size in bytes, null when the lock records none.
+	Size *int64 `json:"size" example:"7900000" extensions:"x-nullable"`
 }
 
 // JobResult is what a job did. One field is set, the one of the job's

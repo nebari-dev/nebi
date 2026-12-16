@@ -3,6 +3,7 @@
 // can be deleted, and which tags are dashed. Pure functions, tested in
 // model.test.ts; the components only render what these return.
 import type { SyncMarkerKind } from '@nebi/ui/components/state-badges';
+import { formatBytes } from '@nebi/ui/lib/format-bytes';
 import { versionName } from '@nebi/ui/lib/version-name';
 import type { ProjectSync } from '@/api/sync';
 import type { Job, ProjectDetail, Version } from '@/api/types';
@@ -240,4 +241,44 @@ export function installFailureText(
   job: Pick<Job, 'error_code'> | undefined,
 ): string {
   return (job?.error_code && ERROR_TEXT[job.error_code]) || INSTALL_FAILED_TEXT;
+}
+
+/**
+ * Words for the stage of a running install job, with how many packages are
+ * in place while it installs: "installing packages (12 of 26)".
+ */
+export function stageText(
+  stage: string | undefined,
+  progress?: Job['progress'],
+): string {
+  switch (stage) {
+    case 'lock':
+      return 'resolving packages';
+    case 'install':
+      return progress?.total
+        ? `installing packages (${progress.done ?? 0} of ${progress.total})`
+        : 'installing packages';
+    case 'fetch':
+      return 'downloading';
+    default:
+      return 'starting';
+  }
+}
+
+/**
+ * The package an install put in place last, as the prototype's strip
+ * shows it (screens/c14): "numpy 2.1.3 · conda-forge · 7.9 MB", the size
+ * left out when the lock records none.
+ */
+export function packageText(
+  pkg: NonNullable<Job['progress']>['package'],
+): string | null {
+  if (!pkg?.name) return null;
+  return [
+    [pkg.name, pkg.version].filter(Boolean).join(' '),
+    channelName({ kind: 'conda', channel: pkg.channel }),
+    formatBytes(pkg.size),
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }

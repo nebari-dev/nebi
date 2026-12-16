@@ -669,7 +669,10 @@ func (s *Service) installStep(ctx context.Context, projectID uuid.UUID, dir stri
 		}
 		return err
 	}
-	if err := s.pixi.Install(ctx, dir, log); err != nil {
+	stopWatch := watchInstall(ctx, dir, v.Lock, s.platform)
+	err = s.pixi.Install(ctx, dir, log)
+	stopWatch()
+	if err != nil {
 		return pixiFailed(err, ErrInstallFailed, "pixi install")
 	}
 	// The environment is installed: record it even if the job is

@@ -1,6 +1,8 @@
 // The project page (part 4 of https://github.com/nebari-dev/nebi/issues/740)
 // against a real nebi-web with the stand-in pixi: the header, the versions
 // rail, the details, the files, tags, and deleting the project.
+import { rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { expectNoCriticalOrSeriousA11yViolations } from '../e2e/helpers';
 import { expect, test } from './fixtures';
 
@@ -108,6 +110,48 @@ test('the project page: header, versions, details, files, tags and delete', asyn
   await expect(page).toHaveURL(/\/projects$/);
   await expect(page.getByRole('link', { name: 'e2e-detail' })).toHaveCount(0);
   made.length = 0;
+  expect(problems).toEqual([]);
+});
+
+test('the install strip counts the packages in place and names the last (c14)', async ({
+  page,
+  nebi,
+}) => {
+  await nebi.signIn(page);
+  const { project, job } = await nebi.createProject('e2e-detail-progress');
+  made.push(project.id);
+  await nebi.waitForJob(job.id);
+  // The stand-in pixi holds the install and puts one package in place
+  // every 200 ms, the last only once it is let go: python, libfake and
+  // openssl, the conda packages of its lock.
+  const hold = path.join(project.path, '.e2e-hold');
+  const details = page.getByRole('region', { name: /^“First version” \(/ });
+  writeFileSync(hold, '');
+  try {
+    await page.goto(`/projects/${project.id}`);
+    await details.getByRole('button', { name: 'Install', exact: true }).click();
+    const strip = details
+      .getByRole('status')
+      .filter({ hasText: 'Installing ·' });
+    await expect(strip).toContainText(
+      /Installing · installing packages \(2 of 3\)/,
+      { timeout: 30_000 },
+    );
+    await expect(strip).toContainText(
+      /(libfake|openssl|python) [\d.]+ · conda-forge/,
+    );
+    // For a side-by-side with the prototype's c14, when asked for.
+    const parity = process.env.NEBI_PARITY_DIR;
+    if (parity) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.screenshot({ path: path.join(parity, 'c14-installing.png') });
+    }
+  } finally {
+    rmSync(hold, { force: true });
+  }
+  await expect(
+    details.getByText('Installed · ready to use on this machine'),
+  ).toBeVisible({ timeout: 30_000 });
   expect(problems).toEqual([]);
 });
 

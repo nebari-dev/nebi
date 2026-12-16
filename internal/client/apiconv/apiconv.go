@@ -37,6 +37,12 @@ func Job(j jobs.Job) api.Job {
 		}
 	}
 	out.Result = JobResult(j.Type, j.Result)
+	if j.Progress != nil && j.Active() {
+		out.Progress = &api.JobProgress{Done: j.Progress.Done, Total: j.Progress.Total}
+		if p := j.Progress.Package; p != nil {
+			out.Progress.Package = &api.JobProgressPackage{Name: p.Name, Version: p.Version, Channel: p.Channel, Size: p.Size}
+		}
+	}
 	return out
 }
 

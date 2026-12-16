@@ -332,6 +332,7 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 		DB:          inst.db,
 		Jobs:        inst.runner,
 		Pixi:        pixi,
+		Platform:    exec.Platform(),
 		DataDir:     owner.Dir(),
 		ProjectsDir: opts.ProjectsDir,
 	}); err != nil {

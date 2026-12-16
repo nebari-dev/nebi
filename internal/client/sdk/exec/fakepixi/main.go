@@ -11,11 +11,13 @@
 //     FAKEPIXI_WAIT_FOR set, it first waits until that file exists.
 //   - pixi lock --check succeeds and does nothing.
 //   - pixi install makes .pixi/envs/default, as pixi does, so the project
-//     counts as installed. It finishes at once, unless the working
-//     directory (the project's) holds a file named .e2e-hold. Then it
-//     writes a line of output every 200 ms until that file is removed,
-//     and then succeeds; or it fails once a file named .e2e-fail is there.
-//     A cancel stops it, as it stops pixi.
+//     counts as installed, with a conda-meta record for each conda package
+//     of the lock, as conda installers write them. It finishes at once,
+//     unless the working directory (the project's) holds a file named
+//     .e2e-hold. Then it writes a line of output and the next record every
+//     200 ms until that file is removed, and then writes the rest and
+//     succeeds; or it fails once a file named .e2e-fail is there. A cancel
+//     stops it, as it stops pixi.
 package main
 
 import (
@@ -79,17 +81,58 @@ func main() {
 // install holds while the working directory has .e2e-hold, and returns
 // the exit code.
 func install() int {
-	code := runInstall()
+	meta := filepath.Join(".pixi", "envs", "default", "conda-meta")
+	if err := os.MkdirAll(meta, 0o755); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	records := lockedRecords()
+	code := runInstall(meta, records)
 	if code == 0 {
-		if err := os.MkdirAll(filepath.Join(".pixi", "envs", "default", "conda-meta"), 0o755); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
+		for _, r := range records {
+			if err := writeRecord(meta, r); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 1
+			}
 		}
 	}
 	return code
 }
 
-func runInstall() int {
+// lockedRecords returns the conda-meta record names of the conda packages
+// of pixi.lock's default environment, in the order of the lock, each once:
+// <name>-<version>-<build>.json.
+func lockedRecords() []string {
+	content, err := os.ReadFile("pixi.lock")
+	if err != nil {
+		return nil
+	}
+	lock, err := artifact.ReadLock(string(content), "")
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, pp := range lock.Packages {
+		if pp.Environment != "default" {
+			continue
+		}
+		for _, p := range pp.Packages {
+			name := p.Name + "-" + p.Version + "-" + p.Build + ".json"
+			if p.Kind == artifact.KindConda && !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
+}
+
+// writeRecord writes a conda-meta record, as a conda installer does once
+// the package is in place.
+func writeRecord(meta, name string) error {
+	return os.WriteFile(filepath.Join(meta, name), []byte("{}\n"), 0o644)
+}
+
+func runInstall(meta string, records []string) int {
 	if !exists(holdFile) {
 		return 0
 	}
@@ -102,6 +145,14 @@ func runInstall() int {
 			return 1
 		}
 		fmt.Printf(" INFO rattler::install: downloading %s (step %d)\n", packages[step%len(packages)], step+1)
+		// One package more is in place each step, leaving the last for
+		// the end, so a held install shows some done and some to go.
+		if step < len(records)-1 {
+			if err := writeRecord(meta, records[step]); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 1
+			}
+		}
 		time.Sleep(200 * time.Millisecond)
 	}
 	fmt.Println(" INFO rattler::install: linked every package into .pixi/envs/default")

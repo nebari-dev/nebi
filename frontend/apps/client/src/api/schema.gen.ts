@@ -7425,6 +7425,16 @@ export interface components {
              */
             install?: boolean;
             /**
+             * @description Progress is how far the job's current stage has got, while it runs
+             *     and when the stage can tell; absent otherwise. Only the install
+             *     stage reports it: the conda packages of the environment that are in
+             *     place, of those the lock resolves for this machine, and the one put
+             *     in place last. pixi reports no step or package while it installs,
+             *     so this is read from the environment's conda-meta records. PyPI
+             *     packages are not counted.
+             */
+            progress?: components["schemas"]["api.JobProgress"];
+            /**
              * Format: uuid
              * @description ProjectID is the project the job works on.
              * @example 1f0e3c2b-7a65-4d1e-8f3a-2c9b8d7e6f50
@@ -7496,6 +7506,34 @@ export interface components {
              * @example eyJzIjoibmV3ZXN0IiwicCI6NDJ9
              */
             next_cursor?: string;
+        };
+        "api.JobProgress": {
+            /**
+             * @description Done of Total of the stage's items are done: for an install, the
+             *     conda packages in place.
+             * @example 12
+             */
+            done?: number;
+            /** @description Package is the package put in place last; null before the first. */
+            package?: components["schemas"]["api.JobProgressPackage"] | null;
+            /** @example 26 */
+            total?: number;
+        };
+        "api.JobProgressPackage": {
+            /**
+             * @description Channel is the URL of the conda channel it was resolved from.
+             * @example https://conda.anaconda.org/conda-forge/
+             */
+            channel?: string;
+            /** @example numpy */
+            name?: string;
+            /**
+             * @description Size is its download size in bytes, null when the lock records none.
+             * @example 7900000
+             */
+            size?: number | null;
+            /** @example 2.1.3 */
+            version?: string;
         };
         "api.JobResponse": {
             job?: components["schemas"]["api.Job"];

@@ -169,6 +169,11 @@ type Options struct {
 	// creates. Empty means the operating system user name, or "unknown".
 	Author string
 
+	// Platform is this machine's pixi platform, such as osx-arm64
+	// (sdk/exec.Platform). An install reports its progress over the
+	// packages the lock resolves for it; empty reports none.
+	Platform string
+
 	// DeleteHooks run inside DeleteProject's transaction, after the
 	// project's versions are deleted.
 	DeleteHooks []DeleteHook
@@ -197,6 +202,7 @@ type Service struct {
 	pixi        PixiRunner
 	projectsDir string
 	dataDir     string
+	platform    string
 	sizeTTL     time.Duration
 	deleteHooks []DeleteHook
 	// versionChecks and versionHooks are Options.VersionDeleteChecks and
@@ -248,6 +254,7 @@ func New(opts Options) (*Service, error) {
 		pixi:          opts.Pixi,
 		projectsDir:   opts.ProjectsDir,
 		dataDir:       opts.DataDir,
+		platform:      opts.Platform,
 		sizeTTL:       ttl,
 		deleteHooks:   opts.DeleteHooks,
 		versionChecks: opts.VersionDeleteChecks,

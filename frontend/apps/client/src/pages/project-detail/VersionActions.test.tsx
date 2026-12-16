@@ -227,6 +227,40 @@ describe('install', () => {
     ).not.toBeInTheDocument();
   }, 20000);
 
+  it('shows how many packages are in place and the one put in place last (c14)', async () => {
+    renderApp(`/projects/p-1/versions/${v2.id}`, [
+      http.get(api('/jobs/job-1'), () =>
+        HttpResponse.json(
+          job('install', 'running', {
+            stage: 'install',
+            version_id: v2.id,
+            progress: {
+              done: 12,
+              total: 26,
+              package: {
+                name: 'numpy',
+                version: '2.1.3',
+                channel: 'https://conda.anaconda.org/conda-forge/',
+                size: 7_900_000,
+              },
+            },
+          }),
+        ),
+      ),
+      ...projectHandlers({
+        project: { state: 'installing', job_id: 'job-1' },
+      }),
+    ]);
+    const strip = (
+      await screen.findByText(
+        'Installing · installing packages (12 of 26)',
+        {},
+        { timeout: 5000 },
+      )
+    ).closest('[role="status"]') as HTMLElement;
+    expect(strip).toHaveTextContent(/numpy 2\.1\.3 · conda-forge · 7\.9\sMB/);
+  });
+
   it('shows an install this page did not start, on the version its job names', async () => {
     renderApp(`/projects/p-1/versions/${v2.id}`, [
       http.get(api('/jobs/job-1'), () =>

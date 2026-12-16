@@ -10,6 +10,8 @@ import {
   isYours,
   matchesSearch,
   type PageVersion,
+  packageText,
+  stageText,
   syncMarker,
   tagsTooltip,
   withIds,
@@ -238,5 +240,35 @@ describe('isYours', () => {
     expect(
       isYours({ origin: 'created', pushed_by_id: 'u-sam' }, undefined),
     ).toBe(true);
+  });
+});
+
+describe('the install strip', () => {
+  it('counts the packages in place while it installs', () => {
+    expect(stageText('install', { done: 12, total: 26 })).toBe(
+      'installing packages (12 of 26)',
+    );
+    expect(stageText('install')).toBe('installing packages');
+    expect(stageText('lock', { done: 1, total: 2 })).toBe('resolving packages');
+  });
+
+  it('names the package put in place last, as the prototype does', () => {
+    expect(
+      packageText({
+        name: 'numpy',
+        version: '2.1.3',
+        channel: 'https://conda.anaconda.org/conda-forge/',
+        size: 7_900_000,
+      }),
+    ).toBe('numpy 2.1.3 · conda-forge · 7.9\u00a0MB');
+    expect(
+      packageText({
+        name: 'libfake',
+        version: '1.0.0',
+        channel: 'https://conda.anaconda.org/conda-forge/',
+        size: null,
+      }),
+    ).toBe('libfake 1.0.0 · conda-forge');
+    expect(packageText(null)).toBeNull();
   });
 });

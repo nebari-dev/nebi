@@ -43,7 +43,7 @@ func serverAccessTarget(r *http.Request) (sdkserver.AccessTarget, error) {
 //	@Param			id	path		string	true	"Local project ID"	format(uuid)
 //	@Success		200	{object}	api.ServerAccess
 //	@Failure		401	{object}	api.ErrorResponse	"unauthorized: the session token, never the server's credentials"
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found: no local project has that ID (no details), or the server has no such project (details server_project_id)"
 //	@Failure		409	{object}	api.ErrorResponse	"not_linked (no link to the connected server), forbidden (the server refused: the user cannot view the project), not_connected, server_auth_expired or secret_key_invalid"
 //	@Failure		500	{object}	api.ErrorResponse	"secret_store_unavailable"
@@ -63,7 +63,7 @@ func (s *server) accessList(w http.ResponseWriter, r *http.Request) error {
 //	@Param			id	path		string	true	"The project's ID on the server"	format(uuid)
 //	@Success		200	{object}	api.ServerAccess
 //	@Failure		401	{object}	api.ErrorResponse	"unauthorized: the session token, never the server's credentials"
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found: the server has no such project, or id is not a UUID (details server_project_id)"
 //	@Failure		409	{object}	api.ErrorResponse	"forbidden (the server refused: the user cannot view the project), not_connected, server_auth_expired or secret_key_invalid"
 //	@Failure		500	{object}	api.ErrorResponse	"secret_store_unavailable"
@@ -185,7 +185,7 @@ func (s *server) serverProjectAccessRemove(w http.ResponseWriter, r *http.Reques
 //	@Param			cursor	query		string	false	"next_cursor of the page before"
 //	@Success		200		{object}	api.ServerUserList
 //	@Failure		401		{object}	api.ErrorResponse	"unauthorized: the session token, never the server's credentials"
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		409		{object}	api.ErrorResponse	"not_connected, server_auth_expired or secret_key_invalid"
 //	@Failure		422		{object}	api.ErrorResponse	"invalid_parameter: limit is not 1 to 500, or the server refused search or cursor (details parameter)"
 //	@Failure		500		{object}	api.ErrorResponse	"secret_store_unavailable"
@@ -207,16 +207,16 @@ func (s *server) serverUserSearch(w http.ResponseWriter, r *http.Request) error 
 // serverGroupSearch godoc
 //
 //	@Summary		Search the server's groups
-//	@Description	Asks the connected server for a page of the groups whose name contains search, ignoring case, ordered by name, to give one access. Only groups that a sign-in to the server has listed are there. Any signed-in user may search. next_cursor is the cursor of the next page, empty on the last.
+//	@Description	Asks the connected server for a page of the groups whose name contains search, ignoring the case of the ASCII letters A to Z only, ordered by name, to give one access. Only groups that a sign-in to the server has listed are there. Any signed-in user may search. next_cursor is the cursor of the next page, empty on the last.
 //	@Tags			server
 //	@Produce		json
 //	@Security		SessionToken
-//	@Param			search	query		string	false	"Text the group name contains, ignoring case"
+//	@Param			search	query		string	false	"Text the group name contains, ignoring the case of ASCII letters"
 //	@Param			limit	query		int		false	"The most groups of the page, 1 to 500; the server's default is 100"
 //	@Param			cursor	query		string	false	"next_cursor of the page before"
 //	@Success		200		{object}	api.ServerGroupList
 //	@Failure		401		{object}	api.ErrorResponse	"unauthorized: the session token, never the server's credentials"
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		409		{object}	api.ErrorResponse	"not_connected, server_auth_expired or secret_key_invalid"
 //	@Failure		422		{object}	api.ErrorResponse	"invalid_parameter: limit is not 1 to 500, or the server refused search or cursor (details parameter)"
 //	@Failure		500		{object}	api.ErrorResponse	"secret_store_unavailable"

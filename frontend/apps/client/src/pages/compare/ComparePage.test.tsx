@@ -263,6 +263,7 @@ describe('the compare screen', () => {
       linux.added = [conda('libfoo', '1.0', 1_000_000)];
       linux.removed = [conda('scipy', '1.14.1', null)];
       linux.download_size_change = 0;
+      linux.download_size_change_is_lower_bound = false;
     }
     await open(
       undefined,

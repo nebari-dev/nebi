@@ -27,9 +27,9 @@ import (
 
 	"github.com/nebari-dev/nebi/internal/auth/authtest"
 	"github.com/nebari-dev/nebi/internal/server"
-	"github.com/nebari-dev/nebi/internal/server/api"
 	"github.com/nebari-dev/nebi/internal/server/core"
 	"github.com/nebari-dev/nebi/internal/server/core/coretest"
+	"github.com/nebari-dev/nebi/internal/server/servertest"
 )
 
 const clientID = "nebi"
@@ -485,7 +485,7 @@ func TestRunDummy(t *testing.T) {
 		if r := do(t, http.MethodGet, in.URL+"/api/v1/auth/me", "", nil); r.status != http.StatusUnauthorized || r.errorCode(t) != "unauthorized" {
 			t.Errorf("auth/me without a token: %d %s", r.status, r.body)
 		}
-		alice := api.DummyToken("alice", nil)
+		alice := servertest.DummyToken("alice")
 		me := do(t, http.MethodGet, in.URL+"/api/v1/auth/me", alice, nil)
 		if mej := me.json(t); me.status != http.StatusOK || mej["username"] != "alice" || mej["admin"] != false {
 			t.Errorf("auth/me of alice: %d %s", me.status, me.body)
@@ -493,7 +493,7 @@ func TestRunDummy(t *testing.T) {
 		if r := do(t, http.MethodGet, in.URL+"/api/v1/admin/audit-log", alice, nil); r.status != http.StatusForbidden {
 			t.Errorf("audit log of alice, in no admin group: %d %s", r.status, r.body)
 		}
-		bob := api.DummyToken("bob", []string{"admin"})
+		bob := servertest.DummyToken("bob", "admin")
 		if r := do(t, http.MethodGet, in.URL+"/api/v1/admin/audit-log", bob, nil); r.status != http.StatusOK {
 			t.Errorf("audit log of bob, in the admin group: %d %s", r.status, r.body)
 		}
@@ -787,7 +787,7 @@ func TestRunLetsARunningRequestFinish(t *testing.T) {
 		t.Parallel()
 		in := start(t, d, "", options{yaml: "auth:\n  type: dummy\n"})
 		// The user is made before the lock, so the push waits on it.
-		token := api.DummyToken("carol", nil)
+		token := servertest.DummyToken("carol")
 		if r := do(t, http.MethodGet, in.URL+"/api/v1/auth/me", token, nil); r.status != http.StatusOK {
 			t.Fatalf("auth/me: %d %s", r.status, r.body)
 		}
@@ -946,7 +946,7 @@ func TestRunWriteTimeout(t *testing.T) {
 		t.Parallel()
 		in := start(t, d, "", options{yaml: "auth:\n  type: dummy\nserver:\n  read_timeout_seconds: 1\n"})
 		// The user is made before the lock, so the push waits on it.
-		token := api.DummyToken("frank", nil)
+		token := servertest.DummyToken("frank")
 		if r := do(t, http.MethodGet, in.URL+"/api/v1/auth/me", token, nil); r.status != http.StatusOK {
 			t.Fatalf("auth/me: %d %s", r.status, r.body)
 		}

@@ -102,7 +102,7 @@ it.
 
 ## Getting started
 
-Node.js 20.19 or newer (or 22.12 or newer) and npm.
+Node.js 22 (22.22.2 or newer), 24 (24.15 or newer) or 26+, and npm. The locked test dependencies set this floor: jsdom needs `^22.22.2 || ^24.15.0 || >=26.0.0`, so Node 23 and 25 are not supported.
 
 ```bash
 cd frontend

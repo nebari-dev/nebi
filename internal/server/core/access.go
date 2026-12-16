@@ -448,7 +448,8 @@ type GroupRef struct {
 }
 
 // SearchRequest asks for a page of the users or the groups whose name
-// holds Search, ignoring case. An empty Search matches every one.
+// holds Search, ignoring case as SearchUsers and SearchGroups say. An
+// empty Search matches every one.
 type SearchRequest struct {
 	Search string
 	Page   PageRequest
@@ -461,14 +462,19 @@ const (
 )
 
 // SearchUsers returns a page of the users whose username holds
-// req.Search, ignoring case, in username order, byte by byte, as UserRefs
-// with no email (assumption 8 of
+// req.Search, ignoring case: a username is stored in lower case
+// (boundUsername), so the search is lowercased the same way, every letter
+// included. In username order, byte by byte, as UserRefs with no email (assumption 8 of
 // https://github.com/nebari-dev/nebi/issues/742). Any signed-in user may
 // call it (assumption 38): ErrForbidden for a caller with no user. Only
 // users who have signed in once exist (assumption 37).
 func (s *Service) SearchUsers(ctx context.Context, caller Caller, req SearchRequest) (Page[UserRef], error) {
 	var rows []UserRef
-	q, err := searchNames(s.db.WithContext(ctx), caller, req, usersList, &User{}, "users.username", func(query *gorm.DB) error {
+	db := s.db.WithContext(ctx)
+	match := func(query *gorm.DB, search string) *gorm.DB {
+		return query.Where("users.username LIKE ? ESCAPE '\\'", "%"+likeEscaper.Replace(strings.ToLower(search))+"%")
+	}
+	q, err := searchNames(db, caller, req, usersList, &User{}, "users.username", match, func(query *gorm.DB) error {
 		var users []User
 		if err := query.Select("users.id", "users.username").Scan(&users).Error; err != nil {
 			return err
@@ -486,13 +492,18 @@ func (s *Service) SearchUsers(ctx context.Context, caller Caller, req SearchRequ
 }
 
 // SearchGroups returns a page of the groups whose name holds req.Search,
-// ignoring case, in name order, byte by byte. Any signed-in user may call
-// it: ErrForbidden for a caller with no user. Only groups some token has
+// ignoring the case of the ASCII letters A to Z only (foldASCII): a group
+// keeps the case its tokens give it, and the drivers agree only on ASCII.
+// In name order, byte by byte. Any signed-in user may call it: ErrForbidden for a caller with no user. Only groups some token has
 // listed exist (assumption 37 of
 // https://github.com/nebari-dev/nebi/issues/742).
 func (s *Service) SearchGroups(ctx context.Context, caller Caller, req SearchRequest) (Page[GroupRef], error) {
 	var rows []GroupRef
-	q, err := searchNames(s.db.WithContext(ctx), caller, req, groupsList, &Group{}, `"groups".name`, func(query *gorm.DB) error {
+	db := s.db.WithContext(ctx)
+	match := func(query *gorm.DB, search string) *gorm.DB {
+		return query.Where(foldASCII(query, `"groups".name`)+" LIKE ? ESCAPE '\\'", "%"+likeEscaper.Replace(asciiLower(search))+"%")
+	}
+	q, err := searchNames(db, caller, req, groupsList, &Group{}, `"groups".name`, match, func(query *gorm.DB) error {
 		var groups []Group
 		if err := query.Select(`"groups".id`, `"groups".name`).Scan(&groups).Error; err != nil {
 			return err
@@ -511,9 +522,9 @@ func (s *Service) SearchGroups(ctx context.Context, caller Caller, req SearchReq
 
 // searchNames checks the caller and the request of a search of model's
 // table by its unique name column, and runs read on the query of one
-// page: the rows whose name holds the search, ignoring case, after the
+// page: the rows match keeps for a search that is not empty, after the
 // cursor, in name order, byte by byte, with one row more than the limit.
-func searchNames(db *gorm.DB, caller Caller, req SearchRequest, list string, model any, column string, read func(*gorm.DB) error) (pageQuery, error) {
+func searchNames(db *gorm.DB, caller Caller, req SearchRequest, list string, model any, column string, match func(*gorm.DB, string) *gorm.DB, read func(*gorm.DB) error) (pageQuery, error) {
 	if caller.User.ID == uuid.Nil {
 		return pageQuery{}, fmt.Errorf("a search needs a signed-in user: %w", ErrForbidden)
 	}
@@ -527,12 +538,35 @@ func searchNames(db *gorm.DB, caller Caller, req SearchRequest, list string, mod
 	name := byteSort(db, column)
 	query := db.Model(model)
 	if req.Search != "" {
-		query = query.Where("LOWER("+column+") LIKE ? ESCAPE '\\'", "%"+likeEscaper.Replace(strings.ToLower(req.Search))+"%")
+		query = match(query, req.Search)
 	}
 	if q.after != nil {
 		query = query.Where(name+" > ?", q.after[0])
 	}
 	return q, read(query.Order(name).Limit(q.limit + 1))
+}
+
+// foldASCII returns column with the ASCII letters A to Z in lower case and
+// every other character as it is, on both drivers. SQLite's LOWER folds
+// ASCII only, while Postgres's folds every letter its collation knows, so
+// Postgres uses TRANSLATE instead: a search then finds the same names on
+// both, and asciiLower folds the search the same way.
+func foldASCII(db *gorm.DB, column string) string {
+	if db.Dialector.Name() == string(DriverPostgres) {
+		return "TRANSLATE(" + column + ", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')"
+	}
+	return "LOWER(" + column + ")"
+}
+
+// asciiLower returns s with the ASCII letters A to Z in lower case and
+// every other character as it is, as foldASCII folds a column.
+func asciiLower(s string) string {
+	return strings.Map(func(r rune) rune {
+		if 'A' <= r && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, s)
 }
 
 // likeEscaper escapes the wildcards of LIKE, with "\" as the escape.

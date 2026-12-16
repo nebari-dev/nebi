@@ -1,7 +1,8 @@
 // "Add a registry": a name, the address (a host with an optional scheme
 // and namespace), and the username and password or token to sign in with.
 // The password is sent once (POST /registries) and kept nowhere in the
-// page: the process stores it, and no answer returns it. Not in the
+// page: it is not a variable of the mutation, so the query client never
+// holds it, the process stores it, and no answer returns it. Not in the
 // prototype ("Add a registry isn’t in the prototype yet"): built in the
 // visual language of its dialogs. Used on the Registries page and from the
 // projects list's empty state (AddRegistryButton).
@@ -22,7 +23,7 @@ import {
 import { Input } from '@nebi/ui/components/ui/input';
 import { toast } from '@nebi/ui/components/ui/toast';
 import { Plus, TriangleAlert } from 'lucide-react';
-import { type FormEvent, type ReactElement, useState } from 'react';
+import { type FormEvent, type ReactElement, useRef, useState } from 'react';
 import { ApiError } from '@/api/errors';
 import { useAddRegistry, useRegistries } from '@/hooks/useRegistries';
 import { errorText } from '@/lib/errors';
@@ -64,11 +65,13 @@ function AddRegistryDialogContent({ onDone }: { onDone: () => void }) {
 function AddRegistryForm({ onDone }: { onDone: () => void }) {
   const registries = useRegistries();
   const store = registries.data?.secret_store;
-  const add = useAddRegistry();
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [username, setUsername] = useState('');
   const [secret, setSecret] = useState('');
+  const secretRef = useRef('');
+  secretRef.current = secret;
+  const add = useAddRegistry(() => secretRef.current || undefined);
   const [missing, setMissing] = useState<{ name?: boolean; url?: boolean }>({});
 
   const submit = (event: FormEvent) => {
@@ -81,7 +84,6 @@ function AddRegistryForm({ onDone }: { onDone: () => void }) {
         name: name.trim(),
         url: url.trim(),
         username: username.trim() || undefined,
-        secret: secret || undefined,
       },
       {
         onSuccess: (registry) => {

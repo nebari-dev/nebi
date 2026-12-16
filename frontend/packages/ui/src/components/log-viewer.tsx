@@ -32,6 +32,17 @@ function logLines(text: string): string[] {
   return text === '' ? [] : text.replace(/\n$/, '').split('\n');
 }
 
+/**
+ * The matcher of a search, ignoring case, or null for an empty one. It finds
+ * a match in the line itself rather than in a lowercased copy, so its
+ * offsets are the line's own: lowercasing can change a line's length.
+ */
+function searchMatcher(search: string): RegExp | null {
+  const query = search.trim();
+  if (!query) return null;
+  return new RegExp(query.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'), 'giu');
+}
+
 export function LogViewer({
   text,
   skippedBytes = 0,
@@ -39,10 +50,11 @@ export function LogViewer({
   actions,
 }: LogViewerProps) {
   const [search, setSearch] = useState('');
-  const query = search.trim().toLowerCase();
+  const matcher = searchMatcher(search);
   const lines = logLines(text);
-  const matches = query
-    ? lines.filter((line) => line.toLowerCase().includes(query)).length
+  // search ignores the matcher's global flag and its lastIndex.
+  const matches = matcher
+    ? lines.filter((line) => line.search(matcher) !== -1).length
     : 0;
   const empty = lines.length === 0;
 
@@ -63,7 +75,7 @@ export function LogViewer({
             className="pl-9"
           />
         </div>
-        {query ? (
+        {matcher ? (
           <span className="text-muted-foreground text-sm" role="status">
             {matches === 0
               ? 'No matching lines'
@@ -91,7 +103,7 @@ export function LogViewer({
             {lines.map((line, index) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: a log line is its position; lines are only ever added at the end.
               <Fragment key={index}>
-                <Highlighted line={line} query={query} />
+                <Highlighted line={line} matcher={matcher} />
                 {'\n'}
               </Fragment>
             ))}
@@ -119,24 +131,27 @@ export function LogViewer({
   );
 }
 
-/** The line with each match of query marked. */
-function Highlighted({ line, query }: { line: string; query: string }) {
-  if (!query) return <>{line}</>;
-  const lower = line.toLowerCase();
+/** The line with each match of the search marked. */
+function Highlighted({
+  line,
+  matcher,
+}: {
+  line: string;
+  matcher: RegExp | null;
+}) {
+  if (!matcher) return <>{line}</>;
   const parts: ReactNode[] = [];
   let from = 0;
-  for (
-    let at = lower.indexOf(query);
-    at !== -1;
-    at = lower.indexOf(query, from)
-  ) {
+  // matchAll runs a copy of the matcher, so the lines do not share its state.
+  for (const match of line.matchAll(matcher)) {
+    const at = match.index;
     parts.push(line.slice(from, at));
     parts.push(
       <mark key={at} className="rounded-sm bg-warning text-warning-foreground">
-        {line.slice(at, at + query.length)}
+        {match[0]}
       </mark>,
     );
-    from = at + query.length;
+    from = at + match[0].length;
   }
   parts.push(line.slice(from));
   return <>{parts}</>;

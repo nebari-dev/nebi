@@ -362,6 +362,57 @@ func TestWriteFileReplacingFailureLeavesNothing(t *testing.T) {
 	wantNoTempFiles(t, dir)
 }
 
+// A save that fails after the temporary file is written, here in the
+// rename over the old file, removes the temporary file and leaves the old
+// file unchanged.
+func TestWriteFileReplacingFailedRenameLeavesNothing(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "out.log")
+	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var renamed string
+	renameFile = func(from, _ string) error {
+		renamed = from
+		return errors.New("rename refused")
+	}
+	t.Cleanup(func() { renameFile = os.Rename })
+	err := writeFileReplacing(path, []byte("new"))
+	var apiErr *Error
+	if !errors.As(err, &apiErr) || apiErr.Code != api.CodeInvalidPath || apiErr.Details["path"] != path {
+		t.Fatalf("err = %v, want invalid_path", err)
+	}
+	if filepath.Dir(renamed) != dir {
+		t.Fatalf("the rename was of %q, not a temporary file in %s", renamed, dir)
+	}
+	if data, _ := os.ReadFile(path); string(data) != "old" {
+		t.Fatalf("the old file holds %q", data)
+	}
+	wantNoTempFiles(t, dir)
+}
+
+// A replaced file keeps permission bits that the umask takes off a new
+// file, such as group and other write in 0666.
+func TestWriteFileReplacingKeepsWideMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no Unix permissions")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "out.log")
+	if err := os.WriteFile(path, []byte("first"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileReplacing(path, []byte("second")); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o666 {
+		t.Errorf("the replaced file has mode %v, want 0666 kept", fi.Mode().Perm())
+	}
+}
+
 // wantNoTempFiles fails t when a temporary file of a save is left in dir.
 func wantNoTempFiles(t *testing.T, dir string) {
 	t.Helper()

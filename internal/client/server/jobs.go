@@ -188,7 +188,7 @@ func splitList(v string) []string {
 //	@Param			cursor		query		string	false	"Where the page starts: the next_cursor of the page before. Not given for the first page"
 //	@Success		200			{object}	api.JobList
 //	@Failure		401			{object}	api.ErrorResponse
-//	@Failure		403			{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403			{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		422			{object}	api.ErrorResponse	"invalid_parameter"
 //	@Router			/jobs [get]
 func (s *server) listJobs(w http.ResponseWriter, r *http.Request) error {
@@ -216,7 +216,7 @@ func (s *server) listJobs(w http.ResponseWriter, r *http.Request) error {
 //	@Param			id	path		string	true	"Job ID"	format(uuid)
 //	@Success		200	{object}	api.Job
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"unknown_job"
 //	@Router			/jobs/{id} [get]
 func (s *server) getJob(w http.ResponseWriter, r *http.Request) error {
@@ -277,7 +277,7 @@ func (s *server) cancelJob(w http.ResponseWriter, r *http.Request) error {
 //	@Success		200	{string}	string				"The kept output"
 //	@Header			200	{string}	Content-Disposition	"attachment; filename=<project>-<type>-<short job ID>.log"
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"unknown_job"
 //	@Router			/jobs/{id}/logs [get]
 func (s *server) jobLogs(w http.ResponseWriter, r *http.Request) error {
@@ -321,7 +321,7 @@ func (s *server) jobLogs(w http.ResponseWriter, r *http.Request) error {
 //	@Param			Last-Event-ID	header		int		false	"The id of the last event received: the byte offset to continue after"
 //	@Success		200				{string}	string	"An event stream"
 //	@Failure		401				{object}	api.ErrorResponse
-//	@Failure		403				{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403				{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404				{object}	api.ErrorResponse	"unknown_job"
 //	@Failure		422				{object}	api.ErrorResponse	"invalid_parameter"
 //	@Router			/jobs/{id}/logs/stream [get]

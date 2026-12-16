@@ -258,8 +258,12 @@ type AuthConfig struct {
 	// Example: https://auth.example.com/realms/nebi
 	IssuerURL string `json:"issuer_url,omitempty"`
 
-	// Scopes The scopes to request. Present when `type` is `oidc`. A client
-	// that signs in adds `offline_access` for a refresh token.
+	// Scopes The scopes to request. Present when `type` is `oidc`. The CLI
+	// and the desktop app add `offline_access` to them for a refresh
+	// token. The server UI asks for these scopes only, so on a
+	// provider that issues no refresh token without `offline_access`
+	// its session ends when the access token expires, and the user
+	// signs in again.
 	Scopes []string `json:"scopes,omitempty"`
 
 	// Type How the server authenticates: `dummy` (any JWT with a `user` claim,
@@ -1063,8 +1067,9 @@ type ListAuditEntriesParams struct {
 
 // SearchGroupsParams defines parameters for SearchGroups.
 type SearchGroupsParams struct {
-	// Search Only the names that hold this text, ignoring case. Not given, or
-	// empty, for every one. At most 1024 characters.
+	// Search Only the names that hold this text, ignoring case as the operation
+	// says. Not given, or empty, for every one. At most 1024
+	// characters.
 	Search *Search `form:"search,omitempty" json:"search,omitempty"`
 
 	// Limit The most entries a page holds. 100 when it is not given, 500 at
@@ -1155,8 +1160,9 @@ type ListVersionsParams struct {
 
 // SearchUsersParams defines parameters for SearchUsers.
 type SearchUsersParams struct {
-	// Search Only the names that hold this text, ignoring case. Not given, or
-	// empty, for every one. At most 1024 characters.
+	// Search Only the names that hold this text, ignoring case as the operation
+	// says. Not given, or empty, for every one. At most 1024
+	// characters.
 	Search *Search `form:"search,omitempty" json:"search,omitempty"`
 
 	// Limit The most entries a page holds. 100 when it is not given, 500 at

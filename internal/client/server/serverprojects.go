@@ -29,7 +29,7 @@ import (
 //	@Param			search	query		string	false	"Text the project name contains, ignoring case"
 //	@Success		200		{object}	api.ServerProjectList
 //	@Failure		401		{object}	api.ErrorResponse	"unauthorized: the session token"
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		409		{object}	api.ErrorResponse	"not_connected"
 //	@Router			/server/projects [get]
 func (s *server) serverProjectList(w http.ResponseWriter, r *http.Request) error {
@@ -74,7 +74,7 @@ func (s *server) serverProjectRefresh(w http.ResponseWriter, r *http.Request) er
 //	@Param			id	path		string	true	"The project's ID on the server"	format(uuid)
 //	@Success		200	{object}	api.ServerProject
 //	@Failure		401	{object}	api.ErrorResponse	"unauthorized: the session token, never the server's credentials"
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"server_project_not_found: no project on the server has that ID"
 //	@Failure		409	{object}	api.ErrorResponse	"not_connected, server_denied (the signed-in user cannot view the project), server_auth_expired or secret_key_invalid"
 //	@Failure		500	{object}	api.ErrorResponse	"secret_store_unavailable"
@@ -138,7 +138,7 @@ func (s *server) projectImportFromServer(w http.ResponseWriter, r *http.Request)
 //	@Param			id	path		string	true	"Project ID"	format(uuid)
 //	@Success		200	{object}	api.ServerLinkList
 //	@Failure		401	{object}	api.ErrorResponse	"unauthorized: the session token"
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found"
 //	@Router			/projects/{id}/server-links [get]
 func (s *server) serverLinkList(w http.ResponseWriter, r *http.Request) error {

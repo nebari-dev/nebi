@@ -42,7 +42,7 @@ func publishTargets(in []api.PublishTarget) ([]registry.PublishTarget, error) {
 //	@Param			ref	path		string	true	"Version: latest, a tag, a full version ID or a unique prefix of at least 4 characters"
 //	@Success		200	{object}	api.PublishDefaults
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found: the project or the version"
 //	@Failure		409	{object}	api.ErrorResponse	"ambiguous_version: the prefix matches several versions; version_server_only: the version is on the server only, so pull it first"
 //	@Failure		422	{object}	api.ErrorResponse	"invalid_request: the prefix is shorter than 4 characters"
@@ -119,7 +119,7 @@ func (s *server) publish(w http.ResponseWriter, r *http.Request) error {
 //	@Param			id	path		string	true	"Project ID"	format(uuid)
 //	@Success		200	{object}	api.PublicationList
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found"
 //	@Router			/projects/{id}/publications [get]
 func (s *server) publicationList(w http.ResponseWriter, r *http.Request) error {

@@ -394,7 +394,7 @@ func newPushCmd() *cobra.Command {
 --version names, with every version it is based on that is not on the server,
 oldest first, then the tags changed here, then the publication records that
 changed, also when there is no version to push. Without a project, the project
-whose directory holds the current directory is pushed.
+whose directory holds the current directory is used.
 
 A project that is not linked to a server project gets one, named --name or the
 project's name, and the link.
@@ -485,7 +485,7 @@ func runPush(c *syncSession, args []string, opts pushOptions) error {
 		return explainSync(err, p.Name)
 	}
 
-	fmt.Fprintf(os.Stderr, "Pushing project %s\n", terminalSafe(p.Name))
+	fmt.Fprintf(os.Stderr, "Pushing the versions of project %s\n", terminalSafe(p.Name))
 
 	final, err := finishJob(c, job, opts.json)
 	if err != nil {
@@ -611,7 +611,7 @@ func newPullCmd() *cobra.Command {
 		Long: `Pull the server's versions of a project that are not on this machine, up to the
 server's latest or the version --version names, with the server's tag changes.
 Nothing is installed and no file in the project directory changes. Without a
-project, the project whose directory holds the current directory is pulled.
+project, the project whose directory holds the current directory is used.
 
 --version takes a version ID, a unique prefix of one, or a tag. A tag on the
 server comes before a tag of the same name here, since a pull takes the
@@ -743,7 +743,7 @@ func runPull(c *syncSession, args []string, opts pullOptions) error {
 		return explainSync(err, p.Name)
 	}
 
-	fmt.Fprintf(os.Stderr, "Pulling project %s\n", terminalSafe(p.Name))
+	fmt.Fprintf(os.Stderr, "Pulling the server's versions of project %s\n", terminalSafe(p.Name))
 
 	final, err := finishJob(c, job, opts.json)
 	if err != nil {

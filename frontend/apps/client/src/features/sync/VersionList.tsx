@@ -4,7 +4,7 @@
 // description, who and when, and the short ID.
 import { shortId } from '@nebi/ui/lib/version-name';
 import type { ReactNode } from 'react';
-import { rowDate } from '@/pages/project-detail/model';
+import { rowDate } from '@/lib/dates';
 
 export interface ListedVersion {
   id: string;

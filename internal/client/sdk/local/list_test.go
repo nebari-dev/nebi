@@ -880,6 +880,42 @@ func TestSizeIsMeasuredAgainByInstallAndUninstall(t *testing.T) {
 	}
 }
 
+// A cancelled install does not walk the directory before it ends, so a
+// cancel, and the quit that waits for it, is not held up by the size of
+// the project: it drops the cached size, and the next list measures it.
+func TestCancelledInstallForgetsSizeWithoutMeasuring(t *testing.T) {
+	h := newHarness(t, func(o *Options) { o.SizeTTL = time.Hour })
+	p, _ := h.newProject("cancelled", false)
+
+	var walks atomic.Int32
+	h.svc.measureDir = func(context.Context, string) (int64, error) {
+		return int64(100 * walks.Add(1)), nil
+	}
+	h.svc.sizes.store(p.ID, 42, h.svc.now())
+
+	gate := make(chan struct{})
+	started := make(chan struct{}, 1)
+	h.setPixi(func(f *fakePixi) { f.installGate, f.installStarted = gate, started })
+	defer close(gate)
+	job, err := h.svc.InstallVersion(context.Background(), InstallRequest{ProjectID: p.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	if err := h.runner.Cancel(context.Background(), job.ID); err != nil {
+		t.Fatal(err)
+	}
+	if done := h.wait(job); done.Status != jobs.StatusCancelled {
+		t.Fatalf("want cancelled, got %+v", done)
+	}
+	if n := walks.Load(); n != 0 {
+		t.Fatalf("a cancelled install measured the directory %d times", n)
+	}
+	if size, _, ok := h.svc.sizes.get(p.ID); ok {
+		t.Fatalf("a cancelled install must drop the cached size, it holds %d", size)
+	}
+}
+
 func TestProjectSize(t *testing.T) {
 	h := newHarness(t)
 	dir := filepath.Join(t.TempDir(), "sized")

@@ -32,7 +32,7 @@ cd frontend && npm run check:fix   # biome autofix
 make test                                    # go test -tags=e2e -v ./...
 go test -tags=e2e ./internal/server/...      # one package (set NEBI_TEST_POSTGRES_DSN to also run on Postgres)
 go test -tags=e2e -run TestName ./internal/client/cli   # one test
-make test-pixi                               # go test ./internal/pixi/...
+make test-pixi                               # the tests that run real pixi (NEBI_TEST_PIXI, else the pixi on PATH)
 cd frontend && npm test                      # vitest run (single run)
 cd frontend && npm run test:watch
 cd frontend && npm run test:e2e:client       # builds nebi-web, a pixi stand-in and a team server, then Playwright against them (NEBI_E2E_CLIENT_PORT)
@@ -56,7 +56,7 @@ make docs-cli        # writes docs/src/content/docs/cli-reference.md from the ne
 - `internal/client/boot` holds the startup and shutdown both roots share, including what a second instance does when another process owns the database.
 
 ### Client and server
-The client (`nebi-web`, the desktop app and the CLI, under `internal/client`) and the team server (`nebi-server`, under `internal/server`) are two separate programs with two separate databases. Nothing under `internal/server` imports `internal/client`, and what both need lives in `internal/artifact`. There is no local mode in the server: it has one mode. The design is https://github.com/nebari-dev/nebi/issues/737.
+The client (`nebi-web`, the desktop app and the CLI, under `internal/client`) and the team server (`nebi-server`, under `internal/server`) are two separate programs with two separate databases. No non-test package under `internal/server` imports `internal/client` (`internal/server/core/imports_test.go` checks it); tests may use the generated server client, `internal/client/sdk/server/serverapi`, to exercise the API. What both need lives in `internal/artifact`. There is no local mode in the server: it has one mode. The design is https://github.com/nebari-dev/nebi/issues/737.
 
 ### Team server (`internal/server`)
 - `server/`: the composition root. `Run` reads the server's own configuration (`server.*`, `database.*`, `auth.*`, `log.*` and `limits.request_body_bytes` from `config.yaml` and `NEBI_` variables; any other key is ignored), opens the database, runs `core.Migrate`, builds `core`, `api` and `ui` and serves, then stops taking requests on a signal and lets the running ones finish within 30 seconds. It starts nothing else: no queue, worker, executor or job.
@@ -86,7 +86,7 @@ The client app (paths relative to `apps/client`):
 - **Server data is in TanStack Query only,** with `networkMode: 'always'` for queries and mutations (`src/lib/queryClient.ts`): the API is on loopback or in-process, so the OS reporting offline must not pause it. `refetchOnWindowFocus` is off; screens learn of changes by polling at the intervals in `src/lib/polling.ts` (only while visible, faster while a job runs). The API reports server reachability itself (`GET /server`, `sync_state`); screens render those fields and derive nothing from query errors.
 - **Jobs:** a call that starts one goes through `useStartJob` (`src/hooks`), the window watches it (`src/store/watchedJobs.ts`), `JobToasts` shows it, and when it ends the keys `JOB_INVALIDATIONS` in `src/lib/jobs.ts` lists for its type are invalidated. No screen polls a list to see whether its own job ended.
 - **Errors:** `src/lib/errors.ts` maps every error code to text; `errors.test.ts` reads the `Code*` constants from the Go source and fails on a missing one.
-- **Zustand** (`src/store`) holds UI state that is not from the API only (watched jobs, list search and sort, the session state). Preferences (tour seen, theme) are in local storage (`src/lib/preferences.ts`).
+- **Zustand** (`src/store`) holds UI state that is not from the API only (watched jobs, list search and sort, the session state). One page store keeps a copy of API data: `src/pages/projects-list/store.ts` keeps the version a row had installed when an install started from it, with the install's job, because `GET /projects` clears `installed_version` while the project installs and the row keeps showing that version until the install ends. Preferences (tour seen, theme) are in local storage (`src/lib/preferences.ts`).
 - **Pages** are one directory each under `src/pages/<screen>/`, loaded lazily from `src/routes.tsx`; a control another feature owns goes in the page's `slots/` and takes IDs only. Features shared by pages are in `src/features/` (sync, publish, registry-import, server-import, access, tour, embedding). `src/lib/hostBridge.ts` with `features/embedding` posts `nebi:job-completed` to an allowed parent origin when framed (never `*`), and listens for nothing.
 - **Tests:** component tests render through `renderApp` (`src/test/render.tsx`) with MSW, where an unhandled request is an error. `frontend/e2e-client` runs against a real `nebi-web` with a pixi stand-in (`e2e-client/fakepixi`) and an in-process team server (`e2e-client/teamserver`); `frontend/e2e-server` against a real `nebi-server`; `frontend/e2e` is the server UI on Vite with the API mocked.
 

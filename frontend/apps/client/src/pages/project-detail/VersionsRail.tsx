@@ -17,13 +17,13 @@ import { shortId, versionName } from '@nebi/ui/lib/version-name';
 import { Check, ChevronsLeft, ChevronsRight } from 'lucide-react';
 import { type ReactNode, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
+import { rowDate } from '@/lib/dates';
 import { buildGraph, type GraphNode, type Line } from './graph';
 import {
   isUnpushed,
   isYours,
   matchesSearch,
   type PageVersion,
-  rowDate,
   tagsTooltip,
 } from './model';
 import { RowPublishedBadge } from './slots/publish/RowPublishedBadge';

@@ -1,8 +1,9 @@
 // "Edit tags" next to a version's tags (screens/c54-edit-tags--open,
 // c55-edit-tags-new-tag): a popover with "Find or add a tag…", the
 // version's tags pressed and the project's other tags with the version
-// each is on, then "Add tag “x”". Up and Down move through the options and
-// Enter takes the active one, as in the prototype. Each press is one write
+// each is on, then "Add tag “x”". Once something is typed, Up and Down move
+// through the options and Enter takes the active one, as in the prototype.
+// Each press is one write
 // and no job (assumption 35 of https://github.com/nebari-dev/nebi/issues/740):
 // a pressed tag is deleted from this version (DELETE with version_id, so a
 // tag moved meanwhile is left alone), another version's tag is moved here
@@ -137,9 +138,12 @@ export function EditTagsPopover({
               aria-invalid={message ? true : undefined}
               aria-describedby={message ? `${inputId}-error` : undefined}
               onKeyDown={(e) => {
+                // With nothing typed no option is shown as active, so the
+                // keys take none: Enter would otherwise delete or move the
+                // first tag listed.
                 if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                   e.preventDefault();
-                  if (options.length) {
+                  if (typed && options.length) {
                     const step = e.key === 'ArrowDown' ? 1 : -1;
                     setActive(
                       (current + step + options.length) % options.length,
@@ -147,7 +151,7 @@ export function EditTagsPopover({
                   }
                 } else if (e.key === 'Enter') {
                   e.preventDefault();
-                  const option = options[current];
+                  const option = typed ? options[current] : undefined;
                   if (option && !pending) choose(option);
                 }
               }}

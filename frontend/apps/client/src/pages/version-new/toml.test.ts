@@ -49,6 +49,23 @@ local = { path = "./pkg" }
     expect(read.unsupported).toEqual(['torch', 'local']);
   });
 
+  it('flags a dotted dependency key once, and reads a quoted one as a name', () => {
+    const read = readManifest(`[workspace]
+platforms = ["linux-64"]
+[dependencies]
+numpy.version = ">=1"
+numpy.channel = "conda-forge"
+scipy . version = "*"
+"odd.name" = "*"
+python = "3.12.*"
+`);
+    expect(read.dependencies).toEqual([
+      { name: 'odd.name', constraint: '*' },
+      { name: 'python', constraint: '3.12.*' },
+    ]);
+    expect(read.unsupported).toEqual(['numpy', 'scipy']);
+  });
+
   it('says when there is no workspace', () => {
     expect(readManifest('[dependencies]\npython = "*"\n').hasWorkspace).toBe(
       false,

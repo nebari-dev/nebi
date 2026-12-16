@@ -25,7 +25,7 @@ func registryID(r *http.Request) (uuid.UUID, error) {
 //	@Security		SessionToken
 //	@Success		200	{object}	api.RegistryList
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		409	{object}	api.ErrorResponse	"secret_key_invalid: NEBI_SECRETS_KEY is too short, or is not the key the secrets were written with"
 //	@Failure		500	{object}	api.ErrorResponse	"secret_store_unavailable"
 //	@Router			/registries [get]
@@ -81,7 +81,7 @@ func (s *server) registryAdd(w http.ResponseWriter, r *http.Request) error {
 //	@Param			id	path		string	true	"Registry ID"	format(uuid)
 //	@Success		200	{object}	api.Registry
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found"
 //	@Failure		409	{object}	api.ErrorResponse	"secret_key_invalid"
 //	@Failure		500	{object}	api.ErrorResponse	"secret_store_unavailable"

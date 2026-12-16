@@ -55,6 +55,38 @@ describe('LogViewer', () => {
     expect(screen.queryByRole('status')).toBeNull();
   });
 
+  it('marks a match where it is in a line whose lowercase is longer', async () => {
+    const user = userEvent.setup();
+    // 'İ' lowercases to two characters, so the lowercased line is one
+    // longer than the line.
+    render(<LogViewer text={'İstanbul error\n'} progress="ended" />);
+    await user.type(
+      screen.getByRole('searchbox', { name: 'Search logs' }),
+      'ERROR',
+    );
+    expect(screen.getByRole('status')).toHaveTextContent('1 matching line');
+    const marks = Array.from(log()?.querySelectorAll('mark') ?? []);
+    expect(marks.map((m) => m.textContent)).toEqual(['error']);
+    expect(log()?.textContent).toBe('İstanbul error\n');
+  });
+
+  it('takes the characters of a regular expression literally', async () => {
+    const user = userEvent.setup();
+    render(<LogViewer text={'a.b axb\n(x)[y]\n'} progress="ended" />);
+    const search = screen.getByRole('searchbox', { name: 'Search logs' });
+    await user.type(search, 'a.b');
+    expect(screen.getByRole('status')).toHaveTextContent('1 matching line');
+    expect(
+      Array.from(log()?.querySelectorAll('mark') ?? []).map(
+        (m) => m.textContent,
+      ),
+    ).toEqual(['a.b']);
+    await user.clear(search);
+    // user-event reads [ and { as key descriptors; [[ types one [.
+    await user.type(search, '(x)[[y]');
+    expect(screen.getByRole('status')).toHaveTextContent('1 matching line');
+  });
+
   it('notes the start of a log that was not kept', () => {
     render(
       <LogViewer text="the rest\n" skippedBytes={2048} progress="ended" />,

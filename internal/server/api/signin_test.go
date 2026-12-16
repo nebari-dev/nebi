@@ -99,7 +99,7 @@ func TestSignInRefusals(t *testing.T) {
 				parts[1] = base64.RawURLEncoding.EncodeToString([]byte(`{"iss":"` + srv.IdP.URL + `","aud":"nebi","sub":"root","exp":9999999999}`))
 				return strings.Join(parts, ".")
 			}(),
-			"a dummy token naming an admin group": "Bearer " + api.DummyToken("root", []string{"admins"}),
+			"a dummy token naming an admin group": "Bearer " + servertest.DummyToken("root", "admins"),
 			"alg none with the server's claims":   "Bearer " + jwt(`{"alg":"none","typ":"JWT"}`, forged, ""),
 			"alg none with the provider's kid":    "Bearer " + jwt(fmt.Sprintf(`{"alg":"none","typ":"JWT","kid":%q}`, kid.KID), forged, ""),
 			"HS256 with an empty signature":       "Bearer " + jwt(`{"alg":"HS256","typ":"JWT"}`, forged, ""),

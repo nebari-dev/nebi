@@ -244,20 +244,6 @@ export function resolvedRows(pc: PlatformChanges): DiffRow[] {
   return rows.sort(byKindAndName).map(({ kind: _k, name: _n, ...row }) => row);
 }
 
-/**
- * Whether every package left out of the change in download size was added:
- * no removed package and no changed package lacks a size. Then the change
- * is a lower bound, and only then is it worded "at least". The CLI's
- * onlyAddedUnknown (internal/client/cli/project_version_compare.go).
- */
-export function onlyAddedUnknown(pc: PlatformChanges): boolean {
-  const known = (p: ResolvedPackage | undefined) => typeof p?.size === 'number';
-  return (
-    (pc.removed ?? []).every(known) &&
-    (pc.changed ?? []).every((c) => known(c.base) && known(c.to))
-  );
-}
-
 /** A change in bytes with its sign: "+1.2 MB", "−512 B". */
 function signedBytes(n: number): string {
   return n < 0 ? `−${formatBytes(-n)}` : `+${formatBytes(n)}`;
@@ -267,7 +253,8 @@ function signedBytes(n: number): string {
  * The change in download size of one environment and platform, by the rules
  * of https://github.com/nebari-dev/nebi/issues/736 as the CLI words them:
  * a size pixi.lock does not record is never counted as 0; "at least" only
- * when every package left out was added (onlyAddedUnknown); otherwise the
+ * when the comparison marks the change a lower bound, which is when every
+ * package left out was added; otherwise the
  * line says how many packages it does not count; and with no recorded size
  * among the packages that differ, no number.
  */
@@ -286,7 +273,7 @@ export function sizeChangeText(pc: PlatformChanges): string {
     unknown === 1
       ? `1 of ${differ} packages that differ has no recorded size`
       : `${unknown} of ${differ} packages that differ have no recorded size`;
-  if (onlyAddedUnknown(pc)) {
+  if (pc.download_size_change_is_lower_bound) {
     return `Download size change: at least ${signedBytes(change)}. ${missing}.`;
   }
   return `Download size change: ${signedBytes(change)}, not counting ${unknown} of ${differ} packages that differ, which have no recorded size.`;

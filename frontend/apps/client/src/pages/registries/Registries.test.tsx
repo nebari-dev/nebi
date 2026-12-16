@@ -15,6 +15,18 @@ async function openPage(handlers = [list()]) {
   return rendered;
 }
 
+/** What the query client's mutation cache holds, as text. */
+function mutationState(
+  queryClient: ReturnType<typeof renderApp>['queryClient'],
+) {
+  return JSON.stringify(
+    queryClient
+      .getMutationCache()
+      .getAll()
+      .map((m) => m.state),
+  );
+}
+
 async function openMenu(
   user: ReturnType<typeof renderApp>['user'],
   name: string,
@@ -154,7 +166,7 @@ describe('adding a registry', () => {
     store = 'keyring',
   ) {
     const bodies: unknown[] = [];
-    const { user } = await openPage([
+    const { user, queryClient } = await openPage([
       list([], store),
       http.post(api('/registries'), async (info) => {
         bodies.push(await info.request.clone().json());
@@ -167,11 +179,11 @@ describe('adding a registry', () => {
     const dialog = await screen.findByRole('dialog', {
       name: 'Add a registry',
     });
-    return { user, dialog, bodies };
+    return { user, dialog, bodies, queryClient };
   }
 
   it('sends the name, the address and the credentials once, and keeps no password', async () => {
-    const { user, dialog, bodies } = await openAdd(() =>
+    const { user, dialog, bodies, queryClient } = await openAdd(() =>
       HttpResponse.json(ghcr, { status: 201 }),
     );
     expect(
@@ -214,6 +226,7 @@ describe('adding a registry', () => {
       ).toBeNull(),
     );
     expect(await screen.findByText('Registry added')).toBeInTheDocument();
+    expect(mutationState(queryClient)).not.toContain('s3cret-token');
     expect(
       screen.getByRole('button', { name: 'Add a registry' }),
     ).toHaveFocus();
@@ -391,7 +404,7 @@ describe('a registry’s row', () => {
 
   it('replaces or removes the saved password', async () => {
     const bodies: unknown[] = [];
-    const { user } = await openPage([
+    const { user, queryClient } = await openPage([
       list([ghcr]),
       http.patch(api('/registries/:id'), async ({ request }) => {
         bodies.push(await request.json());
@@ -405,6 +418,7 @@ describe('a registry’s row', () => {
     );
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(bodies).toEqual([{ secret: 'new-token' }]));
+    expect(mutationState(queryClient)).not.toContain('new-token');
     await waitFor(() =>
       expect(screen.queryByRole('dialog', { name: /^Edit/ })).toBeNull(),
     );

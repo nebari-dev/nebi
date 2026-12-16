@@ -777,8 +777,10 @@ export interface paths {
         };
         /**
          * Find users to give access to
-         * @description Returns the users whose username holds `search`, ignoring case, a
-         *     page at a time, ordered by username. No `search` lists every user.
+         * @description Returns the users whose username holds `search`, ignoring case
+         *     (a username is stored in lower case, and `search` is lowercased the
+         *     same way), a page at a time, ordered by username. No `search` lists
+         *     every user.
          *     A user exists on the server once they have signed in: a person who
          *     never has cannot be found, and the answer is an empty list. A user
          *     is a UserRef: no email is returned or searched.
@@ -813,11 +815,12 @@ export interface paths {
         };
         /**
          * Find groups to give access to
-         * @description Returns the groups whose name holds `search`, ignoring case, a page
-         *     at a time, ordered by name. No `search` lists every group. A group
-         *     exists on the server once some token has listed it in its `groups`
-         *     claim: one no token has named cannot be found, and the answer is an
-         *     empty list. Its members are not returned.
+         * @description Returns the groups whose name holds `search`, ignoring the case of
+         *     the ASCII letters A to Z (a letter outside ASCII matches only
+         *     itself), a page at a time, ordered by name. No `search` lists every
+         *     group. A group exists on the server once some token has listed it in
+         *     its `groups` claim: one no token has named cannot be found, and the
+         *     answer is an empty list. Its members are not returned.
          *
          *     Needs a valid access token, and no role: any signed-in user may
          *     search.
@@ -1015,8 +1018,12 @@ export interface components {
              */
             client_id?: string;
             /**
-             * @description The scopes to request. Present when `type` is `oidc`. A client
-             *     that signs in adds `offline_access` for a refresh token.
+             * @description The scopes to request. Present when `type` is `oidc`. The CLI
+             *     and the desktop app add `offline_access` to them for a refresh
+             *     token. The server UI asks for these scopes only, so on a
+             *     provider that issues no refresh token without `offline_access`
+             *     its session ends when the access token expires, and the user
+             *     signs in again.
              */
             scopes?: string[];
         };
@@ -1801,8 +1808,9 @@ export interface components {
          */
         SubjectID: string;
         /**
-         * @description Only the names that hold this text, ignoring case. Not given, or
-         *     empty, for every one. At most 1024 characters.
+         * @description Only the names that hold this text, ignoring case as the operation
+         *     says. Not given, or empty, for every one. At most 1024
+         *     characters.
          */
         Search: string;
     };
@@ -2583,8 +2591,9 @@ export interface operations {
         parameters: {
             query?: {
                 /**
-                 * @description Only the names that hold this text, ignoring case. Not given, or
-                 *     empty, for every one. At most 1024 characters.
+                 * @description Only the names that hold this text, ignoring case as the operation
+                 *     says. Not given, or empty, for every one. At most 1024
+                 *     characters.
                  */
                 search?: components["parameters"]["Search"];
                 /**
@@ -2625,8 +2634,9 @@ export interface operations {
         parameters: {
             query?: {
                 /**
-                 * @description Only the names that hold this text, ignoring case. Not given, or
-                 *     empty, for every one. At most 1024 characters.
+                 * @description Only the names that hold this text, ignoring case as the operation
+                 *     says. Not given, or empty, for every one. At most 1024
+                 *     characters.
                  */
                 search?: components["parameters"]["Search"];
                 /**

@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -72,9 +74,30 @@ func TestServesAppWithLoopbackPolicy(t *testing.T) {
 		t.Errorf("hashed asset Content-Type = %q", ct)
 	}
 
-	// /api is the client API's, never the UI's.
-	if rec := get(t, h, "/api/v1/whatever"); rec.Code != http.StatusNotFound {
-		t.Errorf("GET /api/v1/whatever from the UI = %d, want 404", rec.Code)
+	// /api is the client API's, never the UI's: a 404 in its error format.
+	rec = get(t, h, "/api/v1/whatever")
+	if want := `{"error":{"code":"not_found","message":"no route /api/v1/whatever","details":{}}}` + "\n"; rec.Code != http.StatusNotFound || rec.Body.String() != want {
+		t.Errorf("GET /api/v1/whatever from the UI = %d %q, want 404 %q", rec.Code, rec.Body, want)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/json; charset=utf-8" {
+		t.Errorf("GET /api/v1/whatever Content-Type = %q", ct)
+	}
+}
+
+// panicFS panics on every read, as a bug in serving would.
+type panicFS struct{}
+
+func (panicFS) Open(string) (fs.File, error) { panic("reading the assets") }
+
+// A panic while serving is a 500 for that request, not the end of the
+// process.
+func TestRecoversFromPanic(t *testing.T) {
+	h, err := New(Options{Assets: panicFS{}, Logger: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := get(t, h, "/"); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("GET / with assets that panic = %d, want 500", rec.Code)
 	}
 }
 

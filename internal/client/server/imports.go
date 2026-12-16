@@ -38,7 +38,7 @@ func optionalRegistryID(raw string) (*uuid.UUID, error) {
 //	@Param			registry_id	query		string	false	"The saved registry whose credentials read the bundle"	format(uuid)
 //	@Success		200			{object}	api.BundleInfo
 //	@Failure		401			{object}	api.ErrorResponse	"unauthorized: the session token, never the registry's credentials"
-//	@Failure		403			{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403			{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404			{object}	api.ErrorResponse	"not_found when registry_id names no registry; reference_not_found when the repository, tag or digest is not in the registry"
 //	@Failure		409			{object}	api.ErrorResponse	"ambiguous_registry, whose details carry candidates, a list of {id, name}; registry_auth_failed; registry_denied, which some registries also answer for a repository that does not exist; secret_key_invalid"
 //	@Failure		422			{object}	api.ErrorResponse	"invalid_reference: the reference does not parse, has no tag or digest, has no host and no registry_id, or names a host other than the registry's; not_nebi_bundle; bundle_too_large"
@@ -116,7 +116,7 @@ func (s *server) projectImportFromRegistry(w http.ResponseWriter, r *http.Reques
 //	@Param			id	path		string	true	"Registry ID"	format(uuid)
 //	@Success		200	{object}	api.RepositoryList
 //	@Failure		401	{object}	api.ErrorResponse	"unauthorized: the session token, never the registry's credentials"
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found"
 //	@Failure		409	{object}	api.ErrorResponse	"browse_unsupported, registry_auth_failed, registry_denied or secret_key_invalid"
 //	@Failure		500	{object}	api.ErrorResponse	"secret_store_unavailable"
@@ -146,7 +146,7 @@ func (s *server) registryRepositories(w http.ResponseWriter, r *http.Request) er
 //	@Param			repository	query		string	true	"The repository, such as nebari-dev/my-env"
 //	@Success		200			{object}	api.TagList
 //	@Failure		401			{object}	api.ErrorResponse	"unauthorized: the session token, never the registry's credentials"
-//	@Failure		403			{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403			{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404			{object}	api.ErrorResponse	"not_found when the registry does not exist; reference_not_found when the repository is not in it"
 //	@Failure		409			{object}	api.ErrorResponse	"browse_unsupported when the registry's tag listing cannot be paged, registry_auth_failed, registry_denied or secret_key_invalid"
 //	@Failure		422			{object}	api.ErrorResponse	"invalid_reference: the repository is missing or not a valid repository name"

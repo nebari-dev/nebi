@@ -279,8 +279,8 @@ func resolvedText(rp api.ResolvedPackage) string {
 // a size pixi.lock does not record is never counted as 0, a change that
 // leaves packages out says how many, and one with no recorded size at all
 // gives no number. The change is worded "at least" only when it is a lower
-// bound: when every package left out was added, so the real change can
-// only be larger. A removed or changed package left out can make it
+// bound, as the comparison marks it: when every package left out was added,
+// so the real change can only be larger. A removed or changed package left out can make it
 // smaller, and then the line says what is not counted instead.
 func sizeChangeText(pc api.PlatformChanges) string {
 	differ := pc.Counts.Added + pc.Counts.Removed + pc.Counts.Changed
@@ -294,32 +294,13 @@ func sizeChangeText(pc api.PlatformChanges) string {
 		return "download size change not recorded (pixi.lock has no size for the packages that differ)"
 	}
 
-	if onlyAddedUnknown(pc) {
+	if pc.DownloadSizeChangeIsLowerBound {
 		return fmt.Sprintf("download size at least %s (%d of %d packages that differ have no size in pixi.lock)",
 			signedByteSize(pc.DownloadSizeChange), pc.UnknownSizes, differ)
 	}
 
 	return fmt.Sprintf("download size %s, not counting %d of %d packages that differ, which have no size in pixi.lock",
 		signedByteSize(pc.DownloadSizeChange), pc.UnknownSizes, differ)
-}
-
-// onlyAddedUnknown reports whether every package left out of the change in
-// download size was added: no removed package and no changed package lacks
-// a size.
-func onlyAddedUnknown(pc api.PlatformChanges) bool {
-	for _, rp := range pc.Removed {
-		if rp.Size == nil {
-			return false
-		}
-	}
-
-	for _, rc := range pc.Changed {
-		if rc.Base.Size == nil || rc.To.Size == nil {
-			return false
-		}
-	}
-
-	return true
 }
 
 // signedByteSize is n bytes as byteSize words it, with its sign: "+1.2

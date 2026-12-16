@@ -168,7 +168,7 @@ const orphanCancelWait = 5 * time.Second
 //	@Param			wait	query		int		false	"Seconds to wait for the status to change, at most 30"	minimum(0)
 //	@Success		200		{object}	api.SignInStatus
 //	@Failure		401		{object}	api.ErrorResponse	"unauthorized: the session token"
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404		{object}	api.ErrorResponse	"sign_in_not_found: no pending sign-in has that ID, because it was cancelled, replaced by a newer one, or started before a restart"
 //	@Failure		409		{object}	api.ErrorResponse	"sign_in_denied, sign_in_expired, server_auth_failed (the server refused the token the sign-in got), secret_store_not_configured or secret_key_invalid"
 //	@Failure		422		{object}	api.ErrorResponse	"invalid_parameter: wait is not a whole number of seconds, 0 or more"
@@ -242,7 +242,7 @@ func (s *server) signInCancel(w http.ResponseWriter, r *http.Request) error {
 //	@Security		SessionToken
 //	@Success		200	{object}	api.ServerStatus
 //	@Failure		401	{object}	api.ErrorResponse	"unauthorized: the session token"
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Router			/server [get]
 func (s *server) serverGet(w http.ResponseWriter, r *http.Request) error {
 	conn, err := s.opts.Server.GetConnection(r.Context())

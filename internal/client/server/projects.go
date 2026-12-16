@@ -114,7 +114,7 @@ func (s *server) projectCreate(w http.ResponseWriter, r *http.Request) error {
 //	@Security		SessionToken
 //	@Success		200	{object}	api.ProjectList
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Router			/projects [get]
 func (s *server) projectList(w http.ResponseWriter, r *http.Request) error {
 	projects, err := s.opts.Service.ListProjects(r.Context())
@@ -152,7 +152,7 @@ func (s *server) projectList(w http.ResponseWriter, r *http.Request) error {
 //	@Param			id	path		string	true	"Project ID"	format(uuid)
 //	@Success		200	{object}	api.ProjectDetail
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found"
 //	@Router			/projects/{id} [get]
 func (s *server) projectGet(w http.ResponseWriter, r *http.Request) error {
@@ -264,7 +264,7 @@ func (s *server) projectDelete(w http.ResponseWriter, r *http.Request) error {
 //	@Param			exclude_id	query		string	false	"A project whose name does not count"	format(uuid)
 //	@Success		200			{object}	api.ProjectName
 //	@Failure		401			{object}	api.ErrorResponse
-//	@Failure		403			{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403			{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		409			{object}	api.ErrorResponse	"name_taken"
 //	@Failure		422			{object}	api.ErrorResponse	"invalid_name, or invalid_parameter for exclude_id"
 //	@Router			/projects/validate-name [get]
@@ -296,7 +296,7 @@ func (s *server) projectValidateName(w http.ResponseWriter, r *http.Request) err
 //	@Param			name	query		string	true	"The project name"
 //	@Success		200		{object}	api.ProjectPath
 //	@Failure		401		{object}	api.ErrorResponse
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		422		{object}	api.ErrorResponse	"invalid_name"
 //	@Router			/projects/default-path [get]
 func (s *server) projectDefaultPath(w http.ResponseWriter, r *http.Request) error {

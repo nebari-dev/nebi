@@ -269,7 +269,7 @@ printed with a warning that everything in it will be removed, and
 confirmation is requested. --force skips the confirmation. When the input is
 not a terminal, the command refuses unless --force is given.
 
-A project that was pushed to a server is not deleted from the server.
+A project whose versions were pushed to a server is not deleted from the server.
 
 Usage:
   nebi project delete <name> [--delete-files] [--force]

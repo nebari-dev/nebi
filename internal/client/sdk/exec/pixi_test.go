@@ -16,9 +16,10 @@ import (
 )
 
 // These tests run the real pixi. NEBI_TEST_PIXI lists the binaries to run
-// them against, separated like PATH; CI sets it to the pinned version
-// (internal/pixi/installer.go) and the latest release. Without it they are
-// skipped. They solve against conda-forge, so they need the network.
+// them against, separated like PATH; CI sets it to the minimum version
+// (MinimumVersion in internal/pixi/version.go) and the latest release.
+// Without it they are skipped. They solve against conda-forge, so they
+// need the network.
 const testPixiEnv = "NEBI_TEST_PIXI"
 
 func testPixis(t *testing.T) []string {

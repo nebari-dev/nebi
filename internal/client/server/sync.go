@@ -101,7 +101,7 @@ func (s *server) syncState(r *http.Request, id uuid.UUID) (projectSync, error) {
 //	@Param			id	path		string	true	"Project ID"	format(uuid)
 //	@Success		200	{object}	api.ProjectSync
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found"
 //	@Router			/projects/{id}/sync [get]
 func (s *server) syncGet(w http.ResponseWriter, r *http.Request) error {

@@ -69,7 +69,7 @@ Creating, installing, importing, pushing, pulling and publishing run as jobs on 
 
 ## Registries and publishing
 
-The **Registries** page lists the OCI registries you added, with **Test connection**, and **Edit** and **Remove** in each row's menu. **Add a registry** takes a name, an address such as `ghcr.io/nebari-dev` (start it with `http://` for a registry without TLS), and an optional username and password or token, which are kept in this computer's keyring. See [Registry Setup](/registry-setup/) for each registry's credentials.
+The **Registries** page lists the OCI registries you added, with **Test connection**, and **Edit** and **Remove** in each row's menu. **Add a registry** takes a name, an address such as `ghcr.io/nebari-dev` (start it with `http://` for a registry without TLS), and an optional username and password or token. The password or token is kept in this computer's keyring or, when `NEBI_SECRETS_KEY` is set (at least 32 characters), in a file in the data directory encrypted with that key; the key wins over the keyring. With neither, the page says passwords can't be saved: a registry can be added without one, and reads public repositories only. See [Registry Setup](/registry-setup/) for each registry's credentials.
 
 **Publish** on a version lists your registries, each with the reference the version gets there; switch on the ones to publish to and **Save**. A published version shows **Published**, and where.
 

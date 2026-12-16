@@ -398,10 +398,10 @@ jobs:
         run: go test -tags=e2e -v -race -count=1 ./internal/client/jobs/... ./internal/process/... ./internal/client/secrets/... ./internal/client/sdk/registry/...
 
   # The client's pixi runner (internal/client/sdk/exec) is tested against a
-  # real pixi at the version nebi pins (internal/pixi/installer.go) and at
-  # the latest release (#684), as is the SDK's install and uninstall
-  # (internal/client/sdk/local, #682). These tests skip unless NEBI_TEST_PIXI
-  # is set.
+  # real pixi at the oldest version nebi runs (MinimumVersion in
+  # internal/pixi/version.go) and at the latest release (#684), as is the
+  # SDK's install and uninstall (internal/client/sdk/local, #682). These
+  # tests skip unless NEBI_TEST_PIXI is set.
   backend-test-pixi:
     name: Backend / Test pixi runner
     runs-on: ubuntu-latest
@@ -416,13 +416,13 @@ jobs:
       # Each archive is checked against the .sha256 file published with it
       # before it is unpacked. The latest release is resolved to its tag
       # once, so the archive and its checksum come from the same release.
-      - name: Download pinned and latest pixi
+      - name: Download minimum and latest pixi
         run: |
           set -euo pipefail
-          pinned=$(sed -nE 's/^[[:space:]]*pixiVersion[[:space:]]*=[[:space:]]*"(v[0-9.]+)".*/\1/p' internal/pixi/installer.go)
+          minimum=v$(sed -nE 's/^(const[[:space:]]+)?MinimumVersion[[:space:]]*=[[:space:]]*"([0-9.]+)".*/\2/p' internal/pixi/version.go)
           latest=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/prefix-dev/pixi/releases/latest)
           latest=${latest##*/}
-          for v in "$pinned" "$latest"; do
+          for v in "$minimum" "$latest"; do
             [[ $v =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad pixi version: '$v'" >&2; exit 1; }
           done
           asset=pixi-x86_64-unknown-linux-musl.tar.gz
@@ -434,11 +434,11 @@ jobs:
             (cd "$2" && sha256sum --check --strict "$asset.sha256")
             tar -xzf "$2/$asset" -C "$2"
           }
-          fetch "$pinned" "$RUNNER_TEMP/pixi-pinned"
+          fetch "$minimum" "$RUNNER_TEMP/pixi-minimum"
           fetch "$latest" "$RUNNER_TEMP/pixi-latest"
-          "$RUNNER_TEMP/pixi-pinned/pixi" --version
+          "$RUNNER_TEMP/pixi-minimum/pixi" --version
           "$RUNNER_TEMP/pixi-latest/pixi" --version
-          echo "NEBI_TEST_PIXI=$RUNNER_TEMP/pixi-pinned/pixi:$RUNNER_TEMP/pixi-latest/pixi" >> "$GITHUB_ENV"
+          echo "NEBI_TEST_PIXI=$RUNNER_TEMP/pixi-minimum/pixi:$RUNNER_TEMP/pixi-latest/pixi" >> "$GITHUB_ENV"
 
       - name: Run tests
         run: |

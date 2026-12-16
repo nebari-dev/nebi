@@ -53,7 +53,7 @@ Nebi includes a desktop application built with [Wails](https://wails.io/).
 
 **Prerequisites:**
 - Go 1.26+
-- Node.js 22+
+- Node.js 22 (22.22.2 or newer), 24 (24.15 or newer) or 26+
 - [Wails CLI](https://wails.io/docs/gettingstarted/installation)
 
 ```bash

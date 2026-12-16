@@ -59,10 +59,15 @@ func (a *dummyAuth) authenticate(r *http.Request) (core.Caller, error) {
 	// A token the cache knows is answered with the user's group rows as
 	// they are now, which a later token of the same user may have
 	// rewritten. Its own groups are in it, so when they differ it is
-	// applied again: a request runs with the groups its token names
-	// (https://github.com/nebari-dev/nebi/issues/744, assumption 14), and
-	// a token with no groups claim is never an admin. An oidc server keeps
-	// the rows, as reading a token's claims there means verifying it.
+	// applied again, which makes the rows equal to its groups
+	// (https://github.com/nebari-dev/nebi/issues/744, assumption 14). The
+	// request's admin status is then worked out from the groups its token
+	// names, so a token with no groups claim is never an admin. Its roles
+	// on projects are not: they are read from the user's group rows when a
+	// project is checked, so while two tokens of one user with other
+	// groups are in use at once, a request can run with the project roles
+	// of the other token's groups. An oidc server keeps the rows, as
+	// reading a token's claims there means verifying it.
 	if slices.Equal(c.Groups, core.NormalizeGroups(claims.Groups)) {
 		return c, nil
 	}
@@ -119,17 +124,4 @@ func DummyClaims(raw string) (core.Claims, error) {
 		claims.EmailVerified = claims.Email != ""
 	}
 	return claims, nil
-}
-
-// DummyToken makes the token a client sends to a dummy server for the user
-// in the groups: an unsigned JWT, whose header is {"alg":"none"} and whose
-// third part is empty. The token is no secret.
-func DummyToken(user string, groups []string) string {
-	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`))
-	claims := struct {
-		User   string   `json:"user"`
-		Groups []string `json:"groups,omitempty"`
-	}{User: user, Groups: groups}
-	payload, _ := json.Marshal(claims) // a string and strings always marshal
-	return header + "." + base64.RawURLEncoding.EncodeToString(payload) + "."
 }

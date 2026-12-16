@@ -6,7 +6,6 @@ import {
   defaultPair,
   lockProblemText,
   noDifferences,
-  onlyAddedUnknown,
   type PlatformChanges,
   packageKey,
   type RequestedComparison,
@@ -70,7 +69,6 @@ describe('sizeChangeText', () => {
       unknown_sizes: 1,
       download_size_change_is_lower_bound: true,
     });
-    expect(onlyAddedUnknown(pc)).toBe(true);
     expect(sizeChangeText(pc)).toBe(
       'Download size change: at least +1\u00a0MB. 1 of 2 packages that differ has no recorded size.',
     );
@@ -83,9 +81,8 @@ describe('sizeChangeText', () => {
       counts: { added: 1, removed: 1, changed: 0, unchanged: 5 },
       download_size_change: 1_000_000,
       unknown_sizes: 1,
-      download_size_change_is_lower_bound: true,
+      download_size_change_is_lower_bound: false,
     });
-    expect(onlyAddedUnknown(removed)).toBe(false);
     expect(sizeChangeText(removed)).toBe(
       'Download size change: +1\u00a0MB, not counting 1 of 2 packages that differ, which have no recorded size.',
     );
@@ -103,9 +100,11 @@ describe('sizeChangeText', () => {
       counts: { added: 1, removed: 0, changed: 1, unchanged: 5 },
       download_size_change: 1_000_000,
       unknown_sizes: 1,
-      download_size_change_is_lower_bound: true,
+      download_size_change_is_lower_bound: false,
     });
-    expect(onlyAddedUnknown(changed)).toBe(false);
+    expect(sizeChangeText(changed)).toBe(
+      'Download size change: +1\u00a0MB, not counting 1 of 2 packages that differ, which have no recorded size.',
+    );
   });
 
   it('gives no number when no package that differs has a size', () => {
@@ -128,7 +127,6 @@ describe('sizeChangeText', () => {
       removed: [pkg('a', '1', 0)],
       counts: { added: 0, removed: 1, changed: 0, unchanged: 5 },
     });
-    expect(onlyAddedUnknown(pc)).toBe(true);
     expect(sizeChangeText(pc)).toBe('Download size: unchanged.');
   });
 });

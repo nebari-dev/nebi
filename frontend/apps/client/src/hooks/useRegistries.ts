@@ -60,20 +60,33 @@ function useInvalidateRegistries() {
   return () => queryClient.invalidateQueries({ queryKey: registryKeys.all });
 }
 
-/** POST /registries. */
-export function useAddRegistry() {
+/**
+ * POST /registries. The password or token is read from secret() when the
+ * call runs and is not a variable of the mutation, so the query client
+ * never holds it (the pattern of useConnectWithToken).
+ */
+export function useAddRegistry(secret: () => string | undefined) {
   const onSuccess = useInvalidateRegistries();
   return useMutation({
-    mutationFn: (body: AddRegistryRequest) => registriesApi.add(body),
+    mutationFn: (body: Omit<AddRegistryRequest, 'secret'>) =>
+      registriesApi.add({ ...body, secret: secret() }),
     onSuccess,
   });
 }
 
-/** PATCH /registries/{id}. */
-export function useUpdateRegistry(id: string) {
+/**
+ * PATCH /registries/{id}. As in useAddRegistry, the new password or token
+ * is read from secret() when the call runs: a value replaces the saved
+ * one, '' removes it, and undefined leaves it.
+ */
+export function useUpdateRegistry(
+  id: string,
+  secret: () => string | undefined,
+) {
   const onSuccess = useInvalidateRegistries();
   return useMutation({
-    mutationFn: (body: UpdateRegistryRequest) => registriesApi.update(id, body),
+    mutationFn: (body: Omit<UpdateRegistryRequest, 'secret'>) =>
+      registriesApi.update(id, { ...body, secret: secret() }),
     onSuccess,
   });
 }

@@ -41,12 +41,12 @@ Connected to http://localhost:8460, signed in as alice
 A project's versions are one chain: each new version is recorded on the latest. **Push** sends the versions the server does not have, and the tags changed here. **Pull** fetches the server's versions this machine does not have. Neither changes a file in the project directory.
 
 ```bash
-# Push a project; the first push creates the server project and links it
+# Push the project's versions; the first push creates the server project and links it
 nebi push my-project
 ```
 
 ```text title="Output"
-Pushing project my-project
+Pushing the versions of project my-project
 created project my-project on localhost:8460 with version 1dee3b1
 pushed version da298d7 (1 of 1)
 set tag v1.0 on version 1dee3b1
@@ -135,7 +135,7 @@ NAME        OWNERS  ROLE   LATEST   DESCRIPTION  PUSHED                        L
 my-project  alice   Owner  da298d7  Add pandas   2026-12-15 13:05:21 by alice  my-project
 ```
 
-`nebi server link list <project>` shows which server project a local project is linked to. No command deletes a project on the server. `nebi project delete` deletes the local project only.
+`nebi server link list <project>` shows which server project a local project is linked to. No command deletes a project on the server, and `nebi project delete` deletes the local project only. Its owners and server admins can delete it in the [server UI](/ui/#the-server-ui), with **Delete from server…**.
 
 ## Share a Project
 

@@ -352,6 +352,62 @@ describe('import from registry', () => {
     });
   });
 
+  it('keeps offering the other registries when the one picked fails, until the address changes', async () => {
+    const { dialog, user, calls } = await open({
+      registryList: [
+        ghcr,
+        { ...quay, id: 'r-ghcr-2', name: 'GHCR (bot)', host: 'ghcr.io' },
+      ],
+      inspect: () => {
+        const id = calls.inspect.at(-1)?.registry_id;
+        if (id === 'r-ghcr-2') return refusal(409, 'registry_auth_failed');
+        if (id === 'r-ghcr') return HttpResponse.json(bundle);
+        return refusal(409, 'ambiguous_registry', 'ambiguous', {
+          candidates: [
+            { id: 'r-ghcr', name: 'GitHub Container Registry' },
+            { id: 'r-ghcr-2', name: 'GHCR (bot)' },
+          ],
+        });
+      },
+    });
+    await choose(
+      user,
+      within(dialog).getByRole('combobox', { name: 'Registry' }),
+      'Another registry, by its address',
+    );
+    const address = within(dialog).getByRole('textbox', { name: 'Address' });
+    await user.type(address, 'ghcr.io/example-org/my-env:a3f9c1b');
+    await choose(
+      user,
+      await within(dialog).findByRole('combobox', { name: 'Read with' }),
+      'GHCR (bot)',
+    );
+    await waitFor(() =>
+      expect(address).toHaveAttribute('aria-invalid', 'true'),
+    );
+    await choose(
+      user,
+      within(dialog).getByRole('combobox', { name: 'Read with' }),
+      'GitHub Container Registry',
+    );
+    expect(
+      await within(dialog).findByText('Analysis notebooks'),
+    ).toBeInTheDocument();
+    expect(calls.inspect.at(-1)).toEqual({
+      reference: 'ghcr.io/example-org/my-env:a3f9c1b',
+      registry_id: 'r-ghcr',
+    });
+    // Another address is asked about again, with no registry picked.
+    await user.clear(address);
+    await user.type(address, 'docker.io/team/env:v1');
+    await waitFor(() =>
+      expect(calls.inspect.at(-1)).toEqual({
+        reference: 'docker.io/team/env:v1',
+        registry_id: null,
+      }),
+    );
+  });
+
   it('shows a taken name at the field and offers no import', async () => {
     const { dialog, user } = await open({
       registryList: [],

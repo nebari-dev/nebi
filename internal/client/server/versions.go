@@ -23,7 +23,7 @@ import (
 //	@Param			id	path		string	true	"Project ID"	format(uuid)
 //	@Success		200	{object}	api.VersionList
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found"
 //	@Router			/projects/{id}/versions [get]
 func (s *server) versionList(w http.ResponseWriter, r *http.Request) error {
@@ -50,7 +50,7 @@ func (s *server) versionList(w http.ResponseWriter, r *http.Request) error {
 //	@Param			version	path		string	true	"Version: latest, a tag, a full version ID or a unique prefix of at least 4 characters"
 //	@Success		200		{object}	api.Version
 //	@Failure		401		{object}	api.ErrorResponse
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found: the project, or no version or tag matches version"
 //	@Failure		409		{object}	api.ErrorResponse	"ambiguous_version: the prefix matches several versions"
 //	@Failure		422		{object}	api.ErrorResponse	"invalid_request: the prefix is shorter than 4 characters"
@@ -79,7 +79,7 @@ func (s *server) versionGet(w http.ResponseWriter, r *http.Request) error {
 //	@Param			version	path		string	true	"Version: latest, a tag, a full version ID or a unique prefix of at least 4 characters"
 //	@Success		200		{string}	string	"The pixi.toml"
 //	@Failure		401		{object}	api.ErrorResponse
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found: the project, or no version or tag matches version"
 //	@Failure		409		{object}	api.ErrorResponse	"ambiguous_version: the prefix matches several versions; files_not_fetched: a version on the server only whose files no refresh has fetched"
 //	@Failure		422		{object}	api.ErrorResponse	"invalid_request: the prefix is shorter than 4 characters"
@@ -99,7 +99,7 @@ func (s *server) versionManifest(w http.ResponseWriter, r *http.Request) error {
 //	@Param			version	path		string	true	"Version: latest, a tag, a full version ID or a unique prefix of at least 4 characters"
 //	@Success		200		{string}	string	"The pixi.lock"
 //	@Failure		401		{object}	api.ErrorResponse
-//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403		{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404		{object}	api.ErrorResponse	"not_found: the project, or no version or tag matches version"
 //	@Failure		409		{object}	api.ErrorResponse	"ambiguous_version: the prefix matches several versions; files_not_fetched: a version on the server only whose files no refresh has fetched"
 //	@Failure		422		{object}	api.ErrorResponse	"invalid_request: the prefix is shorter than 4 characters"
@@ -236,7 +236,7 @@ func (s *server) writeCreatedVersion(w http.ResponseWriter, r *http.Request, pro
 //	@Param			id	path		string	true	"Project ID"	format(uuid)
 //	@Success		200	{object}	api.WorkingCopy
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found"
 //	@Router			/projects/{id}/working-copy [get]
 func (s *server) workingCopyStatus(w http.ResponseWriter, r *http.Request) error {
@@ -263,7 +263,7 @@ func (s *server) workingCopyStatus(w http.ResponseWriter, r *http.Request) error
 //	@Param			tag	path		string	true	"Tag"
 //	@Success		200	{object}	api.ProjectTag
 //	@Failure		401	{object}	api.ErrorResponse
-//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403	{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404	{object}	api.ErrorResponse	"not_found: the project, or no version or tag matches tag"
 //	@Failure		409	{object}	api.ErrorResponse	"ambiguous_version: tag is no tag, and as a prefix it matches several versions"
 //	@Failure		422	{object}	api.ErrorResponse	"invalid_request: tag is no tag, and as a prefix it is shorter than 4 characters"

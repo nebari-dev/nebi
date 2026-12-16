@@ -182,9 +182,11 @@ build-docker-pixi: ## Build pixi Docker image
 build-docker: build-docker-pixi ## Build all Docker images
 	@echo "All Docker images built successfully"
 
-test-pixi: ## Test pixi operations
+test-pixi: ## Test the pixi runner against real pixi: NEBI_TEST_PIXI, else the pixi on PATH
 	@echo "Running pixi tests..."
-	@go test -v ./internal/pixi/...
+	@export NEBI_TEST_PIXI="$${NEBI_TEST_PIXI:-$$(command -v pixi)}"; \
+		go test -tags=e2e -v -count=1 ./internal/pixi/... ./internal/client/sdk/exec/... && \
+		go test -tags=e2e -v -count=1 -run RealPixi ./internal/client/sdk/local/... ./internal/artifact/...
 
 build-all: build build-desktop ## Build all four binaries
 	@echo "All binaries built"

@@ -327,8 +327,9 @@ func TestCompareResolvedFixture(t *testing.T) {
 		t.Errorf("counts %+v, want %+v", pc.Counts, want)
 	}
 	// Sizes: +7 (newpkg) +3 (six) -5 (oldpkg) +10 (numpy) +2 (openssl);
-	// flask, requests and the PyPI six have none.
-	if pc.DownloadSizeChange != 17 || pc.UnknownSizes != 3 || !pc.DownloadSizeChangeIsLowerBound {
+	// flask, requests and the PyPI six have none. Two of those were
+	// removed, so the change is not a lower bound.
+	if pc.DownloadSizeChange != 17 || pc.UnknownSizes != 3 || pc.DownloadSizeChangeIsLowerBound {
 		t.Errorf("size change %d, %d unknown, lower bound %v", pc.DownloadSizeChange, pc.UnknownSizes, pc.DownloadSizeChangeIsLowerBound)
 	}
 }
@@ -363,19 +364,24 @@ func TestCompareSizes(t *testing.T) {
 		base, next string
 		change     int64
 		unknown    int
+		lowerBound bool
 	}{
 		{"every size known", lockOf([2]string{"a-1-0.conda", "100"}, [2]string{"b-1-0.conda", "40"}, [2]string{"c-1-0.conda", "5"}),
-			lockOf([2]string{"a-2-0.conda", "130"}, [2]string{"c-1-0.conda", "5"}, [2]string{"d-1-0.conda", "1"}), -9, 0},
+			lockOf([2]string{"a-2-0.conda", "130"}, [2]string{"c-1-0.conda", "5"}, [2]string{"d-1-0.conda", "1"}), -9, 0, false},
 		{"an added package with no size", lockOf([2]string{"a-1-0.conda", "100"}),
-			lockOf([2]string{"a-1-0.conda", "100"}, [2]string{"b-1-0.conda", ""}), 0, 1},
+			lockOf([2]string{"a-1-0.conda", "100"}, [2]string{"b-1-0.conda", ""}), 0, 1, true},
 		{"a removed PyPI package", lockOf([2]string{"a-1-0.conda", "100"}, [2]string{"pypi:x==1", ""}),
-			lockOf([2]string{"a-1-0.conda", "100"}), 0, 1},
+			lockOf([2]string{"a-1-0.conda", "100"}), 0, 1, false},
 		{"an unchanged package with a size on one side only", lockOf([2]string{"a-1-0.conda", "100"}, [2]string{"b-1-0.conda", "7"}),
-			lockOf([2]string{"a-1-0.conda", ""}, [2]string{"b-1-0.conda", "7"}, [2]string{"c-1-0.conda", "3"}), 3, 0},
+			lockOf([2]string{"a-1-0.conda", ""}, [2]string{"b-1-0.conda", "7"}, [2]string{"c-1-0.conda", "3"}), 3, 0, false},
 		{"an unchanged package with no size", lockOf([2]string{"a-1-0.conda", "100"}, [2]string{"pypi:x==1", ""}),
-			lockOf([2]string{"a-2-0.conda", "90"}, [2]string{"pypi:x==1", ""}), -10, 0},
+			lockOf([2]string{"a-2-0.conda", "90"}, [2]string{"pypi:x==1", ""}), -10, 0, false},
 		{"a changed PyPI package", lockOf([2]string{"pypi:x==1", ""}),
-			lockOf([2]string{"pypi:x==2", ""}), 0, 1},
+			lockOf([2]string{"pypi:x==2", ""}), 0, 1, false},
+		{"an added and a removed package with no size", lockOf([2]string{"a-1-0.conda", "100"}, [2]string{"pypi:x==1", ""}),
+			lockOf([2]string{"a-1-0.conda", "100"}, [2]string{"pypi:y==1", ""}, [2]string{"c-1-0.conda", "3"}), 3, 2, false},
+		{"two added packages with no size", lockOf([2]string{"a-1-0.conda", "100"}, [2]string{"b-1-0.conda", "7"}),
+			lockOf([2]string{"a-2-0.conda", "110"}, [2]string{"pypi:x==1", ""}, [2]string{"pypi:y==1", ""}), 3, 2, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -384,15 +390,16 @@ func TestCompareSizes(t *testing.T) {
 				t.Fatalf("resolved %+v", c.Resolved)
 			}
 			pc := c.Resolved.Platforms[0]
-			if pc.DownloadSizeChange != tc.change || pc.UnknownSizes != tc.unknown || pc.DownloadSizeChangeIsLowerBound != (tc.unknown > 0) {
-				t.Errorf("change %d, %d unknown, lower bound %v; want %d, %d", pc.DownloadSizeChange, pc.UnknownSizes, pc.DownloadSizeChangeIsLowerBound, tc.change, tc.unknown)
+			if pc.DownloadSizeChange != tc.change || pc.UnknownSizes != tc.unknown || pc.DownloadSizeChangeIsLowerBound != tc.lowerBound {
+				t.Errorf("change %d, %d unknown, lower bound %v; want %d, %d, %v", pc.DownloadSizeChange, pc.UnknownSizes, pc.DownloadSizeChangeIsLowerBound, tc.change, tc.unknown, tc.lowerBound)
 			}
 		})
 	}
 	// A changed package whose size one lock does not record is left out
-	// of the change and makes it a lower bound.
+	// of the change, which is then not a lower bound: the package may have
+	// shrunk.
 	c := mustCompare(t, Side{m, lockOf([2]string{"a-1-0.conda", "100"})}, Side{m, lockOf([2]string{"a-2-0.conda", ""})})
-	if pc := c.Resolved.Platforms[0]; pc.UnknownSizes != 1 || !pc.DownloadSizeChangeIsLowerBound || pc.DownloadSizeChange != 0 {
+	if pc := c.Resolved.Platforms[0]; pc.UnknownSizes != 1 || pc.DownloadSizeChangeIsLowerBound || pc.DownloadSizeChange != 0 {
 		t.Errorf("a changed package without a size: %+v", pc)
 	}
 }
@@ -451,6 +458,63 @@ func TestCompareWithAnEmptyEnvironment(t *testing.T) {
 	// Two empty locks differ in nothing.
 	if c = mustCompare(t, Side{m, emptyLock}, Side{m, emptyLock}); len(c.Resolved.Platforms) != 0 {
 		t.Errorf("two empty locks: %+v", c.Resolved.Platforms)
+	}
+}
+
+// twoEnvironmentLock is a format 7 lock in which the default environment
+// is on osx-arm64 and the environment e is on linux-64, and, when
+// eOnOSX is true, on osx-arm64 as well.
+func twoEnvironmentLock(eOnOSX bool) string {
+	const osx = "https://conda.anaconda.org/conda-forge/osx-arm64/"
+	const linux = "https://conda.anaconda.org/conda-forge/linux-64/"
+	s := "version: 7\nplatforms:\n- name: linux-64\n- name: osx-arm64\nenvironments:\n" +
+		"  default:\n    channels: []\n    packages:\n      osx-arm64:\n      - conda: " + osx + "a-1-0.conda\n" +
+		"  e:\n    channels: []\n    packages:\n      linux-64:\n      - conda: " + linux + "b-1-0.conda\n"
+	if eOnOSX {
+		s += "      osx-arm64:\n      - conda: " + osx + "b-1-0.conda\n"
+	}
+	s += "packages:\n- conda: " + osx + "a-1-0.conda\n  size: 1\n- conda: " + linux + "b-1-0.conda\n  size: 2\n"
+	if eOnOSX {
+		s += "- conda: " + osx + "b-1-0.conda\n  size: 3\n"
+	}
+	return s
+}
+
+// A platform added to or removed from one environment is reported without
+// a package list, even when the lock without it names the environment and,
+// for another environment, the platform.
+func TestCompareWithAPlatformOfOneEnvironment(t *testing.T) {
+	const m = "[workspace]\n"
+	for _, tc := range []struct {
+		name       string
+		base, next string
+		status     PlatformStatus
+	}{
+		{"added", twoEnvironmentLock(false), twoEnvironmentLock(true), PlatformAdded},
+		{"removed", twoEnvironmentLock(true), twoEnvironmentLock(false), PlatformRemoved},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := mustCompare(t, Side{m, tc.base}, Side{m, tc.next})
+			if p := c.Resolved.Problems; p.Base != nil || p.To != nil {
+				t.Fatalf("problems %+v %+v", p.Base, p.To)
+			}
+			var found bool
+			for _, pc := range c.Resolved.Platforms {
+				if pc.Environment != "e" || pc.Platform != "osx-arm64" {
+					if pc.Status != PlatformBoth || pc.Counts.Unchanged != 1 {
+						t.Errorf("%s on %s: %+v", pc.Environment, pc.Platform, pc)
+					}
+					continue
+				}
+				found = true
+				if pc.Status != tc.status || len(pc.Added)+len(pc.Removed)+len(pc.Changed) > 0 || pc.Counts != (ChangeCounts{}) || pc.DownloadSizeChange != 0 {
+					t.Errorf("e on osx-arm64 is %q with %+v, want %q without packages", pc.Status, pc, tc.status)
+				}
+			}
+			if !found || len(c.Resolved.Platforms) != 3 {
+				t.Errorf("resolved %+v", c.Resolved.Platforms)
+			}
+		})
 	}
 }
 

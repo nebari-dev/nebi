@@ -5,7 +5,9 @@ import type { VersionBrief } from '@/api/types';
 // the install's job: GET /projects clears installed_version while the
 // project installs, and the row keeps showing the version it had until
 // the install ends, as the prototype's (screens/x03). Not server data; a
-// reload clears it.
+// reload clears it. It is a deliberate exception to "no store copies a
+// response": the version it keeps is one GET /projects no longer returns
+// while the install runs, so no query holds it.
 
 export interface KeptInstall {
   version: VersionBrief;

@@ -258,8 +258,12 @@ type AuthConfig struct {
 	// Example: https://auth.example.com/realms/nebi
 	IssuerURL string `json:"issuer_url,omitempty"`
 
-	// Scopes The scopes to request. Present when `type` is `oidc`. A client
-	// that signs in adds `offline_access` for a refresh token.
+	// Scopes The scopes to request. Present when `type` is `oidc`. The CLI
+	// and the desktop app add `offline_access` to them for a refresh
+	// token. The server UI asks for these scopes only, so on a
+	// provider that issues no refresh token without `offline_access`
+	// its session ends when the access token expires, and the user
+	// signs in again.
 	Scopes []string `json:"scopes,omitempty"`
 
 	// Type How the server authenticates: `dummy` (any JWT with a `user` claim,
@@ -1063,8 +1067,9 @@ type ListAuditEntriesParams struct {
 
 // SearchGroupsParams defines parameters for SearchGroups.
 type SearchGroupsParams struct {
-	// Search Only the names that hold this text, ignoring case. Not given, or
-	// empty, for every one. At most 1024 characters.
+	// Search Only the names that hold this text, ignoring case as the operation
+	// says. Not given, or empty, for every one. At most 1024
+	// characters.
 	Search *Search `form:"search,omitempty" json:"search,omitempty"`
 
 	// Limit The most entries a page holds. 100 when it is not given, 500 at
@@ -1155,8 +1160,9 @@ type ListVersionsParams struct {
 
 // SearchUsersParams defines parameters for SearchUsers.
 type SearchUsersParams struct {
-	// Search Only the names that hold this text, ignoring case. Not given, or
-	// empty, for every one. At most 1024 characters.
+	// Search Only the names that hold this text, ignoring case as the operation
+	// says. Not given, or empty, for every one. At most 1024
+	// characters.
 	Search *Search `form:"search,omitempty" json:"search,omitempty"`
 
 	// Limit The most entries a page holds. 100 when it is not given, 500 at
@@ -1310,11 +1316,12 @@ type ClientInterface interface {
 
 	// SearchGroups Find groups to give access to
 	//
-	// Returns the groups whose name holds `search`, ignoring case, a page
-	// at a time, ordered by name. No `search` lists every group. A group
-	// exists on the server once some token has listed it in its `groups`
-	// claim: one no token has named cannot be found, and the answer is an
-	// empty list. Its members are not returned.
+	// Returns the groups whose name holds `search`, ignoring the case of
+	// the ASCII letters A to Z (a letter outside ASCII matches only
+	// itself), a page at a time, ordered by name. No `search` lists every
+	// group. A group exists on the server once some token has listed it in
+	// its `groups` claim: one no token has named cannot be found, and the
+	// answer is an empty list. Its members are not returned.
 	//
 	// Needs a valid access token, and no role: any signed-in user may
 	// search.
@@ -2088,8 +2095,10 @@ type ClientInterface interface {
 
 	// SearchUsers Find users to give access to
 	//
-	// Returns the users whose username holds `search`, ignoring case, a
-	// page at a time, ordered by username. No `search` lists every user.
+	// Returns the users whose username holds `search`, ignoring case
+	// (a username is stored in lower case, and `search` is lowercased the
+	// same way), a page at a time, ordered by username. No `search` lists
+	// every user.
 	// A user exists on the server once they have signed in: a person who
 	// never has cannot be found, and the answer is an empty list. A user
 	// is a UserRef: no email is returned or searched.
@@ -2201,11 +2210,12 @@ func (c *Client) GetCurrentUser(ctx context.Context, reqEditors ...RequestEditor
 
 // SearchGroups Find groups to give access to
 //
-// Returns the groups whose name holds `search`, ignoring case, a page
-// at a time, ordered by name. No `search` lists every group. A group
-// exists on the server once some token has listed it in its `groups`
-// claim: one no token has named cannot be found, and the answer is an
-// empty list. Its members are not returned.
+// Returns the groups whose name holds `search`, ignoring the case of
+// the ASCII letters A to Z (a letter outside ASCII matches only
+// itself), a page at a time, ordered by name. No `search` lists every
+// group. A group exists on the server once some token has listed it in
+// its `groups` claim: one no token has named cannot be found, and the
+// answer is an empty list. Its members are not returned.
 //
 // Needs a valid access token, and no role: any signed-in user may
 // search.
@@ -3219,8 +3229,10 @@ func (c *Client) GetVersion(ctx context.Context, id ProjectID, version VersionID
 
 // SearchUsers Find users to give access to
 //
-// Returns the users whose username holds `search`, ignoring case, a
-// page at a time, ordered by username. No `search` lists every user.
+// Returns the users whose username holds `search`, ignoring case
+// (a username is stored in lower case, and `search` is lowercased the
+// same way), a page at a time, ordered by username. No `search` lists
+// every user.
 // A user exists on the server once they have signed in: a person who
 // never has cannot be found, and the answer is an empty list. A user
 // is a UserRef: no email is returned or searched.
@@ -4618,11 +4630,12 @@ type ClientWithResponsesInterface interface {
 
 	// SearchGroupsWithResponse Find groups to give access to
 	//
-	// Returns the groups whose name holds `search`, ignoring case, a page
-	// at a time, ordered by name. No `search` lists every group. A group
-	// exists on the server once some token has listed it in its `groups`
-	// claim: one no token has named cannot be found, and the answer is an
-	// empty list. Its members are not returned.
+	// Returns the groups whose name holds `search`, ignoring the case of
+	// the ASCII letters A to Z (a letter outside ASCII matches only
+	// itself), a page at a time, ordered by name. No `search` lists every
+	// group. A group exists on the server once some token has listed it in
+	// its `groups` claim: one no token has named cannot be found, and the
+	// answer is an empty list. Its members are not returned.
 	//
 	// Needs a valid access token, and no role: any signed-in user may
 	// search.
@@ -5424,8 +5437,10 @@ type ClientWithResponsesInterface interface {
 
 	// SearchUsersWithResponse Find users to give access to
 	//
-	// Returns the users whose username holds `search`, ignoring case, a
-	// page at a time, ordered by username. No `search` lists every user.
+	// Returns the users whose username holds `search`, ignoring case
+	// (a username is stored in lower case, and `search` is lowercased the
+	// same way), a page at a time, ordered by username. No `search` lists
+	// every user.
 	// A user exists on the server once they have signed in: a person who
 	// never has cannot be found, and the answer is an empty list. A user
 	// is a UserRef: no email is returned or searched.
@@ -7702,11 +7717,12 @@ func (c *ClientWithResponses) GetCurrentUserWithResponse(ctx context.Context, re
 
 // SearchGroupsWithResponse Find groups to give access to
 //
-// Returns the groups whose name holds `search`, ignoring case, a page
-// at a time, ordered by name. No `search` lists every group. A group
-// exists on the server once some token has listed it in its `groups`
-// claim: one no token has named cannot be found, and the answer is an
-// empty list. Its members are not returned.
+// Returns the groups whose name holds `search`, ignoring the case of
+// the ASCII letters A to Z (a letter outside ASCII matches only
+// itself), a page at a time, ordered by name. No `search` lists every
+// group. A group exists on the server once some token has listed it in
+// its `groups` claim: one no token has named cannot be found, and the
+// answer is an empty list. Its members are not returned.
 //
 // Needs a valid access token, and no role: any signed-in user may
 // search.
@@ -8652,8 +8668,10 @@ func (c *ClientWithResponses) GetVersionWithResponse(ctx context.Context, id Pro
 
 // SearchUsersWithResponse Find users to give access to
 //
-// Returns the users whose username holds `search`, ignoring case, a
-// page at a time, ordered by username. No `search` lists every user.
+// Returns the users whose username holds `search`, ignoring case
+// (a username is stored in lower case, and `search` is lowercased the
+// same way), a page at a time, ordered by username. No `search` lists
+// every user.
 // A user exists on the server once they have signed in: a person who
 // never has cannot be found, and the answer is an empty list. A user
 // is a UserRef: no email is returned or searched.

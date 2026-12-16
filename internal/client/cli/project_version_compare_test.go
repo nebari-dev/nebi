@@ -38,16 +38,16 @@ func TestSizeChangeText(t *testing.T) {
 		}, "download size at least +2.0 KiB (1 of 2 packages that differ have no size in pixi.lock)"},
 		{"a removed package with no size", api.PlatformChanges{
 			Added: []api.ResolvedPackage{sized(2048)}, Removed: []api.ResolvedPackage{unsized}, Counts: api.ChangeCounts{Added: 1, Removed: 1},
-			DownloadSizeChange: 2048, UnknownSizes: 1, DownloadSizeChangeIsLowerBound: true,
+			DownloadSizeChange: 2048, UnknownSizes: 1, DownloadSizeChangeIsLowerBound: false,
 		}, "download size +2.0 KiB, not counting 1 of 2 packages that differ, which have no size in pixi.lock"},
 		{"a changed package with no size", api.PlatformChanges{
 			Added:   []api.ResolvedPackage{sized(1024)},
 			Changed: []api.ResolvedChange{{Name: "q", Kind: "pypi", Base: unsized, To: unsized}}, Counts: api.ChangeCounts{Added: 1, Changed: 1},
-			DownloadSizeChange: 1024, UnknownSizes: 1, DownloadSizeChangeIsLowerBound: true,
+			DownloadSizeChange: 1024, UnknownSizes: 1, DownloadSizeChangeIsLowerBound: false,
 		}, "download size +1.0 KiB, not counting 1 of 2 packages that differ, which have no size in pixi.lock"},
 		{"no size at all", api.PlatformChanges{
 			Removed: []api.ResolvedPackage{unsized}, Counts: api.ChangeCounts{Removed: 1, Unchanged: 4},
-			UnknownSizes: 1, DownloadSizeChangeIsLowerBound: true,
+			UnknownSizes: 1, DownloadSizeChangeIsLowerBound: false,
 		}, "download size change not recorded (pixi.lock has no size for the packages that differ)"},
 	} {
 		if got := sizeChangeText(tt.pc); got != tt.want {
@@ -67,7 +67,7 @@ func TestPrintResolvedComparison(t *testing.T) {
 			{Name: "numpy", Kind: "conda", Base: api.ResolvedPackage{Version: "1.26.4", Build: "py312_0"}, To: api.ResolvedPackage{Version: "2.1.3", Build: "py312_0"}},
 			{Name: "openssl", Kind: "conda", Base: api.ResolvedPackage{Version: "3.4.0", Build: "h1"}, To: api.ResolvedPackage{Version: "3.4.0", Build: "h2"}, BuildOnly: true},
 		},
-		Counts: api.ChangeCounts{Added: 1, Removed: 1, Changed: 2, Unchanged: 10}, DownloadSizeChange: 1 << 20, UnknownSizes: 3, DownloadSizeChangeIsLowerBound: true,
+		Counts: api.ChangeCounts{Added: 1, Removed: 1, Changed: 2, Unchanged: 10}, DownloadSizeChange: 1 << 20, UnknownSizes: 3,
 	}}}
 
 	var out bytes.Buffer

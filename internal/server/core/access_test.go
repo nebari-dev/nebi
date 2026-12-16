@@ -601,18 +601,19 @@ func TestLastOwnerConcurrent(t *testing.T) {
 }
 
 // TestSearchUsersAndGroups checks the searches: a page of the users or
-// groups whose name holds the text, ignoring case, with LIKE's wildcards
-// taken as text, in name order, for any signed-in user; an empty text
+// groups whose name holds the text, ignoring case (every letter for a
+// username, which is stored in lower case, and ASCII letters only for a
+// group), with LIKE's wildcards taken as text, in name order, for any signed-in user; an empty text
 // lists every one; and the paging rule.
 func TestSearchUsersAndGroups(t *testing.T) {
 	coretest.EachDriver(t, func(t *testing.T, d coretest.Database) {
 		t.Parallel()
 		svc, db := d.Service(t, core.Options{})
 		ctx := context.Background()
-		for _, name := range []string{"ada", "bob", "abby", "a_b", "a%b", `a\b`, "xavier"} {
+		for _, name := range []string{"ada", "bob", "abby", "a_b", "a%b", `a\b`, "xavier", "élodie"} {
 			coretest.AddUser(t, db, name)
 		}
-		for _, name := range []string{"Data", "data-eng", "Admins", "ops", "a_b"} {
+		for _, name := range []string{"Data", "data-eng", "Admins", "ops", "a_b", "Équipe"} {
 			coretest.AddGroup(t, db, name)
 		}
 		caller := core.Caller{User: coretest.AddUser(t, db, "zoe")}
@@ -665,7 +666,7 @@ func TestSearchUsersAndGroups(t *testing.T) {
 			search string
 			want   []string
 		}{
-			{"", []string{"a%b", `a\b`, "a_b", "abby", "ada", "bob", "xavier", "zoe"}},
+			{"", []string{"a%b", `a\b`, "a_b", "abby", "ada", "bob", "xavier", "zoe", "élodie"}},
 			{"b", []string{"a%b", `a\b`, "a_b", "abby", "bob"}},
 			{"B", []string{"a%b", `a\b`, "a_b", "abby", "bob"}},
 			{"_", []string{"a_b"}},
@@ -673,6 +674,10 @@ func TestSearchUsersAndGroups(t *testing.T) {
 			{`\`, []string{`a\b`}},
 			{"a_", []string{"a_b"}},
 			{"xav", []string{"xavier"}},
+			// A username is in lower case, so a search is lowercased in
+			// full: É finds é.
+			{"ÉLODIE", []string{"élodie"}},
+			{"élodie", []string{"élodie"}},
 			{"nobody", nil},
 		} {
 			for _, limit := range []int{1, 3, 100} {
@@ -685,11 +690,17 @@ func TestSearchUsersAndGroups(t *testing.T) {
 			search string
 			want   []string
 		}{
-			// Byte order: upper case first.
-			{"", []string{"Admins", "Data", "a_b", "data-eng", "ops"}},
+			// Byte order: upper case first, and a name that starts outside
+			// ASCII last.
+			{"", []string{"Admins", "Data", "a_b", "data-eng", "ops", "Équipe"}},
 			{"DATA", []string{"Data", "data-eng"}},
 			{"a", []string{"Admins", "Data", "a_b", "data-eng"}},
 			{"_", []string{"a_b"}},
+			// Only the case of ASCII letters is ignored, on both drivers:
+			// É matches itself, and é does not match it.
+			{"Équipe", []string{"Équipe"}},
+			{"QUIPE", []string{"Équipe"}},
+			{"équipe", nil},
 		} {
 			for _, limit := range []int{1, 2, 100} {
 				if got := groups(c.search, limit); !slices.Equal(got, c.want) {

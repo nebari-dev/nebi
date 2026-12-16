@@ -95,11 +95,16 @@ func (s *Service) refreshSizes(projects []Project) {
 
 // remeasure replaces the cached size of a project whose directory a job has
 // just changed, so that the size read after the job is the size after it
-// and not one measured before. It runs in the job, also when the job was
-// cancelled. When the directory cannot be measured the cached size is
-// dropped, and the next list measures it.
+// and not one measured before. It runs in the job. A cancelled job does not
+// measure, since a walk of a large directory would hold up the cancel and
+// with it a quit: it drops the cached size instead, as it does when the
+// directory cannot be measured, and the next list measures it.
 func (s *Service) remeasure(ctx context.Context, projectID uuid.UUID, dir string) {
-	size, err := s.measureDir(context.WithoutCancel(ctx), dir)
+	if ctx.Err() != nil {
+		s.sizes.forget(projectID)
+		return
+	}
+	size, err := s.measureDir(ctx, dir)
 	if err != nil {
 		s.sizes.forget(projectID)
 		return

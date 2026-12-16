@@ -160,8 +160,11 @@ type PlatformChanges struct {
 	// of DownloadSizeChange because a lock records no size for them (PyPI
 	// packages, and the odd conda package).
 	UnknownSizes int `json:"unknown_sizes" example:"1"`
-	// DownloadSizeChangeIsLowerBound is true when UnknownSizes is not 0:
-	// DownloadSizeChange leaves packages out, and a screen must say so.
+	// DownloadSizeChangeIsLowerBound is true when UnknownSizes is not 0 and
+	// every package it counts was added: the real change can then only be
+	// larger, and a screen words the number "at least". When a removed or
+	// changed package is left out it is false, and a screen says what
+	// DownloadSizeChange does not count instead.
 	DownloadSizeChangeIsLowerBound bool `json:"download_size_change_is_lower_bound" example:"true"`
 }
 

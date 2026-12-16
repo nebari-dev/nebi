@@ -265,6 +265,39 @@ describe('Connect server', () => {
     await waitFor(() => expect(calls.cancels).toEqual(['si-1']));
   });
 
+  it('cancels a sign-in that was still starting when the dialog closed', async () => {
+    const { calls, handlers } = serverHandlers();
+    const { user, dialog } = await openConnect([
+      http.post(api('/server/sign-ins'), async () => {
+        calls.starts += 1;
+        await delay(200);
+        return HttpResponse.json(
+          {
+            id: `si-${calls.starts}`,
+            user_code: 'WDJB-MJHT',
+            verification_uri: 'https://id.example.com/device',
+            expires_at: new Date(Date.now() + 600_000).toISOString(),
+          },
+          { status: 201 },
+        );
+      }),
+      ...handlers,
+    ]);
+    await user.type(
+      within(dialog).getByLabelText('Server URL'),
+      'nebi.openteams.ai',
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Connect' }));
+    await waitFor(() => expect(calls.starts).toBe(1));
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Connect server' }),
+      ).not.toBeInTheDocument(),
+    );
+    await waitFor(() => expect(calls.cancels).toEqual(['si-1']));
+  });
+
   it('reads the connection again when a sign-in was approved as it was cancelled', async () => {
     const { calls, handlers } = serverHandlers();
     const { user, dialog } = await openConnect([

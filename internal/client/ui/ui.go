@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/gin-gonic/gin"
 	"github.com/nebari-dev/nebi/internal/client/server"
 	"github.com/nebari-dev/nebi/internal/frontend"
 )
@@ -45,80 +44,94 @@ func New(opts Options) (http.Handler, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	p := policy{}
+	h := &handler{logger: logger}
 	if opts.Guard != nil {
-		p.basePath = opts.Guard.BasePath()
-		p.frameAncestors = opts.Guard.AllowedOrigins()
+		h.basePath = opts.Guard.BasePath()
+		h.frameAncestors = opts.Guard.AllowedOrigins()
 	}
-	if gin.Mode() == gin.DebugMode {
-		gin.SetMode(gin.ReleaseMode)
-	}
-	engine := gin.New()
-	engine.Use(gin.Recovery(), p.headers)
-	static := frontend.Handler(opts.Assets, frontend.Options{BasePath: p.basePath, Logger: logger})
-	engine.NoRoute(func(c *gin.Context) {
-		// The client API and its docs are not the UI's: a path under them
-		// that reaches the UI is a 404, not the app.
-		rel := strings.TrimPrefix(c.Request.URL.Path, p.basePath)
-		if strings.HasPrefix(rel, "/api") || strings.HasPrefix(rel, "/docs") {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Not found"})
-			return
-		}
-		static.ServeHTTP(c.Writer, c.Request)
-	})
+	h.static = frontend.Handler(opts.Assets, frontend.Options{BasePath: h.basePath, Logger: logger})
 
-	var h http.Handler = engine
+	var handler http.Handler = h
 	if opts.Guard != nil {
-		h = opts.Guard.SignIn(h)
+		handler = opts.Guard.SignIn(handler)
 	}
-	return h, nil
+	return handler, nil
 }
 
-// policy is the header policy of one UI handler.
-type policy struct {
+// handler serves the UI with the header policy of one UI handler.
+type handler struct {
 	// basePath is the path the UI is served under, or "" for none.
 	basePath string
 	// frameAncestors are the origins allowed to frame the UI. Empty means
 	// none may.
 	frameAncestors []string
+	static         http.Handler
+	logger         *slog.Logger
 }
 
-// headers sets the loopback header and caching policy. The UI is served
-// to one user, sends no referrer, and talks to its own origin only. It is
-// never framed, unless nebi-web is embedded behind a host's proxy: then
-// pages of the allowed origins may frame it, and no other. Vite's hashed
-// assets never change and are cached for a year; index.html, which the
-// SPA fallback serves for every route, is never cached, so a new build is
-// picked up on the next load.
-func (p policy) headers(c *gin.Context) {
-	scriptNonce, styleNonce := nonce(), nonce()
-	c.Request = c.Request.WithContext(frontend.WithNonces(c.Request.Context(), scriptNonce, styleNonce))
+func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	defer h.recover(w, r)
+	r = h.headers(w, r)
+	// The client API and its docs are not the UI's: a path under them
+	// that reaches the UI is a 404, not the app.
+	rel := strings.TrimPrefix(r.URL.Path, h.basePath)
+	if strings.HasPrefix(rel, "/api") || strings.HasPrefix(rel, "/docs") {
+		frontend.NotFound(w, "no route "+r.URL.Path)
+		return
+	}
+	h.static.ServeHTTP(w, r)
+}
 
-	h := c.Writer.Header()
-	h.Set("Content-Security-Policy", p.contentSecurityPolicy(scriptNonce, styleNonce))
-	h.Set("Referrer-Policy", "no-referrer")
-	h.Set("X-Content-Type-Options", "nosniff")
-	if len(p.frameAncestors) == 0 {
-		h.Set("X-Frame-Options", "DENY")
+// recover turns a panic in the handler into a 500, logged, so that one
+// request cannot take the process down. http.ErrAbortHandler, which aborts
+// the response on purpose, is passed on to net/http.
+func (h *handler) recover(w http.ResponseWriter, r *http.Request) {
+	v := recover()
+	if v == nil {
+		return
+	}
+	if v == http.ErrAbortHandler {
+		panic(v)
+	}
+	h.logger.Error("serving the UI panicked", "path", r.URL.Path, "panic", v)
+	w.WriteHeader(http.StatusInternalServerError)
+}
+
+// headers sets the loopback header and caching policy, and returns r with
+// the nonces of its content security policy. The UI is served to one
+// user, sends no referrer, and talks to its own origin only. It is never
+// framed, unless nebi-web is embedded behind a host's proxy: then pages of
+// the allowed origins may frame it, and no other. Vite's hashed assets
+// never change and are cached for a year; index.html, which the SPA
+// fallback serves for every route, is never cached, so a new build is
+// picked up on the next load.
+func (h *handler) headers(w http.ResponseWriter, r *http.Request) *http.Request {
+	scriptNonce, styleNonce := nonce(), nonce()
+	hdr := w.Header()
+	hdr.Set("Content-Security-Policy", h.contentSecurityPolicy(scriptNonce, styleNonce))
+	hdr.Set("Referrer-Policy", "no-referrer")
+	hdr.Set("X-Content-Type-Options", "nosniff")
+	if len(h.frameAncestors) == 0 {
+		hdr.Set("X-Frame-Options", "DENY")
 	} else {
 		// Browsers that know frame-ancestors ignore it; it names no
 		// origin, so the CSP is what lets the allowed origins in.
-		h.Set("X-Frame-Options", "SAMEORIGIN")
+		hdr.Set("X-Frame-Options", "SAMEORIGIN")
 	}
-	h.Set("Cross-Origin-Opener-Policy", "same-origin")
-	h.Set("Permissions-Policy", "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()")
-	if strings.HasPrefix(c.Request.URL.Path, p.basePath+"/assets/") {
-		h.Set("Cache-Control", "public, max-age=31536000, immutable")
+	hdr.Set("Cross-Origin-Opener-Policy", "same-origin")
+	hdr.Set("Permissions-Policy", "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()")
+	if strings.HasPrefix(r.URL.Path, h.basePath+"/assets/") {
+		hdr.Set("Cache-Control", frontend.CacheImmutable)
 	} else {
-		h.Set("Cache-Control", "no-store")
+		hdr.Set("Cache-Control", frontend.CacheNoStore)
 	}
-	c.Next()
+	return r.WithContext(frontend.WithNonces(r.Context(), scriptNonce, styleNonce))
 }
 
-func (p policy) contentSecurityPolicy(scriptNonce, styleNonce string) string {
+func (h *handler) contentSecurityPolicy(scriptNonce, styleNonce string) string {
 	frameAncestors := "'none'"
-	if len(p.frameAncestors) > 0 {
-		frameAncestors = strings.Join(p.frameAncestors, " ")
+	if len(h.frameAncestors) > 0 {
+		frameAncestors = strings.Join(h.frameAncestors, " ")
 	}
 	return strings.Join([]string{
 		"default-src 'self'",

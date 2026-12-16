@@ -16,7 +16,7 @@ import (
 // versionCompare godoc
 //
 //	@Summary		Compare two versions of a project
-//	@Description	Returns what the version to has that the version base does not, in two parts. requested compares what the two pixi.toml files request, as GET /projects/{id}/versions/{version}/spec reads them: the requested packages of the default feature added, removed and changed, each with its kind and the requirement on each side, the channels and platforms added and removed, the counts, and other_changes, true when the files also differ in what is not compared (other features, environments, per-platform dependencies, tasks and so on). resolved compares what the two pixi.lock files pin, per environment and platform: the packages added, removed and changed (version, or build only), the counts of added, removed, changed and unchanged, and the change in download size, with download_size_change_is_lower_bound when a lock records no size for some of them.
+//	@Description	Returns what the version to has that the version base does not, in two parts. requested compares what the two pixi.toml files request, as GET /projects/{id}/versions/{version}/spec reads them: the requested packages of the default feature added, removed and changed, each with its kind and the requirement on each side, the channels and platforms added and removed, the counts, and other_changes, true when the files also differ in what is not compared (other features, environments, per-platform dependencies, tasks and so on). resolved compares what the two pixi.lock files pin, per environment and platform: the packages added, removed and changed (version, or build only), the counts of added, removed, changed and unchanged, and the change in download size, with unknown_sizes counting the packages a lock records no size for, which the change leaves out, and download_size_change_is_lower_bound when every package left out was added, so the real change can only be larger.
 //	@Description
 //	@Description	base and to each name a version as for GET /projects/{id}/versions/{version}/spec: latest, a tag, a full version ID or a unique prefix of one, and on a project linked to the connected server also a version on the server only, whose files are read from this machine's copy of the server's line. The body names the full ID of each. The two can be any versions of the project, in either order, or the same version, which reports no change. Nothing contacts the server.
 //	@Description
@@ -30,7 +30,7 @@ import (
 //	@Param			platform	query		string	false	"Only this platform in resolved, such as linux-64"
 //	@Success		200			{object}	api.VersionComparison
 //	@Failure		401			{object}	api.ErrorResponse
-//	@Failure		403			{object}	api.ErrorResponse	"forbidden_host"
+//	@Failure		403			{object}	api.ErrorResponse	"forbidden_host, or forbidden_origin for a request from a page that is not allowed"
 //	@Failure		404			{object}	api.ErrorResponse	"not_found: the project, or no version or tag matches base or to"
 //	@Failure		409			{object}	api.ErrorResponse	"ambiguous_version: a prefix matches several versions; files_not_fetched: a version is on the server only and no refresh has fetched its files yet"
 //	@Failure		422			{object}	api.ErrorResponse	"invalid_parameter: base or to is missing; invalid_request: a prefix is shorter than 4 characters; invalid_manifest: a version's pixi.toml cannot be read"

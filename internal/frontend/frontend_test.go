@@ -28,6 +28,10 @@ func serve(h http.Handler, method, target string, script, style string) *httptes
 	return rec
 }
 
+// notFoundBody is the 404 outside the base path /nebi, in the APIs' error
+// format.
+const notFoundBody = `{"error":{"code":"not_found","message":"this server only serves paths under /nebi","details":{}}}` + "\n"
+
 func TestHandlerUnderABasePath(t *testing.T) {
 	h := Handler(testAssets, Options{BasePath: "/nebi"})
 	for _, tc := range []struct {
@@ -57,9 +61,9 @@ func TestHandlerUnderABasePath(t *testing.T) {
 		// Paths an fs.FS refuses fall back to the app.
 		{"/nebi/../etc/passwd", 200, "text/html", CacheNoStore, []string{"<html>"}, nil},
 		{"/nebi/a/../../index.html", 200, "text/html", CacheNoStore, nil, nil},
-		{"/outside", 404, "application/json", CacheNoStore, []string{`Not found`}, nil},
+		{"/outside", 404, "application/json", CacheNoStore, []string{notFoundBody}, nil},
 		// A path that only starts with the same letters is outside.
-		{"/nebix/projects", 404, "application/json", CacheNoStore, []string{`Not found`}, nil},
+		{"/nebix/projects", 404, "application/json", CacheNoStore, []string{notFoundBody}, nil},
 	} {
 		t.Run(tc.target, func(t *testing.T) {
 			rec := serve(h, http.MethodGet, tc.target, "s1", "t1")

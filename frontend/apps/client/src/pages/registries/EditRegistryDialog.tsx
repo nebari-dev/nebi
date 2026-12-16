@@ -1,6 +1,7 @@
 // "Edit <name>": PATCH /registries/{id} with the fields that changed. The
 // address cannot change. The saved password is never shown: a new one
-// replaces it, and "Remove the saved password" deletes it. A registry
+// replaces it, and "Remove the saved password" deletes it. A new password
+// is not a variable of the mutation, so the query client never holds it. A registry
 // found not to delete published content can be asked again on the next
 // unpublish (reset_unpublish).
 
@@ -18,7 +19,7 @@ import { Input } from '@nebi/ui/components/ui/input';
 import { Switch } from '@nebi/ui/components/ui/switch';
 import { toast } from '@nebi/ui/components/ui/toast';
 import { TriangleAlert } from 'lucide-react';
-import { type FormEvent, type RefObject, useId, useState } from 'react';
+import { type FormEvent, type RefObject, useId, useRef, useState } from 'react';
 import { ApiError } from '@/api/errors';
 import type { Registry, UpdateRegistryRequest } from '@/api/registries';
 import { registryFieldError } from '@/features/registry-import/registryErrors';
@@ -71,17 +72,21 @@ function EditRegistryForm({
   onDone: () => void;
 }) {
   const store = useRegistries().data?.secret_store;
-  const update = useUpdateRegistry(registry.id ?? '');
   const [name, setName] = useState(registry.name ?? '');
   const [namespace, setNamespace] = useState(registry.namespace ?? '');
   const [username, setUsername] = useState(registry.username ?? '');
   const [secret, setSecret] = useState('');
   const [clearSecret, setClearSecret] = useState(false);
+  // What PATCH sends as secret, read when the call runs.
+  const newSecret = clearSecret ? '' : secret || undefined;
+  const secretRef = useRef(newSecret);
+  secretRef.current = newSecret;
+  const update = useUpdateRegistry(registry.id ?? '', () => secretRef.current);
   const [resetUnpublish, setResetUnpublish] = useState(false);
   const [missingName, setMissingName] = useState(false);
   const resetId = useId();
 
-  const body: UpdateRegistryRequest = {};
+  const body: Omit<UpdateRegistryRequest, 'secret'> = {};
   if (name.trim() !== registry.name) body.name = name.trim();
   if (namespace.trim() !== (registry.namespace ?? '')) {
     body.namespace = namespace.trim();
@@ -89,10 +94,8 @@ function EditRegistryForm({
   if (username.trim() !== (registry.username ?? '')) {
     body.username = username.trim();
   }
-  if (clearSecret) body.secret = '';
-  else if (secret) body.secret = secret;
   if (resetUnpublish) body.reset_unpublish = true;
-  const changed = Object.keys(body).length > 0;
+  const changed = Object.keys(body).length > 0 || newSecret !== undefined;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();

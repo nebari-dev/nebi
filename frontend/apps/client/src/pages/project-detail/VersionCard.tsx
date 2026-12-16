@@ -1,6 +1,7 @@
 import { shortId } from '@nebi/ui/lib/version-name';
 import type { Version } from '@/api/types';
-import { isYours, rowDate } from './model';
+import { rowDate } from '@/lib/dates';
+import { isYours } from './model';
 
 /** What a version card shows: the fields of the API's version it reads. */
 export type CardVersion = Pick<

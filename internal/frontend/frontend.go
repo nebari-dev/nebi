@@ -15,7 +15,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -39,7 +38,7 @@ type Options struct {
 	// leading "/" and no trailing one, as the composition roots clean it.
 	BasePath string
 	// NotFound answers a request outside the base path. Nil means a 404
-	// with the JSON body {"error":"Not found"}.
+	// with code not_found in the APIs' error format (see NotFound).
 	NotFound http.Handler
 	// Logger receives errors reading the assets. Nil means slog.Default().
 	Logger *slog.Logger
@@ -70,7 +69,9 @@ func noncesFrom(ctx context.Context) nonces {
 func Handler(assets fs.FS, opts Options) http.Handler {
 	h := &handler{assets: assets, basePath: opts.BasePath, notFound: opts.NotFound, logger: opts.Logger}
 	if h.notFound == nil {
-		h.notFound = http.HandlerFunc(jsonNotFound)
+		h.notFound = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			NotFound(w, "this server only serves paths under "+h.basePath)
+		})
 	}
 	if h.logger == nil {
 		h.logger = slog.Default()
@@ -85,11 +86,23 @@ type handler struct {
 	logger   *slog.Logger
 }
 
-func jsonNotFound(w http.ResponseWriter, _ *http.Request) {
+// NotFound writes a 404 with code not_found and message in the error
+// format of the client API and the server API,
+// {"error":{"code":"not_found","message":...,"details":{}}}, which is
+// never cached. Both APIs name the code not_found.
+func NotFound(w http.ResponseWriter, message string) {
+	type errorBody struct {
+		Code    string         `json:"code"`
+		Message string         `json:"message"`
+		Details map[string]any `json:"details"`
+	}
+	body, _ := json.Marshal(struct {
+		Error errorBody `json:"error"`
+	}{errorBody{Code: "not_found", Message: message, Details: map[string]any{}}})
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", CacheNoStore)
 	w.WriteHeader(http.StatusNotFound)
-	_, _ = io.WriteString(w, `{"error":"Not found"}`)
+	_, _ = w.Write(append(body, '\n'))
 }
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {

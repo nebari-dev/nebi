@@ -170,8 +170,12 @@ type PlatformChanges struct {
 	// them (PyPI packages, and the odd conda package). Sizes come from the
 	// locks only: nothing is fetched to fill the gaps.
 	UnknownSizes int `json:"unknown_sizes"`
-	// DownloadSizeChangeIsLowerBound is true when UnknownSizes is not 0:
-	// DownloadSizeChange leaves packages out, and a screen must say so.
+	// DownloadSizeChangeIsLowerBound is true when UnknownSizes is not 0 and
+	// every package it counts was added: the real change can then only be
+	// larger, and a screen words the number "at least". A removed or
+	// changed package left out can make the real change smaller, so then it
+	// is false, and a screen says what DownloadSizeChange does not count
+	// instead.
 	DownloadSizeChangeIsLowerBound bool `json:"download_size_change_is_lower_bound"`
 }
 
@@ -363,11 +367,21 @@ func compareResolved(base, next string) ResolvedDiff {
 	// A lock lists no packages for an environment that resolves to none
 	// (pixi writes "packages: {}" for a project with no dependencies), so a
 	// side without an entry still has the environment and the platform
-	// when its lock names both: it has them with no packages, and every
-	// package of the other side was added or removed. Only a lock that
-	// names no such environment or platform lacks it.
-	has := func(lock *Lock, k envPlatform) bool {
-		return slices.Contains(lock.Environments, k.environment) && slices.Contains(lock.Platforms, k.platform)
+	// when its lock names both and lists packages for that environment on
+	// no platform at all: it has them with no packages, and every package
+	// of the other side was added or removed. An environment the lock
+	// lists packages for on other platforms only lacks the platform, as
+	// does a lock that names no such environment or platform.
+	has := func(lock *Lock, by map[envPlatform]PlatformPackages, k envPlatform) bool {
+		if !slices.Contains(lock.Environments, k.environment) || !slices.Contains(lock.Platforms, k.platform) {
+			return false
+		}
+		for other := range by {
+			if other.environment == k.environment {
+				return false
+			}
+		}
+		return true
 	}
 	none := func(k envPlatform) PlatformPackages {
 		return PlatformPackages{Environment: k.environment, Platform: k.platform, Packages: []ResolvedPackage{}}
@@ -378,11 +392,11 @@ func compareResolved(base, next string) ResolvedDiff {
 		switch {
 		case inBase && inNext:
 			d.Platforms = append(d.Platforms, comparePlatform(b, n))
-		case inNext && has(baseLock, k):
+		case inNext && has(baseLock, baseBy, k):
 			d.Platforms = append(d.Platforms, comparePlatform(none(k), n))
 		case inNext:
 			d.Platforms = append(d.Platforms, emptyPlatformChanges(k.environment, k.platform, PlatformAdded))
-		case has(nextLock, k):
+		case has(nextLock, nextBy, k):
 			d.Platforms = append(d.Platforms, comparePlatform(b, none(k)))
 		default:
 			d.Platforms = append(d.Platforms, emptyPlatformChanges(k.environment, k.platform, PlatformRemoved))
@@ -437,9 +451,15 @@ func comparePlatform(base, next PlatformPackages) PlatformChanges {
 	nextBy, nextOrder := group(next.Packages)
 
 	var plus, minus int64
-	size := func(p ResolvedPackage, total *int64) {
+	// unknownNotAdded counts the removed and changed packages left out of
+	// the change in size.
+	var unknownNotAdded int
+	size := func(p ResolvedPackage, total *int64, added bool) {
 		if p.Size == nil {
 			pc.UnknownSizes++
+			if !added {
+				unknownNotAdded++
+			}
 			return
 		}
 		*total += *p.Size
@@ -449,7 +469,7 @@ func comparePlatform(base, next PlatformPackages) PlatformChanges {
 		for i, p := range nextBy[k] {
 			if i >= len(was) {
 				pc.Added = append(pc.Added, p)
-				size(p, &plus)
+				size(p, &plus, true)
 				continue
 			}
 			b := was[i]
@@ -460,6 +480,7 @@ func comparePlatform(base, next PlatformPackages) PlatformChanges {
 			pc.Changed = append(pc.Changed, ResolvedChange{Name: p.Name, Kind: p.Kind, Base: b, To: p, BuildOnly: b.Version == p.Version})
 			if b.Size == nil || p.Size == nil {
 				pc.UnknownSizes++
+				unknownNotAdded++
 				continue
 			}
 			plus += *p.Size
@@ -469,7 +490,7 @@ func comparePlatform(base, next PlatformPackages) PlatformChanges {
 	for _, k := range baseOrder {
 		for _, p := range baseBy[k][min(len(nextBy[k]), len(baseBy[k])):] {
 			pc.Removed = append(pc.Removed, p)
-			size(p, &minus)
+			size(p, &minus, false)
 		}
 	}
 	sort.Slice(pc.Added, func(i, j int) bool { return lessResolved(pc.Added[i], pc.Added[j]) })
@@ -480,6 +501,6 @@ func comparePlatform(base, next PlatformPackages) PlatformChanges {
 	// environment and platform, which ReadLock keeps within int64, so
 	// neither the sums nor the difference overflow.
 	pc.DownloadSizeChange = plus - minus
-	pc.DownloadSizeChangeIsLowerBound = pc.UnknownSizes > 0
+	pc.DownloadSizeChangeIsLowerBound = pc.UnknownSizes > 0 && unknownNotAdded == 0
 	return pc
 }

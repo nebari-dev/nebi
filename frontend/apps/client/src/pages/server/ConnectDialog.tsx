@@ -15,8 +15,9 @@
 //             The sign-in ended without a connection; "Get a new code"
 //             starts another.
 //
-// Closing the dialog cancels a pending sign-in. The pasted token lives in
-// this component's state until it is sent, and nowhere else.
+// Closing the dialog cancels a pending sign-in, and one still starting is
+// cancelled as soon as it has an ID. The pasted token lives in this
+// component's state until it is sent, and nowhere else.
 
 import { FormField } from '@nebi/ui/components/form-field';
 import { LoadingState } from '@nebi/ui/components/state-blocks';
@@ -128,16 +129,31 @@ function ConnectSteps({
     });
   }, [cancelSignIn.mutateAsync, queryClient]);
 
-  // Closing the dialog, any way, drops a pending sign-in.
+  // Closing the dialog, any way, drops a pending sign-in. closedRef tells a
+  // probe or a start that ends after the close that the dialog is gone.
   const dropRef = useRef(dropSignIn);
   dropRef.current = dropSignIn;
-  useEffect(() => () => dropRef.current(), []);
+  const closedRef = useRef(false);
+  useEffect(() => {
+    closedRef.current = false;
+    return () => {
+      closedRef.current = true;
+      dropRef.current();
+    };
+  }, []);
 
   /** A new code for the server: POST /server/sign-ins. */
   const newCode = async (url: string) => {
     dropSignIn();
+    if (closedRef.current) return;
     const started = await startSignIn.mutateAsync(url);
     signInRef.current = started;
+    if (closedRef.current) {
+      // Closed while it was starting: the API would otherwise poll the
+      // identity provider until the code expires.
+      dropRef.current();
+      return;
+    }
     setSignIn(started);
     setMethod('browser');
     setStep('signin');

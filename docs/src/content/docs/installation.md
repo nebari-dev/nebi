@@ -114,7 +114,7 @@ The `nebi` command was rewritten: it now works on the same projects as the deskt
 
 For certain cases like development or testing, you can install Nebi from source.
 
-Prerequisites: Go 1.26+ and Node.js 22+
+Prerequisites: Go 1.26+ and Node.js 22 (22.22.2 or newer), 24 (24.15 or newer) or 26+
 
 From a source checkout (prefer a released tag or audited commit):
 
@@ -145,4 +145,4 @@ go install github.com/wailsapp/wails/v2/cmd/wails@v2.12.0
 make build-desktop
 ```
 
-Desktop source builds also require Node.js 22+. On Linux, install GTK/WebKit dependencies first; see the [desktop app section in the contributing guide](https://github.com/nebari-dev/nebi/blob/main/CONTRIBUTING.md#desktop-app).
+Desktop source builds also require Node.js 22 (22.22.2 or newer), 24 (24.15 or newer) or 26+. On Linux, install GTK/WebKit dependencies first; see the [desktop app section in the contributing guide](https://github.com/nebari-dev/nebi/blob/main/CONTRIBUTING.md#desktop-app).

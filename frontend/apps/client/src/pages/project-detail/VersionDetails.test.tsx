@@ -111,6 +111,33 @@ describe('edit tags', () => {
     );
   });
 
+  it('takes no option with Enter or the arrows while nothing is typed', async () => {
+    const calls: string[] = [];
+    const { user, details } = await open([
+      http.put(api('/projects/p-1/tags/:tag'), ({ params }) => {
+        calls.push(`PUT ${params.tag}`);
+        return HttpResponse.json({});
+      }),
+      http.delete(api('/projects/p-1/tags/:tag'), ({ params }) => {
+        calls.push(`DELETE ${params.tag}`);
+        return new HttpResponse(null, { status: 204 });
+      }),
+    ]);
+    await user.click(
+      within(details).getByRole('button', { name: 'Edit tags' }),
+    );
+    const popup = await screen.findByRole('dialog', { name: 'Edit tags' });
+    await user.keyboard('{Enter}');
+    await user.keyboard('{ArrowDown}{Enter}');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(calls).toEqual([]);
+    expect(
+      within(popup)
+        .getAllByRole('button')
+        .filter((b) => b.dataset.active !== undefined),
+    ).toEqual([]);
+  });
+
   it('says latest is not a tag to set', async () => {
     const { user, details } = await open();
     await user.click(

@@ -71,8 +71,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       redirectAllowed.current = false;
       exit.current = { from: currentPath(), to };
       setSession(null);
+      // Everything read as the caller goes; the sign-in settings stay.
       queryClient.removeQueries({
-        predicate: (query) => query.queryKey[1] !== 'config',
+        predicate: ({ queryKey }) =>
+          !(queryKey[0] === 'auth' && queryKey[1] === 'config'),
       });
     },
     [queryClient],

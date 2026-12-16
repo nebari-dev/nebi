@@ -15,7 +15,7 @@ export interface ReadManifest {
   platforms: string[];
   channels: string[];
   dependencies: PackageRow[];
-  /** Dependencies the form can't show: with a build, a channel, a path... */
+  /** Dependencies the form can't show: with a build, a channel, a path, a dotted key... */
   unsupported: string[];
 }
 
@@ -60,11 +60,21 @@ function arrayAt(lines: string[], i: number): { text: string; end: number } {
   return { text, end };
 }
 
-const keyOf = (line: string) => {
-  const m = /^\s*("([^"]+)"|'([^']+)'|[A-Za-z0-9_.-]+)\s*=/.exec(line);
+// A key is one or more parts joined by dots, each bare or quoted.
+const PART = String.raw`(?:"(?:[^"\\]|\\.)*"|'[^']*'|[A-Za-z0-9_-]+)`;
+const KEY = new RegExp(String.raw`^\s*(${PART}(?:\s*\.\s*${PART})*)\s*=`);
+const unquote = (part: string) =>
+  /^["']/.test(part) ? part.slice(1, -1) : part;
+
+/**
+ * The parts of a line's key, or null when the line has none. A dotted key
+ * such as numpy.version has more than one part; "odd.name" has one.
+ */
+function keyOf(line: string): string[] | null {
+  const m = KEY.exec(line);
   if (!m) return null;
-  return m[2] ?? m[3] ?? m[1];
-};
+  return [...m[1].matchAll(new RegExp(PART, 'g'))].map((p) => unquote(p[0]));
+}
 
 /** Reads what the form shows from a pixi.toml. */
 export function readManifest(text: string): ReadManifest {
@@ -85,9 +95,20 @@ export function readManifest(text: string): ReadManifest {
       if (isWorkspace(h)) out.hasWorkspace = true;
       continue;
     }
-    const key = keyOf(line);
-    if (!key) continue;
-    if (isWorkspace(table) && (key === 'platforms' || key === 'channels')) {
+    const parts = keyOf(line);
+    if (!parts) continue;
+    const key = parts[0];
+    if (table === 'dependencies' && parts.length > 1) {
+      // A dotted key, such as numpy.version: more than the form shows, as
+      // on the create page.
+      if (!out.unsupported.includes(key)) out.unsupported.push(key);
+      continue;
+    }
+    if (
+      isWorkspace(table) &&
+      parts.length === 1 &&
+      (key === 'platforms' || key === 'channels')
+    ) {
       const { text: array, end } = arrayAt(lines, i);
       if (key === 'platforms') out.platforms = strings(array);
       else out.channels = strings(array);
@@ -163,8 +184,8 @@ export function patchManifest(
       }
       continue;
     }
-    const key = keyOf(line);
-    if (isWorkspace(table) && key === 'platforms') {
+    const parts = keyOf(line);
+    if (isWorkspace(table) && parts?.length === 1 && parts[0] === 'platforms') {
       const { end } = arrayAt(lines, i);
       out.push(platformsLine);
       wrotePlatforms = true;

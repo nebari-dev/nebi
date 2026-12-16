@@ -21,7 +21,13 @@ export default function AuthCallback() {
     let active = true;
     completeSignIn(window.location.href).then(
       (returnTo) => {
-        if (active) navigate(returnTo, { replace: true });
+        if (!active) return;
+        try {
+          navigate(returnTo, { replace: true });
+        } catch {
+          // A page the router refuses would leave the user on this one.
+          navigate(HOME, { replace: true });
+        }
       },
       () => {
         if (active) navigate(signInPath(HOME, 'failed'), { replace: true });

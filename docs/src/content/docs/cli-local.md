@@ -180,4 +180,4 @@ nebi project delete data-science
 nebi project delete data-science --delete-files
 ```
 
-`--delete-files` asks before it removes the directory; in a script, add `--force`. A project that was pushed to a server is not deleted from the server.
+`--delete-files` asks before it removes the directory; in a script, add `--force`. A project whose versions were pushed to a server is not deleted from the server.

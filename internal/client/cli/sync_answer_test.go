@@ -474,7 +474,7 @@ func TestPushRefusedByTheJob(t *testing.T) {
 		)
 
 		r := k.runReader(a, true, &duringQuestion{r: strings.NewReader("y\n"), hook: func() { k.pushAs("demo", "bob", "bob", "bob's version") }}, "push", "demo", "--json")
-		if r.exit != 1 || r.stdout != "" || !strings.Contains(r.stderr, "Pushing project demo") ||
+		if r.exit != 1 || r.stdout != "" || !strings.Contains(r.stderr, "Pushing the versions of project demo") ||
 			!strings.Contains(r.stderr, "The server has versions this machine does not have:") || !strings.Contains(r.stderr, "pushed by bob on <time>: bob's version") ||
 			!strings.Contains(r.err, "push failed: the server has 1 version this machine does not have") {
 			t.Fatalf("push: %+v", r)
@@ -526,7 +526,7 @@ func TestPullRefusedByTheJob(t *testing.T) {
 		k.pushAs("demo", "bob", "bob", "bob's version")
 
 		r := k.runReader(a, true, &duringQuestion{r: strings.NewReader("y\n"), hook: func() { k.recordVersion(a, "mine") }}, "pull", "demo")
-		if r.exit != 1 || !strings.Contains(r.stderr, "Pulling project demo") ||
+		if r.exit != 1 || !strings.Contains(r.stderr, "Pulling the server's versions of project demo") ||
 			!strings.Contains(r.stderr, "The server has versions this machine does not have:") || !strings.Contains(r.stderr, "pushed by bob on <time>: bob's version") ||
 			!strings.Contains(r.err, "pull failed: nothing was pulled: the server has 1 version this machine does not have, and this machine has 1 version") {
 			t.Fatalf("pull: %+v", r)

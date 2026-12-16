@@ -23,7 +23,11 @@ const Prefix = "/api/v1"
 // spec's info.version, and a test keeps the two equal. It follows the rule
 // of ClientAPIVersion (internal/client/api/api.go): a part that adds
 // endpoints raises the minor version; a change an older client cannot
-// read raises the major version.
+// read raises the major version. Before the first release there is one
+// exception: no released client reads this API, so a change an older
+// client cannot read raises only the minor version. 1.1 is such a change,
+// as it made owners Subjects, not UserRefs, and took none out of AuthType
+// (https://github.com/nebari-dev/nebi/issues/742, assumption 23).
 const ServerAPIVersion = "1.1"
 
 // DefaultBodyLimit is the largest request body when Options.BodyLimit is

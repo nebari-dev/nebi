@@ -98,7 +98,7 @@ nebi project version create geo-ml --from v1.0 -m "Back to v1.0" --install
 
 ### Share environments across your team
 
-Nebi publishes environments to an OCI registry (the same standard behind Docker Hub), or pushes them to a Nebi server. Anyone on your team can import and reproduce your setup from anywhere:
+Nebi publishes the versions of an environment to an OCI registry (the same standard behind Docker Hub), or pushes them to a Nebi server. Anyone on your team can import and reproduce your setup from anywhere:
 
 ```bash
 # Publish to an OCI registry
@@ -110,7 +110,7 @@ nebi import quay.io/nebari/my-project:v1.0.0 --name my-project --install
 
 ### Control who can modify production dependencies
 
-OIDC authentication and three roles on each server project, Owner, Can edit and Can view, given to users or groups, decide who can push, pull, or share an environment. The server records who pushed each version, and when.
+OIDC authentication and three roles on each server project, Owner, Can edit and Can view, given to users or groups, decide who can push and pull the versions of an environment, or share it. The server records who pushed each version, and when.
 
 ### One list of projects, in the CLI and the app
 

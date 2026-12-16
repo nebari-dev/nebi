@@ -12,7 +12,8 @@
 // address holds, says what is wrong with it at the field, and offers the
 // bundle's name as the project name, which GET /projects/validate-name
 // checks. Several saved registries for one host (ambiguous_registry) are
-// offered to choose from.
+// offered to choose from, and stay offered until the address changes, so
+// another can be chosen when the one picked fails.
 import { Banner } from '@nebi/ui/components/banner';
 import { FormField } from '@nebi/ui/components/form-field';
 import { Button } from '@nebi/ui/components/ui/button';
@@ -119,10 +120,30 @@ function ImportForm({ onDone }: { onDone: () => void }) {
   const inspect = useInspectBundle(query, address.ready && reference !== '');
   const bundle = settled ? inspect.data : undefined;
   const importProject = useImportProject();
-  const candidates = [
-    ...candidatesOf(inspect.error),
-    ...candidatesOf(importProject.error),
-  ];
+  const inspectCandidates = candidatesOf(inspect.error);
+  const fresh = [...inspectCandidates, ...candidatesOf(importProject.error)];
+  // Picking a candidate asks again with its ID, which answers no
+  // candidates: the list is kept for the address it was given for.
+  const typedReference = address.reference.trim();
+  const [kept, setKept] = useState<{
+    reference: string;
+    candidates: Candidate[];
+  }>({ reference: '', candidates: [] });
+  const freshIds = fresh.map((c) => c.id).join('\n');
+  if (
+    settled &&
+    fresh.length > 0 &&
+    (kept.reference !== typedReference ||
+      kept.candidates.map((c) => c.id).join('\n') !== freshIds)
+  ) {
+    setKept({ reference: typedReference, candidates: fresh });
+  }
+  const candidates =
+    fresh.length > 0
+      ? fresh
+      : kept.reference === typedReference
+        ? kept.candidates
+        : [];
 
   // The bundle's name is the project name until the user types one.
   useEffect(() => {
@@ -137,7 +158,7 @@ function ImportForm({ onDone }: { onDone: () => void }) {
     (onAddress(importProject.error)
       ? errorText(importProject.error)
       : undefined) ??
-    (settled && inspect.isError && candidates.length === 0
+    (settled && inspect.isError && inspectCandidates.length === 0
       ? errorText(inspect.error)
       : undefined);
   const otherError =
@@ -165,6 +186,8 @@ function ImportForm({ onDone }: { onDone: () => void }) {
   };
   const changeAddress = (next: { reference: string; ready: boolean }) => {
     setAddress(next);
+    // A registry picked for another address is not this one's.
+    if (next.reference.trim() !== typedReference) setPicked(undefined);
     if (importProject.error) importProject.reset();
   };
 

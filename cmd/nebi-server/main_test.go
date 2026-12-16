@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nebari-dev/nebi/internal/server/api"
 	"github.com/nebari-dev/nebi/internal/server/core"
 	"github.com/nebari-dev/nebi/internal/server/core/coretest"
+	"github.com/nebari-dev/nebi/internal/server/servertest"
 )
 
 const module = "github.com/nebari-dev/nebi"
@@ -331,7 +331,7 @@ func TestSecondSignalEndsTheProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+api.DummyToken("held", nil))
+	req.Header.Set("Authorization", "Bearer "+servertest.DummyToken("held"))
 	go func() {
 		resp, err := http.DefaultClient.Do(req)
 		if err == nil {

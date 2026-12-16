@@ -76,7 +76,7 @@ pixi run train
 Accuracy: 1.00
 ```
 
-Then she connects to the server and pushes the project:
+Then she connects to the server and pushes the first version:
 
 ```bash
 nebi server connect http://localhost:8460
@@ -241,15 +241,15 @@ nebi project install ml-pipeline --version latest
 
 Here's the full flow at a glance:
 
-| Step                  | Command                                                  |
-|-----------------------|----------------------------------------------------------|
-| Create the project    | `nebi project create -d "First version" --from-file pixi.toml --tag v1.0` |
-| Record updates        | `nebi project version create -m "Add pandas" --tag v2.0`, `v3.0`, `v4.0` |
-| Share them            | `nebi push`                                              |
-| View version history  | `nebi project version list`                              |
-| Compare versions      | `nebi project version compare v2.0 v3.0 --requested`     |
-| Roll back             | `nebi project version create --from v2.0 -m "Back to v2.0" --install` |
-| Get the working version | `nebi pull`, then `nebi project install --version latest` |
+| Step                    | Command                                                  |
+|-------------------------|----------------------------------------------------------|
+| Create the project      | `nebi project create ml-pipeline -d "First version" --from-file pixi.toml --tag v1.0 --install` |
+| Record updates          | `nebi project version create -m "Add pandas" --tag v2.0`, `v3.0`, `v4.0` |
+| Share them              | `nebi push ml-pipeline`                                  |
+| View version history    | `nebi project version list ml-pipeline`                  |
+| Compare versions        | `nebi project version compare ml-pipeline v2.0 v3.0 --requested` |
+| Roll back               | `nebi project version create ml-pipeline --from v2.0 -m "Back to v2.0" --tag v2.1 --install` |
+| Get the working version | `nebi pull ml-pipeline`, then `nebi project install ml-pipeline --version latest` |
 
 With nebi, every change is a version, and rolling back is one new version made from a good one.
 

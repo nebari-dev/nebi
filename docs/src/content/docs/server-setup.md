@@ -4,7 +4,7 @@ title: "Nebi Server"
 
 The Nebi server (`nebi-server`) is where a team keeps its Nebi projects: clients push versions to it and pull them from it, and it decides who can see and change each project.
 
-The server serves its HTTP API under `/api/v1`, described by the OpenAPI spec at `/api/v1/openapi.yaml` on any running server, and its web UI at every other path. Clients connect with `nebi server connect` and push, pull and share projects as [Team CLI Workflows](/cli-team/) shows. The `nebi` CLI of earlier releases cannot talk to it.
+The server serves its HTTP API under `/api/v1`, described by the OpenAPI spec at `/api/v1/openapi.yaml` on any running server, and its web UI at every other path. Clients connect with `nebi server connect`, push and pull versions, and share projects, as [Team CLI Workflows](/cli-team/) shows. The `nebi` CLI of earlier releases cannot talk to it.
 
 This page covers how to run and configure it.
 
@@ -167,7 +167,7 @@ Groups with zero members are kept so existing project shares survive temporary c
 
 The reworked server keeps nothing of an earlier one:
 
-- It needs a new, empty database, and refuses one an earlier server used. Nothing is migrated: users sign in again and push their projects again.
+- It needs a new, empty database, and refuses one an earlier server used. Nothing is migrated: users sign in again and push their projects' versions again.
 - The endpoints of earlier servers are gone, and so is the Swagger UI at `/docs`. The `nebi` CLI of earlier versions cannot talk to it.
 - It runs no background jobs, holds no registry credentials and reads no registries from its configuration: registries are configured in each client.
 - It no longer reads `worker.*`, `storage.*`, `pixi_path`, `registries.*`, `server.mode`, `encryption_key` or any key under `limits` except `request_body_bytes`.
@@ -176,6 +176,6 @@ The reworked server keeps nothing of an earlier one:
 
 ## What's Next
 
-- Connect, push, pull and share projects: [Team CLI Workflows](/cli-team/)
+- Connect, push and pull versions, and share projects: [Team CLI Workflows](/cli-team/)
 - Read the server's API in its OpenAPI spec, at `/api/v1/openapi.yaml` on the running server
 - Set up the registries your team publishes to in [Registry Setup](/registry-setup/)

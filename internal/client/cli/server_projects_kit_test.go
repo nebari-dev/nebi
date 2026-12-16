@@ -292,7 +292,7 @@ func (m *spMachine) createVersion(p *local.Project, python, description string, 
 	return v.ID
 }
 
-// push pushes the project, a first push or not.
+// push pushes the project's versions, a first push or not.
 func (m *spMachine) push(p *local.Project) {
 	m.t.Helper()
 

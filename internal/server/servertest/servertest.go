@@ -28,6 +28,8 @@ package servertest
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -207,10 +209,18 @@ func (s *Server) TokenFor(id authtest.Identity) string {
 }
 
 // DummyToken returns the token of the user with the username, a member of
-// the groups, for a server with auth.type dummy: an unsigned JWT whose
-// payload is {"user": username, "groups": groups}.
+// the groups, for a server with auth.type dummy, as api.DummyClaims reads
+// it: an unsigned JWT whose header is {"alg":"none"}, whose payload is
+// {"user": username, "groups": groups}, with no groups claim when there
+// are no groups, and whose third part is empty. The token is no secret.
 func DummyToken(username string, groups ...string) string {
-	return api.DummyToken(username, groups)
+	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`))
+	claims := struct {
+		User   string   `json:"user"`
+		Groups []string `json:"groups,omitempty"`
+	}{User: username, Groups: groups}
+	payload, _ := json.Marshal(claims) // a string and strings always marshal
+	return header + "." + base64.RawURLEncoding.EncodeToString(payload) + "."
 }
 
 // Client returns an HTTP client for the server.

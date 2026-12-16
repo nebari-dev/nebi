@@ -50,13 +50,19 @@ This removes the package from `pixi.toml` and updates `pixi.lock`.
 
 ## Install the Environment
 
-After pulling a project or editing `pixi.toml` manually, run:
+After editing `pixi.toml` by hand, run:
 
 ```bash
 pixi install
 ```
 
 This resolves dependencies and installs all packages defined in the workspace.
+
+`nebi pull` changes no file in the project directory, so `pixi install` after a pull installs the files that were already there. To install a version you pulled, use nebi, which writes that version's `pixi.toml` and `pixi.lock` and runs `pixi install`:
+
+```bash
+nebi project install my-project --version latest
+```
 
 ## List Installed Packages
 
@@ -96,7 +102,7 @@ pixi add numpy pandas matplotlib
 # 4. Record the change as a new version
 nebi project version create -m "Add numpy, pandas and matplotlib"
 
-# 5. Push the project to your team's server
+# 5. Push the project's versions to your team's server
 nebi push my-project
 ```
 

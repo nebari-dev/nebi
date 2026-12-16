@@ -399,7 +399,7 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -470,7 +470,7 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -623,7 +623,7 @@ export interface paths {
                         "text/plain": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -704,7 +704,7 @@ export interface paths {
                         "text/event-stream": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -779,7 +779,7 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -930,7 +930,7 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -1233,7 +1233,7 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -1311,7 +1311,7 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -1555,7 +1555,7 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -1837,7 +1837,7 @@ export interface paths {
         };
         /**
          * Compare two versions of a project
-         * @description Returns what the version to has that the version base does not, in two parts. requested compares what the two pixi.toml files request, as GET /projects/{id}/versions/{version}/spec reads them: the requested packages of the default feature added, removed and changed, each with its kind and the requirement on each side, the channels and platforms added and removed, the counts, and other_changes, true when the files also differ in what is not compared (other features, environments, per-platform dependencies, tasks and so on). resolved compares what the two pixi.lock files pin, per environment and platform: the packages added, removed and changed (version, or build only), the counts of added, removed, changed and unchanged, and the change in download size, with download_size_change_is_lower_bound when a lock records no size for some of them.
+         * @description Returns what the version to has that the version base does not, in two parts. requested compares what the two pixi.toml files request, as GET /projects/{id}/versions/{version}/spec reads them: the requested packages of the default feature added, removed and changed, each with its kind and the requirement on each side, the channels and platforms added and removed, the counts, and other_changes, true when the files also differ in what is not compared (other features, environments, per-platform dependencies, tasks and so on). resolved compares what the two pixi.lock files pin, per environment and platform: the packages added, removed and changed (version, or build only), the counts of added, removed, changed and unchanged, and the change in download size, with unknown_sizes counting the packages a lock records no size for, which the change leaves out, and download_size_change_is_lower_bound when every package left out was added, so the real change can only be larger.
          *
          *     base and to each name a version as for GET /projects/{id}/versions/{version}/spec: latest, a tag, a full version ID or a unique prefix of one, and on a project linked to the connected server also a version on the server only, whose files are read from this machine's copy of the server's line. The body names the full ID of each. The two can be any versions of the project, in either order, or the same version, which reports no change. Nothing contacts the server.
          *
@@ -1880,7 +1880,7 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -2079,7 +2079,7 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -2693,7 +2693,7 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -2840,7 +2840,7 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -3007,7 +3007,7 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -3346,7 +3346,7 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -3645,7 +3645,7 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -3734,7 +3734,7 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -3903,7 +3903,7 @@ export interface paths {
                         "application/zip": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -3999,7 +3999,7 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -4088,7 +4088,7 @@ export interface paths {
                         "text/plain": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -4177,7 +4177,7 @@ export interface paths {
                         "text/plain": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -4268,7 +4268,7 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -4355,7 +4355,7 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -4694,7 +4694,7 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -4863,7 +4863,7 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -5216,7 +5216,7 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -5315,7 +5315,7 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -5422,7 +5422,7 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -5524,7 +5524,7 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -5725,12 +5725,12 @@ export interface paths {
         };
         /**
          * Search the server's groups
-         * @description Asks the connected server for a page of the groups whose name contains search, ignoring case, ordered by name, to give one access. Only groups that a sign-in to the server has listed are there. Any signed-in user may search. next_cursor is the cursor of the next page, empty on the last.
+         * @description Asks the connected server for a page of the groups whose name contains search, ignoring the case of the ASCII letters A to Z only, ordered by name, to give one access. Only groups that a sign-in to the server has listed are there. Any signed-in user may search. next_cursor is the cursor of the next page, empty on the last.
          */
         get: {
             parameters: {
                 query?: {
-                    /** @description Text the group name contains, ignoring case */
+                    /** @description Text the group name contains, ignoring the case of ASCII letters */
                     search?: string;
                     /** @description The most groups of the page, 1 to 500; the server's default is 100 */
                     limit?: number;
@@ -5761,7 +5761,7 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -5950,7 +5950,7 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6103,7 +6103,7 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6199,7 +6199,7 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6618,7 +6618,7 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6796,7 +6796,7 @@ export interface paths {
                         "application/json": components["schemas"]["api.ErrorResponse"];
                     };
                 };
-                /** @description forbidden_host */
+                /** @description forbidden_host, or forbidden_origin for a request from a page that is not allowed */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -7596,8 +7596,11 @@ export interface components {
              */
             download_size_change?: number;
             /**
-             * @description DownloadSizeChangeIsLowerBound is true when UnknownSizes is not 0:
-             *     DownloadSizeChange leaves packages out, and a screen must say so.
+             * @description DownloadSizeChangeIsLowerBound is true when UnknownSizes is not 0 and
+             *     every package it counts was added: the real change can then only be
+             *     larger, and a screen words the number "at least". When a removed or
+             *     changed package is left out it is false, and a screen says what
+             *     DownloadSizeChange does not count instead.
              * @example true
              */
             download_size_change_is_lower_bound?: boolean;

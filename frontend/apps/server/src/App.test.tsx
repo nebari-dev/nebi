@@ -70,6 +70,28 @@ describe('the shell on a dummy server', () => {
     ).toBeNull();
   });
 
+  it('forgets what it read as the caller on sign-out, but not the sign-in settings', async () => {
+    const fake = new FakeServer();
+    const { user, queryClient } = openApp(fake, '/login');
+    await signInAsDummy(user, 'alice');
+    // A people search for "config" has a key whose second part is that of
+    // the sign-in settings.
+    queryClient.setQueryData(['subjects', 'config'], { users: [], groups: [] });
+
+    await user.click(
+      await screen.findByRole('button', { name: /Account menu/ }),
+    );
+    await user.click(
+      within(await screen.findByRole('menu')).getByRole('menuitem', {
+        name: 'Sign out',
+      }),
+    );
+
+    await expectAddress('/login');
+    expect(queryClient.getQueryData(['subjects', 'config'])).toBeUndefined();
+    expect(queryClient.getQueryData(['auth', 'config'])).toBeDefined();
+  });
+
   it('comes back to the page it was sent from', async () => {
     const fake = new FakeServer();
     const { user } = openApp(fake, '/projects/some/deep/link?x=1');
@@ -95,6 +117,21 @@ describe('the shell on a dummy server', () => {
     await signInAsDummy(user, 'alice');
     await expectAddress('/projects');
   });
+
+  it.each(['\t', '\r', '\n'])(
+    'does not go back to a page with %j in it after sign-in',
+    async (control) => {
+      // A browser drops the character and reads //evil.example/x.
+      const fake = new FakeServer();
+      const { user } = openApp(
+        fake,
+        `/login?returnTo=${encodeURIComponent(`/${control}/evil.example/x`)}`,
+      );
+      await signInAsDummy(user, 'alice');
+      await expectAddress('/projects');
+      await screen.findByRole('button', { name: /Account menu/ });
+    },
+  );
 
   it('sends the user to sign in again on a 401, and back', async () => {
     const fake = new FakeServer();

@@ -42,7 +42,7 @@ Nebi builds on Pixi to add what teams need: version history, rollback, sharing e
 
 - Install system libraries alongside Python packages (via Pixi)
 - Record versions of an environment, and compare any two of them
-- Push and pull versioned environments across machines through a Nebi server
+- Push and pull the versions of an environment across machines through a Nebi server
 - Share environments through OCI registries (Quay.io, GHCR, etc.)
 - Roll back when a dependency update breaks your workflow
 - Control who can change a shared environment with the roles Owner, Can edit and Can view
@@ -79,13 +79,13 @@ pixi global install nebi-desktop
 
 The `nebi` CLI works on the same projects as the desktop app and the local web app, `nebi-web`, which serves the client UI on `127.0.0.1:8460` and prints a one-time sign-in URL to open in your browser. Until `nebi-web` has its own Pixi package, install it with the shell script below or build it from source.
 
-To push and pull environments, the CLI needs a Nebi server (`nebi-server`, see [Server Setup](https://nebi.nebari.dev/server-setup/)). `nebi-web` is not one: it serves only the local client API. Connect to your server:
+To push and pull versions, the CLI needs a Nebi server (`nebi-server`, see [Server Setup](https://nebi.nebari.dev/server-setup/)). `nebi-web` is not one: it serves only the local client API. Connect to your server:
 
 ```bash
 nebi server connect https://nebi.example.com
 ```
 
-#### Create and push your environment
+#### Create a project and push its versions
 
 Make a project of a pixi project you already have, in place, with its first version tagged `v1.0`:
 
@@ -173,7 +173,7 @@ From a source checkout (prefer a released tag or audited commit):
 make build
 ```
 
-This builds `bin/nebi`, `bin/nebi-server`, and `bin/nebi-web`. Requires Go 1.26+ and Node.js 22+.
+This builds `bin/nebi`, `bin/nebi-server`, and `bin/nebi-web`. Requires Go 1.26+ and Node.js 22 (22.22.2 or newer), 24 (24.15 or newer) or 26+.
 
 ### Build Docker Images Locally
 
@@ -196,7 +196,7 @@ go install github.com/wailsapp/wails/v2/cmd/wails@v2.12.0
 make build-desktop
 ```
 
-Desktop source builds also require Node.js 22+. On Linux, install GTK/WebKit dependencies first as described in [CONTRIBUTING.md](CONTRIBUTING.md#desktop-app).
+Desktop source builds also require Node.js 22 (22.22.2 or newer), 24 (24.15 or newer) or 26+. On Linux, install GTK/WebKit dependencies first as described in [CONTRIBUTING.md](CONTRIBUTING.md#desktop-app).
 
 ## Contributing
 

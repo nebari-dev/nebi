@@ -222,11 +222,15 @@ func writeFileReplacing(path string, data []byte) (err error) {
 	if err := tmp.Close(); err != nil {
 		return fail(err)
 	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
+	if err := renameFile(tmp.Name(), path); err != nil {
 		return fail(err)
 	}
 	return nil
 }
+
+// renameFile is os.Rename. Tests replace it to make the last step of a
+// save fail, after the temporary file is written.
+var renameFile = os.Rename
 
 // createTemp creates a new hidden file in dir with perm, before the umask.
 // os.CreateTemp would create it 0600.

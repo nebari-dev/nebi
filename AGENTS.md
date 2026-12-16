@@ -66,13 +66,13 @@ The client (`nebi-web`, the desktop app and the CLI, under `internal/client`) an
 - `server/core/coretest` runs a test on SQLite and on Postgres (`NEBI_TEST_POSTGRES_DSN`, and `NEBI_TEST_POSTGRES_REQUIRED` to make a missing Postgres a failure, as CI does). `server/servertest` starts the real server in-process for tests, with `internal/auth/authtest` as the identity provider or a dummy server.
 
 ### Other backend packages (`internal/`)
-- `client/`: `api` (contract), `apiconv` (SDK results to API types), `server` (HTTP server and session guard), `cli`, `sdk/{local,registry,server,exec}` (projects and versions, OCI registries, the team server connection with its generated `serverapi` client, running pixi), `jobs` (job runner and owner lock), `secrets`, `setup`, `boot`, `web`, `desktop`, `ui`.
+- `client/`: `api` (contract), `apiconv` (SDK results to API types), `server` (HTTP server and session guard), `cli`, `sdk/{local,registry,server,exec}` (projects and versions, OCI registries, the team server connection with its generated `serverapi` client, running pixi), `jobs` (job runner and owner lock), `secrets`, `setup`, `wire` (the SDK migrations and the local SDK's hooks, which `boot` and `cli` share), `boot`, `web`, `desktop`, `ui`.
 - `artifact/`: what the client and the server compute from a version's files (version IDs, comparisons, limits).
 - `frontend/`: a `net/http` static handler for a built app (SPA fallback, base path and CSP nonces injected into `index.html`), and `clientapp`/`serverapp`, the two embeds.
 - `oidcclient/`: client side of the login: discovery, the device authorization grant (with PKCE) and refresh, called by `internal/client/sdk/server`.
 - `auth/authtest`: an in-process OIDC provider for tests.
 - `pixi/`: the minimum pixi version and its check (`CheckVersion`), called by `internal/client/sdk/exec`, which is where pixi commands are run.
-- `datadir/`, `contenthash/`, `limits/`, `process/`: the data directory, the content hash of a `pixi.toml` and `pixi.lock`, resource caps, and process groups for the commands `sdk/exec` runs.
+- `datadir/`, `contenthash/`, `limits/`, `process/`: the data directory, the content hash of a `pixi.toml` and `pixi.lock`, the size caps of a bundle's files, and process groups for the commands `sdk/exec` runs.
 
 ### Frontend (`frontend/`, npm workspaces embedded into the binaries)
 - `apps/client/`: the client UI of `nebi-web` and the desktop app, built to `internal/frontend/clientapp/dist`.
@@ -88,7 +88,7 @@ The client app (paths relative to `apps/client`):
 - **Errors:** `src/lib/errors.ts` maps every error code to text; `errors.test.ts` reads the `Code*` constants from the Go source and fails on a missing one.
 - **Zustand** (`src/store`) holds UI state that is not from the API only (watched jobs, list search and sort, the session state). One page store keeps a copy of API data: `src/pages/projects-list/store.ts` keeps the version a row had installed when an install started from it, with the install's job, because `GET /projects` clears `installed_version` while the project installs and the row keeps showing that version until the install ends. Preferences (tour seen, theme) are in local storage (`src/lib/preferences.ts`).
 - **Pages** are one directory each under `src/pages/<screen>/`, loaded lazily from `src/routes.tsx`; a control another feature owns goes in the page's `slots/` and takes IDs only. Features shared by pages are in `src/features/` (sync, publish, registry-import, server-import, access, tour, embedding). `src/lib/hostBridge.ts` with `features/embedding` posts `nebi:job-completed` to an allowed parent origin when framed (never `*`), and listens for nothing.
-- **Tests:** component tests render through `renderApp` (`src/test/render.tsx`) with MSW, where an unhandled request is an error. `frontend/e2e-client` runs against a real `nebi-web` with a pixi stand-in (`e2e-client/fakepixi`) and an in-process team server (`e2e-client/teamserver`); `frontend/e2e-server` against a real `nebi-server`; `frontend/e2e` is the server UI on Vite with the API mocked.
+- **Tests:** component tests render through `renderApp` (`src/test/render.tsx`) with MSW, where an unhandled request is an error. `frontend/e2e-client` runs against a real `nebi-web` with a pixi stand-in (`internal/client/sdk/exec/fakepixi`) and an in-process team server (`e2e-client/teamserver`); `frontend/e2e-server` against a real `nebi-server`; `frontend/e2e` is the server UI on Vite with the API mocked.
 
 The server app is built on the server API alone: types generated from `internal/server/api/openapi.yaml` (`npm run generate:server-types`), TanStack Query with `networkMode: 'online'`, and sign-in in the page (authorization code with PKCE, or a username and groups on a `dummy` server) with the tokens kept in memory only.
 

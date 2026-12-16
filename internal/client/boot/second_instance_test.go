@@ -108,7 +108,11 @@ func runHelper(mode string) int {
 		return 0
 
 	case "cli", "starting":
-		o, err := jobs.AcquireOwner(context.Background(), dir)
+		o, err := jobs.TryAcquireOwner(dir)
+		for errors.Is(err, jobs.ErrOwnerLockHeld) {
+			time.Sleep(50 * time.Millisecond)
+			o, err = jobs.TryAcquireOwner(dir)
+		}
 		if err != nil {
 			return fail(err)
 		}

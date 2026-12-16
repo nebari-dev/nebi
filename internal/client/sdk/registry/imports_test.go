@@ -39,7 +39,10 @@ func checkForbidden(t *testing.T, what string, deps, forbidden []string) {
 
 // serviceFiles are the files of this package that are not part of an
 // implementation, and may reach the database, sdk/local and the job runner:
-// the service (#717, #718, #719) keeps its database models in this package.
+// the service (https://github.com/nebari-dev/nebi/issues/717,
+// https://github.com/nebari-dev/nebi/issues/718 and
+// https://github.com/nebari-dev/nebi/issues/719) keeps its database models
+// in this package.
 // Its secrets are kept by internal/client/secrets.
 var serviceFiles = map[string]bool{
 	"browse.go":      true,
@@ -52,7 +55,8 @@ var serviceFiles = map[string]bool{
 	"unpublish.go":   true,
 }
 
-// TestImports checks the package boundary from #724: no implementation
+// TestImports checks the package boundary from
+// https://github.com/nebari-dev/nebi/issues/724: no implementation
 // reaches the database, sdk/local or the job runner. An implementation
 // holds no policy and no state. sdk/registry does not import sdk/server
 // either: the two SDKs share the secret store through

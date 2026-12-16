@@ -33,7 +33,7 @@ import (
 
 // These tests run the nebi binary as a user does
 // (https://github.com/nebari-dev/nebi/issues/743, assumption 16), with
-// fakepixi (testdata/fakepixi) in place of pixi. The commands themselves
+// fakepixi (internal/client/sdk/exec/fakepixi) in place of pixi. The commands themselves
 // are tested in internal/client/cli.
 
 const (
@@ -70,7 +70,7 @@ func runTests(m *testing.M) int {
 
 	builds := [][]string{
 		{"build", "-ldflags", fmt.Sprintf("-X %s.Version=%s -X %s.Commit=%s", cliPackage, testVersion, cliPackage, testCommit), "-o", nebiBin, "."},
-		{"build", "-ldflags", "-X main.version=" + pixi.MinimumVersion, "-o", pixiBin, "./testdata/fakepixi"},
+		{"build", "-ldflags", "-X main.version=" + pixi.MinimumVersion, "-o", pixiBin, "github.com/nebari-dev/nebi/internal/client/sdk/exec/fakepixi"},
 	}
 	for _, args := range builds {
 		if out, err := osexec.Command("go", args...).CombinedOutput(); err != nil {

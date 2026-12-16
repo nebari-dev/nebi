@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nebari-dev/nebi/internal/limits"
 	"github.com/nebari-dev/nebi/internal/process"
 )
 
@@ -88,7 +87,7 @@ func TestCancelStopsProcessAndChildren(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "pids")
 	j := mustSubmit(t, m, uuid.New(), TypeInstall, func(ctx context.Context, log io.Writer) error {
 		helper := cancelHelperCommand("parent")
-		cmd := process.CommandContext(ctx, helper.Path, helper.Args[1:], limits.ProcessLimits{})
+		cmd := process.CommandContext(ctx, helper.Path, helper.Args[1:])
 		cmd.Env = append(helper.Env, cancelHelperPIDsEnv+"="+pidFile)
 		cmd.Stdout, cmd.Stderr = log, log
 		return cmd.Run()

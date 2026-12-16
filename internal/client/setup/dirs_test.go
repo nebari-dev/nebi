@@ -42,22 +42,20 @@ func TestFindPixi(t *testing.T) {
 		return p
 	}
 
-	// macOS looks in Homebrew's folders, after pixi's installer folder and
-	// before ~/.local/bin, where older nebi releases put a pixi that can be
-	// too old. Other systems do not.
-	pixiBin, localBin := filepath.Join(home, ".pixi", "bin"), filepath.Join(home, ".local", "bin")
-	if got, want := pixiDirs(home, "darwin"), []string{pixiBin, homebrewBins[0], homebrewBins[1], localBin}; !slices.Equal(got, want) {
+	// macOS looks in Homebrew's folders, after pixi's installer folder.
+	// Other systems do not.
+	pixiBin := filepath.Join(home, ".pixi", "bin")
+	if got, want := pixiDirs(home, "darwin"), []string{pixiBin, homebrewBins[0], homebrewBins[1]}; !slices.Equal(got, want) {
 		t.Fatalf("pixiDirs on macOS = %v, want %v", got, want)
 	}
 	for _, goos := range []string{"linux", "windows"} {
-		if got, want := pixiDirs(home, goos), []string{pixiBin, localBin}; !slices.Equal(got, want) {
+		if got, want := pixiDirs(home, goos), []string{pixiBin}; !slices.Equal(got, want) {
 			t.Fatalf("pixiDirs on %s = %v, want %v", goos, got, want)
 		}
 	}
-	install(localBin)
 	intel := install(homebrewBins[1])
 	if got, err := findPixiIn(pixiDirs(home, "darwin")); err != nil || got != intel {
-		t.Fatalf("pixi in Homebrew and ~/.local/bin: found %q, %v; want Homebrew's %s", got, err, intel)
+		t.Fatalf("found %q, %v; want Homebrew's %s", got, err, intel)
 	}
 	appleSilicon := install(homebrewBins[0])
 	if got, err := findPixiIn(pixiDirs(home, "darwin")); err != nil || got != appleSilicon {

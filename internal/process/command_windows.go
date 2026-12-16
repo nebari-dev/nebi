@@ -14,8 +14,6 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
-
-	"github.com/nebari-dev/nebi/internal/limits"
 )
 
 const (
@@ -29,9 +27,7 @@ const (
 )
 
 // CommandContext builds a command whose cancellation, through ctx, stops the
-// process and every process it started. Resource limits are not supported on
-// Windows: a command given limits fails to start with
-// ErrResourceLimitsUnsupported.
+// process and every process it started.
 //
 // Windows has no process groups, so Cmd.Start puts the process in a job
 // object instead, before it runs any code. Every process it starts, and
@@ -45,11 +41,8 @@ const (
 // group of its own is out of reach of the group's kill. The job allows
 // this so that such a start still succeeds; refusing it would make the
 // command fail on Windows alone.
-func CommandContext(ctx context.Context, name string, args []string, limitCfg limits.ProcessLimits) *Cmd {
+func CommandContext(ctx context.Context, name string, args []string) *Cmd {
 	cmd := exec.CommandContext(ctx, name, args...)
-	if hasLimits(limitCfg) {
-		cmd.Err = ErrResourceLimitsUnsupported
-	}
 	c := &Cmd{Cmd: cmd}
 	cmd.Cancel = func() error { return c.tree.cancel(cmd.Process) }
 	cmd.WaitDelay = cancelWaitDelay

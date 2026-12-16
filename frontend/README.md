@@ -145,7 +145,7 @@ npm run test:a11y         # the @a11y tests of e2e/ and e2e-client/
 
 `npm run test:e2e:client` runs `e2e-client/build.mjs`, which builds the
 client app into `nebi-web`'s embed and `.e2e/nebi-web`, a stand-in for pixi
-(`.e2e/fakepixi`, from `e2e-client/fakepixi`) and a team server
+(`.e2e/fakepixi`, from `internal/client/sdk/exec/fakepixi`) and a team server
 (`.e2e/teamserver`, from `e2e-client/teamserver`, which starts
 `internal/server/servertest` with dummy sign-in). The global setup starts the
 team server and `nebi-web` on an empty data directory and reads the one-time

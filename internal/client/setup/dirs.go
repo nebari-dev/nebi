@@ -85,8 +85,7 @@ var homebrewBins = []string{"/opt/homebrew/bin", "/usr/local/bin"}
 // macOS, an app started from Finder or the Dock gets only
 // /usr/bin:/bin:/usr/sbin:/sbin and none of the shell's variables. So it
 // looks where pixi's installer puts it (~/.pixi/bin), then, on macOS, where
-// Homebrew does, and last where older nebi releases put it (~/.local/bin),
-// which can hold a pixi too old to use.
+// Homebrew does.
 func pixiDirs(home, goos string) []string {
 	var dirs []string
 	if home != "" {
@@ -94,9 +93,6 @@ func pixiDirs(home, goos string) []string {
 	}
 	if goos == "darwin" {
 		dirs = append(dirs, homebrewBins...)
-	}
-	if home != "" {
-		dirs = append(dirs, filepath.Join(home, ".local", "bin"))
 	}
 	return dirs
 }

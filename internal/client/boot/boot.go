@@ -75,6 +75,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/server"
 	"github.com/nebari-dev/nebi/internal/client/setup"
 	"github.com/nebari-dev/nebi/internal/client/ui"
+	"github.com/nebari-dev/nebi/internal/client/wire"
 	"gorm.io/gorm"
 )
 
@@ -316,39 +317,23 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 	if inst.db, err = openDatabase(dbPath); err != nil {
 		return nil, err
 	}
-	if err := local.Migrate(inst.db); err != nil {
-		return nil, fmt.Errorf("migrating %s: %w", dbPath, err)
-	}
-	if err := registry.Migrate(inst.db); err != nil {
-		return nil, fmt.Errorf("migrating %s: %w", dbPath, err)
-	}
-	if err := sdkserver.Migrate(inst.db); err != nil {
-		return nil, fmt.Errorf("migrating %s: %w", dbPath, err)
+	if err := wire.Migrate(inst.db, dbPath); err != nil {
+		return nil, err
 	}
 	step("database")
 
-	// 6. The runner, pixi and the SDKs. A project's publications and
-	// server links go in the transaction that deletes the project, and a
-	// version's publications in the one that deletes it, which a published
-	// version needs confirmed. A version on a server is not deleted, and
-	// that check runs first: a version that is on a server and published
-	// is refused as on the server, so the user is not asked to unpublish a
-	// version that then cannot be deleted (unpublishing cannot be undone).
-	// TestDeleteChecksServerFirst tests the order.
+	// 6. The runner, pixi and the SDKs.
 	inst.runner = jobs.NewMemory(jobs.Options{ErrorCode: apiconv.JobError})
 	pixi, err := newPixiRunner(ctx, opts.PixiPath)
 	if err != nil {
 		return nil, err
 	}
-	if inst.svc, err = local.New(local.Options{
-		DB:                  inst.db,
-		Jobs:                inst.runner,
-		Pixi:                pixi,
-		DataDir:             owner.Dir(),
-		ProjectsDir:         opts.ProjectsDir,
-		DeleteHooks:         []local.DeleteHook{registry.DeletePublications, sdkserver.DeleteLinks},
-		VersionDeleteChecks: []local.VersionDeleteCheck{sdkserver.CheckVersionDelete, registry.CheckVersionDelete},
-		VersionHooks:        []local.VersionHook{registry.MovePublications, sdkserver.VersionChanged},
+	if inst.svc, err = wire.NewLocal(local.Options{
+		DB:          inst.db,
+		Jobs:        inst.runner,
+		Pixi:        pixi,
+		DataDir:     owner.Dir(),
+		ProjectsDir: opts.ProjectsDir,
 	}); err != nil {
 		return nil, err
 	}

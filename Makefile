@@ -1,4 +1,4 @@
-.PHONY: help build build-frontend prepare-frontend-embed build-cli build-server build-web build-backend run swagger swagger-go swagger-ts test clean install-tools dev dev-server build-docker-pixi build-docker test-pixi build-all build-platforms build-desktop tidy fmt vet lint
+.PHONY: help build build-frontend prepare-frontend-embed build-cli build-server build-web build-backend run swagger swagger-go swagger-ts test clean install-tools dev dev-server build-docker test-pixi build-all build-platforms build-desktop tidy fmt vet lint
 
 # Variables
 include .github/tool-versions.env
@@ -41,7 +41,7 @@ swagger: swagger-go swagger-ts ## Generate the client API's OpenAPI spec and the
 swagger-go: ## Generate the client API's OpenAPI spec and the Go code generated from the server API spec
 	@echo "Generating the client API spec..."
 	@PATH="$$PATH:$$(go env GOPATH)/bin"; command -v swag >/dev/null 2>&1 || { echo "swag not found, installing..."; go install github.com/swaggo/swag/cmd/swag@$(SWAG_VERSION); }
-	@PATH="$$PATH:$$(go env GOPATH)/bin" swag init -g api.go -d internal/client/api,internal/client/server -o internal/client/api/openapi --packageName openapi --instanceName clientapi --exclude internal/client/api/openapi
+	@PATH="$$PATH:$$(go env GOPATH)/bin" swag init -g api.go -d internal/client/api,internal/client/server -o internal/client/api/openapi --packageName openapi --instanceName clientapi --outputTypes go,json --exclude internal/client/api/openapi
 	@echo "Client API OpenAPI spec generated at /internal/client/api/openapi"
 	@$(OAPI_CODEGEN) -config internal/server/api/apigen/oapi-codegen.yaml internal/server/api/openapi.yaml
 	@$(OAPI_CODEGEN) -config internal/client/sdk/server/serverapi/oapi-codegen.yaml internal/server/api/openapi.yaml
@@ -174,13 +174,10 @@ lint: fmt ## Run formatters and linters (matches CI)
 	@PATH="$$PATH:$$(go env GOPATH)/bin" golangci-lint run ./...
 	@echo "Lint complete"
 
-build-docker-pixi: ## Build pixi Docker image
-	@echo "Building pixi Docker image..."
-	@docker build -f docker/pixi.Dockerfile -t nebi-pixi:latest .
-	@echo "Docker image built: nebi-pixi:latest"
-
-build-docker: build-docker-pixi ## Build all Docker images
-	@echo "All Docker images built successfully"
+build-docker: ## Build the nebi-server and nebi-web Docker images
+	@docker build --target nebi-server -t nebi-server:local .
+	@docker build --target nebi-web -t nebi-web:local .
+	@echo "Docker images built: nebi-server:local, nebi-web:local"
 
 test-pixi: ## Test the pixi runner against real pixi: NEBI_TEST_PIXI, else the pixi on PATH
 	@echo "Running pixi tests..."

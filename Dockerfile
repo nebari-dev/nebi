@@ -62,7 +62,8 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     -ldflags "-s -w -X main.Version=${VERSION}" \
     -o /nebi-web ./cmd/nebi-web
 
-# Stage 3: Shared runtime image with pixi
+# Stage 3: Runtime images. nebi-web runs pixi, and pixi can run git; the
+# team server runs neither and gets a minimal image of its own.
 FROM ghcr.io/prefix-dev/pixi:0.82.1-noble@sha256:f83a5fc6d1bb9a2ced27faf2b26c04c5eb618eed22fe13eb60f9225db4817ce0 AS runtime-base
 WORKDIR /app
 
@@ -79,9 +80,13 @@ RUN apt-get update \
 # Expose port
 EXPOSE 8460
 
-# Server image
-FROM runtime-base AS nebi-server
+# Server image: a static binary needs only CA certificates (for the identity
+# provider's discovery and keys over HTTPS) and a writable /tmp, which
+# distroless/static has.
+FROM gcr.io/distroless/static-debian12:latest@sha256:d75cdd72874d4790092fcb1b058493ecf6bb5bf2b2b897045b00ff01d91843f2 AS nebi-server
+WORKDIR /app
 COPY --from=nebi-server-builder /nebi-server /app/nebi-server
+EXPOSE 8460
 ENTRYPOINT ["/app/nebi-server"]
 
 # Local web image

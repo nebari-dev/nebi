@@ -1,8 +1,9 @@
 // The Jobs pages against a real nebi-web. The stand-in for pixi
-// (fakepixi/) finishes at once, unless the project's directory holds
-// .e2e-hold: then an install keeps running, writing a line of output every
-// 200 ms, until the file is removed, or fails once .e2e-fail is there. That
-// is how these tests see a job while it runs.
+// (internal/client/sdk/exec/fakepixi) finishes at once, unless the
+// project's directory holds .e2e-hold: then an install keeps running,
+// writing a line of output every 200 ms, until the file is removed, or
+// fails once .e2e-fail is there. That is how these tests see a job while
+// it runs.
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { APIRequestContext, Page } from '@playwright/test';

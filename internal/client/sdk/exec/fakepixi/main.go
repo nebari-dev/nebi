@@ -1,10 +1,10 @@
-// Command fakepixi stands in for pixi in the client app's end-to-end
-// tests. It does what the nebi binary tests' stand-in does
-// (cmd/nebi-cli/testdata/fakepixi): it solves nothing and installs nothing,
-// and finishes at once. A test can also hold an install running, to see a
-// job while it runs:
+// Command fakepixi stands in for pixi in the tests of the built nebi
+// binary (cmd/nebi-cli) and in the client app's end-to-end tests
+// (frontend/e2e-client): it solves nothing and installs nothing, and
+// finishes at once. A test can also hold an install running, to see a job
+// while it runs:
 //
-//   - pixi --version prints the version build.mjs builds it with.
+//   - pixi --version prints the version the test builds it with.
 //   - pixi lock writes a pixi.lock in the working directory, made up from
 //     the pixi.toml there (see lockFor): a lock nebi can read, so the
 //     screens that show resolved packages have some. With
@@ -34,7 +34,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/artifact"
 )
 
-// version is set by build.mjs with -ldflags "-X main.version=...".
+// version is set by the test with -ldflags "-X main.version=...".
 var version = "0.0.0"
 
 const (

@@ -206,7 +206,7 @@ jobs:
           # Check logs
           docker logs "${CONTAINER_NAME}"
 
-          # Test health endpoint from host (pixi image has no wget/curl)
+          # Test health endpoint from host (the image has no wget/curl)
           curl -sf http://localhost:8460/api/v1/health || exit 1
 
           # An authenticated route answers the caller of a dummy token, an

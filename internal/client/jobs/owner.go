@@ -1,7 +1,6 @@
 package jobs
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 )
 
 const (
@@ -29,9 +27,6 @@ const (
 	ownerTempPrefix = ".owner.json."
 	ownerTempSuffix = ".tmp"
 )
-
-// lockPollInterval is how often AcquireOwner retries a held lock.
-const lockPollInterval = 50 * time.Millisecond
 
 // testHookBeforeUnlock, when a test sets it, runs in Release after owner.json
 // is removed and before the lock is released, so the test can check that
@@ -223,8 +218,7 @@ func (info OwnerInfo) LogValue() slog.Value {
 //     ReadOwner then fails with ErrOwnerOnOtherHost rather than let the
 //     reader connect to its own loopback.
 //   - On Windows the OS can take a moment to free the lock of a process that
-//     died. TryAcquireOwner may report the lock as held during that time;
-//     AcquireOwner waits it out.
+//     died. TryAcquireOwner may report the lock as held during that time.
 type Owner struct {
 	dir string
 
@@ -286,33 +280,6 @@ func resolveOwnerDir(dir string) (string, error) {
 		return "", fmt.Errorf("resolving owner lock directory: %w", err)
 	}
 	return abs, nil
-}
-
-// AcquireOwner takes the owner lock for dir, waiting until it is free or ctx
-// ends. On ctx ending it returns an error that wraps ctx.Err(). A relative
-// dir is resolved once, before waiting, so a change of working directory
-// while it waits does not make it lock a different directory.
-func AcquireOwner(ctx context.Context, dir string) (*Owner, error) {
-	dir, err := resolveOwnerDir(dir)
-	if err != nil {
-		return nil, err
-	}
-	t := time.NewTicker(lockPollInterval)
-	defer t.Stop()
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, fmt.Errorf("waiting for job runner owner lock: %w", err)
-		}
-		o, err := TryAcquireOwner(dir)
-		if !errors.Is(err, ErrOwnerLockHeld) {
-			return o, err
-		}
-		select {
-		case <-ctx.Done():
-			return nil, fmt.Errorf("waiting for job runner owner lock: %w", ctx.Err())
-		case <-t.C:
-		}
-	}
 }
 
 // Dir returns the absolute path of the directory the lock was taken in.

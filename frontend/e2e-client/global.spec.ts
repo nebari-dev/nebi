@@ -1,9 +1,9 @@
 // The frame's global pieces (part 10 of
 // https://github.com/nebari-dev/nebi/issues/740) against a real nebi-web:
 // the page tour and its prompt, the Help menu, the theme, and the toasts
-// of the jobs this window starts. The stand-in pixi (fakepixi/) holds an
-// install while the project's folder has .e2e-hold, and fails it once
-// .e2e-fail is there.
+// of the jobs this window starts. The stand-in pixi
+// (internal/client/sdk/exec/fakepixi) holds an install while the project's
+// folder has .e2e-hold, and fails it once .e2e-fail is there.
 import { rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';

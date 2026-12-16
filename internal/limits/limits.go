@@ -7,12 +7,6 @@ type Limits struct {
 	LockBytes     int
 }
 
-// ProcessLimits captures OS-level limits for child processes.
-type ProcessLimits struct {
-	CPUSeconds int
-	FileBytes  int64
-}
-
 // Defaults returns the size caps on a bundle's files.
 func Defaults() Limits {
 	return Limits{

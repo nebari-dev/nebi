@@ -12,6 +12,7 @@ import { publicationKeys } from '@/hooks/usePublications';
 import { serverProjectKeys } from '@/hooks/useServerProjects';
 import { syncKeys } from '@/hooks/useSync';
 import { versionKeys } from '@/hooks/useVersions';
+import type { JobMessages } from '@/store/watchedJobs';
 
 /** The name of each job type, as the Jobs page's "By" column has it. */
 export const JOB_TYPE_LABELS: Record<JobType, string> = {
@@ -95,4 +96,31 @@ const JOB_INVALIDATIONS: Record<JobType, (job: Job) => QueryKey[]> = {
 export function keysToInvalidate(job: Job): QueryKey[] {
   const forType = job.type ? JOB_INVALIDATIONS[job.type] : undefined;
   return [jobKeys.all, ...(forType ? forType(job) : [projectKeys.all])];
+}
+
+/**
+ * The cancelled toast of an import (from a registry or a server). A cancel
+ * before the import commits undoes it, so the default "Nothing changed" is
+ * true. After it commits the job reports the version it imported, and the
+ * project stays: a cancel during the install leaves it imported but not
+ * installed (internal/client/sdk/local/import.go, importJob).
+ */
+export function importCancelled(
+  name: string,
+  install: boolean,
+): NonNullable<JobMessages['cancelled']> {
+  return (job) => {
+    if (!job.version_id || !job.project_id) return undefined;
+    const to = `/projects/${job.project_id}`;
+    return {
+      title: install ? 'Installation cancelled' : `${name} imported`,
+      description: install
+        ? `${name} was imported, but its environment wasn’t installed.`
+        : undefined,
+      action: {
+        label: 'Open project',
+        onClick: ({ navigate }) => navigate(to),
+      },
+    };
+  };
 }

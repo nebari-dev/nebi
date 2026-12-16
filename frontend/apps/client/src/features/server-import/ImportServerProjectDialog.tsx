@@ -29,6 +29,7 @@ import {
 } from '@/hooks/useProjects';
 import { useCapabilities, usePickFolder } from '@/hooks/useSystem';
 import { errorText, fieldError } from '@/lib/errors';
+import { importCancelled } from '@/lib/jobs';
 import { defaultImportName } from './format';
 import { useCheckServerProject, useImportServerProject } from './hooks';
 
@@ -123,6 +124,7 @@ function ImportForm({
       description: '',
     }),
     failed: `Couldn’t import ${trimmed}`,
+    cancelled: importCancelled(trimmed, install),
   });
 
   const nameError = (() => {

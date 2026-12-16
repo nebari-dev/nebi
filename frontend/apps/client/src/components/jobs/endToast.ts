@@ -56,7 +56,16 @@ export function endToast(
           : {}),
       };
     }
-    case 'cancelled':
+    case 'cancelled': {
+      const custom = messages?.cancelled?.(job);
+      if (custom) {
+        return {
+          type: 'default' as const,
+          title: custom.title,
+          description: custom.description,
+          ...(custom.action !== undefined ? { action: custom.action } : {}),
+        };
+      }
       return {
         type: 'default' as const,
         title: 'Job cancelled',
@@ -64,6 +73,7 @@ export function endToast(
           job.project_name ? ` on ${job.project_name}` : ''
         }. Nothing changed.`,
       };
+    }
     default: {
       const failed =
         typeof messages?.failed === 'function'

@@ -10,10 +10,11 @@ import { describe, expect, it } from 'vitest';
 import { projectsApi } from '@/api/projects';
 import type { Job } from '@/api/types';
 import { useStartJob } from '@/hooks/useStartJob';
+import { importCancelled } from '@/lib/jobs';
 import { type JobMessages, useWatchedJobs } from '@/store/watchedJobs';
 import { server } from '@/test/msw';
 import { api, refusal, renderApp, withQueryClient } from '@/test/render';
-import { endAction } from './endToast';
+import { endAction, endToast } from './endToast';
 
 const running = (id: string, project_name: string): Job => ({
   id,
@@ -453,5 +454,58 @@ describe('what a screen adds to a watched job’s toast', () => {
       timeout: 4000,
     });
     expect(within(region()).queryByText('Should not show')).toBeNull();
+  });
+});
+
+describe('the cancelled toast of an import', () => {
+  const importJob = (version_id?: string): Job => ({
+    id: 'job-i',
+    type: 'server_import',
+    status: 'cancelled',
+    stage: 'install',
+    project_id: 'p-9',
+    project_name: 'ml-baseline',
+    ...(version_id ? { version_id } : {}),
+  });
+
+  it('says nothing changed when the cancel came before the import committed', () => {
+    const messages = { cancelled: importCancelled('ml-baseline', true) };
+    expect(endToast(importJob(), messages)).toMatchObject({
+      title: 'Job cancelled',
+      description: 'Import from server on ml-baseline. Nothing changed.',
+    });
+  });
+
+  it('says the project was imported but not installed once it committed, with Open project', async () => {
+    let job: Job = { ...importJob('v-1'), status: 'running' };
+    const { user, router } = renderApp('/projects', [
+      http.get(api('/jobs/job-i'), () => HttpResponse.json(job)),
+      http.get(api('/projects/p-9'), () => refusal(404, 'not_found')),
+    ]);
+    await screen.findByRole('heading', { level: 1, name: 'Projects' }, slow);
+    act(() =>
+      useWatchedJobs.getState().watch(job, {
+        running: 'Importing ml-baseline…',
+        cancelled: importCancelled('ml-baseline', true),
+      }),
+    );
+    await within(region()).findByText('Importing ml-baseline…');
+    job = { ...job, status: 'cancelled' };
+
+    const title = await within(region()).findByText(
+      'Installation cancelled',
+      {},
+      slow,
+    );
+    const item = title.closest('[data-slot="toast"]') as HTMLElement;
+    expect(item).toHaveTextContent(
+      'ml-baseline was imported, but its environment wasn’t installed.',
+    );
+    await user.click(
+      within(item).getByRole('button', { name: 'Open project', hidden: true }),
+    );
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe('/projects/p-9'),
+    );
   });
 });

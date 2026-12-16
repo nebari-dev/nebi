@@ -4,6 +4,7 @@
 // installs, so they are given per call.
 import { useMutation } from '@tanstack/react-query';
 import { type ImportFromRegistryRequest, projectsApi } from '@/api/projects';
+import { importCancelled } from '@/lib/jobs';
 import { useWatchedJobs } from '@/store/watchedJobs';
 
 /** POST /projects/import-from-registry, watching the registry_import job. */
@@ -24,6 +25,7 @@ export function useImportProject() {
             : `${name} imported`,
         }),
         failed: `Couldn’t import ${name}`,
+        cancelled: importCancelled(name, !!body.install),
       });
     },
   });

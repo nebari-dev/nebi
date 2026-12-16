@@ -44,6 +44,18 @@ export interface JobMessages {
     action?: JobToastAction | null;
   } | null;
   /**
+   * The title, text and action when it was cancelled, for a job a cancel
+   * does not always undo (an import whose install was cancelled keeps the
+   * project). Undefined, or no function, says the default: nothing changed.
+   */
+  cancelled?: (job: Job) =>
+    | {
+        title: string;
+        description?: string;
+        action?: JobToastAction | null;
+      }
+    | undefined;
+  /**
    * The title when it failed; the text is the error map's. Null closes
    * the toast: the screen shows the failure where it belongs, at a field.
    */

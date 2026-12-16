@@ -7301,7 +7301,7 @@ export interface components {
              *     reference's host, or anonymous access when none does.
              * @example 5b9d6c1e-2f3a-4b8c-9d0e-1a2b3c4d5e6f
              */
-            registry_id?: string;
+            registry_id?: string | null;
         };
         "api.ImportServerProjectRequest": {
             /** @description Install also installs that version once the line is recorded. */
@@ -7494,8 +7494,8 @@ export interface components {
             supported_lock_versions?: number[];
         };
         "api.LockProblems": {
-            base?: components["schemas"]["api.LockProblem"];
-            to?: components["schemas"]["api.LockProblem"];
+            base?: components["schemas"]["api.LockProblem"] | null;
+            to?: components["schemas"]["api.LockProblem"] | null;
         };
         "api.MissingVersion": {
             /**
@@ -7510,7 +7510,7 @@ export interface components {
             /** @example bob */
             author?: string;
             /** @example 4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4 */
-            base_version_id?: string;
+            base_version_id?: string | null;
             /**
              * @example [
              *       ""
@@ -7679,13 +7679,13 @@ export interface components {
              *     nothing is installed.
              * @example 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
              */
-            installed_version_id?: string;
+            installed_version_id?: string | null;
             /**
              * @description LastInstalledVersionID is the ID of the version most recently
              *     installed with success. An uninstall keeps it. Null when none was.
              * @example 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
              */
-            last_installed_version_id?: string;
+            last_installed_version_id?: string | null;
             /** @example data-science */
             name?: string;
             /**
@@ -7707,39 +7707,39 @@ export interface components {
              *     description, tags and creation time; null when installed_version_id
              *     is null.
              */
-            installed_version?: components["schemas"]["api.VersionBrief"];
+            installed_version?: components["schemas"]["api.VersionBrief"] | null;
             /**
              * @description InstalledVersionID is the ID of the version nebi last installed: the
              *     version's hash, 64 lowercase hex characters. Null when none is
              *     recorded. Check State to know whether it is on disk now.
              * @example 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
              */
-            installed_version_id?: string;
+            installed_version_id?: string | null;
             /**
              * Format: uuid
              * @description JobID is the job behind State: the active job, or the failed one
              *     while the serving process keeps it. Null when there is none.
              */
-            job_id?: string;
+            job_id?: string | null;
             /**
              * @description LastInstalledVersionID is the ID of the version most recently
              *     installed with success, kept by an uninstall and a failed install.
              *     Null when none was.
              * @example 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
              */
-            last_installed_version_id?: string;
+            last_installed_version_id?: string | null;
             /**
              * @description LatestVersion is the version latest_version_id names, with its
              *     description, tags and creation time; null when the project has no
              *     versions.
              */
-            latest_version?: components["schemas"]["api.VersionBrief"];
+            latest_version?: components["schemas"]["api.VersionBrief"] | null;
             /**
              * @description LatestVersionID is the ID of the latest version, the one no other
              *     version of the project is based on; null with no versions.
              * @example 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
              */
-            latest_version_id?: string;
+            latest_version_id?: string | null;
             /** @example data-science */
             name?: string;
             /**
@@ -7767,7 +7767,7 @@ export interface components {
              * @description SizeBytes is the cached size on disk; null until it is computed.
              * @example 734003200
              */
-            size_bytes?: number;
+            size_bytes?: number | null;
             /**
              * @description State is what the project is doing or how its last job ended.
              * @example installed
@@ -7879,39 +7879,39 @@ export interface components {
              *     description, tags and creation time; null when installed_version_id
              *     is null.
              */
-            installed_version?: components["schemas"]["api.VersionBrief"];
+            installed_version?: components["schemas"]["api.VersionBrief"] | null;
             /**
              * @description InstalledVersionID is the ID of the version nebi last installed: the
              *     version's hash, 64 lowercase hex characters. Null when none is
              *     recorded. Check State to know whether it is on disk now.
              * @example 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
              */
-            installed_version_id?: string;
+            installed_version_id?: string | null;
             /**
              * Format: uuid
              * @description JobID is the job behind State: the active job, or the failed one
              *     while the serving process keeps it. Null when there is none.
              */
-            job_id?: string;
+            job_id?: string | null;
             /**
              * @description LastInstalledVersionID is the ID of the version most recently
              *     installed with success, kept by an uninstall and a failed install.
              *     Null when none was.
              * @example 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
              */
-            last_installed_version_id?: string;
+            last_installed_version_id?: string | null;
             /**
              * @description LatestVersion is the version latest_version_id names, with its
              *     description, tags and creation time; null when the project has no
              *     versions.
              */
-            latest_version?: components["schemas"]["api.VersionBrief"];
+            latest_version?: components["schemas"]["api.VersionBrief"] | null;
             /**
              * @description LatestVersionID is the ID of the latest version, the one no other
              *     version of the project is based on; null with no versions.
              * @example 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
              */
-            latest_version_id?: string;
+            latest_version_id?: string | null;
             /** @example data-science */
             name?: string;
             /**
@@ -7939,7 +7939,7 @@ export interface components {
              * @description SizeBytes is the cached size on disk; null until it is computed.
              * @example 734003200
              */
-            size_bytes?: number;
+            size_bytes?: number | null;
             /**
              * @description State is what the project is doing or how its last job ended.
              * @example installed
@@ -8053,7 +8053,7 @@ export interface components {
              *     memory, so it may name one the runner no longer knows.
              * @example 8c4f7a52-5d0e-4c43-9a4f-0b7d0c1e6f21
              */
-            job_id?: string;
+            job_id?: string | null;
             /**
              * Format: uuid
              * @description RegistryID is null once the registry has been removed, and for a
@@ -8061,7 +8061,7 @@ export interface components {
              *     still reads correctly: Host, Repository and Tag are kept.
              * @example 5b9d6c1e-2f3a-4b8c-9d0e-1a2b3c4d5e6f
              */
-            registry_id?: string;
+            registry_id?: string | null;
             /** @example nebari-dev/data-science */
             repository?: string;
             /**
@@ -8423,7 +8423,7 @@ export interface components {
              * @description Base and To are the requirement on each side, null on the side that
              *     does not request the package. Their spec is the one-line form.
              */
-            base?: components["schemas"]["api.RequestedPackage"];
+            base?: components["schemas"]["api.RequestedPackage"] | null;
             /**
              * @example conda
              * @enum {string}
@@ -8435,7 +8435,7 @@ export interface components {
              * @example numpy
              */
             name?: string;
-            to?: components["schemas"]["api.RequestedPackage"];
+            to?: components["schemas"]["api.RequestedPackage"] | null;
         };
         "api.ResetToServerRequest": {
             /**
@@ -8524,7 +8524,7 @@ export interface components {
              *     It is never 0 for an unknown size.
              * @example 8388608
              */
-            size?: number;
+            size?: number | null;
             /**
              * @description Version is empty when the lock records none, as for a PyPI package
              *     built from a local path.
@@ -8614,9 +8614,9 @@ export interface components {
              * @description PreviousRole is the role the subject had, or null when it had no
              *     share.
              * @example view
-             * @enum {string}
+             * @enum {string|null}
              */
-            previous_role?: "owner" | "edit" | "view";
+            previous_role?: "owner" | "edit" | "view" | null;
             /**
              * @description Role is owner (shown as Owner), edit (Can edit) or view (Can view).
              * @example edit
@@ -8649,7 +8649,7 @@ export interface components {
              *     whole, or null when it never was.
              * @example 2026-12-11T10:00:05Z
              */
-            projects_synced_at?: string;
+            projects_synced_at?: string | null;
             /**
              * @description SignedInAs is the email the server returned, or the username when it
              *     returned none.
@@ -8661,13 +8661,13 @@ export interface components {
              *     is not known or there is none.
              * @example 2026-12-11T10:05:00Z
              */
-            token_expiry?: string;
+            token_expiry?: string | null;
             /**
              * @description UnreachableSince is when a call first failed to reach the server,
              *     or null when the last call got an answer.
              * @example 2026-12-11T10:01:00Z
              */
-            unreachable_since?: string;
+            unreachable_since?: string | null;
             /**
              * @description URL is the server's normalized URL.
              * @example https://nebi.example.com
@@ -8736,7 +8736,7 @@ export interface components {
              * @description LatestVersionID is the server's latest version as of synced_at.
              * @example 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
              */
-            latest_version_id?: string;
+            latest_version_id?: string | null;
             /**
              * @description Owners and Role come from this machine's copy of the server project
              *     list. Both are null when the copy does not hold the project: after a
@@ -8746,9 +8746,9 @@ export interface components {
             owners?: components["schemas"]["api.ServerSubject"][];
             /**
              * @example owner
-             * @enum {string}
+             * @enum {string|null}
              */
-            role?: "owner" | "edit" | "view";
+            role?: "owner" | "edit" | "view" | null;
             /**
              * Format: uuid
              * @description ServerProjectID is the project's ID on the server.
@@ -8783,17 +8783,17 @@ export interface components {
              *     has never changed.
              * @example 2026-12-11T10:00:00Z
              */
-            status_at?: string;
+            status_at?: string | null;
             /**
              * @description Sync is the project's sync state with this link, or null when the
              *     link is not active.
              */
-            sync?: components["schemas"]["api.ServerLinkSync"];
+            sync?: components["schemas"]["api.ServerLinkSync"] | null;
             /**
              * @description SyncedAt is when the server's line was last read, or null.
              * @example 2026-12-11T10:00:00Z
              */
-            synced_at?: string;
+            synced_at?: string | null;
         };
         "api.ServerLinkList": {
             /**
@@ -8904,7 +8904,7 @@ export interface components {
              *     null when it never was: the list is then empty until a refresh.
              * @example 2026-12-11T10:00:05Z
              */
-            synced_at?: string;
+            synced_at?: string | null;
         };
         "api.ServerPublication": {
             /** @example sha256:0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9 */
@@ -8947,7 +8947,7 @@ export interface components {
              *     not connected to a server. A connection says that a URL and
              *     credentials are stored, not that the server can be reached.
              */
-            connection?: components["schemas"]["api.ServerConnection"];
+            connection?: components["schemas"]["api.ServerConnection"] | null;
             /**
              * @description LinkedProjects is how many local projects are linked to a project on
              *     the connection's server; 0 with no connection. They stop syncing
@@ -9061,7 +9061,7 @@ export interface components {
              * @description Connection is the stored connection once the sign-in is approved,
              *     and null while it is pending.
              */
-            connection?: components["schemas"]["api.ServerConnection"];
+            connection?: components["schemas"]["api.ServerConnection"] | null;
             /**
              * @example approved
              * @enum {string}
@@ -9090,7 +9090,7 @@ export interface components {
              * @description LatestVersionID is the server's latest version as of SyncedAt.
              * @example 9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a
              */
-            latest_version_id?: string;
+            latest_version_id?: string | null;
             /**
              * @description ServerProjectID is the project's ID on the server.
              * @example 0b9a8c7d-6e5f-4a3b-2c1d-0e9f8a7b6c5d
@@ -9114,13 +9114,13 @@ export interface components {
              */
             status?: "ok" | "gone" | "denied";
             /** @example 2026-12-11T10:00:00Z */
-            status_at?: string;
+            status_at?: string | null;
             /**
              * @description SyncedAt is when the server's line was last read with success; null
              *     when it never was.
              * @example 2026-12-11T10:00:00Z
              */
-            synced_at?: string;
+            synced_at?: string | null;
         };
         "api.Tag": {
             /** @example sha256:3b4f1c0e9a8d7f6e5d4c3b2a1908f7e6d5c4b3a291807f6e5d4c3b2a19087f6e */
@@ -9173,9 +9173,9 @@ export interface components {
         };
         "api.UpdateRegistryRequest": {
             /** @example GitHub */
-            name?: string;
+            name?: string | null;
             /** @example nebari-dev */
-            namespace?: string;
+            namespace?: string | null;
             /**
              * @description ResetUnpublish sets unpublish back to unknown, so the next unpublish
              *     asks the registry again, as after its settings changed.
@@ -9187,9 +9187,9 @@ export interface components {
              * @description Secret is the new password or token. It is write-only: no response
              *     returns it. Missing keeps the stored one, and "" deletes it.
              */
-            secret?: string;
+            secret?: string | null;
             /** @example octocat */
-            username?: string;
+            username?: string | null;
         };
         "api.Version": {
             /** @example me */
@@ -9200,7 +9200,7 @@ export interface components {
              *     version of a project.
              * @example 4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4
              */
-            base_version_id?: string;
+            base_version_id?: string | null;
             /**
              * @description ContentHash is the hash of the version's pixi.toml and pixi.lock: two
              *     versions with the same content hash are the same environment.

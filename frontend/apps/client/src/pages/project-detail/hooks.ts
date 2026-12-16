@@ -307,11 +307,14 @@ export function useActiveInstall(
   const job = useJob(jobId);
   if (!jobId) return undefined;
   if (own) {
-    return { jobId, versionId: own.versionId || project.latest_version_id };
+    return {
+      jobId,
+      versionId: own.versionId || (project.latest_version_id ?? undefined),
+    };
   }
   if (!job.data) return undefined;
   return {
     jobId,
-    versionId: job.data.version_id || project.latest_version_id,
+    versionId: job.data.version_id || (project.latest_version_id ?? undefined),
   };
 }

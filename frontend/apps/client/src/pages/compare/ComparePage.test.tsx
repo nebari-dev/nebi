@@ -16,8 +16,7 @@ import type { ResolvedPackage, VersionComparison } from './model';
 
 beforeEach(resetPageState);
 
-// The API sends null for a size pixi.lock does not record; the generated
-// types leave it out, so the fixtures are cast.
+// The API sends null for a size pixi.lock does not record.
 const conda = (name: string, version: string, size: number | null = 1_000) =>
   ({
     name,
@@ -25,7 +24,7 @@ const conda = (name: string, version: string, size: number | null = 1_000) =>
     kind: 'conda',
     channel: 'https://conda.anaconda.org/conda-forge/',
     size,
-  }) as unknown as ResolvedPackage;
+  }) satisfies ResolvedPackage;
 
 /** v3 (installed) compared to v2: scipy removed, python changed. */
 const comparison = {

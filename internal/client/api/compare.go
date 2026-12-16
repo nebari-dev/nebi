@@ -86,8 +86,8 @@ type RequirementChange struct {
 	Kind string `json:"kind" enums:"conda,pypi" example:"conda"`
 	// Base and To are the requirement on each side, null on the side that
 	// does not request the package. Their spec is the one-line form.
-	Base *RequestedPackage `json:"base"`
-	To   *RequestedPackage `json:"to"`
+	Base *RequestedPackage `json:"base" extensions:"x-nullable"`
+	To   *RequestedPackage `json:"to" extensions:"x-nullable"`
 }
 
 // ChangeCounts counts the packages of one part of a comparison.
@@ -115,8 +115,8 @@ type ResolvedComparison struct {
 // LockProblems names the lock problem of each side, null for a side whose
 // lock was read.
 type LockProblems struct {
-	Base *LockProblem `json:"base"`
-	To   *LockProblem `json:"to"`
+	Base *LockProblem `json:"base" extensions:"x-nullable"`
+	To   *LockProblem `json:"to" extensions:"x-nullable"`
 }
 
 // LockProblem says why a side's pixi.lock could not be read. It never

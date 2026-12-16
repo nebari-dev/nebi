@@ -98,12 +98,12 @@ type AddRegistryRequest struct {
 // that is missing, or null, is left as it is. The host cannot be changed:
 // remove the registry and add it again.
 type UpdateRegistryRequest struct {
-	Name      *string `json:"name,omitempty" example:"GitHub"`
-	Namespace *string `json:"namespace,omitempty" example:"nebari-dev"`
-	Username  *string `json:"username,omitempty" example:"octocat"`
+	Name      *string `json:"name,omitempty" example:"GitHub" extensions:"x-nullable"`
+	Namespace *string `json:"namespace,omitempty" example:"nebari-dev" extensions:"x-nullable"`
+	Username  *string `json:"username,omitempty" example:"octocat" extensions:"x-nullable"`
 	// Secret is the new password or token. It is write-only: no response
 	// returns it. Missing keeps the stored one, and "" deletes it.
-	Secret *string `json:"secret,omitempty" format:"password"`
+	Secret *string `json:"secret,omitempty" format:"password" extensions:"x-nullable"`
 	// ResetUnpublish sets unpublish back to unknown, so the next unpublish
 	// asks the registry again, as after its settings changed.
 	ResetUnpublish bool `json:"reset_unpublish,omitempty" example:"false"`

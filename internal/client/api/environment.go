@@ -163,5 +163,5 @@ type ResolvedPackage struct {
 	Location string `json:"location" example:"https://conda.anaconda.org/conda-forge/linux-64/numpy-2.1.3-py312h58c1407_0.conda"`
 	// Size is the download size in bytes, null when the lock records none.
 	// It is never 0 for an unknown size.
-	Size *int64 `json:"size" example:"8388608"`
+	Size *int64 `json:"size" example:"8388608" extensions:"x-nullable"`
 }

@@ -148,10 +148,10 @@ type Project struct {
 	// InstalledVersionID is the ID of the version installed in the
 	// directory: the version's hash, 64 lowercase hex characters. Null when
 	// nothing is installed.
-	InstalledVersionID *string `json:"installed_version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
+	InstalledVersionID *string `json:"installed_version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a" extensions:"x-nullable"`
 	// LastInstalledVersionID is the ID of the version most recently
 	// installed with success. An uninstall keeps it. Null when none was.
-	LastInstalledVersionID *string   `json:"last_installed_version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
+	LastInstalledVersionID *string   `json:"last_installed_version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a" extensions:"x-nullable"`
 	CreatedAt              time.Time `json:"created_at" example:"2026-11-30T10:00:00Z"`
 }
 
@@ -164,26 +164,26 @@ type ProjectSummary struct {
 	State string `json:"state" swaggertype:"string" enums:"creating,lock_failed,installing,uninstalling,install_failed,installed,not_installed" example:"installed"`
 	// JobID is the job behind State: the active job, or the failed one
 	// while the serving process keeps it. Null when there is none.
-	JobID *string `json:"job_id" swaggertype:"string" format:"uuid"`
+	JobID *string `json:"job_id" swaggertype:"string" format:"uuid" extensions:"x-nullable"`
 	// InstalledVersionID is the ID of the version nebi last installed: the
 	// version's hash, 64 lowercase hex characters. Null when none is
 	// recorded. Check State to know whether it is on disk now.
-	InstalledVersionID *string `json:"installed_version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
+	InstalledVersionID *string `json:"installed_version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a" extensions:"x-nullable"`
 	// LastInstalledVersionID is the ID of the version most recently
 	// installed with success, kept by an uninstall and a failed install.
 	// Null when none was.
-	LastInstalledVersionID *string `json:"last_installed_version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
+	LastInstalledVersionID *string `json:"last_installed_version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a" extensions:"x-nullable"`
 	// LatestVersionID is the ID of the latest version, the one no other
 	// version of the project is based on; null with no versions.
-	LatestVersionID *string `json:"latest_version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
+	LatestVersionID *string `json:"latest_version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a" extensions:"x-nullable"`
 	// InstalledVersion is the version installed_version_id names, with its
 	// description, tags and creation time; null when installed_version_id
 	// is null.
-	InstalledVersion *VersionBrief `json:"installed_version"`
+	InstalledVersion *VersionBrief `json:"installed_version" extensions:"x-nullable"`
 	// LatestVersion is the version latest_version_id names, with its
 	// description, tags and creation time; null when the project has no
 	// versions.
-	LatestVersion *VersionBrief `json:"latest_version"`
+	LatestVersion *VersionBrief `json:"latest_version" extensions:"x-nullable"`
 	// OfferInstallLatest is true when the projects list offers Install
 	// latest in place of Uninstall: state is installed, latest_version_id
 	// is not installed_version_id, and the latest version is not one the
@@ -195,7 +195,7 @@ type ProjectSummary struct {
 	// pulled.
 	OfferInstallLatest bool `json:"offer_install_latest" example:"false"`
 	// SizeBytes is the cached size on disk; null until it is computed.
-	SizeBytes *int64 `json:"size_bytes" example:"734003200"`
+	SizeBytes *int64 `json:"size_bytes" example:"734003200" extensions:"x-nullable"`
 	// ServerLinks are the project's links to projects on nebi servers,
 	// ordered by server URL; empty, never null, when it has none. GET
 	// /projects/{id}/server-links has the details of each.

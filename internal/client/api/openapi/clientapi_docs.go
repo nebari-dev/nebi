@@ -5962,6 +5962,7 @@ const docTemplateclientapi = `{
                     "description": "RegistryID names the saved registry whose credentials read the\nbundle. Missing or null means the saved registry that matches the\nreference's host, or anonymous access when none does.",
                     "type": "string",
                     "format": "uuid",
+                    "x-nullable": true,
                     "example": "5b9d6c1e-2f3a-4b8c-9d0e-1a2b3c4d5e6f"
                 }
             }
@@ -6187,10 +6188,20 @@ const docTemplateclientapi = `{
             "type": "object",
             "properties": {
                 "base": {
-                    "$ref": "#/definitions/api.LockProblem"
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.LockProblem"
+                        }
+                    ],
+                    "x-nullable": true
                 },
                 "to": {
-                    "$ref": "#/definitions/api.LockProblem"
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.LockProblem"
+                        }
+                    ],
+                    "x-nullable": true
                 }
             }
         },
@@ -6213,6 +6224,7 @@ const docTemplateclientapi = `{
                 },
                 "base_version_id": {
                     "type": "string",
+                    "x-nullable": true,
                     "example": "4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4"
                 },
                 "changed": {
@@ -6443,11 +6455,13 @@ const docTemplateclientapi = `{
                 "installed_version_id": {
                     "description": "InstalledVersionID is the ID of the version installed in the\ndirectory: the version's hash, 64 lowercase hex characters. Null when\nnothing is installed.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
                 "last_installed_version_id": {
                     "description": "LastInstalledVersionID is the ID of the version most recently\ninstalled with success. An uninstall keeps it. Null when none was.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
                 "name": {
@@ -6479,21 +6493,25 @@ const docTemplateclientapi = `{
                         {
                             "$ref": "#/definitions/api.VersionBrief"
                         }
-                    ]
+                    ],
+                    "x-nullable": true
                 },
                 "installed_version_id": {
                     "description": "InstalledVersionID is the ID of the version nebi last installed: the\nversion's hash, 64 lowercase hex characters. Null when none is\nrecorded. Check State to know whether it is on disk now.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
                 "job_id": {
                     "description": "JobID is the job behind State: the active job, or the failed one\nwhile the serving process keeps it. Null when there is none.",
                     "type": "string",
-                    "format": "uuid"
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "last_installed_version_id": {
                     "description": "LastInstalledVersionID is the ID of the version most recently\ninstalled with success, kept by an uninstall and a failed install.\nNull when none was.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
                 "latest_version": {
@@ -6502,11 +6520,13 @@ const docTemplateclientapi = `{
                         {
                             "$ref": "#/definitions/api.VersionBrief"
                         }
-                    ]
+                    ],
+                    "x-nullable": true
                 },
                 "latest_version_id": {
                     "description": "LatestVersionID is the ID of the latest version, the one no other\nversion of the project is based on; null with no versions.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
                 "name": {
@@ -6532,6 +6552,7 @@ const docTemplateclientapi = `{
                 "size_bytes": {
                     "description": "SizeBytes is the cached size on disk; null until it is computed.",
                     "type": "integer",
+                    "x-nullable": true,
                     "example": 734003200
                 },
                 "state": {
@@ -6695,21 +6716,25 @@ const docTemplateclientapi = `{
                         {
                             "$ref": "#/definitions/api.VersionBrief"
                         }
-                    ]
+                    ],
+                    "x-nullable": true
                 },
                 "installed_version_id": {
                     "description": "InstalledVersionID is the ID of the version nebi last installed: the\nversion's hash, 64 lowercase hex characters. Null when none is\nrecorded. Check State to know whether it is on disk now.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
                 "job_id": {
                     "description": "JobID is the job behind State: the active job, or the failed one\nwhile the serving process keeps it. Null when there is none.",
                     "type": "string",
-                    "format": "uuid"
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "last_installed_version_id": {
                     "description": "LastInstalledVersionID is the ID of the version most recently\ninstalled with success, kept by an uninstall and a failed install.\nNull when none was.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
                 "latest_version": {
@@ -6718,11 +6743,13 @@ const docTemplateclientapi = `{
                         {
                             "$ref": "#/definitions/api.VersionBrief"
                         }
-                    ]
+                    ],
+                    "x-nullable": true
                 },
                 "latest_version_id": {
                     "description": "LatestVersionID is the ID of the latest version, the one no other\nversion of the project is based on; null with no versions.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
                 "name": {
@@ -6748,6 +6775,7 @@ const docTemplateclientapi = `{
                 "size_bytes": {
                     "description": "SizeBytes is the cached size on disk; null until it is computed.",
                     "type": "integer",
+                    "x-nullable": true,
                     "example": 734003200
                 },
                 "state": {
@@ -6890,12 +6918,14 @@ const docTemplateclientapi = `{
                     "description": "JobID is the job that last wrote the publication. Jobs are kept in\nmemory, so it may name one the runner no longer knows.",
                     "type": "string",
                     "format": "uuid",
+                    "x-nullable": true,
                     "example": "8c4f7a52-5d0e-4c43-9a4f-0b7d0c1e6f21"
                 },
                 "registry_id": {
                     "description": "RegistryID is null once the registry has been removed, and for a\nversion imported from a registry that is not saved. The reference\nstill reads correctly: Host, Repository and Tag are kept.",
                     "type": "string",
                     "format": "uuid",
+                    "x-nullable": true,
                     "example": "5b9d6c1e-2f3a-4b8c-9d0e-1a2b3c4d5e6f"
                 },
                 "repository": {
@@ -7367,7 +7397,8 @@ const docTemplateclientapi = `{
                         {
                             "$ref": "#/definitions/api.RequestedPackage"
                         }
-                    ]
+                    ],
+                    "x-nullable": true
                 },
                 "kind": {
                     "type": "string",
@@ -7383,7 +7414,12 @@ const docTemplateclientapi = `{
                     "example": "numpy"
                 },
                 "to": {
-                    "$ref": "#/definitions/api.RequestedPackage"
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.RequestedPackage"
+                        }
+                    ],
+                    "x-nullable": true
                 }
             }
         },
@@ -7497,6 +7533,7 @@ const docTemplateclientapi = `{
                 "size": {
                     "description": "Size is the download size in bytes, null when the lock records none.\nIt is never 0 for an unknown size.",
                     "type": "integer",
+                    "x-nullable": true,
                     "example": 8388608
                 },
                 "version": {
@@ -7613,6 +7650,7 @@ const docTemplateclientapi = `{
                         "edit",
                         "view"
                     ],
+                    "x-nullable": true,
                     "example": "view"
                 },
                 "role": {
@@ -7659,6 +7697,7 @@ const docTemplateclientapi = `{
                 "projects_synced_at": {
                     "description": "ProjectsSyncedAt is when the server project list was last read\nwhole, or null when it never was.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "2026-12-11T10:00:05Z"
                 },
                 "signed_in_as": {
@@ -7669,11 +7708,13 @@ const docTemplateclientapi = `{
                 "token_expiry": {
                     "description": "TokenExpiry is when the stored access token expires, or null when it\nis not known or there is none.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "2026-12-11T10:05:00Z"
                 },
                 "unreachable_since": {
                     "description": "UnreachableSince is when a call first failed to reach the server,\nor null when the last call got an answer.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "2026-12-11T10:01:00Z"
                 },
                 "url": {
@@ -7760,6 +7801,7 @@ const docTemplateclientapi = `{
                 "latest_version_id": {
                     "description": "LatestVersionID is the server's latest version as of synced_at.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
                 "owners": {
@@ -7776,6 +7818,7 @@ const docTemplateclientapi = `{
                         "edit",
                         "view"
                     ],
+                    "x-nullable": true,
                     "example": "owner"
                 },
                 "server_project_id": {
@@ -7812,6 +7855,7 @@ const docTemplateclientapi = `{
                 "status_at": {
                     "description": "StatusAt is when Status was set to its current value; null while it\nhas never changed.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "2026-12-11T10:00:00Z"
                 },
                 "sync": {
@@ -7820,11 +7864,13 @@ const docTemplateclientapi = `{
                         {
                             "$ref": "#/definitions/api.ServerLinkSync"
                         }
-                    ]
+                    ],
+                    "x-nullable": true
                 },
                 "synced_at": {
                     "description": "SyncedAt is when the server's line was last read, or null.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "2026-12-11T10:00:00Z"
                 }
             }
@@ -7968,6 +8014,7 @@ const docTemplateclientapi = `{
                 "synced_at": {
                     "description": "SyncedAt is when the whole list was last read from the server, or\nnull when it never was: the list is then empty until a refresh.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "2026-12-11T10:00:05Z"
                 }
             }
@@ -8045,7 +8092,8 @@ const docTemplateclientapi = `{
                         {
                             "$ref": "#/definitions/api.ServerConnection"
                         }
-                    ]
+                    ],
+                    "x-nullable": true
                 },
                 "linked_projects": {
                     "description": "LinkedProjects is how many local projects are linked to a project on\nthe connection's server; 0 with no connection. They stop syncing\nwhile another server is connected.",
@@ -8197,7 +8245,8 @@ const docTemplateclientapi = `{
                         {
                             "$ref": "#/definitions/api.ServerConnection"
                         }
-                    ]
+                    ],
+                    "x-nullable": true
                 },
                 "status": {
                     "type": "string",
@@ -8235,6 +8284,7 @@ const docTemplateclientapi = `{
                 "latest_version_id": {
                     "description": "LatestVersionID is the server's latest version as of SyncedAt.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"
                 },
                 "server_project_id": {
@@ -8264,11 +8314,13 @@ const docTemplateclientapi = `{
                 },
                 "status_at": {
                     "type": "string",
+                    "x-nullable": true,
                     "example": "2026-12-11T10:00:00Z"
                 },
                 "synced_at": {
                     "description": "SyncedAt is when the server's line was last read with success; null\nwhen it never was.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "2026-12-11T10:00:00Z"
                 }
             }
@@ -8356,10 +8408,12 @@ const docTemplateclientapi = `{
             "properties": {
                 "name": {
                     "type": "string",
+                    "x-nullable": true,
                     "example": "GitHub"
                 },
                 "namespace": {
                     "type": "string",
+                    "x-nullable": true,
                     "example": "nebari-dev"
                 },
                 "reset_unpublish": {
@@ -8370,10 +8424,12 @@ const docTemplateclientapi = `{
                 "secret": {
                     "description": "Secret is the new password or token. It is write-only: no response\nreturns it. Missing keeps the stored one, and \"\" deletes it.",
                     "type": "string",
-                    "format": "password"
+                    "format": "password",
+                    "x-nullable": true
                 },
                 "username": {
                     "type": "string",
+                    "x-nullable": true,
                     "example": "octocat"
                 }
             }
@@ -8388,6 +8444,7 @@ const docTemplateclientapi = `{
                 "base_version_id": {
                     "description": "BaseVersionID is the version this one is recorded on, the version\nbefore it in the project's one chain. Null only for the first\nversion of a project.",
                     "type": "string",
+                    "x-nullable": true,
                     "example": "4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4"
                 },
                 "content_hash": {

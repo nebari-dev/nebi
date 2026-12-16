@@ -79,7 +79,7 @@ type ServerProjectList struct {
 	Projects []ServerProject `json:"projects"`
 	// SyncedAt is when the whole list was last read from the server, or
 	// null when it never was: the list is then empty until a refresh.
-	SyncedAt *time.Time `json:"synced_at" example:"2026-12-11T10:00:05Z"`
+	SyncedAt *time.Time `json:"synced_at" example:"2026-12-11T10:00:05Z" extensions:"x-nullable"`
 }
 
 // ImportServerProjectRequest is the body of POST
@@ -154,11 +154,11 @@ type ServerLink struct {
 	ProjectServerLink
 	// StatusAt is when Status was set to its current value; null while it
 	// has never changed.
-	StatusAt *time.Time `json:"status_at" example:"2026-12-11T10:00:00Z"`
+	StatusAt *time.Time `json:"status_at" example:"2026-12-11T10:00:00Z" extensions:"x-nullable"`
 	// SyncedAt is when the server's line was last read, or null.
-	SyncedAt *time.Time `json:"synced_at" example:"2026-12-11T10:00:00Z"`
+	SyncedAt *time.Time `json:"synced_at" example:"2026-12-11T10:00:00Z" extensions:"x-nullable"`
 	// LatestVersionID is the server's latest version as of synced_at.
-	LatestVersionID *string `json:"latest_version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
+	LatestVersionID *string `json:"latest_version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a" extensions:"x-nullable"`
 	// ServerVersions is how many versions this machine's copy of the
 	// server's line holds.
 	ServerVersions int `json:"server_versions" example:"4"`
@@ -167,10 +167,10 @@ type ServerLink struct {
 	// disconnect, when the link is not active, when access was removed or
 	// the project was deleted, and before the list is first read.
 	Owners []ServerSubject `json:"owners"`
-	Role   *string         `json:"role" enums:"owner,edit,view" example:"owner"`
+	Role   *string         `json:"role" enums:"owner,edit,view" example:"owner" extensions:"x-nullable"`
 	// Sync is the project's sync state with this link, or null when the
 	// link is not active.
-	Sync *ServerLinkSync `json:"sync"`
+	Sync *ServerLinkSync `json:"sync" extensions:"x-nullable"`
 }
 
 // ServerLinkList is the body of GET /projects/{id}/server-links.

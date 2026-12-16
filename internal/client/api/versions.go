@@ -44,7 +44,7 @@ type Version struct {
 	// BaseVersionID is the version this one is recorded on, the version
 	// before it in the project's one chain. Null only for the first
 	// version of a project.
-	BaseVersionID *string `json:"base_version_id" example:"4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4"`
+	BaseVersionID *string `json:"base_version_id" example:"4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4" extensions:"x-nullable"`
 	// ContentHash is the hash of the version's pixi.toml and pixi.lock: two
 	// versions with the same content hash are the same environment.
 	ContentHash string `json:"content_hash" example:"sha-3a7bd3e2360a"`

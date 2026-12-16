@@ -101,7 +101,7 @@ type ServerAccessWrite struct {
 	Changed bool `json:"changed" example:"true"`
 	// PreviousRole is the role the subject had, or null when it had no
 	// share.
-	PreviousRole *string `json:"previous_role" enums:"owner,edit,view" example:"view"`
+	PreviousRole *string `json:"previous_role" enums:"owner,edit,view" example:"view" extensions:"x-nullable"`
 }
 
 // ServerUserList is the body of GET /server/users.

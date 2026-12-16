@@ -18,10 +18,9 @@ import {
 } from './model';
 import { compareUrl, exitUrl } from './url';
 
-// The API sends null for a size pixi.lock does not record; the generated
-// types leave it out, so the fixtures are cast.
+// The API sends null for a size pixi.lock does not record.
 const pkg = (name: string, version: string, size: number | null = 1_000) =>
-  ({ name, version, kind: 'conda', size }) as unknown as ResolvedPackage;
+  ({ name, version, kind: 'conda', size }) satisfies ResolvedPackage;
 
 describe('sizeChangeText', () => {
   const platform = (over: Partial<PlatformChanges>): PlatformChanges => ({

@@ -150,7 +150,7 @@ type SignInStatus struct {
 	Status string `json:"status" enums:"pending,approved" example:"approved"`
 	// Connection is the stored connection once the sign-in is approved,
 	// and null while it is pending.
-	Connection *ServerConnection `json:"connection"`
+	Connection *ServerConnection `json:"connection" extensions:"x-nullable"`
 }
 
 // ServerConnection is the server this machine is connected to: the body of
@@ -175,13 +175,13 @@ type ServerConnection struct {
 	AuthExpired bool `json:"auth_expired" example:"false"`
 	// TokenExpiry is when the stored access token expires, or null when it
 	// is not known or there is none.
-	TokenExpiry *time.Time `json:"token_expiry" example:"2026-12-11T10:05:00Z"`
+	TokenExpiry *time.Time `json:"token_expiry" example:"2026-12-11T10:05:00Z" extensions:"x-nullable"`
 	// UnreachableSince is when a call first failed to reach the server,
 	// or null when the last call got an answer.
-	UnreachableSince *time.Time `json:"unreachable_since" example:"2026-12-11T10:01:00Z"`
+	UnreachableSince *time.Time `json:"unreachable_since" example:"2026-12-11T10:01:00Z" extensions:"x-nullable"`
 	// ProjectsSyncedAt is when the server project list was last read
 	// whole, or null when it never was.
-	ProjectsSyncedAt *time.Time `json:"projects_synced_at" example:"2026-12-11T10:00:05Z"`
+	ProjectsSyncedAt *time.Time `json:"projects_synced_at" example:"2026-12-11T10:00:05Z" extensions:"x-nullable"`
 	ConnectedAt      time.Time  `json:"connected_at" example:"2026-12-11T10:00:00Z"`
 	// VerifiedAt is when the server last confirmed who the client is.
 	VerifiedAt time.Time `json:"verified_at" example:"2026-12-11T10:00:00Z"`
@@ -192,7 +192,7 @@ type ServerStatus struct {
 	// Connection is the stored connection, or null when this machine is
 	// not connected to a server. A connection says that a URL and
 	// credentials are stored, not that the server can be reached.
-	Connection *ServerConnection `json:"connection"`
+	Connection *ServerConnection `json:"connection" extensions:"x-nullable"`
 	// SecretStore is where the server tokens are kept. With none, only a
 	// dummy server can be connected, with a username, until
 	// NEBI_SECRETS_KEY is set.

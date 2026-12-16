@@ -114,14 +114,14 @@ type SyncLink struct {
 	// ServerProjectName is its name on the server, as last read.
 	ServerProjectName string `json:"server_project_name" example:"data-science"`
 	// LatestVersionID is the server's latest version as of SyncedAt.
-	LatestVersionID *string `json:"latest_version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
+	LatestVersionID *string `json:"latest_version_id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a" extensions:"x-nullable"`
 	// SyncedAt is when the server's line was last read with success; null
 	// when it never was.
-	SyncedAt *time.Time `json:"synced_at" example:"2026-12-11T10:00:00Z"`
+	SyncedAt *time.Time `json:"synced_at" example:"2026-12-11T10:00:00Z" extensions:"x-nullable"`
 	// Status is what the last refresh found: ok, or gone (deleted on the
 	// server) or denied (no longer shared with the user).
 	Status   string     `json:"status" enums:"ok,gone,denied" example:"ok"`
-	StatusAt *time.Time `json:"status_at" example:"2026-12-11T10:00:00Z"`
+	StatusAt *time.Time `json:"status_at" example:"2026-12-11T10:00:00Z" extensions:"x-nullable"`
 }
 
 // TagSync is one tag name of a linked project and where it is relative to
@@ -139,7 +139,7 @@ type TagSync struct {
 // not have.
 type MissingVersion struct {
 	ID            string    `json:"id" example:"9f2c1e7ab4d05c3688f1a0b7e2d4c6f8a1b3c5d7e9f00112233445566778899a"`
-	BaseVersionID *string   `json:"base_version_id" example:"4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4"`
+	BaseVersionID *string   `json:"base_version_id" example:"4b1d0c6e9a8f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4b3a2918f7e6d5c4" extensions:"x-nullable"`
 	ContentHash   string    `json:"content_hash" example:"sha-3a7bd3e2360a"`
 	Author        string    `json:"author" example:"bob"`
 	Description   string    `json:"description" example:"Added seaborn"`

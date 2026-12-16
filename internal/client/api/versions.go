@@ -167,8 +167,10 @@ type CreatedVersion struct {
 	Version *Version `json:"version,omitempty"`
 	Job     *Job     `json:"job,omitempty"`
 	// InstallError says why the install of a recorded version could not be
-	// started.
-	InstallError string `json:"install_error,omitempty" example:""`
+	// started, as an error answer says it: project_busy when another job
+	// of the project runs, for example, and internal_error, with a generic
+	// message, for an error with no code of its own.
+	InstallError *ErrorBody `json:"install_error,omitempty"`
 }
 
 // ProjectTag is a tag of a project and the version it is on: the body of

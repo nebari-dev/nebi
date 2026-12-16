@@ -348,7 +348,7 @@ func TestCreateVersionCopyReportsAnInstallThatCouldNotStart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the version was recorded, so CreateVersion must not fail: %v", err)
 	}
-	if res.Version == nil || res.Version.ID != h.versions.nth(t, p.ID, 3).ID || res.Job != nil || !strings.Contains(res.InstallError, "queue unavailable") {
+	if res.Version == nil || res.Version.ID != h.versions.nth(t, p.ID, 3).ID || res.Job != nil || res.InstallError == nil || !strings.Contains(res.InstallError.Error(), "queue unavailable") {
 		t.Fatalf("want version 3, no job and the install error, got %+v", res)
 	}
 	if n := len(h.versions.versionsOf(t, p.ID)); n != 3 {

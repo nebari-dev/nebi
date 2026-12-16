@@ -71,8 +71,8 @@ type CreateVersionResult struct {
 	Version *ProjectVersion `json:"version,omitempty"`
 	Job     *jobs.Job       `json:"job,omitempty"`
 	// InstallError says why the install of a recorded Version could not be
-	// started.
-	InstallError string `json:"install_error,omitempty"`
+	// started. It wraps the error Submit returned, such as ErrProjectBusy.
+	InstallError error `json:"-"`
 }
 
 // CreateVersion makes a new version of a project from one of its
@@ -237,7 +237,7 @@ func (s *Service) copyVersion(ctx context.Context, p *Project, from *ProjectVers
 	}, jobs.WithVersion(v.ID))
 	if err != nil {
 		// The version exists, so this is not a failed create.
-		res.InstallError = fmt.Sprintf("version %s is recorded, but its install could not be started: %v", ShortID(v.ID), err)
+		res.InstallError = fmt.Errorf("version %s is recorded, but its install could not be started: %w", ShortID(v.ID), err)
 		return res, nil
 	}
 	res.Job = job

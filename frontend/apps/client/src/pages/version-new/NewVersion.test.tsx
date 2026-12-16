@@ -110,6 +110,39 @@ describe('the new-version page', () => {
     ).toBeInTheDocument();
   });
 
+  it('says in words why the install of a recorded copy could not start', async () => {
+    const body: { current?: unknown } = {};
+    const { user, router } = await openForm([
+      created(body, {
+        version: newVersion,
+        install_error: {
+          code: 'project_busy',
+          message:
+            'version bbbbbbb is recorded, but its install could not be started: project busy',
+          details: {},
+        },
+      }),
+    ]);
+    await user.type(description(), 'Copy');
+    await user.click(
+      screen.getByRole('button', { name: 'Create and install' }),
+    );
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(
+        `/projects/p-1/versions/${newVersion.id}`,
+      ),
+    );
+    expect(
+      (await screen.findAllByText('Version couldn’t install'))[0],
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByText(
+        'This project has a job running. Wait for it, or cancel it.',
+      )[0],
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/could not be started/)).not.toBeInTheDocument();
+  });
+
   it('shows latest in Tags, as the create form does, and never sends it', async () => {
     const body: { current?: unknown } = {};
     const { user } = await openForm([created(body, { version: newVersion })]);

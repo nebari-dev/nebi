@@ -5934,9 +5934,12 @@
             "type": "object",
             "properties": {
                 "install_error": {
-                    "description": "InstallError says why the install of a recorded version could not be\nstarted.",
-                    "type": "string",
-                    "example": ""
+                    "description": "InstallError says why the install of a recorded version could not be\nstarted, as an error answer says it: project_busy when another job\nof the project runs, for example, and internal_error, with a generic\nmessage, for an error with no code of its own.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.ErrorBody"
+                        }
+                    ]
                 },
                 "job": {
                     "$ref": "#/definitions/api.Job"

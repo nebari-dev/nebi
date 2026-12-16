@@ -7273,10 +7273,11 @@ export interface components {
         "api.CreatedVersion": {
             /**
              * @description InstallError says why the install of a recorded version could not be
-             *     started.
-             * @example
+             *     started, as an error answer says it: project_busy when another job
+             *     of the project runs, for example, and internal_error, with a generic
+             *     message, for an error with no code of its own.
              */
-            install_error?: string;
+            install_error?: components["schemas"]["api.ErrorBody"];
             job?: components["schemas"]["api.Job"];
             version?: components["schemas"]["api.Version"];
         };

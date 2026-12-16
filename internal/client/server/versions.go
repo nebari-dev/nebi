@@ -212,8 +212,13 @@ func (s *server) versionRecordWorkingCopy(w http.ResponseWriter, r *http.Request
 }
 
 // writeCreatedVersion writes the result of a create: 202 when it started a
-// job, 201 when it only recorded the version.
+// job, 201 when it only recorded the version. An install that could not
+// start is logged, as an error answer is, since an error with no code
+// goes out with a generic message.
 func (s *server) writeCreatedVersion(w http.ResponseWriter, r *http.Request, projectID uuid.UUID, res *local.CreateVersionResult) {
+	if res.InstallError != nil {
+		s.opts.Logger.Warn("the install of a recorded version could not start", "method", r.Method, "path", r.URL.Path, "error", res.InstallError)
+	}
 	body := apiconv.CreatedVersion(res,
 		func(id string) (*local.ProjectVersionSummary, error) {
 			return s.opts.Service.GetVersion(r.Context(), projectID, id)

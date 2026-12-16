@@ -278,9 +278,18 @@ func Version(v *local.ProjectVersionSummary) api.Version {
 // returned, as the API's body. get reads a recorded version as GetVersion
 // does, with its tags, so the body shows the version as the list will;
 // when it fails, the version is shown without tags: it is recorded all
-// the same. job converts the result's job with its project name.
+// the same. An install that could not start is coded as an error answer
+// is, and an error with no code of its own is internal_error with a
+// generic message, as the handlers answer it. job converts the result's job with its project name.
 func CreatedVersion(res *local.CreateVersionResult, get func(id string) (*local.ProjectVersionSummary, error), job func(jobs.Job) api.Job) api.CreatedVersion {
-	out := api.CreatedVersion{InstallError: res.InstallError}
+	var out api.CreatedVersion
+	if res.InstallError != nil {
+		_, body, ok := ErrorBody(res.InstallError)
+		if !ok {
+			body = api.ErrorBody{Code: api.CodeInternal, Message: "internal error", Details: map[string]any{}}
+		}
+		out.InstallError = &body
+	}
 	if res.Version != nil {
 		sum, err := get(res.Version.ID)
 		if err != nil {

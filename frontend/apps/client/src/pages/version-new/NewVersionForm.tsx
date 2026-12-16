@@ -268,7 +268,10 @@ export function NewVersionForm({
             toast.add({
               type: 'error',
               title: 'Version couldn’t install',
-              description: codeText(answer.install_error, answer.install_error),
+              description: codeText(
+                answer.install_error.code,
+                'Install it from the version’s page.',
+              ),
             });
           }
           setLeaveTo(`/projects/${projectId}/versions/${created.id}`);

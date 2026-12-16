@@ -644,8 +644,8 @@ func runProjectVersionCreate(ctx context.Context, s handle, args []string, opts 
 	if res.Job == nil {
 		fmt.Fprintf(os.Stderr, "Created version %s of project %q, a copy of version %s\n", local.ShortID(res.Version.ID), p.Name, local.ShortID(from.ID))
 
-		if res.InstallError != "" {
-			return errors.New(res.InstallError)
+		if res.InstallError != nil {
+			return errors.New(res.InstallError.Message)
 		}
 
 		return nil

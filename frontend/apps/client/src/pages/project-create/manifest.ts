@@ -38,21 +38,6 @@ export const PLATFORM_NAMES: Readonly<Record<string, string>> = {
   'win-64': 'Windows',
 };
 
-/**
- * This machine's pixi platform, as well as the browser can tell. The client
- * API does not say; the page runs on the machine nebi-web or the desktop
- * app runs on, so its user agent is the best guess there is. A Mac is
- * taken to be Apple silicon, which no browser reports.
- */
-export function machinePlatform(
-  userAgent = typeof navigator === 'undefined' ? '' : navigator.userAgent,
-): string {
-  if (/Windows/i.test(userAgent)) return 'win-64';
-  if (/Mac/i.test(userAgent)) return 'osx-arm64';
-  if (/aarch64|arm64/i.test(userAgent)) return 'linux-aarch64';
-  return 'linux-64';
-}
-
 /** "osx-arm64 · this machine", "linux-64 · Linux", or the name alone. */
 export function platformLabel(platform: string, machine: string): string {
   if (platform === machine) return `${platform} · this machine`;

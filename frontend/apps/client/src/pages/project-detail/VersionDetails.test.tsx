@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { api, refusal, renderApp } from '@/test/render';
 import {
   packages,
@@ -256,11 +256,16 @@ describe('environment specification', () => {
   });
 
   it('opens All Resolved on this machine’s platform, named so', async () => {
-    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(
-      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15)',
-    );
     const asked: (string | null)[] = [];
     const { user, details } = await open([
+      http.get(api('/capabilities'), () =>
+        HttpResponse.json({
+          folder_picker: false,
+          save_file: false,
+          allowed_origins: [],
+          platform: 'osx-arm64',
+        }),
+      ),
       http.get(api('/projects/p-1/versions/:version/spec'), () =>
         HttpResponse.json({ ...spec, platforms: ['linux-64', 'osx-arm64'] }),
       ),

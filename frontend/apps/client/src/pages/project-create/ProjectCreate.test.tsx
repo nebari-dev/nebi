@@ -36,7 +36,12 @@ function createPage({
   const bodies: Record<string, unknown>[] = [];
   const handlers = [
     http.get(api('/capabilities'), () =>
-      HttpResponse.json({ folder_picker: folderPicker, save_file: false }),
+      HttpResponse.json({
+        folder_picker: folderPicker,
+        save_file: false,
+        allowed_origins: [],
+        platform: 'linux-64',
+      }),
     ),
     http.get(api('/projects/validate-name'), ({ request }) => {
       const name = new URL(request.url).searchParams.get('name') ?? '';
@@ -153,7 +158,11 @@ describe('the create page', () => {
             ? refusal(422, 'invalid_name')
             : HttpResponse.json({ name }),
     });
-    await user.type(nameField(), 'taken');
+    // The form shows once this machine's platform is read.
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Project name' }),
+      'taken',
+    );
     expect(
       await screen.findByText('A project with that name already exists.'),
     ).toBeInTheDocument();

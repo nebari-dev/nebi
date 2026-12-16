@@ -15,7 +15,7 @@
                         "SessionToken": []
                     }
                 ],
-                "description": "Reports what this process can do beyond the common API, such as showing a native folder dialog or saving a download through a native save dialog, so a client knows which controls to show, and the origins allowed to frame the client UI when nebi-web is embedded behind a host's proxy.",
+                "description": "Reports what this process can do beyond the common API, such as showing a native folder dialog or saving a download through a native save dialog, so a client knows which controls to show, the origins allowed to frame the client UI when nebi-web is embedded behind a host's proxy, and this machine's pixi platform.",
                 "produces": [
                     "application/json"
                 ],
@@ -5719,6 +5719,11 @@
                     "description": "FolderPicker reports whether POST /desktop/pick-folder can show a\nnative folder dialog. Only the desktop app has one.",
                     "type": "boolean",
                     "example": true
+                },
+                "platform": {
+                    "description": "Platform is the pixi platform of the machine the process runs on,\nsuch as osx-arm64 or linux-64: what an install here installs for.\nIt is read from the operating system and the architecture, not from\npixi, so it is there with no pixi installed. A macOS build for amd64\nunder Rosetta reports osx-arm64. Empty for a machine pixi has no\nplatform for.",
+                    "type": "string",
+                    "example": "osx-arm64"
                 },
                 "save_file": {
                     "description": "SaveFile reports whether POST /desktop/save-file can save a version's\narchive or a job's log through a native save dialog. Only the desktop\napp has one; in nebi-web a download is a plain link.",

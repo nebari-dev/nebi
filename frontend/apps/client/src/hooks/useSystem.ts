@@ -20,6 +20,17 @@ export function useCapabilities() {
 }
 
 /**
+ * This machine's pixi platform, such as osx-arm64, from GET /capabilities:
+ * undefined until it is read, and '' when pixi has no platform for the
+ * machine or the read failed.
+ */
+export function useMachinePlatform(): string | undefined {
+  const capabilities = useCapabilities();
+  if (capabilities.isPending) return undefined;
+  return capabilities.data?.platform ?? '';
+}
+
+/**
  * Whether the page runs in the desktop window. The API has no direct
  * signal for it; the desktop app alone has native dialogs, so a process
  * with the folder picker or the save dialog is the desktop app. This one

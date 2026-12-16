@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/nebari-dev/nebi/internal/client/api"
+	sdkexec "github.com/nebari-dev/nebi/internal/client/sdk/exec"
 )
 
 // getVersion godoc
@@ -28,7 +29,7 @@ func (s *server) getVersion(w http.ResponseWriter, _ *http.Request) error {
 // getCapabilities godoc
 //
 //	@Summary		Get the capabilities of the serving process
-//	@Description	Reports what this process can do beyond the common API, such as showing a native folder dialog or saving a download through a native save dialog, so a client knows which controls to show, and the origins allowed to frame the client UI when nebi-web is embedded behind a host's proxy.
+//	@Description	Reports what this process can do beyond the common API, such as showing a native folder dialog or saving a download through a native save dialog, so a client knows which controls to show, the origins allowed to frame the client UI when nebi-web is embedded behind a host's proxy, and this machine's pixi platform.
 //	@Tags			system
 //	@Produce		json
 //	@Security		SessionToken
@@ -42,6 +43,7 @@ func (s *server) getCapabilities(w http.ResponseWriter, _ *http.Request) error {
 		FolderPicker:   s.opts.FolderPicker != nil,
 		SaveFile:       s.opts.FileSaver != nil,
 		AllowedOrigins: origins,
+		Platform:       sdkexec.Platform(),
 	})
 	return nil
 }

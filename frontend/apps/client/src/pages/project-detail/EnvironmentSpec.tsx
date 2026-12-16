@@ -31,9 +31,9 @@ import {
 import { formatBytes } from '@nebi/ui/lib/format-bytes';
 import { useState } from 'react';
 import type { VersionPackages, VersionSpec } from '@/api/versions';
+import { useMachinePlatform } from '@/hooks/useSystem';
 import { useVersionPackages, useVersionSpec } from '@/hooks/useVersions';
 import { errorText } from '@/lib/errors';
-import { machinePlatform } from '../project-create/manifest';
 import { FilesMenu } from './FilesMenu';
 import { channelName, type PageVersion } from './model';
 import { SearchBox } from './ui';
@@ -149,14 +149,20 @@ function Packages({
   const [tab, setTab] = useState<Tab>('specified');
   const [search, setSearch] = useState('');
   // All Resolved opens on this machine's platform when the version has
-  // it, named so, as the prototype's (screens/x12).
-  const [machine] = useState(machinePlatform);
+  // it, named so, as the prototype's (screens/x12). Nothing is read until
+  // the machine's platform is known, so the first read is the right one.
+  const machine = useMachinePlatform();
   const platformText = (p: string) =>
     p === machine ? `${p} · this machine` : p;
-  const [platform, setPlatform] = useState<string | undefined>(() =>
-    platforms.includes(machine) ? machine : platforms[0],
+  const [chosen, setPlatform] = useState<string | undefined>();
+  const platform =
+    chosen ?? (machine && platforms.includes(machine) ? machine : platforms[0]);
+  const packages = useVersionPackages(
+    projectId,
+    version.id,
+    platform,
+    machine !== undefined,
   );
-  const packages = useVersionPackages(projectId, version.id, platform);
   const locked = lockedFor(packages.data, platform);
   const lockedPackages = locked?.packages ?? [];
   const deps = spec.dependencies ?? [];

@@ -41,7 +41,12 @@ export const defaultHandlers: RequestHandler[] = [
   ),
   http.get(api('/projects'), () => HttpResponse.json({ projects: [] })),
   http.get(api('/capabilities'), () =>
-    HttpResponse.json({ folder_picker: false, save_file: false }),
+    HttpResponse.json({
+      folder_picker: false,
+      save_file: false,
+      allowed_origins: [],
+      platform: 'linux-64',
+    }),
   ),
 ];
 

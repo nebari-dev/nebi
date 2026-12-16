@@ -12,7 +12,7 @@ export interface paths {
         };
         /**
          * Get the capabilities of the serving process
-         * @description Reports what this process can do beyond the common API, such as showing a native folder dialog or saving a download through a native save dialog, so a client knows which controls to show, and the origins allowed to frame the client UI when nebi-web is embedded behind a host's proxy.
+         * @description Reports what this process can do beyond the common API, such as showing a native folder dialog or saving a download through a native save dialog, so a client knows which controls to show, the origins allowed to frame the client UI when nebi-web is embedded behind a host's proxy, and this machine's pixi platform.
          */
         get: {
             parameters: {
@@ -7068,6 +7068,16 @@ export interface components {
              * @example true
              */
             folder_picker?: boolean;
+            /**
+             * @description Platform is the pixi platform of the machine the process runs on,
+             *     such as osx-arm64 or linux-64: what an install here installs for.
+             *     It is read from the operating system and the architecture, not from
+             *     pixi, so it is there with no pixi installed. A macOS build for amd64
+             *     under Rosetta reports osx-arm64. Empty for a machine pixi has no
+             *     platform for.
+             * @example osx-arm64
+             */
+            platform?: string;
             /**
              * @description SaveFile reports whether POST /desktop/save-file can save a version's
              *     archive or a job's log through a native save dialog. Only the desktop

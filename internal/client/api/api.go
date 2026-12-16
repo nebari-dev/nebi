@@ -72,6 +72,13 @@ type CapabilitiesResponse struct {
 	// messages to the host page with these as the target origin. Empty,
 	// never null, when embedding is off, and always in the desktop app.
 	AllowedOrigins []string `json:"allowed_origins" example:"https://hub.example.com"`
+	// Platform is the pixi platform of the machine the process runs on,
+	// such as osx-arm64 or linux-64: what an install here installs for.
+	// It is read from the operating system and the architecture, not from
+	// pixi, so it is there with no pixi installed. A macOS build for amd64
+	// under Rosetta reports osx-arm64. Empty for a machine pixi has no
+	// platform for.
+	Platform string `json:"platform" example:"osx-arm64"`
 }
 
 // PickFolderResponse is the body of a POST /desktop/pick-folder that chose

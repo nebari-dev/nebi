@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   joinConstraint,
-  machinePlatform,
   manifestFor,
   packageSpec,
   platformLabel,
@@ -13,19 +12,6 @@ import {
 } from './manifest';
 
 describe('platforms', () => {
-  it('guesses this machine from the user agent', () => {
-    expect(machinePlatform('Mozilla/5.0 (Windows NT 10.0; Win64; x64)')).toBe(
-      'win-64',
-    );
-    expect(
-      machinePlatform('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15)'),
-    ).toBe('osx-arm64');
-    expect(machinePlatform('Mozilla/5.0 (X11; Linux aarch64)')).toBe(
-      'linux-aarch64',
-    );
-    expect(machinePlatform('Mozilla/5.0 (X11; Linux x86_64)')).toBe('linux-64');
-  });
-
   it('names a platform as the picker does', () => {
     expect(platformLabel('osx-arm64', 'osx-arm64')).toBe(
       'osx-arm64 · this machine',

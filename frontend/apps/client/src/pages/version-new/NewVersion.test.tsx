@@ -49,8 +49,11 @@ describe('the new-version page', () => {
     expect(screen.getByText(/Starts from/)).toHaveTextContent(
       'Starts from “Added scipy for the new solver” (7f3d2b1). That version stays as it is, and the new one goes on top of the newest.',
     );
+    // The machine's platform comes from GET /capabilities.
     expect(
-      screen.getByRole('button', { name: 'Remove linux-64 · this machine' }),
+      await screen.findByRole('button', {
+        name: 'Remove linux-64 · this machine',
+      }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole('button', { name: 'Remove linux-aarch64 · Linux ARM' }),
@@ -378,7 +381,9 @@ describe('the new-version page', () => {
   it('needs a platform', async () => {
     const { user } = await openForm();
     await user.click(
-      screen.getByRole('button', { name: 'Remove linux-64 · this machine' }),
+      await screen.findByRole('button', {
+        name: 'Remove linux-64 · this machine',
+      }),
     );
     await user.click(
       screen.getByRole('button', { name: 'Remove linux-aarch64 · Linux ARM' }),

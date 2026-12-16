@@ -46,7 +46,11 @@ import { ApiError } from '@/api/errors';
 import type { CreateProjectRequest } from '@/api/projects';
 import { UnsavedChangesDialog } from '@/components/UnsavedChangesDialog';
 import { useDefaultPath, useValidateName } from '@/hooks/useProjects';
-import { useCapabilities, usePickFolder } from '@/hooks/useSystem';
+import {
+  useCapabilities,
+  useMachinePlatform,
+  usePickFolder,
+} from '@/hooks/useSystem';
 import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard';
 import { ERROR_TEXT, errorText, fieldError } from '@/lib/errors';
 import { useProjectPageState } from '../project-detail/store';
@@ -63,7 +67,6 @@ import {
   DEFAULT_PACKAGES,
   DEFAULT_TAGS,
   LATEST_TAG,
-  machinePlatform,
   manifestFor,
   type PackageRow,
   packageSpec,
@@ -104,13 +107,22 @@ interface Sent {
 }
 
 export function Component() {
+  // The form starts with this machine's platform (GET /capabilities), so
+  // it waits for it: the app reads it at start, so this is seldom seen.
+  const machine = useMachinePlatform();
+  if (machine === undefined) return null;
+  return <CreateProject machine={machine} />;
+}
+
+function CreateProject({ machine }: { machine: string }) {
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const machine = useMemo(() => machinePlatform(), []);
+  // A machine pixi has no platform for starts with none.
+  const machinePlatforms = machine ? [machine] : [];
   const initialManifest = (name: string) =>
     manifestFor(name, {
       channels: DEFAULT_CHANNELS,
-      platforms: [machine],
+      platforms: machinePlatforms,
       packages: DEFAULT_PACKAGES,
     });
 
@@ -119,7 +131,7 @@ export function Component() {
   );
   const [name, setName] = useState('');
   const [path, setPath] = useState('');
-  const [platforms, setPlatforms] = useState<string[]>([machine]);
+  const [platforms, setPlatforms] = useState<string[]>(machinePlatforms);
   const [channels, setChannels] = useState<string[]>(DEFAULT_CHANNELS);
   const [packages, setPackages] = useState<PackageRow[]>(DEFAULT_PACKAGES);
   const [manifest, setManifest] = useState(() => initialManifest(''));
@@ -220,7 +232,8 @@ export function Component() {
       !same(tags, DEFAULT_TAGS) ||
       description !== DEFAULT_DESCRIPTION ||
       (mode === 'gui'
-        ? !same(platforms, [machine]) || !same(packages, DEFAULT_PACKAGES)
+        ? !same(platforms, machinePlatforms) ||
+          !same(packages, DEFAULT_PACKAGES)
         : manifest.trim() !== initialManifest(trimmedName).trim()));
   const guard = useUnsavedChangesGuard(dirty);
 

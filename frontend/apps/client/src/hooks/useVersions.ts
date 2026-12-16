@@ -61,12 +61,14 @@ export function useVersionPackages(
   projectId: string,
   version: string,
   platform?: string,
+  enabled = true,
 ) {
   return useQuery({
     queryKey: versionKeys.packages(projectId, version, platform),
     queryFn: ({ signal }) =>
       versionsApi.packages(projectId, version, platform, signal),
     staleTime: onceRead,
+    enabled,
   });
 }
 

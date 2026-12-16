@@ -23,12 +23,13 @@ import { VersionName } from '@nebi/ui/components/version-name';
 import { cn } from '@nebi/ui/lib/utils';
 import { versionName } from '@nebi/ui/lib/version-name';
 import { CodeXml, SquarePen } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ApiError } from '@/api/errors';
 import type { ProjectDetail } from '@/api/types';
 import type { CreateVersionRequest, VersionSpec } from '@/api/versions';
 import { UnsavedChangesDialog } from '@/components/UnsavedChangesDialog';
+import { useMachinePlatform } from '@/hooks/useSystem';
 import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard';
 import { codeText, errorText, fieldError } from '@/lib/errors';
 import {
@@ -41,7 +42,6 @@ import { TagsField } from '../project-create/form/TagsField';
 import { TomlEditor } from '../project-create/form/TomlEditor';
 import {
   LATEST_TAG,
-  machinePlatform,
   type PackageRow,
   splitConstraint,
   tomlSyntaxError,
@@ -90,7 +90,7 @@ export function NewVersionForm({
 }: NewVersionFormProps) {
   const projectId = project.id ?? '';
   const navigate = useNavigate();
-  const machine = useMemo(() => machinePlatform(), []);
+  const machine = useMachinePlatform() ?? '';
   const original = formPackages(spec);
   const originalPlatforms = spec.platforms ?? [];
   const originalChannels = (spec.channels ?? [])

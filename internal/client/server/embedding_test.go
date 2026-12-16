@@ -438,8 +438,8 @@ func TestNoTokenInResponses(t *testing.T) {
 			var caps map[string]any
 			rec := do(c.h, http.MethodGet, c.api+"/capabilities", fromHub...)
 			if c.on {
-				if err := json.Unmarshal(rec.Body.Bytes(), &caps); err != nil || len(caps) != 3 {
-					t.Errorf("capabilities = %s, want folder_picker, save_file and allowed_origins only", rec.Body)
+				if err := json.Unmarshal(rec.Body.Bytes(), &caps); err != nil || len(caps) != 4 {
+					t.Errorf("capabilities = %s, want folder_picker, save_file, allowed_origins and platform only", rec.Body)
 				}
 			}
 		})

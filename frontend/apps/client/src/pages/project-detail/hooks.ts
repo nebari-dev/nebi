@@ -286,3 +286,32 @@ export function useFailedInstall(
     (notInstalled.length === 1 ? notInstalled[0].id : undefined);
   return { versionId, job };
 }
+
+/**
+ * The install running on a project (state installing), wherever it was
+ * started: this page, the projects list, the CLI or another window. The
+ * version is the one an install of this page was for, or else the job's
+ * version_id, which an install job carries from its start, or else the
+ * newest (a new version installing after it is recorded, or a new
+ * project's first install). Undefined while the job of an install the page
+ * did not start is still being read, so no version is marked by mistake.
+ */
+export function useActiveInstall(
+  project: ProjectDetail,
+): { jobId: string; versionId: string | undefined } | undefined {
+  const projectId = project.id ?? '';
+  const jobId =
+    project.state === 'installing' ? (project.job_id ?? undefined) : undefined;
+  const pageInstall = useProjectPageState((s) => s.installs[projectId]);
+  const own = pageInstall?.jobId === jobId ? pageInstall : undefined;
+  const job = useJob(jobId);
+  if (!jobId) return undefined;
+  if (own) {
+    return { jobId, versionId: own.versionId || project.latest_version_id };
+  }
+  if (!job.data) return undefined;
+  return {
+    jobId,
+    versionId: job.data.version_id || project.latest_version_id,
+  };
+}

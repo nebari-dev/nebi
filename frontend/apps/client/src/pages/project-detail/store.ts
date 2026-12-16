@@ -12,8 +12,8 @@ import { create } from 'zustand';
 // strips need no job query to place it. A new project's first install, from
 // the create page, is a create job that names its version only once it has
 // recorded it: its versionId is empty and the page takes the newest. A
-// failed install the page did not start is placed by its job's version_id
-// (useFailedInstall).
+// running or failed install the page did not start is placed by its job's
+// version_id (useActiveInstall, useFailedInstall).
 
 export interface PageInstall {
   /** The version installing; empty for a new project's first, not known yet. */

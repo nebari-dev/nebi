@@ -17,6 +17,7 @@ import { useProject } from '@/hooks/useProjects';
 import { useProjectSync } from '@/hooks/useSync';
 import { useVersions } from '@/hooks/useVersions';
 import { errorText } from '@/lib/errors';
+import { useActiveInstall } from './hooks';
 import {
   dashedTags,
   defaultVersion,
@@ -27,7 +28,6 @@ import {
 } from './model';
 import { ProjectHeader } from './ProjectHeader';
 import { PushRequest } from './PushRequest';
-import { useProjectPageState } from './store';
 import { Breadcrumb } from './ui';
 import { VersionDetail } from './VersionDetail';
 import { VersionsRail } from './VersionsRail';
@@ -85,17 +85,12 @@ function ProjectPage({
   const versionsQuery = useVersions(id);
   const linked = isLinked(project);
   const sync = useProjectSync(id, linked);
-  const install = useProjectPageState((s) => s.installs[id]);
   const versions = withIds(versionsQuery.data?.versions);
   const selected = versionRef
     ? findVersion(versions, versionRef)
     : defaultVersion(versions, project);
   const dashed = dashedTags(linked ? sync.data : undefined, versions);
-  // A new project's first install names no version yet: the newest.
-  const installingId =
-    project.state === 'installing' && install?.jobId === project.job_id
-      ? install?.versionId || project.latest_version_id
-      : undefined;
+  const installingId = useActiveInstall(project)?.versionId;
 
   return (
     <main className="flex min-h-[560px] flex-1 flex-col gap-6 px-9 pt-9">

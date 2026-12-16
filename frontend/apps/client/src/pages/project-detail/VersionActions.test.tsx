@@ -227,6 +227,33 @@ describe('install', () => {
     ).not.toBeInTheDocument();
   }, 20000);
 
+  it('shows an install this page did not start, on the version its job names', async () => {
+    renderApp(`/projects/p-1/versions/${v2.id}`, [
+      http.get(api('/jobs/job-1'), () =>
+        HttpResponse.json(
+          job('install', 'running', { stage: 'install', version_id: v2.id }),
+        ),
+      ),
+      ...projectHandlers({
+        project: { state: 'installing', job_id: 'job-1' },
+      }),
+    ]);
+    expect(
+      await screen.findByText(
+        'Installing · installing packages',
+        {},
+        { timeout: 5000 },
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'View log' })).toHaveAttribute(
+      'href',
+      '/jobs/job-1',
+    );
+    expect(
+      within(toolbar()).getByRole('button', { name: /Installing/ }),
+    ).toBeInTheDocument();
+  });
+
   it('shows the failed install with View job', async () => {
     renderApp(`/projects/p-1/versions/${v2.id}`, [
       http.get(api('/jobs/job-3'), () =>
@@ -890,5 +917,12 @@ describe('server-only version', () => {
       within(details).queryByRole('button', { name: 'Edit tags' }),
     ).not.toBeInTheDocument();
     expect(details).toHaveTextContent('Not downloaded');
+    // Its files are read from this machine's copy of the server's line.
+    expect(
+      await within(details).findByRole('button', { name: 'Files' }),
+    ).toBeInTheDocument();
+    expect(
+      await within(details).findByRole('tab', { name: /^Specified/ }),
+    ).toBeInTheDocument();
   });
 });

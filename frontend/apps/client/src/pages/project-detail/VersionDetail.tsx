@@ -34,7 +34,12 @@ import { errorText } from '@/lib/errors';
 import { DeleteVersionDialog } from './DeleteVersionDialog';
 import { EditTagsPopover } from './EditTagsPopover';
 import { EnvironmentSpec } from './EnvironmentSpec';
-import { copyWithToast, useFailedInstall, useInstallVersion } from './hooks';
+import {
+  copyWithToast,
+  useActiveInstall,
+  useFailedInstall,
+  useInstallVersion,
+} from './hooks';
 import { InstallForceDialog } from './InstallForceDialog';
 import {
   deleteBlockedReason,
@@ -101,9 +106,10 @@ export function VersionDetail({
       : version.id === project.latest_version_id)
       ? install
       : undefined;
-  const installJob = useJob(ours?.jobId);
-  const installing =
-    !!ours && project.state === 'installing' && project.job_id === ours.jobId;
+  // The install running now, from this page or anywhere else.
+  const active = useActiveInstall(project);
+  const installing = !!active && active.versionId === version.id;
+  const installJob = useJob(installing ? active.jobId : ours?.jobId);
   // The last install failed: on the version it was for, or, when no job
   // says which, on every version that is not installed.
   const failed = useFailedInstall(project, versions);
@@ -190,7 +196,10 @@ export function VersionDetail({
         </div>
         <PublishResults projectId={projectId} versionId={version.id} />
         {installing ? (
-          <InstallProgress jobId={ours?.jobId} stage={installJob.data?.stage} />
+          <InstallProgress
+            jobId={active?.jobId}
+            stage={installJob.data?.stage}
+          />
         ) : null}
         {done && ours ? (
           <InstallDone

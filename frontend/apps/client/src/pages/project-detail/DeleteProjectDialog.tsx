@@ -34,6 +34,8 @@ interface DeleteProjectDialogProps {
   project: { id?: string; name?: string; path?: string };
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Called once the dialog is closed and its exit animation ended. */
+  onClosed?: () => void;
   /** Runs once the project is deleted, or its folder's delete job accepted. */
   onDeleted?: () => void;
   finalFocus?: RefObject<HTMLElement | null>;
@@ -43,6 +45,7 @@ export function DeleteProjectDialog({
   project,
   open,
   onOpenChange,
+  onClosed,
   onDeleted,
   finalFocus,
 }: DeleteProjectDialogProps) {
@@ -74,7 +77,13 @@ export function DeleteProjectDialog({
   const busyJob = busyJobId(remove.error);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      onOpenChangeComplete={(next) => {
+        if (!next) onClosed?.();
+      }}
+    >
       {/* minmax(0, 1fr): a long name or path wraps in its card instead of
           widening the grid and pushing the buttons out of the dialog. */}
       <DialogContent

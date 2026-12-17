@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, refusal, renderApp } from '@/test/render';
@@ -134,6 +134,75 @@ describe('the project page', () => {
     expect(
       within(details).getByRole('button', { name: 'Install' }),
     ).toBeEnabled();
+  });
+
+  it('keeps the rail, the focus and the view of the packages when another version is chosen', async () => {
+    const { user } = renderApp('/projects/p-1', projectHandlers());
+    await screen.findByRole('region', { name: /Added scipy/ });
+    await user.click(await screen.findByRole('tab', { name: /All Resolved/ }));
+    await user.click(await screen.findByRole('combobox', { name: 'Platform' }));
+    await user.click(
+      await screen.findByRole('option', { name: 'linux-aarch64' }),
+    );
+    const before = rail();
+    const link = within(before).getByRole('link', { name: /Bumped Python/ });
+    await user.click(link);
+    await screen.findByRole('region', { name: /Bumped Python/ });
+    expect(rail()).toBe(before);
+    expect(link).toHaveFocus();
+    expect(
+      await screen.findByRole('tab', { name: /All Resolved/ }),
+    ).toHaveAttribute('aria-selected', 'true');
+    expect(
+      await screen.findByRole('combobox', { name: 'Platform' }),
+    ).toHaveTextContent('linux-aarch64');
+  });
+
+  it('keeps the packages on screen while another platform is read', async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { user } = renderApp('/projects/p-1', [
+      http.get(
+        api('/projects/p-1/versions/:version/packages'),
+        async ({ request }) => {
+          if (request.url.includes('linux-aarch64')) await held;
+          return undefined;
+        },
+      ),
+      ...projectHandlers(),
+    ]);
+    await user.click(await screen.findByRole('tab', { name: /All Resolved/ }));
+    const cell = await screen.findByRole('cell', { name: '3.12.7' });
+    await user.click(screen.getByRole('combobox', { name: 'Platform' }));
+    await user.click(
+      await screen.findByRole('option', { name: 'linux-aarch64' }),
+    );
+    expect(cell).toBeInTheDocument();
+    expect(cell.closest('[aria-busy]')).not.toBeNull();
+    release();
+    await waitFor(() =>
+      expect(document.querySelector('[aria-busy="true"]')).toBeNull(),
+    );
+  });
+
+  it('shows the name the projects list had while the project loads', async () => {
+    const { router } = renderApp('/projects', [
+      http.get(api('/projects'), () =>
+        HttpResponse.json({ projects: [{ id: 'p-1', name: 'Project_1' }] }),
+      ),
+      http.get(api('/projects/p-1'), () => new Promise<never>(() => {})),
+      ...projectHandlers(),
+    ]);
+    await screen.findByRole('link', { name: 'Project_1' });
+    await act(() => router.navigate('/projects/p-1'));
+    expect(
+      await screen.findByRole('status', { name: 'Loading the project' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Project_1' }),
+    ).toBeInTheDocument();
   });
 
   it('opens a version from its URL by a prefix or a tag', async () => {

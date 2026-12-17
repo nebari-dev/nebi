@@ -5,7 +5,8 @@
 // of https://github.com/nebari-dev/nebi/issues/736: a size pixi.lock does
 // not record is "Unknown", never 0, and a total over such sizes is a lower
 // bound.
-import { ErrorState, LoadingState } from '@nebi/ui/components/state-blocks';
+import { TableSkeleton } from '@nebi/ui/components/loading-skeletons';
+import { ErrorState } from '@nebi/ui/components/state-blocks';
 import {
   Select,
   SelectContent,
@@ -29,6 +30,7 @@ import {
   TabsTab,
 } from '@nebi/ui/components/ui/tabs';
 import { formatBytes } from '@nebi/ui/lib/format-bytes';
+import { cn } from '@nebi/ui/lib/utils';
 import { useState } from 'react';
 import type { VersionPackages, VersionSpec } from '@/api/versions';
 import { useMachinePlatform } from '@/hooks/useSystem';
@@ -36,6 +38,12 @@ import { useVersionPackages, useVersionSpec } from '@/hooks/useVersions';
 import { errorText } from '@/lib/errors';
 import { FilesMenu } from './FilesMenu';
 import { channelName, type PageVersion } from './model';
+import { SpecSkeleton } from './ProjectSkeleton';
+import {
+  DEFAULT_PACKAGES_VIEW,
+  type PackagesView,
+  useProjectPageState,
+} from './store';
 import { SearchBox } from './ui';
 
 interface EnvironmentSpecProps {
@@ -82,7 +90,7 @@ export function EnvironmentSpec({
           retrying={spec.isFetching}
         />
       ) : (
-        <LoadingState label="Loading the specification" className="mt-8" />
+        <SpecSkeleton />
       )}
     </section>
   );
@@ -119,8 +127,6 @@ function SpecBody({
   );
 }
 
-type Tab = 'specified' | 'resolved';
-
 /** The packages of one environment and platform of a version's lock. */
 function lockedFor(
   data: VersionPackages | undefined,
@@ -136,6 +142,10 @@ function lockedFor(
   );
 }
 
+const LOCKED_COLUMNS = ['Name', 'Version', 'Channel', 'Download size'].map(
+  (label) => ({ label }),
+);
+
 function Packages({
   projectId,
   version,
@@ -146,7 +156,10 @@ function Packages({
   spec: VersionSpec;
 }) {
   const platforms = spec.platforms ?? [];
-  const [tab, setTab] = useState<Tab>('specified');
+  const { tab, platform: chosen } = useProjectPageState(
+    (s) => s.packagesView[projectId] ?? DEFAULT_PACKAGES_VIEW,
+  );
+  const setView = useProjectPageState((s) => s.setPackagesView);
   const [search, setSearch] = useState('');
   // All Resolved opens on this machine's platform when the version has
   // it, named so, as the prototype's (screens/x12). Nothing is read until
@@ -154,16 +167,19 @@ function Packages({
   const machine = useMachinePlatform();
   const platformText = (p: string) =>
     p === machine ? `${p} · this machine` : p;
-  const [chosen, setPlatform] = useState<string | undefined>();
-  const platform =
-    chosen ?? (machine && platforms.includes(machine) ? machine : platforms[0]);
+  const platform = [chosen, machine, ...platforms].find(
+    (p) => !!p && platforms.includes(p),
+  );
   const packages = useVersionPackages(
     projectId,
     version.id,
     platform,
     machine !== undefined,
+    true,
   );
-  const locked = lockedFor(packages.data, platform);
+  // While another platform is read, the packages of the last one stay.
+  const stale = packages.isPlaceholderData;
+  const locked = lockedFor(packages.data, stale ? undefined : platform);
   const lockedPackages = locked?.packages ?? [];
   const deps = spec.dependencies ?? [];
   const q = search.trim().toLowerCase();
@@ -190,14 +206,19 @@ function Packages({
       <h4 className="font-semibold text-base text-foreground leading-5">
         Packages
       </h4>
-      <Tabs value={tab} onValueChange={(value) => setTab(value as Tab)}>
+      <Tabs
+        value={tab}
+        onValueChange={(value) =>
+          setView(projectId, { tab: value as PackagesView['tab'] })
+        }
+      >
         <div className="flex items-end justify-between gap-2 border-border border-b pb-1.5">
           <TabsList variant="underline" className="border-0">
             <TabsTab value="specified">Specified ({deps.length})</TabsTab>
             <TabsTab value="resolved">
               All Resolved ({packages.data ? lockedPackages.length : '…'})
             </TabsTab>
-            <TabsIndicator />
+            <TabsIndicator className="motion-safe:transition-[left,width] motion-safe:duration-(--duration-base) motion-safe:ease-(--ease-emphasized)" />
           </TabsList>
           <div className="flex items-center gap-2">
             <SearchBox
@@ -209,7 +230,9 @@ function Packages({
             {tab === 'resolved' && platforms.length > 0 ? (
               <Select
                 value={platform}
-                onValueChange={(value) => value && setPlatform(value as string)}
+                onValueChange={(value) =>
+                  value && setView(projectId, { platform: value as string })
+                }
               >
                 <SelectTrigger className="w-auto" aria-label="Platform">
                   {/* As wide as the widest platform, whichever is chosen. */}
@@ -282,7 +305,14 @@ function Packages({
         <TabsPanel value="resolved" className="flex flex-col gap-2 pt-1.5">
           {lockError}
           {packages.data ? (
-            <>
+            <div
+              aria-busy={stale || undefined}
+              className={cn(
+                'flex flex-col gap-2 motion-safe:transition-opacity motion-safe:duration-(--duration-base)',
+                // Not for a read that ends at once.
+                stale && 'opacity-50 delay-150',
+              )}
+            >
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -329,11 +359,11 @@ function Packages({
                 </TableBody>
               </Table>
               {locked ? <DownloadTotal group={locked} /> : null}
-            </>
+            </div>
           ) : packages.isError ? null : (
-            <LoadingState
+            <TableSkeleton
               label="Loading the resolved packages"
-              className="mt-8"
+              columns={LOCKED_COLUMNS}
             />
           )}
         </TabsPanel>

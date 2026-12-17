@@ -11,9 +11,10 @@
 // link details belong (part 8 of https://github.com/nebari-dev/nebi/issues/740).
 import { Button } from '@nebi/ui/components/ui/button';
 import { ROLE_LABELS, type Role } from '@nebi/ui/lib/roles';
-import { type ReactNode, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { Schemas } from '@/api/types';
 import { QueryState } from '@/components/QueryState';
+import { useDialogTarget } from '@/hooks/useDialogTarget';
 import { useProject, useServerLinks } from '@/hooks/useProjects';
 import { useServerStatus } from '@/hooks/useServer';
 import { clockTime, hostOf, lastSynced, subjectName, syncText } from './format';
@@ -44,7 +45,7 @@ export function ServerLinkDetails({ projectId }: { projectId: string }) {
   const project = useProject(projectId);
   const server = useServerStatus();
   const me = server.data?.connection?.user_id;
-  const [unlinking, setUnlinking] = useState<ServerLink | null>(null);
+  const unlinking = useDialogTarget<ServerLink>();
 
   return (
     <QueryState query={links} what="the server links">
@@ -74,7 +75,7 @@ export function ServerLinkDetails({ projectId }: { projectId: string }) {
                     <Button
                       variant="outline"
                       size="sm"
-                      onClick={() => setUnlinking(link)}
+                      onClick={() => unlinking.show(link)}
                     >
                       Unlink from server
                     </Button>
@@ -102,16 +103,15 @@ export function ServerLinkDetails({ projectId }: { projectId: string }) {
                 </section>
               );
             })}
-            {unlinking ? (
+            {unlinking.target ? (
               <UnlinkFromServerDialog
                 projectId={projectId}
                 projectName={project.data?.name ?? ''}
-                linkId={unlinking.id ?? ''}
-                host={hostOf(unlinking.server_url)}
-                open
-                onOpenChange={(open) => {
-                  if (!open) setUnlinking(null);
-                }}
+                linkId={unlinking.target.id ?? ''}
+                host={hostOf(unlinking.target.server_url)}
+                open={unlinking.open}
+                onOpenChange={unlinking.onOpenChange}
+                onClosed={unlinking.clear}
               />
             ) : null}
           </div>

@@ -13,12 +13,16 @@ import { installedVersion } from './listModel';
 
 interface RowUninstallDialogProps {
   project: ProjectSummary;
-  onClose: () => void;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onClosed: () => void;
 }
 
 export function RowUninstallDialog({
   project,
-  onClose,
+  open,
+  onOpenChange,
+  onClosed,
 }: RowUninstallDialogProps) {
   const projectId = project.id ?? '';
   // The version and size when the dialog opened: the uninstall clears
@@ -34,10 +38,9 @@ export function RowUninstallDialog({
       projectId={projectId}
       version={version}
       size={size}
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
+      open={open}
+      onOpenChange={onOpenChange}
+      onClosed={onClosed}
     />
   );
 }

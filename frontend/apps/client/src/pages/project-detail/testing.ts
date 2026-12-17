@@ -162,6 +162,7 @@ export function resetPageState() {
   useProjectPageState.setState({
     railHidden: false,
     versionSearch: {},
+    packagesView: {},
     installs: {},
     deletingVersion: null,
     pushRequest: null,

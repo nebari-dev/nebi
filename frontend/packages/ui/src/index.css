@@ -302,3 +302,23 @@ input[type="radio"],
 .cursor-pointer {
   cursor: pointer;
 }
+
+/* What stands in for content that is loading: it takes its room at once but
+   shows only after a moment, so a load that ends sooner never flickers. The
+   wait stays with reduced motion; the fade goes. */
+@keyframes nebi-delayed-appear {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@utility delayed-appear {
+  animation: nebi-delayed-appear var(--duration-base) var(--ease-standard) 200ms
+    both;
+  @media (prefers-reduced-motion: reduce) {
+    animation-duration: 1ms;
+  }
+}

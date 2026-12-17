@@ -1,4 +1,4 @@
-import { act, screen } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { renderApp } from '@/test/render';
 
@@ -26,9 +26,34 @@ describe('the app frame', () => {
       await screen.findByRole('main');
       scrollTo.mockClear();
       await act(() => router.navigate('/jobs'));
-      expect(scrollTo).toHaveBeenCalledWith(0, 0);
+      // Once the page is there: the last one stays while its code loads.
+      await waitFor(() => expect(scrollTo).toHaveBeenCalledWith(0, 0));
       const scroller = document.querySelector('[data-slot="page-scroller"]');
       expect(scrollTo.mock.contexts).toContain(scroller);
+    } finally {
+      Element.prototype.scrollTo = original;
+    }
+  });
+
+  it('goes back to where a page was left', async () => {
+    const original = Element.prototype.scrollTo;
+    Element.prototype.scrollTo = function (this: Element, ...args: unknown[]) {
+      this.scrollTop = args[1] as number;
+    } as typeof original;
+    try {
+      const { router } = renderApp('/projects');
+      await screen.findByRole('heading', { level: 1, name: 'Projects' });
+      const scroller = document.querySelector(
+        '[data-slot="page-scroller"]',
+      ) as HTMLElement;
+      scroller.scrollTop = 240;
+      fireEvent.scroll(scroller);
+      await act(() => router.navigate('/registries'));
+      await screen.findByRole('heading', { level: 1, name: 'Registries' });
+      expect(scroller.scrollTop).toBe(0);
+      await act(() => router.navigate(-1));
+      await screen.findByRole('heading', { level: 1, name: 'Projects' });
+      expect(scroller.scrollTop).toBe(240);
     } finally {
       Element.prototype.scrollTo = original;
     }

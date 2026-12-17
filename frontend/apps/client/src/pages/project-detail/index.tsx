@@ -13,7 +13,8 @@ import { Link, useParams } from 'react-router-dom';
 import { ApiError } from '@/api/errors';
 import type { ProjectDetail } from '@/api/types';
 import { DetailPage } from '@/components/layout/PageHeading';
-import { useProject } from '@/hooks/useProjects';
+import { usePrefetchSpec } from '@/hooks/usePrefetchProject';
+import { useListedProject, useProject } from '@/hooks/useProjects';
 import { useProjectSync } from '@/hooks/useSync';
 import { useVersions } from '@/hooks/useVersions';
 import { errorText } from '@/lib/errors';
@@ -27,6 +28,7 @@ import {
   withIds,
 } from './model';
 import { ProjectHeader } from './ProjectHeader';
+import { ProjectSkeleton } from './ProjectSkeleton';
 import { PushRequest } from './PushRequest';
 import { Breadcrumb } from './ui';
 import { VersionDetail } from './VersionDetail';
@@ -34,9 +36,26 @@ import { VersionsRail } from './VersionsRail';
 
 export function Component() {
   const { id = '', version: ref } = useParams();
+  const listed = useListedProject(id);
   const project = useProject(id);
-  if (project.data)
-    return <ProjectPage project={project.data} versionRef={ref} />;
+  // Read with the project, not after it, and shown with it: the page goes
+  // from its placeholder to its content in one step.
+  const versions = useVersions(id);
+  usePrefetchSpec(
+    id,
+    ref ?? listed?.installed_version_id ?? listed?.latest_version_id,
+  );
+  // isFetched, not isPending: a failed read that runs again is pending once
+  // more, and the page must not go back to its placeholder for it.
+  if (project.data && versions.isFetched) {
+    return (
+      <ProjectPage
+        project={project.data}
+        versionsQuery={versions}
+        versionRef={ref}
+      />
+    );
+  }
   if (project.isError) {
     const notFound =
       project.error instanceof ApiError && project.error.code === 'not_found';
@@ -71,18 +90,19 @@ export function Component() {
       </DetailPage>
     );
   }
-  return <LoadingState label="Loading the project" />;
+  return <ProjectSkeleton name={project.data?.name ?? listed?.name} />;
 }
 
 function ProjectPage({
   project,
+  versionsQuery,
   versionRef,
 }: {
   project: ProjectDetail;
+  versionsQuery: ReturnType<typeof useVersions>;
   versionRef: string | undefined;
 }) {
   const id = project.id ?? '';
-  const versionsQuery = useVersions(id);
   const linked = isLinked(project);
   const sync = useProjectSync(id, linked);
   const versions = withIds(versionsQuery.data?.versions);
@@ -107,10 +127,12 @@ function ProjectPage({
             linked={linked}
           />
           <div aria-hidden="true" className="w-px shrink-0 bg-border" />
-          <div className="-mr-9 -ml-1 flex min-w-0 flex-1 overflow-y-auto pr-9 pb-9 pl-1">
+          <div
+            key={selected?.id}
+            className="-mr-9 -ml-1 flex min-w-0 flex-1 overflow-y-auto pr-9 pb-9 pl-1"
+          >
             {selected ? (
               <VersionDetail
-                key={selected.id}
                 project={project}
                 version={selected}
                 versions={versions}

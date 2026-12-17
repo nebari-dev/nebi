@@ -58,7 +58,11 @@ interface LoadingStateProps {
   className?: string;
 }
 
-/** Loading for the first time: a spinner where the content goes. */
+/**
+ * Loading for the first time: a spinner where the content goes, shown only
+ * when the load takes a moment. For a page or a table, use the skeletons of
+ * ./loading-skeletons.
+ */
 export function LoadingState({
   label = 'Loading',
   className,
@@ -67,7 +71,7 @@ export function LoadingState({
     <div
       data-slot="loading-state"
       className={cn(
-        'mt-20 flex justify-center text-muted-foreground',
+        'delayed-appear mt-20 flex justify-center text-muted-foreground',
         className,
       )}
     >

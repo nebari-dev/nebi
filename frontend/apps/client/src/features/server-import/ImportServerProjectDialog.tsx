@@ -52,6 +52,8 @@ interface ImportServerProjectDialogProps {
   kind: ImportKind;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Called once the dialog is closed and its exit animation ended. */
+  onClosed?: () => void;
 }
 
 export function ImportServerProjectDialog({
@@ -59,9 +61,16 @@ export function ImportServerProjectDialog({
   kind,
   open,
   onOpenChange,
+  onClosed,
 }: ImportServerProjectDialogProps) {
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      onOpenChangeComplete={(next) => {
+        if (!next) onClosed?.();
+      }}
+    >
       <DialogContent className="max-w-[520px]">
         {open ? (
           <ImportForm

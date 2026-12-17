@@ -67,6 +67,13 @@ export function useProject(id: string) {
   });
 }
 
+/** A project as the projects list last had it, while its page loads. */
+export function useListedProject(id: string) {
+  return useQueryClient()
+    .getQueryData<ProjectList>(projectKeys.list())
+    ?.projects?.find((p) => p.id === id);
+}
+
 /** GET /projects/{id}/server-links. */
 export function useServerLinks(id: string) {
   return useQuery({

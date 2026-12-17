@@ -27,6 +27,8 @@ interface UninstallDialogProps {
   size: string | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Called once the dialog is closed and its exit animation ended. */
+  onClosed?: () => void;
   finalFocus?: RefObject<HTMLElement | null>;
 }
 
@@ -36,6 +38,7 @@ export function UninstallDialog({
   size,
   open,
   onOpenChange,
+  onClosed,
   finalFocus,
 }: UninstallDialogProps) {
   const uninstall = useUninstallVersion(projectId, version ?? undefined, size);
@@ -44,7 +47,13 @@ export function UninstallDialog({
     if (!open) reset();
   }, [open, reset]);
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      onOpenChangeComplete={(next) => {
+        if (!next) onClosed?.();
+      }}
+    >
       <DialogContent
         className="max-w-[520px] grid-cols-[minmax(0,1fr)]"
         finalFocus={finalFocus}

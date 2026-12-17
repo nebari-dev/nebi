@@ -1,4 +1,5 @@
-// The shared states of a page's data. The first load shows a spinner; a
+// The shared states of a page's data. The first load shows a spinner, or
+// the placeholder given as loading, such as a <TableSkeleton>; a
 // failure with nothing to show yet shows what failed, why (from the error
 // map) and Try again; a refetch in the background keeps the content on
 // screen, and a background failure with content shown keeps the content
@@ -21,10 +22,17 @@ interface QueryStateProps<T> {
   >;
   /** What is loading, for "Loading the projects" and "Couldn’t load the projects". */
   what: string;
+  /** Shown on the first load in place of the spinner. */
+  loading?: ReactNode;
   children: (data: T) => ReactNode;
 }
 
-export function QueryState<T>({ query, what, children }: QueryStateProps<T>) {
+export function QueryState<T>({
+  query,
+  what,
+  loading,
+  children,
+}: QueryStateProps<T>) {
   if (query.data !== undefined) return <>{children(query.data)}</>;
   if (query.isError) {
     return (
@@ -36,7 +44,7 @@ export function QueryState<T>({ query, what, children }: QueryStateProps<T>) {
       />
     );
   }
-  return <LoadingState label={`Loading ${what}`} />;
+  return loading ?? <LoadingState label={`Loading ${what}`} />;
 }
 
 /** The spinner a lazily loaded page shows while its code loads. */

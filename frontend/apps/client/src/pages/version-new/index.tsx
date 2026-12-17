@@ -4,7 +4,8 @@
 // a version (the latest when the URL names none), edits its platforms and
 // packages in the form or its pixi.toml in the editor, and needs a
 // description. Leaving with changes asks first ("Discard new version?").
-import { ErrorState, LoadingState } from '@nebi/ui/components/state-blocks';
+import { DetailSkeleton } from '@nebi/ui/components/loading-skeletons';
+import { ErrorState } from '@nebi/ui/components/state-blocks';
 import { useRef } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import type { ProjectDetail } from '@/api/types';
@@ -114,7 +115,11 @@ export function Component() {
       />
     );
   }
-  return <LoadingState label="Loading the project" />;
+  return (
+    <DetailPage>
+      <DetailSkeleton label="Loading the project" />
+    </DetailPage>
+  );
 }
 
 /** Loads the specification and pixi.toml of the version to start from. */
@@ -156,5 +161,9 @@ function WithSource({
       />
     );
   }
-  return <LoadingState label="Loading the version" />;
+  return (
+    <DetailPage>
+      <DetailSkeleton label="Loading the version" />
+    </DetailPage>
+  );
 }

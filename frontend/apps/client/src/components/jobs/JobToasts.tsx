@@ -21,8 +21,9 @@
 import { toast } from '@nebi/ui/components/ui/toast';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import type { Job } from '@/api/types';
+import { useCurrentPathname } from '@/hooks/useCurrentPathname';
 import { useCancelJob, useJob } from '@/hooks/useJobs';
 import { keysToInvalidate, runningTitle } from '@/lib/jobs';
 import { isActiveStatus } from '@/lib/polling';
@@ -52,14 +53,14 @@ function WatchedJobToast({
   const job = data ?? initial;
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const currentPathname = useCurrentPathname();
   const unwatch = useWatchedJobs((s) => s.unwatch);
   const cancel = useCancelJob();
   const toastId = useRef<string | null>(null);
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
-  const pathnameRef = useRef(pathname);
-  pathnameRef.current = pathname;
+  const pathnameRef = useRef(currentPathname);
+  pathnameRef.current = currentPathname;
   const cancelRef = useRef(cancel.mutate);
   cancelRef.current = cancel.mutate;
   const handedOff = useRef(false);
@@ -119,7 +120,7 @@ function WatchedJobToast({
     }
     if (job.status === 'completed') {
       messages?.onCompleted?.(job, {
-        pathname: pathnameRef.current,
+        pathname: pathnameRef.current(),
         navigate: (to) => navigateRef.current(to),
       });
     }
@@ -138,7 +139,7 @@ function WatchedJobToast({
     const action =
       words.action !== undefined
         ? words.action
-        : endAction(job, pathnameRef.current);
+        : endAction(job, pathnameRef.current());
     const actionProps = action
       ? 'to' in action
         ? {

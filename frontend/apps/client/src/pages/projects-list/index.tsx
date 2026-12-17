@@ -7,6 +7,7 @@
 // there is none. Search and sort run in the browser over GET /projects and
 // last while the window is open (the shared list store).
 
+import { TableSkeleton } from '@nebi/ui/components/loading-skeletons';
 import { EmptyState } from '@nebi/ui/components/state-blocks';
 import { Button } from '@nebi/ui/components/ui/button';
 import { Input } from '@nebi/ui/components/ui/input';
@@ -19,11 +20,12 @@ import {
   TableRow,
 } from '@nebi/ui/components/ui/table';
 import { ArrowDown, ArrowUp, ArrowUpDown, Plus, Search } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import type { ProjectSummary } from '@/api/types';
 import { ListPage, PageHeading } from '@/components/layout/PageHeading';
 import { QueryState } from '@/components/QueryState';
+import { useDialogTarget } from '@/hooks/useDialogTarget';
 import { useProjects } from '@/hooks/useProjects';
 import { useServerStatus } from '@/hooks/useServer';
 import { DeleteProjectDialog } from '../project-detail/DeleteProjectDialog';
@@ -57,7 +59,17 @@ export function Component() {
       ) : (
         heading
       )}
-      <QueryState query={projects} what="the projects">
+      <QueryState
+        query={projects}
+        what="the projects"
+        loading={
+          <TableSkeleton
+            label="Loading the projects"
+            columns={COLUMNS}
+            search
+          />
+        }
+      >
         {(data) =>
           data.projects?.length ? (
             <ProjectsList projects={data.projects} />
@@ -93,13 +105,14 @@ function ProjectsList({ projects: listed }: { projects: ProjectSummary[] }) {
     () => visibleProjects(projects, search, sort),
     [projects, search, sort],
   );
-  // The dialogs follow the row's project as the list refetches.
-  const [uninstalling, setUninstalling] = useState<string | null>(null);
-  const [deleting, setDeleting] = useState<string | null>(null);
-  const find = (id: string | null) =>
-    id ? projects.find((project) => project.id === id) : undefined;
-  const uninstallProject = find(uninstalling);
-  const deleteProject = find(deleting);
+  // The dialogs follow the row's project as the list refetches, and keep
+  // the last of it while they close, when the row may be gone.
+  const uninstalling = useDialogTarget<ProjectSummary>();
+  const deleting = useDialogTarget<ProjectSummary>();
+  const current = (target: ProjectSummary | undefined) =>
+    projects.find((project) => project.id === target?.id) ?? target;
+  const uninstallProject = current(uninstalling.target);
+  const deleteProject = current(deleting.target);
 
   return (
     <>
@@ -162,8 +175,8 @@ function ProjectsList({ projects: listed }: { projects: ProjectSummary[] }) {
             <ProjectRow
               key={project.id}
               project={project}
-              onUninstall={(p) => setUninstalling(p.id ?? null)}
-              onDelete={(p) => setDeleting(p.id ?? null)}
+              onUninstall={uninstalling.show}
+              onDelete={deleting.show}
             />
           ))}
           {rows.length === 0 ? (
@@ -180,17 +193,20 @@ function ProjectsList({ projects: listed }: { projects: ProjectSummary[] }) {
       </Table>
       {uninstallProject ? (
         <RowUninstallDialog
+          key={uninstallProject.id}
           project={uninstallProject}
-          onClose={() => setUninstalling(null)}
+          open={uninstalling.open}
+          onOpenChange={uninstalling.onOpenChange}
+          onClosed={uninstalling.clear}
         />
       ) : null}
       {deleteProject ? (
         <DeleteProjectDialog
+          key={deleteProject.id}
           project={deleteProject}
-          open
-          onOpenChange={(open) => {
-            if (!open) setDeleting(null);
-          }}
+          open={deleting.open}
+          onOpenChange={deleting.onOpenChange}
+          onClosed={deleting.clear}
         />
       ) : null}
     </>

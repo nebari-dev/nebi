@@ -5,8 +5,9 @@
 // https://github.com/nebari-dev/nebi/issues/740). The search, the filters
 // and the sort last while the window is open (assumption 24).
 
+import { TableSkeleton } from '@nebi/ui/components/loading-skeletons';
 import { JobStatusBadge } from '@nebi/ui/components/state-badges';
-import { ErrorState, LoadingState } from '@nebi/ui/components/state-blocks';
+import { ErrorState } from '@nebi/ui/components/state-blocks';
 import { Button } from '@nebi/ui/components/ui/button';
 import { Input } from '@nebi/ui/components/ui/input';
 import {
@@ -55,6 +56,15 @@ const STATUS_OPTIONS: FilterOption[] = (
 const TYPE_OPTIONS: FilterOption[] = (Object.keys(JOB_TYPE_LABELS) as JobType[])
   .map((type) => ({ value: type, label: JOB_TYPE_LABELS[type] }))
   .sort((a, b) => a.label.localeCompare(b.label));
+
+/** The table's columns while it loads. */
+const COLUMNS = [
+  { label: 'Job' },
+  { label: 'Project', className: 'w-[340px]' },
+  { label: 'Status', className: 'w-[180px]' },
+  { label: 'Started', className: 'w-[180px]' },
+  { label: 'Duration', className: 'w-[160px]' },
+];
 
 export function Component() {
   const filters = useListState((s) => s.jobs);
@@ -178,7 +188,7 @@ export function Component() {
             retrying={pages.isFetching}
           />
         ) : (
-          <LoadingState label="Loading the jobs" />
+          <TableSkeleton label="Loading the jobs" columns={COLUMNS} />
         )
       ) : (
         <>

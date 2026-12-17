@@ -520,10 +520,13 @@ function InstallProgress({
   progress: Job['progress'];
 }) {
   const current = stage === 'install' ? packageText(progress?.package) : null;
+  // Only the install stage counts packages.
+  const total = stage === 'install' ? (progress?.total ?? 0) : 0;
+  const installed = Math.min(progress?.done ?? 0, total);
   return (
     <div
       role="status"
-      className="flex min-h-12 items-center justify-between gap-3 rounded-md bg-info py-2 pr-4 pl-4 text-info-foreground"
+      className="relative flex min-h-12 items-center justify-between gap-3 overflow-hidden rounded-md bg-info py-2 pr-4 pl-4 text-info-foreground motion-safe:animate-fade-in"
     >
       <span className="flex items-center gap-2 font-medium text-sm">
         <Spinner size="sm" aria-hidden="true" />
@@ -544,6 +547,21 @@ function InstallProgress({
           </Button>
         ) : null}
       </span>
+      {total > 0 ? (
+        <div
+          role="progressbar"
+          aria-label="Packages installed"
+          aria-valuemin={0}
+          aria-valuemax={total}
+          aria-valuenow={installed}
+          className="absolute inset-x-0 bottom-0 h-1 bg-info-foreground/20"
+        >
+          <div
+            className="h-full origin-left bg-info-foreground motion-safe:transition-transform motion-safe:duration-(--duration-slow) motion-safe:ease-(--ease-standard)"
+            style={{ transform: `scaleX(${installed / total})` }}
+          />
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -559,7 +577,7 @@ function InstallDone({
   return (
     <div
       role="status"
-      className="flex min-h-12 items-center justify-between gap-3 rounded-md bg-success py-2 pr-2 pl-4 text-success-foreground"
+      className="flex min-h-12 items-center justify-between gap-3 rounded-md bg-success py-2 pr-2 pl-4 text-success-foreground motion-safe:animate-fade-in"
     >
       <span className="flex items-center gap-2 font-medium text-sm">
         <Check aria-hidden="true" className="size-4" />
@@ -612,6 +630,7 @@ function InstallFailedBanner({
   return (
     <Banner
       variant="destructive"
+      className="motion-safe:animate-fade-in"
       icon={<TriangleAlert aria-hidden="true" />}
       title={
         known ? 'This version couldn’t install' : 'The last install failed'

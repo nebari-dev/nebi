@@ -21,6 +21,7 @@
 // to side's specification and both sides' resolved packages only fill in
 // the unchanged rows and the resolved version of each requested package.
 import { Banner } from '@nebi/ui/components/banner';
+import { DetailSkeleton } from '@nebi/ui/components/loading-skeletons';
 import { PackageDiffTable } from '@nebi/ui/components/package-diff-table';
 import { ErrorState, LoadingState } from '@nebi/ui/components/state-blocks';
 import { Button } from '@nebi/ui/components/ui/button';
@@ -72,7 +73,11 @@ import { exitUrl } from './url';
 export function Component() {
   const { id = '' } = useParams();
   const project = useProject(id);
-  if (project.data) return <ComparePage project={project.data} />;
+  // Read with the project, not after it.
+  const versions = useVersions(id);
+  if (project.data) {
+    return <ComparePage project={project.data} versionsQuery={versions} />;
+  }
   if (project.isError) {
     const notFound =
       project.error instanceof ApiError && project.error.code === 'not_found';
@@ -107,14 +112,23 @@ export function Component() {
       </DetailPage>
     );
   }
-  return <LoadingState label="Loading the project" />;
+  return (
+    <DetailPage>
+      <DetailSkeleton label="Loading the project" />
+    </DetailPage>
+  );
 }
 
-function ComparePage({ project }: { project: ProjectDetail }) {
+function ComparePage({
+  project,
+  versionsQuery,
+}: {
+  project: ProjectDetail;
+  versionsQuery: ReturnType<typeof useVersions>;
+}) {
   const id = project.id ?? '';
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
-  const versionsQuery = useVersions(id);
   const versions = withIds(versionsQuery.data?.versions);
   const linked = isLinked(project);
 

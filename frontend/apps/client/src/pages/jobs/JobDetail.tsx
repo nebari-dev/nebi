@@ -6,8 +6,9 @@
 // assumption 39).
 
 import { Banner } from '@nebi/ui/components/banner';
+import { DetailSkeleton } from '@nebi/ui/components/loading-skeletons';
 import { JobStatusBadge } from '@nebi/ui/components/state-badges';
-import { ErrorState, LoadingState } from '@nebi/ui/components/state-blocks';
+import { ErrorState } from '@nebi/ui/components/state-blocks';
 import { Button } from '@nebi/ui/components/ui/button';
 import { toast } from '@nebi/ui/components/ui/toast';
 import {
@@ -51,7 +52,7 @@ export function Component() {
           retrying={job.isFetching}
         />
       ) : (
-        <LoadingState label="Loading the job" />
+        <DetailSkeleton label="Loading the job" />
       )}
     </ListPage>
   );

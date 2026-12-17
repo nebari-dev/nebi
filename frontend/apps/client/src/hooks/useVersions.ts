@@ -3,7 +3,7 @@
 // src/pages/version-new and src/pages/project-detail.
 
 import { useQuery } from '@tanstack/react-query';
-import { versionsApi } from '@/api/versions';
+import { type VersionPackages, versionsApi } from '@/api/versions';
 import { pollEvery } from '@/lib/polling';
 
 export const versionKeys = {
@@ -62,6 +62,11 @@ export function useVersionPackages(
   version: string,
   platform?: string,
   enabled = true,
+  /**
+   * Whether the answer for the last platform stays, as placeholder data,
+   * while another platform of the same version is read.
+   */
+  keepPlatform = false,
 ) {
   return useQuery({
     queryKey: versionKeys.packages(projectId, version, platform),
@@ -69,6 +74,12 @@ export function useVersionPackages(
       versionsApi.packages(projectId, version, platform, signal),
     staleTime: onceRead,
     enabled,
+    placeholderData: (data: VersionPackages | undefined, previous) =>
+      keepPlatform &&
+      previous?.queryKey[1] === projectId &&
+      previous.queryKey[3] === version
+        ? data
+        : undefined,
   });
 }
 

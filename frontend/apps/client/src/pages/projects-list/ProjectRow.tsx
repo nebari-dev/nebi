@@ -30,6 +30,7 @@ import { Ellipsis, FolderOpen, Trash2, TriangleAlert } from 'lucide-react';
 import type { MouseEvent, ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import type { ProjectSummary } from '@/api/types';
+import { usePrefetchProject } from '@/hooks/usePrefetchProject';
 import { errorText } from '@/lib/errors';
 import { useInstallFromList } from './hooks';
 import {
@@ -58,6 +59,10 @@ export function ProjectRow({
 }: ProjectRowProps) {
   const navigate = useNavigate();
   const id = project.id ?? '';
+  const { onFocus, ...pointer } = usePrefetchProject({
+    projectId: id,
+    versionId: project.installed_version_id ?? project.latest_version_id,
+  });
   const name = project.name ?? '';
   const installed = installedVersion(project);
   const size = formatBytes(installedSize(project));
@@ -79,10 +84,11 @@ export function ProjectRow({
   };
 
   return (
-    <TableRow className="cursor-pointer" onClick={openOnRowClick}>
+    <TableRow className="cursor-pointer" onClick={openOnRowClick} {...pointer}>
       <TableCell className="h-10 py-2">
         <Link
           to={`/projects/${id}`}
+          onFocus={onFocus}
           className="underline-offset-4 hover:underline focus-visible:underline"
         >
           {name}

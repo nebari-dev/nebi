@@ -6,6 +6,7 @@
 // language of the prototype's Server page: the heading and its line, the
 // page's actions on the right, a table, and an empty state.
 import { Banner } from '@nebi/ui/components/banner';
+import { TableSkeleton } from '@nebi/ui/components/loading-skeletons';
 import { EmptyState } from '@nebi/ui/components/state-blocks';
 import { TriangleAlert } from 'lucide-react';
 import { ListPage, PageHeading } from '@/components/layout/PageHeading';
@@ -15,6 +16,11 @@ import { ImportFromRegistryButton } from '@/features/registry-import/ImportFromR
 import { SECRET_STORE_TEXT } from '@/features/registry-import/secretStore';
 import { useRegistries } from '@/hooks/useRegistries';
 import { RegistriesTable } from './RegistriesTable';
+
+/** The table's columns while it loads. */
+const COLUMNS = ['Name', 'Address', 'Username', 'Password', 'Actions'].map(
+  (label) => ({ label }),
+);
 
 export function Component() {
   const registries = useRegistries();
@@ -33,7 +39,13 @@ export function Component() {
           </div>
         ) : null}
       </div>
-      <QueryState query={registries} what="the registries">
+      <QueryState
+        query={registries}
+        what="the registries"
+        loading={
+          <TableSkeleton label="Loading the registries" columns={COLUMNS} />
+        }
+      >
         {(data) => (
           <>
             {data.secret_store === 'none' ? (

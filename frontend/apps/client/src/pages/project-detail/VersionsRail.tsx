@@ -17,6 +17,7 @@ import { shortId, versionName } from '@nebi/ui/lib/version-name';
 import { Check, ChevronsLeft, ChevronsRight } from 'lucide-react';
 import { type ReactNode, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
+import { usePrefetchVersion } from '@/hooks/usePrefetchProject';
 import { useMyServerUserId } from '@/hooks/useServer';
 import { rowDate } from '@/lib/dates';
 import { buildGraph, type GraphNode, type Line } from './graph';
@@ -48,7 +49,7 @@ const versionHref = (projectId: string, v: PageVersion) =>
   `/projects/${projectId}/versions/${v.id}`;
 
 const RAIL =
-  'flex min-h-0 shrink-0 flex-col gap-3 overflow-hidden motion-safe:transition-[width] motion-safe:duration-200 motion-safe:ease-out';
+  'flex min-h-0 shrink-0 flex-col gap-3 overflow-hidden motion-safe:transition-[width,margin,padding] motion-safe:duration-(--duration-base) motion-safe:ease-(--ease-standard)';
 
 export function VersionsRail(props: VersionsRailProps) {
   const hidden = useProjectPageState((s) => s.railHidden);
@@ -88,9 +89,14 @@ export function VersionsRail(props: VersionsRailProps) {
     </Tooltip>
   );
   const graph = buildGraph(props.versions, props.linked);
-  if (hidden) {
-    return (
-      <aside aria-label="Versions" data-tour="rail" className={cn(RAIL, 'w-8')}>
+  // One element in both states, so its width can ease between them.
+  return (
+    <aside
+      aria-label="Versions"
+      data-tour="rail"
+      className={cn(RAIL, hidden ? 'w-8' : '-ml-9 w-[410px] pl-9')}
+    >
+      {hidden ? (
         <div className="flex min-h-0 w-8 flex-1 flex-col items-center gap-3">
           {toggleButton}
           <nav
@@ -121,10 +127,11 @@ export function VersionsRail(props: VersionsRailProps) {
             ))}
           </nav>
         </div>
-      </aside>
-    );
-  }
-  return <OpenRail {...props} graph={graph} toggle={toggleButton} />;
+      ) : (
+        <OpenRail {...props} graph={graph} toggle={toggleButton} />
+      )}
+    </aside>
+  );
 }
 
 function OpenRail({
@@ -144,17 +151,15 @@ function OpenRail({
   const searching = search.trim() !== '';
   const shown = versions.filter((v) => matchesSearch(v, search));
   const nav = useRef<HTMLElement>(null);
+  // Also when the page selects a version itself, such as one just made.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when another version is selected.
   useEffect(() => {
     nav.current
       ?.querySelector('[aria-current="page"]')
       ?.scrollIntoView?.({ block: 'nearest' });
-  }, []);
+  }, [selectedId]);
   return (
-    <aside
-      aria-label="Versions"
-      data-tour="rail"
-      className={cn(RAIL, '-ml-9 w-[410px] pl-9')}
-    >
+    <>
       <div className="flex w-[374px] flex-col gap-3">
         <div className="flex items-center justify-between">
           <h2 className="font-semibold text-base text-foreground leading-5">
@@ -205,7 +210,7 @@ function OpenRail({
           </p>
         ) : null}
       </nav>
-    </aside>
+    </>
   );
 }
 
@@ -236,11 +241,13 @@ function VersionRow({
   const more = tags.slice(visible.length);
   const marker = rowMarker(v);
   const me = useMyServerUserId();
+  const prefetch = usePrefetchVersion(projectId, v.id);
   const who = isYours(v, me) ? 'You' : v.author || v.pushed_by || '';
   return (
     <Link
       to={versionHref(projectId, v)}
       aria-current={selected ? 'page' : undefined}
+      {...prefetch}
       className={cn(
         'flex w-full flex-col gap-1 rounded-md border border-transparent bg-background px-3 py-2 text-left outline-none',
         'hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring',

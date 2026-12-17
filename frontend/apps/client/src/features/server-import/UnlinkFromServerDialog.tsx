@@ -25,6 +25,8 @@ interface UnlinkFromServerDialogProps {
   host: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Called once the dialog is closed and its exit animation ended. */
+  onClosed?: () => void;
 }
 
 export function UnlinkFromServerDialog({
@@ -34,11 +36,15 @@ export function UnlinkFromServerDialog({
   host,
   open,
   onOpenChange,
+  onClosed,
 }: UnlinkFromServerDialogProps) {
   const unlink = useRemoveServerLink(projectId);
   return (
     <Dialog
       open={open}
+      onOpenChangeComplete={(next) => {
+        if (!next) onClosed?.();
+      }}
       onOpenChange={(next) => {
         if (!next) unlink.reset();
         onOpenChange(next);

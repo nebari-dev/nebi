@@ -9,12 +9,11 @@
 // polled) and GET /projects (which copies are being imported). The copy is
 // read from the server with POST /server/projects/refresh: by the refresh
 // button, and once when it was never read.
+
 import { Banner } from '@nebi/ui/components/banner';
-import {
-  EmptyState,
-  ErrorState,
-  LoadingState,
-} from '@nebi/ui/components/state-blocks';
+import { TableSkeleton } from '@nebi/ui/components/loading-skeletons';
+
+import { EmptyState, ErrorState } from '@nebi/ui/components/state-blocks';
 import { Button } from '@nebi/ui/components/ui/button';
 import { toast } from '@nebi/ui/components/ui/toast';
 import {
@@ -41,6 +40,7 @@ import {
   usePendingImportStates,
   usePendingImports,
 } from '@/features/server-import/pending';
+import { useDialogTarget } from '@/hooks/useDialogTarget';
 import { projectKeys, useProjects } from '@/hooks/useProjects';
 import {
   serverKeys,
@@ -107,10 +107,22 @@ function useNow(): number {
   return now;
 }
 
-type OpenDialog =
-  | { kind: 'connect' }
-  | { kind: 'disconnect' }
-  | { kind: 'import'; project: ServerProject; how: ImportKind };
+/** The server's projects on their first load, here and on the server. */
+const projectsLoading = (
+  <TableSkeleton
+    label="Loading the server’s projects"
+    search
+    columns={[
+      { label: 'Project', className: 'w-[330px]' },
+      { label: 'Latest version' },
+      { label: 'Owners', className: 'w-[200px]' },
+      { label: 'Your role', className: 'w-[130px]' },
+      { label: 'Actions', className: 'w-[224px]' },
+    ]}
+  />
+);
+
+type OpenDialog = { kind: 'connect' } | { kind: 'disconnect' };
 
 function Connected({ connection }: { connection: ServerConnection }) {
   const host = hostOf(connection.url);
@@ -119,6 +131,10 @@ function Connected({ connection }: { connection: ServerConnection }) {
   const now = useNow();
   const queryClient = useQueryClient();
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
+  const importing = useDialogTarget<{
+    project: ServerProject;
+    how: ImportKind;
+  }>();
   const closeDialog = (open: boolean) => {
     if (!open) setDialog(null);
   };
@@ -290,12 +306,16 @@ function Connected({ connection }: { connection: ServerConnection }) {
           retrying={syncing}
         />
       ) : neverSynced ? (
-        <LoadingState label="Loading the server’s projects" />
+        projectsLoading
       ) : (
-        <QueryState query={list} what="the server’s projects">
+        <QueryState
+          query={list}
+          what="the server’s projects"
+          loading={projectsLoading}
+        >
           {() => {
             const rows = rowsOf(loaded);
-            const importing = new Set(
+            const importingIds = new Set(
               rows.filter((r) => r.importing).map((r) => r.project.id),
             );
             return (
@@ -306,11 +326,9 @@ function Connected({ connection }: { connection: ServerConnection }) {
                   <ServerProjectActions
                     project={project}
                     localStates={localStates}
-                    importing={importing.has(project.id)}
+                    importing={importingIds.has(project.id)}
                     unavailable={unavailable}
-                    onImport={(p, how) =>
-                      setDialog({ kind: 'import', project: p, how })
-                    }
+                    onImport={(p, how) => importing.show({ project: p, how })}
                   />
                 )}
               />
@@ -336,12 +354,13 @@ function Connected({ connection }: { connection: ServerConnection }) {
         onOpenChange={closeDialog}
         onDisconnecting={setDisconnecting}
       />
-      {dialog?.kind === 'import' ? (
+      {importing.target ? (
         <ImportServerProjectDialog
-          project={dialog.project}
-          kind={dialog.how}
-          open
-          onOpenChange={closeDialog}
+          project={importing.target.project}
+          kind={importing.target.how}
+          open={importing.open}
+          onOpenChange={importing.onOpenChange}
+          onClosed={importing.clear}
         />
       ) : null}
     </>

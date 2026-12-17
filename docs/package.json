@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "@astrojs/starlight": "^0.43.2",
-    "@nebari/starlight": "^1.4.0",
+    "@nebari/starlight": "^1.5.0",
     "astro": "^7.4.13",
     "pagefind": "^1.6.0",
     "starlight-links-validator": "^0.27.1",

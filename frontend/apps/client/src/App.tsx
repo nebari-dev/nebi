@@ -8,6 +8,7 @@ import {
 import { onSessionEnded } from '@/api/http';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { HostBridge } from '@/features/embedding/HostBridge';
+import { AppRouterContext } from '@/hooks/useCurrentPathname';
 import { basePath } from '@/lib/basePath';
 import { createQueryClient } from '@/lib/queryClient';
 import { SessionOver } from '@/pages/session-over';
@@ -35,7 +36,9 @@ export default function App({ queryClient, router }: AppProps) {
     <ErrorBoundary>
       <QueryClientProvider client={client}>
         <HostBridge />
-        <RouterProvider router={appRouter} />
+        <AppRouterContext value={appRouter}>
+          <RouterProvider router={appRouter} />
+        </AppRouterContext>
       </QueryClientProvider>
     </ErrorBoundary>
   );

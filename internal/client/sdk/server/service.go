@@ -58,8 +58,9 @@ const (
 	AuthDummy AuthKind = "dummy"
 	// AuthSignIn: device sign-in, with a refresh token.
 	AuthSignIn AuthKind = "oidc"
-	// AuthToken: an access token the caller passed in. It is never
-	// refreshed.
+	// AuthToken: an access token the caller passed in. nebi cannot
+	// refresh it at the identity provider; it is replaced only by a new
+	// one from Options.TokenSource, when there is one.
 	AuthToken AuthKind = "token"
 )
 
@@ -179,6 +180,15 @@ type Options struct {
 	// and pull submissions, and the pull jobs it submits. Nil discards
 	// them.
 	Logger *slog.Logger
+	// TokenSource returns a new access token for the connected server,
+	// for the user the connection is for. It is for a host that signs
+	// the user in itself and hands nebi the token, such as JupyterHub
+	// (the composition roots fill it from NEBI_SERVER_TOKEN_HELPER). With
+	// it, an AuthToken connection asks for a new token when its token is
+	// about to expire or the server refuses it, as an AuthSignIn
+	// connection asks the identity provider. Nil means an AuthToken
+	// connection keeps the token it was made with.
+	TokenSource func(ctx context.Context) (string, error)
 }
 
 // PublishedRef is one reference a version is published under on this
@@ -231,6 +241,8 @@ type Service struct {
 	now          func() time.Time
 	// publications is Options.Publications.
 	publications func(ctx context.Context, projectID uuid.UUID) ([]PublishedRef, error)
+	// tokenSource is Options.TokenSource.
+	tokenSource func(ctx context.Context) (string, error)
 
 	// maxResponseBytes caps the body of every response from a server.
 	maxResponseBytes int64
@@ -344,6 +356,7 @@ func New(opts Options) (*Service, error) {
 		providerHTTP:     &providerClient,
 		now:              now,
 		publications:     opts.Publications,
+		tokenSource:      opts.TokenSource,
 		maxResponseBytes: defaultMaxResponseBytes,
 		connMu:           newCtxMutex(),
 		credMu:           newCtxMutex(),

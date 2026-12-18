@@ -7130,9 +7130,10 @@ export interface components {
              * Format: password
              * @description Token is an access token from the server's identity provider, or
              *     any JWT with a user claim for a dummy server. It is write-only: no
-             *     response returns it. It is never refreshed: the connection reads as
-             *     expired once it expires. Leave it out to connect to a dummy server
-             *     as username.
+             *     response returns it. nebi cannot refresh it: the connection reads as
+             *     expired once it expires, unless NEBI_SERVER_TOKEN_HELPER names a
+             *     program that prints a new one. Leave it out to connect to a dummy
+             *     server as username.
              */
             token?: string;
             /**

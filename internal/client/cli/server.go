@@ -40,7 +40,8 @@ the CLI share the connection. Connecting to another server replaces it.
 Most servers need a sign-in: 'nebi server connect' shows a page and a code to
 approve in a browser, and keeps a refresh token so the connection lasts. A job
 with nobody at a browser passes an access token from the server's identity
-provider on stdin with --token-stdin instead; that token is never refreshed.
+provider on stdin with --token-stdin instead; nebi does not refresh that token
+itself (see NEBI_SERVER_TOKEN_HELPER in 'nebi server connect --help').
 
 A dummy server (auth.type dummy, for development and testing) has no identity
 provider: 'nebi server connect --user <name>' connects to it as that user, and
@@ -92,8 +93,11 @@ are an error on any other server.
 
 With --token-stdin it reads an access token from the server's identity provider
 on stdin and connects with it, without a browser; on a dummy server any JWT
-with a user claim works. That token is never refreshed: once it expires,
-connect again with a new one.
+with a user claim works. nebi cannot refresh that token: once it expires,
+connect again with a new one. A host that signs the user in itself (JupyterHub,
+for one) sets NEBI_SERVER_TOKEN_HELPER to a program that prints a new access
+token for the same user; nebi then runs it when the token is about to expire or
+the server refuses it, and the connection lasts.
 
 A connection to another server is replaced only when the new one succeeds.
 Local projects are not touched.
@@ -320,7 +324,11 @@ func runServerConnect(ctx context.Context, s serverConnection, rawURL string, cr
 		fmt.Fprintf(os.Stderr, "Connected to %s, signed in as %s\n", conn.URL, terminalSafe(conn.SignedInAs))
 	case api.ServerAuthToken:
 		fmt.Fprintf(os.Stderr, "Connected to %s with the access token, signed in as %s\n", conn.URL, terminalSafe(conn.SignedInAs))
-		fmt.Fprintln(os.Stderr, "The token is not refreshed: once it expires, connect again with a new one.")
+		if tokenHelperSet() {
+			fmt.Fprintf(os.Stderr, "The token is renewed by %s when it is about to expire.\n", setup.EnvServerTokenHelper)
+		} else {
+			fmt.Fprintln(os.Stderr, "The token is not refreshed: once it expires, connect again with a new one.")
+		}
 	default:
 		fmt.Fprintf(os.Stderr, "Connected to %s, signed in as %s\n", conn.URL, terminalSafe(conn.SignedInAs))
 	}
@@ -558,6 +566,9 @@ func authText(auth string) string {
 	case api.ServerAuthDummy:
 		return "a username, on a dummy server"
 	case api.ServerAuthToken:
+		if tokenHelperSet() {
+			return "access token, renewed by " + setup.EnvServerTokenHelper
+		}
 		return "access token, never refreshed"
 	case api.ServerAuthSignIn:
 		return "signed in through the server's identity provider"
@@ -570,13 +581,17 @@ func authText(auth string) string {
 var timeNow = time.Now
 
 // credentialsText says whether the stored credentials work, as last seen
-// and, for an access token, which is never refreshed, by its expiry at
-// now: a token whose expiry has passed has expired, whether or not a call
-// to the server has found that out yet.
+// and, for an access token that nothing refreshes, by its expiry at now: a
+// token whose expiry has passed has expired, whether or not a call to the
+// server has found that out yet. With a token helper
+// (NEBI_SERVER_TOKEN_HELPER) the next call gets a new token, so the expiry
+// of the stored one says nothing.
 func credentialsText(c api.ServerConnection, now time.Time) string {
 	switch {
 	case c.AuthExpired:
 		return "expired: run 'nebi server connect " + c.URL + "' to sign in again"
+	case c.Auth == api.ServerAuthToken && tokenHelperSet():
+		return "valid, renewed by " + setup.EnvServerTokenHelper
 	case c.Auth == api.ServerAuthToken && c.TokenExpiry != nil && !now.Before(*c.TokenExpiry):
 		return "expired at " + timeText(c.TokenExpiry) + ": run 'nebi server connect " + c.URL + " --token-stdin' with a new token"
 	case c.Auth == api.ServerAuthToken && c.TokenExpiry != nil:
@@ -585,6 +600,10 @@ func credentialsText(c api.ServerConnection, now time.Time) string {
 		return "valid"
 	}
 }
+
+// tokenHelperSet reports whether this process has a token helper. Tests
+// replace it.
+var tokenHelperSet = func() bool { return setup.ServerTokenSource() != nil }
 
 func secretStoreText(kind string) string {
 	switch kind {

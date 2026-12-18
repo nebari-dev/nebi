@@ -26,8 +26,8 @@ const (
 	// The largest it reads is a version with its pixi.toml and pixi.lock,
 	// which a server caps at 1 MiB and 16 MiB.
 	defaultMaxResponseBytes = 64 << 20
-	// refreshMargin is how long before its expiry a signed-in connection's
-	// access token is refreshed.
+	// refreshMargin is how long before its expiry the access token of a
+	// connection that refreshes (see Service.refreshes) is refreshed.
 	refreshMargin = 30 * time.Second
 )
 
@@ -71,11 +71,14 @@ type apiClient struct {
 // the requests that need it, and a rotated refresh token is saved. When
 // the tokens cannot be saved, that request fails, and each later request
 // saves them first, failing until the store takes them. A token
-// connection's is never refreshed. The client keeps the connection's
-// AuthExpired and UnreachableSince up to date:
+// connection's is replaced the same way by a new one from
+// Options.TokenSource, and with no token source it is sent as it is. The
+// client keeps the connection's AuthExpired and UnreachableSince up to
+// date:
 //
-//   - A refresh the identity provider refuses, and a 401 the server gives
-//     after a refresh (or at all, for a token connection), set AuthExpired;
+//   - A refresh the identity provider refuses, a token source that gives
+//     no token, and a 401 the server gives after a refresh (or at all, for
+//     a token connection with no token source), set AuthExpired;
 //     the call returns ErrAuthExpired. A 2xx clears it. The answers of a
 //     public route (publicRoutes), which checks no credentials, do
 //     neither.
@@ -270,9 +273,9 @@ func (d *doer) Do(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, d.failed(ctx, err)
 	}
-	// A signed-in connection whose token the server refuses gets one
-	// refresh, and the request is sent again, when it can be. Parallel
-	// requests refused the same token share the refresh.
+	// A connection that refreshes whose token the server refuses gets
+	// one refresh, and the request is sent again, when it can be.
+	// Parallel requests refused the same token share the refresh.
 	//
 	// A request with a body can be sent again when it has GetBody. The
 	// typed methods of serverapi build their bodies over a bytes.Reader
@@ -282,7 +285,7 @@ func (d *doer) Do(req *http.Request) (*http.Response, error) {
 	// strings.Reader for the same: a request that cannot be sent again
 	// gets no refresh, and its 401 sets AuthExpired at once.
 	replayable := req.Body == nil || req.Body == http.NoBody || req.GetBody != nil
-	if resp.StatusCode == http.StatusUnauthorized && d.conn != nil && d.conn.Auth == AuthSignIn && replayable {
+	if resp.StatusCode == http.StatusUnauthorized && d.conn != nil && d.s.refreshes(d.conn) && replayable {
 		drain(resp)
 		token, err = d.accessToken(ctx, token)
 		if err != nil {
@@ -500,9 +503,18 @@ func (s *Service) loadCredentialsLocked(ctx context.Context, conn *Connection, h
 	return s.cred, nil
 }
 
-// token returns the access token of conn, refreshed first when it is a
-// signed-in connection's and expires within refreshMargin, or when it is
-// rejected, the token the server just refused.
+// refreshes reports whether the access token of conn can be replaced by a
+// new one: a signed-in connection's, with its refresh token at the
+// identity provider, and a token connection's when there is a token
+// source (Options.TokenSource).
+func (s *Service) refreshes(conn *Connection) bool {
+	return conn.Auth == AuthSignIn || (conn.Auth == AuthToken && s.tokenSource != nil)
+}
+
+// token returns the access token of conn, refreshed first when the
+// connection refreshes (see refreshes) and the token expires within
+// refreshMargin, or when it is rejected, the token the server just
+// refused.
 //
 // A refresh runs once for every request that needs it, without s.credMu:
 // the first such request starts it, and each waits for it until its own
@@ -524,7 +536,7 @@ func (s *Service) token(ctx context.Context, conn *Connection, host, rejected st
 			return "", err
 		}
 	}
-	if conn.Auth != AuthSignIn || !s.needsRefresh(cred, rejected) {
+	if !s.refreshes(conn) || !s.needsRefresh(cred, rejected) {
 		access := cred.access
 		s.credMu.unlock()
 		return access, nil
@@ -533,7 +545,7 @@ func (s *Service) token(ctx context.Context, conn *Connection, host, rejected st
 		s.credMu.unlock()
 		return "", fmt.Errorf("%w: %s: the identity provider refused the refresh token", ErrAuthExpired, host)
 	}
-	if cred.refresh == "" {
+	if conn.Auth == AuthSignIn && cred.refresh == "" {
 		cred.refused = true
 		s.credMu.unlock()
 		s.markAuthExpired(ctx, conn)
@@ -571,7 +583,16 @@ func (s *Service) startRefreshLocked(ctx context.Context, conn *Connection, host
 	refreshToken, oauthCfg := cred.refresh, cred.oauth
 	go func() {
 		defer cancel()
-		cfg, tok, err := s.exchange(rctx, conn, oauthCfg, refreshToken)
+		var (
+			cfg *oauth2.Config
+			tok *oauth2.Token
+			err error
+		)
+		if conn.Auth == AuthToken {
+			tok, err = s.newToken(rctx)
+		} else {
+			cfg, tok, err = s.exchange(rctx, conn, oauthCfg, refreshToken)
+		}
 		s.credMu.lockAlways()
 		call.access, call.err = s.finishRefreshLocked(rctx, conn, host, cred, cfg, tok, err)
 		s.credMu.unlock()
@@ -596,6 +617,20 @@ func (s *Service) exchange(ctx context.Context, conn *Connection, cfg *oauth2.Co
 	return cfg, tok, err
 }
 
+// newToken asks the token source for a new access token of a token
+// connection. Its expiry is read from the token, as at Connect.
+func (s *Service) newToken(ctx context.Context) (*oauth2.Token, error) {
+	access, err := s.tokenSource(ctx)
+	if err != nil {
+		return nil, err
+	}
+	tok := &oauth2.Token{AccessToken: access}
+	if exp := jwtExpiry(access); exp != nil {
+		tok.Expiry = *exp
+	}
+	return tok, nil
+}
+
 // finishRefreshLocked keeps and saves the outcome of a refresh of cred,
 // and returns the access token. Credentials that are no longer the ones in
 // memory (the connection was replaced or removed while the provider was
@@ -613,8 +648,21 @@ func (s *Service) finishRefreshLocked(ctx context.Context, conn *Connection, hos
 		cred.refused = true
 		s.markAuthExpired(ctx, conn)
 		return "", fmt.Errorf("%w: %s: the identity provider refused the refresh token", ErrAuthExpired, host)
+	case err != nil && conn.Auth == AuthToken:
+		// The token source is the only way to a token that works, so the
+		// connection needs attention until it answers. It is asked again
+		// by the next request, and the server's answer to the token it
+		// then gives clears AuthExpired.
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		s.markAuthExpired(ctx, conn)
+		return "", fmt.Errorf("%w: %s: getting a new access token: %v", ErrAuthExpired, host, err)
 	case err != nil:
 		return "", providerError(ctx, conn.IssuerURL, err)
+	case tok.AccessToken == "" && conn.Auth == AuthToken:
+		s.markAuthExpired(ctx, conn)
+		return "", fmt.Errorf("%w: %s: the token source gave no access token", ErrAuthExpired, host)
 	case tok.AccessToken == "":
 		return "", fmt.Errorf("%w: the identity provider of %s issued no access token", ErrUnsupportedServer, host)
 	}

@@ -182,6 +182,9 @@ type harness struct {
 	// newLinkHarness.
 	local        *local.Service
 	publications func(ctx context.Context, projectID uuid.UUID) ([]PublishedRef, error)
+	// tokenSource is the Options.TokenSource of the services newService
+	// builds; see tokensource_test.go.
+	tokenSource func(ctx context.Context) (string, error)
 }
 
 func newHarness(t *testing.T) *harness {
@@ -206,6 +209,7 @@ func (h *harness) newService() *Service {
 		HTTPClient:   &http.Client{Transport: h.net, Timeout: 20 * time.Second},
 		Now:          h.clock.Now,
 		Publications: h.publications,
+		TokenSource:  h.tokenSource,
 	})
 	if err != nil {
 		h.t.Fatal(err)

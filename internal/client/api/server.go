@@ -76,7 +76,9 @@ const (
 	// authentication reports it in ServerInfo.
 	ServerAuthSignIn = "oidc"
 	// ServerAuthToken: the client connected with an access token it was
-	// given, which is never refreshed. Only a connection reports it.
+	// given. nebi cannot refresh it; it is replaced only by a new one from
+	// the program NEBI_SERVER_TOKEN_HELPER names, when that is set. Only a
+	// connection reports it.
 	ServerAuthToken = "token"
 )
 
@@ -119,9 +121,10 @@ type ConnectServerRequest struct {
 	URL string `json:"url" example:"https://nebi.example.com"`
 	// Token is an access token from the server's identity provider, or
 	// any JWT with a user claim for a dummy server. It is write-only: no
-	// response returns it. It is never refreshed: the connection reads as
-	// expired once it expires. Leave it out to connect to a dummy server
-	// as username.
+	// response returns it. nebi cannot refresh it: the connection reads as
+	// expired once it expires, unless NEBI_SERVER_TOKEN_HELPER names a
+	// program that prints a new one. Leave it out to connect to a dummy
+	// server as username.
 	Token string `json:"token,omitempty" format:"password"`
 	// Username is the user to connect to a dummy server as, and Groups the
 	// groups the user is in there. Only for a dummy server, and not with a

@@ -11,6 +11,7 @@ import (
 	"github.com/nebari-dev/nebi/internal/client/apiconv"
 	"github.com/nebari-dev/nebi/internal/client/sdk/registry"
 	sdkserver "github.com/nebari-dev/nebi/internal/client/sdk/server"
+	"github.com/nebari-dev/nebi/internal/client/setup"
 )
 
 // serverSDK returns the server SDK over the service's database, project
@@ -23,7 +24,10 @@ func (s *service) serverSDK() (*sdkserver.Service, error) {
 		return s.conn, nil
 	}
 
-	conn, err := sdkserver.New(sdkserver.Options{DB: s.db, Local: s.sdk, Secrets: s.secretStore(), Publications: s.publishedRefs})
+	conn, err := sdkserver.New(sdkserver.Options{
+		DB: s.db, Local: s.sdk, Secrets: s.secretStore(), Publications: s.publishedRefs,
+		TokenSource: setup.ServerTokenSource(),
+	})
 	if err != nil {
 		return nil, err
 	}

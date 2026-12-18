@@ -225,16 +225,18 @@ func TestTokenSourceFailure(t *testing.T) {
 // token at once ask the token source once.
 func TestParallelRequestsShareOneTokenSourceCall(t *testing.T) {
 	t.Parallel()
-	h, _, source, _, _ := tokenSourceHarness(t)
+	h, ts, source, _, _ := tokenSourceHarness(t)
 	ctx := ctxT(t)
 	h.untilExpiry(10 * time.Second)
 
+	// The new token lasts by the test's clock, which untilExpiry moved to
+	// the end of the first token's life: a request that comes after the
+	// refresh must find a token it can use, not one that is expiring too.
 	release := make(chan struct{})
-	working := source.next
 	source.mu.Lock()
 	source.next = func() string {
 		<-release
-		return working()
+		return ts.idp.TokenWithClaims(alice, map[string]any{"exp": h.clock.Now().Add(time.Hour).Unix()})
 	}
 	source.mu.Unlock()
 

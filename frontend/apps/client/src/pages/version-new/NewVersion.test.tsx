@@ -463,6 +463,45 @@ describe('the new-version page', () => {
     ).toBeInTheDocument();
   });
 
+  it('takes an operator before its version, and asks for the version', async () => {
+    const body: { current?: unknown } = {};
+    const { user } = await openForm([created(body, { version: newVersion })]);
+    const operator = () =>
+      screen.getByRole('combobox', { name: 'Version operator for ipykernel' });
+    const version = () =>
+      screen.getByRole('textbox', { name: 'Version for ipykernel' });
+    await user.click(operator());
+    await user.click(await screen.findByRole('option', { name: /at least/ }));
+    expect(operator()).toHaveTextContent('>=');
+    expect(version()).toHaveValue('');
+    await user.type(description(), 'Pinned ipykernel');
+    await user.click(
+      screen.getByRole('button', { name: 'Create and install' }),
+    );
+    const error =
+      'Enter a version for ipykernel, or set its operator to None to allow any version.';
+    expect(await screen.findByText(error)).toBeInTheDocument();
+    expect(version()).toBeInvalid();
+    expect(version()).toHaveFocus();
+    expect(body.current).toBeUndefined();
+    await user.type(version(), '6.29');
+    await user.click(
+      screen.getByRole('button', { name: 'Create and install' }),
+    );
+    await waitFor(() =>
+      expect(body.current).toMatchObject({
+        install: true,
+        spec: {
+          packages: [
+            { name: 'python', operator: '', constraint: '3.12.*' },
+            { name: 'numpy', operator: '>=', constraint: '2.0' },
+            { name: 'ipykernel', operator: '>=', constraint: '6.29' },
+          ],
+        },
+      }),
+    );
+  });
+
   it('opens in the editor when the form can’t show a package', async () => {
     await openForm([
       http.get(api('/projects/p-1/versions/:version/spec'), () =>

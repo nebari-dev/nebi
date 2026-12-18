@@ -43,6 +43,7 @@ import { TomlEditor } from '../project-create/form/TomlEditor';
 import {
   LATEST_TAG,
   type PackageRow,
+  packagesMissingVersion,
   splitConstraint,
   tomlSyntaxError,
 } from '../project-create/manifest';
@@ -113,6 +114,7 @@ export function NewVersionForm({
   const [olderBase, setOlderBase] = useState<{ install: boolean } | null>(null);
   const [leaveTo, setLeaveTo] = useState<string | null>(null);
   const descriptionInput = useRef<HTMLInputElement>(null);
+  const packageVersionInput = useRef<HTMLInputElement>(null);
 
   const read = mode === 'toml' ? readManifest(toml) : null;
   const current = read ? read.dependencies : packages;
@@ -238,8 +240,12 @@ export function NewVersionForm({
       mode === 'toml' &&
       (!!syntaxError || !read?.hasWorkspace || read.platforms.length === 0);
     const guiBad = mode === 'gui' && platforms.length === 0;
-    if (!trimmed || tomlBad || guiBad) {
-      if (!trimmed) descriptionInput.current?.focus();
+    const versionMissing =
+      mode === 'gui' && packagesMissingVersion(packages).length > 0;
+    if (!trimmed || tomlBad || guiBad || versionMissing) {
+      // The packages are above the description on the page.
+      if (versionMissing && !guiBad) packageVersionInput.current?.focus();
+      else if (!trimmed) descriptionInput.current?.focus();
       return;
     }
     create.mutate(body(install, allowOlderBase), {
@@ -358,6 +364,8 @@ export function NewVersionForm({
                   onChange={setPackages}
                   labelledBy="packages-heading"
                   emptyText="No packages. The new version would be an empty environment."
+                  showMissingVersions={submitted}
+                  missingVersionRef={packageVersionInput}
                 />
               </Section>
             </>

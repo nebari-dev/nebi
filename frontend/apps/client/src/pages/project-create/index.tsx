@@ -70,6 +70,7 @@ import {
   manifestFor,
   type PackageRow,
   packageSpec,
+  packagesMissingVersion,
   readManifest,
   tagProblem,
   tomlSyntaxError,
@@ -147,6 +148,7 @@ function CreateProject({ machine }: { machine: string }) {
   const manifestRef = useRef<HTMLTextAreaElement>(null);
   const descriptionRef = useRef<HTMLInputElement>(null);
   const tagsRef = useRef<HTMLInputElement>(null);
+  const packageVersionRef = useRef<HTMLInputElement>(null);
 
   const capabilities = useCapabilities();
   const pickFolder = usePickFolder();
@@ -285,6 +287,10 @@ function CreateProject({ machine }: { machine: string }) {
       [!trimmedName || !!nameTaken, nameRef],
       [pathNotAbsolute, pathRef],
       [environmentBad, mode === 'gui' ? platformsRef : manifestRef],
+      [
+        mode === 'gui' && packagesMissingVersion(packages).length > 0,
+        packageVersionRef,
+      ],
       [!trimmedDescription, descriptionRef],
       [tags.some((t) => t !== LATEST_TAG && tagProblem(t)), tagsRef],
     ].find(([bad]) => bad) as
@@ -445,6 +451,8 @@ function CreateProject({ machine }: { machine: string }) {
                   packages={packages}
                   onChange={setPackages}
                   labelledBy="packages-heading"
+                  showMissingVersions={submitted}
+                  missingVersionRef={packageVersionRef}
                 />
               </FormSection>
             </>

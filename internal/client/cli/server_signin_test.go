@@ -285,6 +285,19 @@ func TestServerStatusTokenHelper(t *testing.T) {
 	if want := "valid, renewed by " + setup.EnvServerTokenHelper; !strings.Contains(stdout, want) || strings.Contains(stdout, "expired") {
 		t.Errorf("status printed %q, want %q", stdout, want)
 	}
+	// Nothing may say that the token is not refreshed when it is.
+	if want := "access token, renewed by " + setup.EnvServerTokenHelper; !strings.Contains(stdout, want) || strings.Contains(stdout, "never refreshed") {
+		t.Errorf("status printed %q, want %q", stdout, want)
+	}
+
+	timeNow = orig
+	_, stderr, err := runWithStdin(t, si.idp.Token(alice)+"\n", "server", "connect", si.URL(), "--token-stdin")
+	if err != nil {
+		t.Fatalf("connect with a helper: %v\n%s", err, stderr)
+	}
+	if want := "renewed by " + setup.EnvServerTokenHelper; !strings.Contains(stderr, want) || strings.Contains(stderr, "not refreshed") {
+		t.Errorf("connect printed %q, want %q", stderr, want)
+	}
 }
 
 // TestServerStatusExpiredToken: status, without --verify and without a

@@ -324,7 +324,11 @@ func runServerConnect(ctx context.Context, s serverConnection, rawURL string, cr
 		fmt.Fprintf(os.Stderr, "Connected to %s, signed in as %s\n", conn.URL, terminalSafe(conn.SignedInAs))
 	case api.ServerAuthToken:
 		fmt.Fprintf(os.Stderr, "Connected to %s with the access token, signed in as %s\n", conn.URL, terminalSafe(conn.SignedInAs))
-		fmt.Fprintln(os.Stderr, "The token is not refreshed: once it expires, connect again with a new one.")
+		if tokenHelperSet() {
+			fmt.Fprintf(os.Stderr, "The token is renewed by %s when it is about to expire.\n", setup.EnvServerTokenHelper)
+		} else {
+			fmt.Fprintln(os.Stderr, "The token is not refreshed: once it expires, connect again with a new one.")
+		}
 	default:
 		fmt.Fprintf(os.Stderr, "Connected to %s, signed in as %s\n", conn.URL, terminalSafe(conn.SignedInAs))
 	}
@@ -562,6 +566,9 @@ func authText(auth string) string {
 	case api.ServerAuthDummy:
 		return "a username, on a dummy server"
 	case api.ServerAuthToken:
+		if tokenHelperSet() {
+			return "access token, renewed by " + setup.EnvServerTokenHelper
+		}
 		return "access token, never refreshed"
 	case api.ServerAuthSignIn:
 		return "signed in through the server's identity provider"

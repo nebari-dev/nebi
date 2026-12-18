@@ -67,10 +67,14 @@ export const VERSION_OPERATORS: ReadonlyArray<readonly [string, string]> = [
 export const operatorLabel = (operator: string) =>
   operator === 'none' ? 'None' : operator;
 
-/** An operator and a version as one constraint; "*" when there is no version. */
+/**
+ * An operator and a version as one constraint. With no version it is "*",
+ * or the operator alone when one is chosen: a constraint that is not
+ * complete yet (see versionMissing).
+ */
 export function joinConstraint(operator: string, version: string): string {
   const v = version.trim();
-  if (!v) return '*';
+  if (!v) return operator === 'none' ? '*' : operator;
   if (/^[<>=!~]/.test(v) || operator === 'none') return v;
   return `${operator}${v}`;
 }
@@ -85,6 +89,32 @@ export function splitConstraint(constraint: string): [string, string] {
     ? [operator, constraint.slice(operator.length)]
     : ['none', constraint];
 }
+
+/** Whether a constraint is an operator with no version to apply it to. */
+export function versionMissing(constraint: string): boolean {
+  const [operator, version] = splitConstraint(constraint.trim());
+  return operator !== 'none' && !version.trim();
+}
+
+/** The packages whose operator has no version, by name. */
+export const packagesMissingVersion = (packages: PackageRow[]): string[] =>
+  packages.filter((p) => versionMissing(p.constraint)).map((p) => p.name);
+
+/** What the form says of them, or null when there are none. */
+export function missingVersionError(names: string[]): string | null {
+  if (names.length === 0) return null;
+  const listed =
+    names.length <= 2
+      ? names.join(' and ')
+      : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  return `Enter a version for ${listed}, or set ${
+    names.length === 1 ? 'its' : 'their'
+  } operator to None to allow any version.`;
+}
+
+/** A constraint as pixi.toml takes it: "*" when it has no version. */
+export const writtenConstraint = (constraint: string): string =>
+  !constraint || versionMissing(constraint) ? '*' : constraint;
 
 /** A row as the API's PackageSpec: operator and constraint apart. */
 export function packageSpec(row: PackageRow): {
@@ -147,7 +177,10 @@ export function manifestFor(
   { channels, platforms, packages }: EnvironmentDraft,
 ): string {
   const dependencies = packages
-    .map((p) => `${tomlKey(p.name)} = ${tomlString(p.constraint || '*')}`)
+    .map(
+      (p) =>
+        `${tomlKey(p.name)} = ${tomlString(writtenConstraint(p.constraint))}`,
+    )
     .join('\n');
   return `[workspace]
 name = ${tomlString(name)}

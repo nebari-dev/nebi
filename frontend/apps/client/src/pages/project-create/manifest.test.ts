@@ -2,13 +2,17 @@ import { describe, expect, it } from 'vitest';
 import {
   joinConstraint,
   manifestFor,
+  missingVersionError,
   packageSpec,
+  packagesMissingVersion,
   platformLabel,
   readManifest,
   splitConstraint,
   tagProblem,
   tomlSyntaxError,
+  versionMissing,
   withManifestName,
+  writtenConstraint,
 } from './manifest';
 
 describe('platforms', () => {
@@ -24,7 +28,8 @@ describe('platforms', () => {
 describe('version constraints', () => {
   it('joins an operator and a version', () => {
     expect(joinConstraint('>=', '3.11')).toBe('>=3.11');
-    expect(joinConstraint('>=', ' ')).toBe('*');
+    expect(joinConstraint('>=', ' ')).toBe('>=');
+    expect(joinConstraint('none', ' ')).toBe('*');
     expect(joinConstraint('none', '1.2.*')).toBe('1.2.*');
     expect(joinConstraint('>=', '<2')).toBe('<2');
   });
@@ -35,6 +40,7 @@ describe('version constraints', () => {
     expect(splitConstraint('>1')).toEqual(['>', '1']);
     expect(splitConstraint('1.2.*')).toEqual(['none', '1.2.*']);
     expect(splitConstraint('*')).toEqual(['none', '']);
+    expect(splitConstraint('<=')).toEqual(['<=', '']);
   });
 
   // The cases of the new-version form's own copy, which this replaced.
@@ -51,7 +57,8 @@ describe('version constraints', () => {
   it.each([
     ['>=', '2.0', '>=2.0'],
     ['none', '3.12.*', '3.12.*'],
-    ['>=', '', '*'],
+    ['>=', '', '>='],
+    ['none', '', '*'],
     ['>=', '<3', '<3'],
   ])('joins %s and %s as %s', (op, version, spec) => {
     expect(joinConstraint(op, version)).toBe(spec);
@@ -70,6 +77,49 @@ describe('version constraints', () => {
     expect(packageSpec({ name: 'pandas', constraint: '*' })).toEqual({
       name: 'pandas',
     });
+  });
+
+  it('knows an operator with no version', () => {
+    for (const constraint of ['>=', '==', '<', ' ~= ']) {
+      expect(versionMissing(constraint)).toBe(true);
+    }
+    for (const constraint of ['', '*', '>=1', '1.2.*', '=1.2']) {
+      expect(versionMissing(constraint)).toBe(false);
+    }
+    expect(
+      packagesMissingVersion([
+        { name: 'python', constraint: '>=3.11' },
+        { name: 'numpy', constraint: '==' },
+        { name: 'pandas', constraint: '*' },
+        { name: 'scipy', constraint: '<' },
+      ]),
+    ).toEqual(['numpy', 'scipy']);
+  });
+
+  it('says which packages need a version', () => {
+    expect(missingVersionError([])).toBeNull();
+    expect(missingVersionError(['numpy'])).toBe(
+      'Enter a version for numpy, or set its operator to None to allow any version.',
+    );
+    expect(missingVersionError(['numpy', 'scipy'])).toBe(
+      'Enter a version for numpy and scipy, or set their operator to None to allow any version.',
+    );
+    expect(missingVersionError(['a', 'b', 'c'])).toBe(
+      'Enter a version for a, b and c, or set their operator to None to allow any version.',
+    );
+  });
+
+  it('writes an operator with no version to pixi.toml as any version', () => {
+    expect(writtenConstraint('>=')).toBe('*');
+    expect(writtenConstraint('')).toBe('*');
+    expect(writtenConstraint('>=1')).toBe('>=1');
+    expect(
+      manifestFor('demo', {
+        channels: ['conda-forge'],
+        platforms: ['linux-64'],
+        packages: [{ name: 'numpy', constraint: '==' }],
+      }),
+    ).toContain('numpy = "*"');
   });
 });
 

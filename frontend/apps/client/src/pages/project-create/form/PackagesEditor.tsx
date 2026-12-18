@@ -18,12 +18,20 @@ import {
 } from '@nebi/ui/components/ui/table';
 import { toast } from '@nebi/ui/components/ui/toast';
 import { Plus, Trash } from 'lucide-react';
-import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
+import {
+  type KeyboardEvent,
+  type Ref,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import {
   joinConstraint,
+  missingVersionError,
   operatorLabel,
   PACKAGE_NAME,
   type PackageRow,
+  packagesMissingVersion,
   splitConstraint,
   VERSION_OPERATORS,
 } from '../manifest';
@@ -50,24 +58,39 @@ interface PackagesEditorProps {
   /** The id of the section's heading, which names the table. */
   labelledBy: string;
   emptyText?: string;
+  /**
+   * Whether to say which packages have an operator and no version: the
+   * form sets it once it was submitted, and does not send such a package.
+   */
+  showMissingVersions?: boolean;
+  /** The version box of the first such package, for the form to focus. */
+  missingVersionRef?: Ref<HTMLInputElement>;
 }
 
 /**
  * The packages of the form: a row to add one (name, operator, version),
  * and a table of the packages, each with its operator and version to edit
- * and a remove button.
+ * and a remove button. An operator can be chosen for a package before its
+ * version is typed; until then the package is one of packagesMissingVersion.
  */
 export function PackagesEditor({
   packages,
   onChange,
   labelledBy,
   emptyText = 'No packages yet. You can still create an empty project.',
+  showMissingVersions = false,
+  missingVersionRef,
 }: PackagesEditorProps) {
   const [name, setName] = useState('');
   const [operator, setOperator] = useState('>=');
   const [version, setVersion] = useState('');
   const [error, setError] = useState<string | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
+  const missing = packagesMissingVersion(packages);
+  const missingError = showMissingVersions
+    ? missingVersionError(missing)
+    : null;
+  const missingErrorId = `${labelledBy}-missing-version`;
 
   const add = () => {
     const n = name.trim().toLowerCase();
@@ -83,7 +106,9 @@ export function PackagesEditor({
       nameRef.current?.focus();
       return;
     }
-    const constraint = joinConstraint(operator, version);
+    // A blank version here is any version, whatever the operator shows:
+    // it starts at ">=", which nobody chose.
+    const constraint = version.trim() ? joinConstraint(operator, version) : '*';
     const exists = packages.some((p) => p.name === n);
     onChange(
       exists
@@ -205,6 +230,14 @@ export function PackagesEditor({
               onRemove={() =>
                 onChange(packages.filter((p) => p.name !== pkg.name))
               }
+              describedBy={
+                missingError && missing.includes(pkg.name)
+                  ? missingErrorId
+                  : undefined
+              }
+              versionRef={
+                pkg.name === missing[0] ? missingVersionRef : undefined
+              }
             />
           ))}
           {packages.length === 0 && (
@@ -219,6 +252,15 @@ export function PackagesEditor({
           )}
         </TableBody>
       </Table>
+      {missingError && (
+        <p
+          id={missingErrorId}
+          className="text-destructive-foreground text-xs"
+          role="alert"
+        >
+          {missingError}
+        </p>
+      )}
     </div>
   );
 }
@@ -227,17 +269,25 @@ function PackageTableRow({
   pkg,
   onChange,
   onRemove,
+  describedBy,
+  versionRef,
 }: {
   pkg: PackageRow;
   onChange: (constraint: string) => void;
   onRemove: () => void;
+  /** The id of the error that names this package, when it is shown. */
+  describedBy?: string;
+  versionRef?: Ref<HTMLInputElement>;
 }) {
   const [operator, shown] = splitConstraint(pkg.constraint);
   const [version, setVersion] = useState(shown);
   // A constraint changed elsewhere (Add package again) shows here.
   useEffect(() => setVersion(shown), [shown]);
   const commit = () => {
-    const next = joinConstraint(operator, version);
+    // Clearing a version allows any version, as the page says. An operator
+    // chosen while there is no version stays, and waits for one.
+    const next =
+      version.trim() || !shown ? joinConstraint(operator, version) : '*';
     if (next !== pkg.constraint) onChange(next);
     setVersion(splitConstraint(next)[1]);
   };
@@ -265,6 +315,7 @@ function PackageTableRow({
             </SelectContent>
           </Select>
           <Input
+            ref={versionRef}
             value={version}
             onChange={(event) => setVersion(event.target.value)}
             onBlur={commit}
@@ -274,8 +325,10 @@ function PackageTableRow({
                 commit();
               }
             }}
-            placeholder="any"
+            placeholder={operator === 'none' ? 'any' : 'version'}
             aria-label={`Version for ${pkg.name}`}
+            aria-invalid={describedBy && !version.trim() ? true : undefined}
+            aria-describedby={describedBy}
             autoComplete="off"
             spellCheck={false}
             className="min-w-0 flex-1"

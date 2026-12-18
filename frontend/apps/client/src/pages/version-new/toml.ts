@@ -7,7 +7,7 @@
 // operators, platforms and names are the create form's too
 // (../project-create/manifest.ts). Tested in toml.test.ts.
 
-import type { PackageRow } from '../project-create/manifest';
+import { type PackageRow, writtenConstraint } from '../project-create/manifest';
 
 export interface ReadManifest {
   /** Whether there is a [workspace] or [project] table. */
@@ -154,7 +154,7 @@ export function patchManifest(
   const lines = text.split('\n');
   const platformsLine = `platforms = [${change.platforms.map(quote).join(', ')}]`;
   const depLines = change.dependencies.map(
-    (d) => `${bareKey(d.name)} = ${quote(d.constraint || '*')}`,
+    (d) => `${bareKey(d.name)} = ${quote(writtenConstraint(d.constraint))}`,
   );
   const out: string[] = [];
   let table: string | null = null;

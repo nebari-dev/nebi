@@ -447,6 +447,48 @@ describe('the create page', () => {
       packages: [{ name: 'python' }, { name: 'pandas' }],
     });
   });
+
+  it('takes an operator before its version, and asks for the version', async () => {
+    const { user, bodies } = open();
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Project name' }),
+      'demo',
+    );
+    await user.type(
+      screen.getByRole('textbox', { name: 'Package name' }),
+      'pandas{Enter}',
+    );
+    const operator = () =>
+      screen.getByRole('combobox', { name: 'Version operator for pandas' });
+    const version = () =>
+      screen.getByRole('textbox', { name: 'Version for pandas' });
+    expect(operator()).toHaveTextContent('None');
+    await user.click(operator());
+    await user.click(await screen.findByRole('option', { name: /exactly/ }));
+    // The operator stays with no version typed, and nothing is said yet.
+    expect(operator()).toHaveTextContent('==');
+    expect(version()).toHaveValue('');
+    expect(version()).not.toBeInvalid();
+    const error =
+      'Enter a version for pandas, or set its operator to None to allow any version.';
+    for (const button of ['Create and install', 'Create']) {
+      await user.click(screen.getByRole('button', { name: button }));
+      expect(await screen.findByText(error)).toBeInTheDocument();
+    }
+    expect(version()).toBeInvalid();
+    expect(version()).toHaveFocus();
+    expect(bodies).toHaveLength(0);
+    await user.type(version(), '2.2');
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(screen.queryByText(error)).not.toBeInTheDocument();
+    expect(bodies[0].spec).toMatchObject({
+      packages: [
+        { name: 'python', operator: '>=', constraint: '3.11' },
+        { name: 'pandas', operator: '==', constraint: '2.2' },
+      ],
+    });
+  });
 });
 
 describe('the pixi.toml editor', () => {

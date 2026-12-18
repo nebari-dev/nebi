@@ -16,6 +16,7 @@ import (
 
 	"github.com/nebari-dev/nebi/internal/client/api"
 	sdkserver "github.com/nebari-dev/nebi/internal/client/sdk/server"
+	"github.com/nebari-dev/nebi/internal/client/setup"
 	"github.com/nebari-dev/nebi/internal/server/api/apigen"
 )
 
@@ -259,6 +260,30 @@ func TestServerSignInAppStops(t *testing.T) {
 				t.Errorf("the command took %s to notice", d)
 			}
 		})
+	}
+}
+
+// TestServerStatusTokenHelper: with a token helper, status does not call
+// the stored access token expired once its expiry has passed: the next
+// call gets a new one.
+func TestServerStatusTokenHelper(t *testing.T) {
+	si := newStandIn(t, apigen.AuthTypeOIDC)
+	setupServerPath(t, false)
+	if _, stderr, err := runWithStdin(t, si.idp.Token(alice)+"\n", "server", "connect", si.URL(), "--token-stdin"); err != nil {
+		t.Fatalf("connect: %v\n%s", err, stderr)
+	}
+	t.Setenv(setup.EnvServerTokenHelper, "/usr/local/bin/a-token-helper")
+
+	orig := timeNow
+	timeNow = func() time.Time { return time.Now().Add(time.Hour) }
+	t.Cleanup(func() { timeNow = orig })
+
+	stdout, _, err := runCLI(t, "server", "status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "valid, renewed by " + setup.EnvServerTokenHelper; !strings.Contains(stdout, want) || strings.Contains(stdout, "expired") {
+		t.Errorf("status printed %q, want %q", stdout, want)
 	}
 }
 

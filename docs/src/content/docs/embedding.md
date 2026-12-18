@@ -184,6 +184,20 @@ What it does not defend:
 - **A page of an allowed origin** that misuses the API. That is what allowing an origin means.
 - **Users who share one origin.** On a JupyterHub where every user's server is under the same origin, such as `https://hub.example.com/user/alice/` and `/user/bob/`, Bob's pages are of the same origin as Alice's frame, and nothing in a request tells them apart. A token in the page would not help: a page of the same origin can read it. JupyterHub's answer is a subdomain for each user (`c.JupyterHub.subdomain_host`), which gives each user an origin of their own; allow that origin.
 
+## Connecting to a team server without a second sign-in
+
+A host that has already signed the user in, such as JupyterHub with the same identity provider as the team server, can connect the user's Nebi to the team server for them, so they are not asked to sign in again.
+
+1. Get an access token for the user that the team server accepts: its issuer is the server's `auth.oidc_issuer_url` and its `aud` claim holds the server's `auth.oidc_client_id`.
+2. Connect with it before the user opens Nebi: `nebi server connect https://nebi.example.com --token-stdin`, with the token on standard input. `nebi` and `nebi-web` share the data directory, so the connection is the one the UI shows.
+3. Set `NEBI_SERVER_TOKEN_HELPER` for `nebi-web` and for every `nebi` command to a program that prints a new access token for the same user on its standard output.
+
+Nebi cannot refresh a token it was handed: it holds no refresh token for it. With `NEBI_SERVER_TOKEN_HELPER` set, it runs the program when the token is about to expire or the server refuses it, and goes on with the token the program prints. Without it, the connection reads as expired when the token does, typically after a few minutes.
+
+The value is the program alone, a path or a name on `PATH`, with no arguments. It runs with the environment of the Nebi process and has 30 seconds to answer. An exit status other than zero, or no output, marks the connection as expired until a later run succeeds; the first line of its standard error is in the error Nebi reports.
+
+On a machine with no keyring, as in a container, set `NEBI_SECRETS_KEY` too, or Nebi has nowhere to store the token.
+
 ## Moving from `nebi serve`
 
 Older releases were embedded with `nebi serve` in local mode. `nebi-web` replaces it:

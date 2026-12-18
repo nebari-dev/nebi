@@ -62,6 +62,18 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     -ldflags "-s -w -X main.Version=${VERSION}" \
     -o /nebi-web ./cmd/nebi-web
 
+# The CLI, for the nebi-web image: the two share a data directory, and a
+# host that runs nebi-web for its users (JupyterHub, for one) copies both
+# out of that image.
+FROM backend-base AS nebi-cli-builder
+ARG VERSION=dev
+ARG TARGETOS
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    go build -trimpath \
+    -ldflags "-s -w -X github.com/nebari-dev/nebi/internal/client/cli.Version=${VERSION}" \
+    -o /nebi ./cmd/nebi-cli
+
 # Stage 3: Runtime images. nebi-web runs pixi, and pixi can run git; the
 # team server runs neither and gets a minimal image of its own.
 FROM ghcr.io/prefix-dev/pixi:0.82.1-noble@sha256:f83a5fc6d1bb9a2ced27faf2b26c04c5eb618eed22fe13eb60f9225db4817ce0 AS runtime-base
@@ -89,9 +101,11 @@ COPY --from=nebi-server-builder /nebi-server /app/nebi-server
 EXPOSE 8460
 ENTRYPOINT ["/app/nebi-server"]
 
-# Local web image
+# Local web image, with the CLI next to it and on PATH
 FROM runtime-base AS nebi-web
 COPY --from=nebi-web-builder /nebi-web /app/nebi-web
+COPY --from=nebi-cli-builder /nebi /app/nebi
+ENV PATH="/app:${PATH}"
 ENTRYPOINT ["/app/nebi-web"]
 
 # Intentionally fail if callers do not choose an image target.

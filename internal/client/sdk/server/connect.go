@@ -141,7 +141,8 @@ func (r ConnectRequest) LogValue() slog.Value { return slog.StringValue(r.String
 // Connect connects to a dummy server as a user, with the token it makes
 // for the user and groups of the request (stored in the connection's row,
 // not in the secret store), or to any server with an access token the
-// caller passes, which is never refreshed. Nothing is stored until the
+// caller passes, which is replaced only by one from Options.TokenSource,
+// when there is one. Nothing is stored until the
 // server has accepted the credentials: it reads GET /auth/config, then GET
 // /auth/me with the token, and only then stores the token and the
 // connection.

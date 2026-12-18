@@ -1846,7 +1846,8 @@ the CLI share the connection. Connecting to another server replaces it.
 Most servers need a sign-in: 'nebi server connect' shows a page and a code to
 approve in a browser, and keeps a refresh token so the connection lasts. A job
 with nobody at a browser passes an access token from the server's identity
-provider on stdin with --token-stdin instead; that token is never refreshed.
+provider on stdin with --token-stdin instead; nebi does not refresh that token
+itself (see NEBI_SERVER_TOKEN_HELPER in 'nebi server connect --help').
 
 A dummy server (auth.type dummy, for development and testing) has no identity
 provider: 'nebi server connect --user <name>' connects to it as that user, and
@@ -1901,8 +1902,11 @@ are an error on any other server.
 
 With --token-stdin it reads an access token from the server's identity provider
 on stdin and connects with it, without a browser; on a dummy server any JWT
-with a user claim works. That token is never refreshed: once it expires,
-connect again with a new one.
+with a user claim works. nebi cannot refresh that token: once it expires,
+connect again with a new one. A host that signs the user in itself (JupyterHub,
+for one) sets NEBI_SERVER_TOKEN_HELPER to a program that prints a new access
+token for the same user; nebi then runs it when the token is about to expire or
+the server refuses it, and the connection lasts.
 
 A connection to another server is replaced only when the new one succeeds.
 Local projects are not touched.

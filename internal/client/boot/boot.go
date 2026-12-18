@@ -357,6 +357,7 @@ func Start(ctx context.Context, opts Options) (_ *Instance, err error) {
 		Secrets:      secretStore,
 		Publications: publishedRefs(inst.regs),
 		Logger:       opts.Logger,
+		TokenSource:  setup.ServerTokenSource(),
 	}); err != nil {
 		return nil, err
 	}

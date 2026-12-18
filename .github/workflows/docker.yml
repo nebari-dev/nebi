@@ -187,6 +187,16 @@ jobs:
               echo "ERROR: image reports version '${REPORTED}' — VERSION build-arg was not injected"
               exit 1
             fi
+            # The CLI ships in the same image, on PATH, with the same version.
+            OUTPUT=$(docker run --rm --entrypoint nebi "${IMAGE_TAG}" version)
+            echo "${OUTPUT}"
+            case "${OUTPUT}" in
+              *"${REPORTED}"*) ;;
+              *)
+                echo "ERROR: the CLI in the image does not report version '${REPORTED}'"
+                exit 1
+                ;;
+            esac
             exit 0
           fi
 

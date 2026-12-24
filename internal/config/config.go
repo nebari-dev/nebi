@@ -94,6 +94,11 @@ type DatabaseConfig struct {
 
 // AuthConfig holds authentication configuration
 type AuthConfig struct {
+	OIDCNativeLogin bool `mapstructure:"oidc_native_login"`
+
+	OIDCGroupsClaim string `mapstructure:"oidc_groups_claim"`
+	OIDCAdminGroups string `mapstructure:"oidc_admin_groups"`
+
 	Type                        string `mapstructure:"type"`                           // "basic" or "oidc"
 	JWTSecret                   string `mapstructure:"jwt_secret"`                     // Secret for JWT signing
 	OIDCIssuerURL               string `mapstructure:"oidc_issuer_url"`                // OIDC provider issuer URL (e.g., https://accounts.google.com)
@@ -158,6 +163,11 @@ func Load() (*Config, error) {
 	v.SetDefault("database.max_idle_conns", 10)
 	v.SetDefault("database.max_open_conns", 100)
 	v.SetDefault("database.conn_max_lifetime", 60) // 60 minutes
+
+	v.SetDefault("auth.oidc_groups_claim", "groups")
+	v.SetDefault("auth.oidc_admin_groups", "")
+
+	v.SetDefault("auth.oidc_native_login", false)
 	v.SetDefault("auth.type", "basic")
 	v.SetDefault("auth.jwt_secret", "change-me-in-production")
 	v.SetDefault("auth.oidc_issuer_url", "")
@@ -223,6 +233,11 @@ func Load() (*Config, error) {
 	_ = v.BindEnv("server.read_timeout_seconds", "NEBI_SERVER_READ_TIMEOUT_SECONDS")
 	_ = v.BindEnv("database.driver", "NEBI_DATABASE_DRIVER")
 	_ = v.BindEnv("database.dsn", "NEBI_DATABASE_DSN")
+
+	_ = v.BindEnv("auth.oidc_groups_claim", "NEBI_AUTH_OIDC_GROUPS_CLAIM")
+	_ = v.BindEnv("auth.oidc_admin_groups", "NEBI_AUTH_OIDC_ADMIN_GROUPS")
+
+	_ = v.BindEnv("auth.oidc_native_login", "NEBI_AUTH_OIDC_NATIVE_LOGIN")
 	_ = v.BindEnv("auth.type", "NEBI_AUTH_TYPE")
 	_ = v.BindEnv("auth.jwt_secret", "NEBI_AUTH_JWT_SECRET")
 	_ = v.BindEnv("auth.oidc_issuer_url", "NEBI_AUTH_OIDC_ISSUER_URL")

@@ -133,7 +133,8 @@ type pingTrace struct {
 	inPing bool
 	// final is the URL of the last request made for the GET, after
 	// redirects.
-	final *url.URL
+	final      *url.URL
+	challenged bool
 }
 
 // tracing returns a copy of client whose requests are recorded in the
@@ -165,7 +166,8 @@ const maxRedirects = 10
 type traceTransport struct{ base http.RoundTripper }
 
 func (t traceTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if trace, ok := req.Context().Value(pingKey{}).(*pingTrace); ok {
+	trace, hasTrace := req.Context().Value(pingKey{}).(*pingTrace)
+	if hasTrace {
 		// A request that follows a redirect carries the response that
 		// redirected it. Any other is a new one: the first is the GET
 		// itself, and later ones are that GET again, with credentials, or
@@ -184,7 +186,11 @@ func (t traceTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	return base.RoundTrip(req)
+	resp, err := base.RoundTrip(req)
+	if err == nil && hasTrace && trace.inPing && resp.StatusCode == http.StatusUnauthorized && hasOCIChallenge(resp.Header.Values("WWW-Authenticate")) {
+		trace.challenged = true
+	}
+	return resp, err
 }
 
 // authCache marks the errors of the authentication step (a token server's
@@ -460,8 +466,20 @@ func (b *ociRegistry) Check(ctx context.Context) error {
 	}
 	err = b.mapError(ctx, pingErr)
 	switch {
-	case err == nil, b.anonymous && errors.Is(err, ErrAuthFailed):
-		return nil
+	case err == nil:
+		if trace.challenged {
+			return nil
+		}
+		return b.probeMissingManifest(ctx, trace.final)
+	case b.anonymous && errors.Is(err, ErrAuthFailed):
+		if trace.challenged {
+			return nil
+		}
+		var resp *errcode.ErrorResponse
+		if errors.As(pingErr, &resp) && resp.StatusCode == http.StatusForbidden && len(resp.Errors) > 0 {
+			return nil
+		}
+		return fmt.Errorf("%w: the host did not answer as an OCI registry: %w", ErrUnreachable, pingErr)
 	case ctx.Err() != nil, errors.Is(err, ErrAuthFailed), errors.Is(err, ErrUnreachable):
 		return err
 	case errors.Is(err, ErrDenied):
@@ -546,6 +564,9 @@ func (b *ociRegistry) resolve(ctx context.Context, ref Ref) (*remote.Repository,
 	// Every nebi bundle is an OCI image manifest. Other kinds are not read:
 	// a Docker schema 1 manifest's digest is not that of its body.
 	if desc.MediaType != ocispec.MediaTypeImageManifest {
+		if !isOCIManifestMediaType(desc.MediaType) {
+			return nil, nil, nil, fmt.Errorf("%w: %s: the host did not answer as an OCI registry (media type %s)", ErrUnreachable, refString(ref), quoted(desc.MediaType))
+		}
 		return nil, nil, nil, fmt.Errorf("%w: %s: manifest media type %s", ErrNotNebiBundle, refString(ref), quoted(desc.MediaType))
 	}
 	if desc.Size > maxManifestBytes {

@@ -582,7 +582,7 @@ describe('the new-version page', () => {
 
   it.each([
     ['invalid_request', { field: 'description' }, 'Description is blank'],
-    ['tag_exists', {}, 'That tag is on another version.'],
+    ['tag_exists', {}, 'That tag already holds something else.'],
     [
       'invalid_tag',
       {},

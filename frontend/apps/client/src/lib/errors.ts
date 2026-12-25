@@ -123,7 +123,7 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
   not_installed: 'This project isn’t installed.',
   older_base:
     'This starts from an older version and would leave out later changes.',
-  tag_exists: 'That tag is on another version.',
+  tag_exists: 'That tag already holds something else.',
   lock_stale: 'The pixi.lock doesn’t match the pixi.toml. Run pixi lock first.',
   lock_check_failed: 'pixi couldn’t check the pixi.lock.',
   lock_failed:

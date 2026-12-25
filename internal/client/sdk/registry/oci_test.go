@@ -1680,7 +1680,7 @@ func TestOCICheckRedirect(t *testing.T) {
 	t.Run("to /v2/ on another host", func(t *testing.T) {
 		other := serve(func(w http.ResponseWriter, req *http.Request) {
 			if req.URL.Path != "/v2/" {
-				http.NotFound(w, req)
+				writeRegError(w, http.StatusNotFound, "MANIFEST_UNKNOWN", "manifest unknown")
 			}
 		})
 		base := serve(func(w http.ResponseWriter, req *http.Request) {
@@ -1690,8 +1690,12 @@ func TestOCICheckRedirect(t *testing.T) {
 	})
 	t.Run("to /v2 without the slash", func(t *testing.T) {
 		base := serve(func(w http.ResponseWriter, req *http.Request) {
-			if req.URL.Path == "/v2/" {
+			switch req.URL.Path {
+			case "/v2/":
 				http.Redirect(w, req, "/v2", http.StatusMovedPermanently)
+			case "/v2":
+			default:
+				writeRegError(w, http.StatusNotFound, "MANIFEST_UNKNOWN", "manifest unknown")
 			}
 		})
 		both(t, base, nil)

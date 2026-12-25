@@ -172,6 +172,10 @@ describe('adding a registry', () => {
         bodies.push(await info.request.clone().json());
         return post(info);
       }),
+      http.post(
+        api('/registries/:id/check'),
+        () => new HttpResponse(null, { status: 204 }),
+      ),
     ]);
     await user.click(
       await screen.findByRole('button', { name: 'Add a registry' }),

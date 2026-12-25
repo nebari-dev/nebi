@@ -151,7 +151,7 @@ describe('edit tags', () => {
   });
 
   it.each([
-    ['tag_exists', 'That tag is on another version.'],
+    ['tag_exists', 'That tag already holds something else.'],
     ['invalid_tag', 'Tags use letters, numbers, hyphens, underscores or dots.'],
     [
       'version_server_only',
@@ -543,7 +543,7 @@ describe('working copy', () => {
       'project_busy',
       'This project has a job running. Wait for it, or cancel it.',
     ],
-    ['tag_exists', 'That tag is on another version.'],
+    ['tag_exists', 'That tag already holds something else.'],
     [
       'working_copy_changed',
       'The project files changed while being read. Try again.',

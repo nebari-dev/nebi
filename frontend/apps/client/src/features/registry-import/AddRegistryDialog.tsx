@@ -25,7 +25,12 @@ import { toast } from '@nebi/ui/components/ui/toast';
 import { Plus, TriangleAlert } from 'lucide-react';
 import { type FormEvent, type ReactElement, useRef, useState } from 'react';
 import { ApiError } from '@/api/errors';
-import { useAddRegistry, useRegistries } from '@/hooks/useRegistries';
+import {
+  useAddRegistry,
+  useCheckRegistry,
+  useRegistries,
+  useRemoveRegistry,
+} from '@/hooks/useRegistries';
 import { errorText } from '@/lib/errors';
 import { registryFieldError } from './registryErrors';
 import { SECRET_HINT } from './secretStore';
@@ -72,6 +77,10 @@ function AddRegistryForm({ onDone }: { onDone: () => void }) {
   const secretRef = useRef('');
   secretRef.current = secret;
   const add = useAddRegistry(() => secretRef.current || undefined);
+  const check = useCheckRegistry();
+  const remove = useRemoveRegistry();
+  const [checkError, setCheckError] = useState<unknown>(undefined);
+  const activeError = add.error ?? checkError;
   const [missing, setMissing] = useState<{ name?: boolean; url?: boolean }>({});
 
   const submit = (event: FormEvent) => {
@@ -87,13 +96,22 @@ function AddRegistryForm({ onDone }: { onDone: () => void }) {
       },
       {
         onSuccess: (registry) => {
-          setSecret('');
-          toast.add({
-            type: 'success',
-            title: 'Registry added',
-            description: `${registry.name} (${registry.host})`,
+          setCheckError(undefined);
+          check.mutate(registry.id ?? '', {
+            onSuccess: () => {
+              setSecret('');
+              toast.add({
+                type: 'success',
+                title: 'Registry added',
+                description: `${registry.name} (${registry.host})`,
+              });
+              onDone();
+            },
+            onError: (err) => {
+              setCheckError(err);
+              if (registry.id) remove.mutate(registry.id);
+            },
           });
-          onDone();
         },
       },
     );
@@ -104,13 +122,14 @@ function AddRegistryForm({ onDone }: { onDone: () => void }) {
       set(event.target.value);
       if (field) setMissing((m) => ({ ...m, [field]: false }));
       if (add.error) add.reset();
+      if (checkError) setCheckError(undefined);
     };
 
   return (
     <form className="flex flex-col gap-4" onSubmit={submit} noValidate>
       <FormField
         label="Name"
-        error={missing.name ? 'Enter a name.' : errorFor(add.error, 'name')}
+        error={missing.name ? 'Enter a name.' : errorFor(activeError, 'name')}
       >
         {(control) => (
           <Input
@@ -128,7 +147,7 @@ function AddRegistryForm({ onDone }: { onDone: () => void }) {
         error={
           missing.url
             ? 'Enter the registry’s address.'
-            : errorFor(add.error, 'url')
+            : errorFor(activeError, 'url')
         }
       >
         {(control) => (
@@ -159,7 +178,7 @@ function AddRegistryForm({ onDone }: { onDone: () => void }) {
       <FormField
         label="Password or token"
         description={store ? SECRET_HINT[store] : undefined}
-        error={errorFor(add.error, 'secret')}
+        error={errorFor(activeError, 'secret')}
       >
         {(control) => (
           <Input
@@ -172,19 +191,22 @@ function AddRegistryForm({ onDone }: { onDone: () => void }) {
           />
         )}
       </FormField>
-      {add.error && !onAnyField(add.error) ? (
+      {activeError && !onAnyField(activeError) ? (
         <Banner
           variant="destructive"
           icon={<TriangleAlert aria-hidden="true" />}
           title="The registry wasn’t added"
-          description={errorText(add.error)}
+          description={errorText(activeError)}
         />
       ) : null}
       <DialogFooter>
         <DialogClose render={<Button variant="secondary" />}>
           Cancel
         </DialogClose>
-        <Button render={<button type="submit" />} loading={add.isPending}>
+        <Button
+          render={<button type="submit" />}
+          loading={add.isPending || check.isPending}
+        >
           Add registry
         </Button>
       </DialogFooter>

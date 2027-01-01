@@ -9,11 +9,7 @@ export interface User {
 }
 
 export type WorkspaceStatus =
-  | 'pending'
-  | 'creating'
-  | 'ready'
-  | 'failed'
-  | 'deleting';
+  'pending' | 'creating' | 'ready' | 'failed' | 'deleting';
 
 // Derived environment install state; present only on local-mode servers.
 export type InstallStatus =
@@ -59,12 +55,7 @@ export type JobType =
   | 'env_uninstall';
 export type JobStatus = 'pending' | 'running' | 'completed' | 'failed';
 export type JsonValue =
-  | string
-  | number
-  | boolean
-  | null
-  | JsonValue[]
-  | { [key: string]: JsonValue };
+  string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 
 export interface Job {
   id: string; // UUID
@@ -196,9 +187,7 @@ export interface FederatedIdentityReview {
 }
 
 export type FederatedIdentityReviewStatusFilter =
-  | 'pending'
-  | 'rejected'
-  | 'all';
+  'pending' | 'rejected' | 'all';
 
 export const isPendingFederatedIdentityReview = (
   review: FederatedIdentityReview,
